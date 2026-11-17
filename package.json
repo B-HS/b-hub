@@ -34,7 +34,7 @@
         "ioredis": "^5.11.1",
         "mailparser": "^3.14.5",
         "mongodb": "^6",
-        "mysql2": "3.22.5",
+        "mysql2": "^3.24.6",
         "nodemailer": "^10.6.0",
         "rrule": "^2.8.1",
         "satori": "^0.26",
