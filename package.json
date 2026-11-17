@@ -5,7 +5,7 @@
     "scripts": {
         "dev": "bun run --hot index.ts",
         "build": "bun build ./index.ts --outfile ./api/hub.js --target bun --format esm",
-        "vercel-build": "bun build ./index.ts --outfile ./api/hub.js --target bun --format esm --external @google/genai --external cheerio",
+        "vercel-build": "bun build ./index.ts --outfile ./api/hub.js --target bun --format esm",
         "test": "bun test",
         "typecheck": "tsc --noEmit",
         "test:coverage": "bun test --coverage",
@@ -19,30 +19,28 @@
         "@aws-sdk/s3-request-presigner": "^3.1078.0",
         "@fontsource/inter": "^5.2.8",
         "@fontsource/noto-sans-kr": "^5.2.9",
-        "@google/genai": "^2",
         "@hono/standard-validator": "^0.2.3",
         "@hono/swagger-ui": "^0.6",
         "@resvg/resvg-wasm": "^2.6.2",
         "@sentry/bun": "^10",
-        "better-auth": "^1.6",
-        "cheerio": "^1.2.0",
+        "better-auth": "^1.7.25",
         "dayjs": "^1.11.21",
         "drizzle-orm": "^0.45.2",
-        "fast-xml-parser": "^5.9.3",
-        "hono": "^4.12",
+        "fast-xml-parser": "^5.12.1",
+        "hono": "^4.13.19",
         "hono-openapi": "^1",
         "icojs": "^1",
-        "imapflow": "^1.4.3",
+        "imapflow": "^1.7.8",
         "ioredis": "^5.11.1",
-        "mailparser": "^3.9.12",
+        "mailparser": "^3.14.5",
         "mongodb": "^6",
-        "mysql2": "^3.22.5",
-        "nodemailer": "^9.0.3",
+        "mysql2": "^3.24.6",
+        "nodemailer": "^10.6.0",
         "rrule": "^2.8.1",
         "satori": "^0.26",
-        "sharp": "^0.35",
+        "sharp": "^0.35.5",
         "tw-to-css": "^0.0.12",
-        "zod": "^4.4.3"
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "@types/bun": "latest",
@@ -51,5 +49,8 @@
         "drizzle-kit": "^0.31.10",
         "feconfig-bhs": "^1.0.7",
         "typescript": "^6"
+    },
+    "overrides": {
+        "postcss": "^8.5.33"
     }
 }
