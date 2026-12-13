@@ -3,9 +3,9 @@
 > 베이스 룰: `CLAUDE.md` + `~/.claude/convention/*`(arrow only, 반환타입 추론, any/unknown 금지, 코드 주석 금지, named export, Factory DI + ServiceDb, `z.infer`/`ReturnType` 유도, 응답 헬퍼, 에러 3파일).
 > 문서 진입점: [index.md](./index.md) · 완료 작업 이력: [history/](./history/)
 
-## 진행 중 — mail 계정 순서 변경 · 메일 도메인 점검 (2026-12-13)
+## 최근 완료 작업 — mail 계정 순서 변경 · 메일 도메인 점검 (2026-12-13)
 
-> 합의: [acknowledge/2026-12-13-mail-account-order.md](./acknowledge/2026-12-13-mail-account-order.md). 브랜치 `feat/mail-account-order`. 프런트는 `~/development/mail` 의 `docs/PROCESS.md` 에서 관리한다.
+> 합의: [acknowledge/2026-12-13-mail-account-order.md](./acknowledge/2026-12-13-mail-account-order.md). 브랜치 `feat/mail-account-order`. 프런트는 `~/development/mail` 의 `docs/PROCESS.md` 에서 관리한다. 이력: [history/2026-12-13-mail-account-order-and-audit.md](./history/2026-12-13-mail-account-order-and-audit.md). 프런트(mail)도 2026-12-13 에 `vercel` 로 병합 · 배포됐다. 남은 것은 사용자 결정이 필요한 미룬 항목 4건과 배포 뒤 실제 서버 확인이다.
 
 - [x] a. 메일 도메인 점검(읽기 전용) — 백엔드 20건 확정(전체 80건 중 78건 확정). 검증 보고서: [quality-assurance/2026-12-13-mail-audit/](./quality-assurance/2026-12-13-mail-audit/audit-verified-be.md). 수정 계획 · 계약(K-1 ~ K-7) · 미루는 항목: `~/development/mail/docs/quality-assurance/2026-12-13-audit/fix-plan.md`
 - [x] b. 계정 순서(BE-1): `db/schema.ts` `mail_accounts.sort_order` + 목록 정렬(`sort_order asc, id asc`) + 신규 계정은 맨 뒤
