@@ -8,12 +8,12 @@
 > 합의: [acknowledge/2026-12-13-mail-account-order.md](./acknowledge/2026-12-13-mail-account-order.md). 브랜치 `feat/mail-account-order`. 프런트는 `~/development/mail` 의 `docs/PROCESS.md` 에서 관리한다.
 
 - [x] a. 메일 도메인 점검(읽기 전용) — 백엔드 20건 확정(전체 80건 중 78건 확정). 검증 보고서: [quality-assurance/2026-12-13-mail-audit/](./quality-assurance/2026-12-13-mail-audit/audit-verified-be.md). 수정 계획 · 계약(K-1 ~ K-7) · 미루는 항목: `~/development/mail/docs/quality-assurance/2026-12-13-audit/fix-plan.md`
-- [ ] b. 계정 순서(BE-1, 워크플로 진행 중): `db/schema.ts` `mail_accounts.sort_order` + 목록 정렬 + 신규 계정은 맨 뒤
-- [ ] c. 계정 순서: DTO · 서비스 · compose · 라우트(순서 저장 엔드포인트) + 테스트
-- [ ] d. 점검에서 확정된 버그 수정 + 테스트 — BE-2(동기화 · 프로바이더 · 계정) → BE-3(메시지 · 발송 · 첨부) 순차. 미루는 항목: `be-sync-account-5` · `be-sync-account-10` · `be-message-send-6` · 사라진 폴더 행 삭제
-- [ ] e. 검증 — `bunx tsc --noEmit` · 관련 `bun test` · prettier
-- [ ] f. 문서 — domains/mail · reference/api-endpoints · reference/db-schema · consumer-contracts
-- [ ] g. 커밋 · 푸시(작업 브랜치). **`db:push` 는 사용자 실행, `dev` 병합 전에 선행**
+- [x] b. 계정 순서(BE-1): `db/schema.ts` `mail_accounts.sort_order` + 목록 정렬(`sort_order asc, id asc`) + 신규 계정은 맨 뒤
+- [x] c. 계정 순서: DTO · 서비스 · compose · 라우트(`PUT /api/mail/accounts/order`) + 테스트 25건. 독립 리뷰 blocker · major 0건, tsc 0 · 관련 테스트 704 통과
+- [x] d. 점검에서 확정된 버그 수정 + 테스트 — BE-2(동기화 · 프로바이더 · 계정 8항목) → BE-3(메시지 · 발송 · 첨부 11항목) → 독립 리뷰 2개(blocker · major 0건) → 후속 보완 5건(메시지별 지속 오류는 건너뛰기, 계정이 섞인 이동 거부, 목록 · 검색 정렬 동률 고정, 전달 크기 검사와 첨부 헤더). 기록: [bug/2026-12-13-mail-audit-sync-fixes.md](./bug/2026-12-13-mail-audit-sync-fixes.md) · [bug/2026-12-13-mail-audit-message-fixes.md](./bug/2026-12-13-mail-audit-message-fixes.md). 미룬 항목(사용자 결정 필요): `be-sync-account-5` · `be-sync-account-10` · `be-message-send-6` · 사라진 폴더 행 삭제
+- [x] e. 검증 — `bunx tsc --noEmit` 오류 0 · `bun test` 전체 3577 통과 0 실패(변경 전 3437) · 바뀐 코드 · 테스트 prettier 통과. 실제 Gmail · IMAP 서버로는 확인하지 못함(테스트는 전부 모의 응답)
+- [x] f. 문서 — domains/mail · reference/api-endpoints · reference/db-schema(`sort_order` 반영 완료 표기) · consumer-contracts · lib-utilities · manage-features · bug 기록 2건
+- [ ] g. 커밋 · 푸시(작업 브랜치). 계정 순서 기능은 `b586bf3` 으로 푸시 완료. **프로덕션 `db:push` 완료(2026-12-13, 사용자 실행, `mail_accounts.sort_order` 추가, "Changes applied")** — `dev` 병합의 선행 조건 충족
 
 ## 진행 중 — 전수 감사 후속: 소비자 계약 고정 후 버그·최적화 수정 (2026-09-06)
 
