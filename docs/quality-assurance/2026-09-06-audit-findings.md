@@ -23,7 +23,7 @@ ID 규칙: D=데이터 손실·손상, S=보안, E=즉시 500·잘못된 값, R=
 | D-03 | storage-lifecycle.ts:56-69, compose/drive.ts:249-261 | NULL 을 30일 미접근으로 간주 + L3 사본 미확인 → 유일 사본 삭제 | `COALESCE(last_viewed_at, created_at)` + `gdrive_file_id IS NOT NULL` | 완료(1차) |
 | D-04 | storage-lifecycle.ts:79-101, compose/drive.ts:272-279 | 승격 조건 accessCount>=5 리셋 없음 → evict/promote 매일 반복 | `last_viewed_at >= cutoff` 조건 또는 카운터 리셋 | 완료(1차) |
 | D-05 | db/schema.ts:465, compose/mail.ts:218-262 | unique(accountId, remoteMessageId) 인데 IMAP UID 는 폴더별 → 폴더 간 덮어씀 | unique 에 folderId 포함, upsert/삭제 folderId 스코프 | 완료(1차) — `db:push` 필요 |
-| D-06 | compose/mail.ts:263-268, gmail-provider.ts:257-263, mail-sync.ts:232-234 | 라벨 하나 제거 시 로컬 행 통째 삭제 + 폴더 병렬 경합 | 삭제 folderId 스코프, upsert 시 folderId 갱신 | 완료(1차) |
+| D-06 | compose/mail.ts:263-268, gmail-provider.ts:257-263, mail-sync.ts:232-234 | 라벨 하나 제거 시 로컬 행 통째 삭제 + 폴더 병렬 경합 | 삭제 folderId 스코프, upsert 시 folderId 갱신 | 1차는 IMAP(folder 스코프)에만 적용되고 Gmail 경로는 계정 전체 삭제로 남아 있었다(2026-12-13 점검 `be-sync-account-2`). Gmail 은 2026-12-13 BE-2 에서 라벨 제거를 폴더 범위 이동·삭제(`relocateMessagesFromFolder`)로 분리해 완료 — [../bug/2026-12-13-mail-audit-sync-fixes.md](../bug/2026-12-13-mail-audit-sync-fixes.md) |
 | D-07 | imap-provider.ts:440-453, mail-message.ts:271-306 | mailbox 미선택 move/flags/delete → imapflow 조용히 false, catch {} 은닉 | (계정,폴더) 단위 lock 후 실행, uidMap 갱신, 에러 기록 | 완료(1차) |
 | D-08 | gmail-provider.ts:291 | historyId 를 목록과 동시에 → 틈새 메시지 영구 누락 | `/profile` 먼저 | 완료(1차) |
 | D-09 | imap-provider.ts:190-201,297 | 증분 100건 초과 시 오래된 쪽 영구 누락, `N:*` 최신 1건 재수신 | 오름차순 batchSize + `uid > lastUid` | 완료(1차) |

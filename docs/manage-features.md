@@ -33,7 +33,7 @@
 | 그룹 | 경로 | 주입 서비스 | 비고 |
 |------|------|-------------|------|
 | Overview | `/manage` | aiConnection·apiToken·weatherApiKey·mailAccount | 내 계정·연동 상태 요약(읽기) |
-| Mail | `/manage/mail/accounts`·`/mail/messages`·`/mail/sync` | mailAccount·mailMessage·mailSync·mailUpload·(mailFolderDb) | 계정·메시지 조회·동기화 트리거. historical `batchSize` 는 DTO 상수(`dto/mail/sync.ts` — 10..500, 기본 100)로 **서버에서 클램프**한다 |
+| Mail | `/manage/mail/accounts`·`/mail/messages`·`/mail/sync` | mailAccount·mailMessage·mailSync·mailUpload·(mailFolderDb) | 계정·메시지 조회·동기화 트리거. historical `batchSize` 는 DTO 상수(`dto/mail/sync.ts` — 10..500, 기본 100)로 **서버에서 클램프**한다. 계정 **연결 테스트**(`POST /manage/mail/accounts/:id/test`)는 provider 결과가 `{ success: false }` 면 `?flash=err&code=connection_failed`(문구는 `page/admin/flash.ts` `FLASH_ERROR_MESSAGE`)로 303 한다 — 2026-12-13 이전에는 결과를 버리고 항상 `?flash=ok` 였다([bug](./bug/2026-12-13-mail-audit-sync-fixes.md)) |
 | Calendar | `/manage/calendar/events`·`/calendar/groups`·`/calendar/subscription` | calendar | 이벤트·그룹·ICS 구독(baseUrl) |
 | Drive | `/manage/drive/folders`·`/drive/assets` | driveFolder·driveAsset | 폴더·자산 |
 | Resume | `/manage/resume` | resume | 이력서 |

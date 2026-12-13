@@ -1,6 +1,6 @@
 # API 엔드포인트 전수 인벤토리
 
-> 기준: 2026-12-13 (feat/mail-account-order @ 메일 계정 순서 저장 반영) 코드 검증. 다루는 코드: `index.ts`, `route/index.ts`, `route/**`, `page/index.ts`, `page/home.tsx`, `page/policy.tsx`, `page/well-known.ts`, `page/admin/index.ts`, `page/admin/guard.ts`, `middleware/index.ts`, `middleware/require-*.ts`, `lib/with-auth.ts`, `lib/with-spotify-auth.ts`, `lib/rate-limit.ts`, `lib/with-rate-limit.ts`, `lib/cron-auth.ts`, `vercel.json`
+> 기준: 2026-12-13 (feat/mail-account-order @ 메일 계정 순서 저장 · 점검 수정 BE-2(K-6) · BE-3(K-2 · K-3 · K-4 · K-5 · K-7) 반영) 코드 검증. 다루는 코드: `index.ts`, `route/index.ts`, `route/**`, `page/index.ts`, `page/home.tsx`, `page/policy.tsx`, `page/well-known.ts`, `page/admin/index.ts`, `page/admin/guard.ts`, `middleware/index.ts`, `middleware/require-*.ts`, `lib/with-auth.ts`, `lib/with-spotify-auth.ts`, `lib/rate-limit.ts`, `lib/with-rate-limit.ts`, `lib/cron-auth.ts`, `vercel.json`
 
 ## 범위
 
@@ -144,7 +144,7 @@
 | PUT | `/api/mail/accounts/order` | 세션 | 메일 계정 순서 저장. 바디 `{ accountIds }`(1..10개·중복 없음)가 사용자 계정 id 집합과 다르면 404 `MAIL_ACCOUNT_NOT_FOUND`. `/:accountId` 계열보다 먼저 등록 | `route/mail/account.ts` |
 | GET | `/api/mail/accounts/:accountId` | 세션 | 메일 계정 상세 | `route/mail/account.ts` |
 | POST | `/api/mail/accounts` | 세션 | 메일 계정 연결. 같은 사용자·이메일 중복이면 409 `MAIL_ACCOUNT_ALREADY_EXISTS` | `route/mail/account.ts` |
-| PATCH | `/api/mail/accounts/:accountId` | 세션 | 메일 계정 수정 | `route/mail/account.ts` |
+| PATCH | `/api/mail/accounts/:accountId` | 세션 | 메일 계정 수정(`displayName: null` 이면 이름 지움 — 2026-12-13 K-6) | `route/mail/account.ts` |
 | DELETE | `/api/mail/accounts/:accountId` | 세션 | 메일 계정 삭제 | `route/mail/account.ts` |
 | POST | `/api/mail/accounts/:accountId/test` | 세션 | 연결 테스트 | `route/mail/account.ts` |
 | GET | `/api/mail/accounts/connect/google` | 세션 | Gmail OAuth 연결 시작(302 리다이렉트) | `route/mail/account.ts` |
@@ -154,20 +154,20 @@
 | GET | `/api/mail/messages/search` | 세션 | 메일 검색(제목·본문 + 구조화 필터·관련도 정렬). q optional, `from/toAddress`·`hasAttachment`·`isRead`·`isStarred`·`dateFrom/To`·`folderId`·`excludeJunk`(기본 true) | `route/mail/message.ts` |
 | GET | `/api/mail/messages/thread` | 세션 | 스레드 조회 | `route/mail/message.ts` |
 | GET | `/api/mail/messages/senders` | 세션 | 발신자 목록 | `route/mail/message.ts` |
-| GET | `/api/mail/messages/:messageId` | 세션 | 메시지 상세 | `route/mail/message.ts` |
+| GET | `/api/mail/messages/:messageId` | 세션 | 메시지 상세. 안읽음이면 읽음 처리, `?markRead=false` 면 건너뜀(`'true'`·`'false'` 외 400, 생략=`true` — 2026-12-13 K-2). `attachments[]` 에 `contentId: string \| null`, `isInline` 은 본문이 `cid:` 로 참조하는 파트만 true(K-3) | `route/mail/message.ts` |
 | POST | `/api/mail/messages/mark-read` | 세션 | 읽음 표시 | `route/mail/message.ts` |
 | POST | `/api/mail/messages/mark-all-read` | 세션 | 메일함/계정 전체 읽음 | `route/mail/message.ts` |
 | POST | `/api/mail/messages/mark-unread` | 세션 | 안읽음 표시 | `route/mail/message.ts` |
 | POST | `/api/mail/messages/star` | 세션 | 별표 | `route/mail/message.ts` |
 | POST | `/api/mail/messages/unstar` | 세션 | 별표 해제 | `route/mail/message.ts` |
-| POST | `/api/mail/messages/move` | 세션 | 폴더 이동 | `route/mail/message.ts` |
+| POST | `/api/mail/messages/move` | 세션 | 폴더 이동. 찾은 메일에 대상 폴더와 다른 계정 메일이 섞이면 404 `MAIL_FOLDER_NOT_FOUND`(2026-12-13) | `route/mail/message.ts` |
 | POST | `/api/mail/messages/delete` | 세션 | 삭제 | `route/mail/message.ts` |
 | POST | `/api/mail/messages/send` | 세션 | 메일 발송(rate-limit) | `route/mail/message.ts` |
-| POST | `/api/mail/messages/:messageId/reply` | 세션 + rate limit | 답장. send 와 같은 예산(`mail:messages:send`, 60초/20회). `X-RateLimit-*` 헤더, 초과 시 429 | `route/mail/message.ts` |
-| POST | `/api/mail/messages/:messageId/forward` | 세션 + rate limit | 전달. 위와 같은 예산·헤더·429 | `route/mail/message.ts` |
-| GET | `/api/mail/messages/:messageId/attachments/:attachmentId` | 세션 | 첨부파일 다운로드 | `route/mail/message.ts` |
+| POST | `/api/mail/messages/:messageId/reply` | 세션 + rate limit | 답장. send 와 같은 예산(`mail:messages:send`, 60초/20회). `X-RateLimit-*` 헤더, 초과 시 429. Gmail 은 원문 스레드로 발송, 제목에 이미 `Re:`·`회신:`·`답장:` 이 있으면 접두를 다시 붙이지 않음(2026-12-13 K-5) | `route/mail/message.ts` |
+| POST | `/api/mail/messages/:messageId/forward` | 세션 + rate limit | 전달. 위와 같은 예산·헤더·429. 본문 = `bodyHtml`(없으면 '') + Forwarded 머리 + 원문, 원문 첨부 동반(cid 참조 파트는 같은 Content-ID), 조립한 본문 바이트 + 업로드 + 원문 첨부 합계 25MB 초과 시 413 `MAIL_UPLOAD_TOO_LARGE`(2026-12-13 K-4, 본문 바이트는 같은 날 보완). 제목의 기존 `Fwd:`·`FW:`·`전달:` 은 유지(K-5) | `route/mail/message.ts` |
+| GET | `/api/mail/messages/:messageId/attachments/:attachmentId` | 세션 | 첨부파일 다운로드. `Content-Disposition: attachment; filename="<ASCII 대체>"; filename*=UTF-8''<인코딩>` | `route/mail/message.ts` |
 | POST | `/api/mail/drafts` | 세션 | 임시보관 메일 생성(로컬 전용, `isDraft=true`, 계정 drafts 폴더에 저장) | `route/mail/draft.ts` |
-| PUT | `/api/mail/drafts/:id` | 세션 | 임시보관 메일 수정(부분 업데이트) | `route/mail/draft.ts` |
+| PUT | `/api/mail/drafts/:id` | 세션 | 임시보관 메일 수정(부분 업데이트). 선택 `accountId`: 소유 확인(아니면 404 `MAIL_ACCOUNT_NOT_FOUND`) 뒤 그 계정 drafts 폴더로 옮기고 보낸 사람을 그 계정으로 바꿈(2026-12-13 K-7) | `route/mail/draft.ts` |
 | DELETE | `/api/mail/drafts/:id` | 세션 | 임시보관 메일 삭제(발송 후 정리 포함) | `route/mail/draft.ts` |
 | POST | `/api/mail/sync` | 세션 | Incremental 동기화(rate-limit) | `route/mail/sync.ts` |
 | POST | `/api/mail/sync/historical` | 세션 | Historical 배치 동기화 | `route/mail/sync.ts` |
@@ -176,6 +176,8 @@
 | DELETE | `/api/mail/uploads/:uploadId` | 세션 | 업로드 파일 삭제 | `route/mail/upload.ts` |
 
 파일 카운트: `account.ts` = 9, `folder.ts` = 1, `message.ts` = 16, `draft.ts` = 3, `sync.ts` = 3, `upload.ts` = 2. 상세: [../domains/mail.md](../domains/mail.md).
+
+2026-12-13(BE-3) 동작 변화(요청·응답 모양 불변): `mark-read`·`mark-unread`·`star`·`unstar`·`move`·`delete` 는 존재하고 소유한 id 만 처리하고 하나도 없을 때만 404 `MAIL_MESSAGE_NOT_FOUND` 다(이전에는 하나라도 없으면 전체 404). `move`·`delete` 뒤 폴더 카운트를 다시 센다. `mark-all-read` 는 DB 를 먼저 확정한 뒤 원격에 반영한다.
 
 ---
 

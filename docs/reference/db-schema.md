@@ -65,11 +65,11 @@
 | `calendar_event` | — | `idx_calendar_event_uid`(`uid` 단일 unique 와 중복) |
 | `calendar_subscription` | — | `idx_subscription_token`·`idx_subscription_ics_token`(각 컬럼 unique 와 중복). `idx_subscription_user` 는 `uq_calendar_subscription_user` 와 동일 컬럼이지만 FK 인덱스라 유지 |
 
-### 2026-12-13 반영 대기 (메일 계정 순서)
+### 2026-12-13 프로덕션 반영 이력 (메일 계정 순서)
 
 | 테이블 | 변경 | 도입 작업 | 상태·주의 |
 |--------|------|-----------|-----------|
-| `mail_accounts` | 컬럼 `sort_order` int not null default 0 추가(인덱스 없음) | `feat/mail-account-order` | **db:push 필요**. 새 코드가 계정 목록 정렬 · 새 계정 insert 에서 이 컬럼을 쓰므로 `db:push`(사용자 실행) → `dev` 병합 순서를 지킨다. 컬럼만 먼저 추가하는 것은 현재 배포된 코드와 호환된다 |
+| `mail_accounts` | 컬럼 `sort_order` int not null default 0 추가(인덱스 없음) | `feat/mail-account-order` | **2026-12-13 프로덕션 반영 완료**(사용자가 `bun run db:push` 실행, "Changes applied"). 새 코드가 계정 목록 정렬 · 새 계정 insert 에서 이 컬럼을 쓰므로 `db:push` → `dev` 병합 순서를 지키기로 했고, 그 첫 단계가 끝났다. 컬럼만 먼저 추가한 상태는 기존 배포 코드와 호환된다 |
 
 ## 도메인별 그룹
 
@@ -136,9 +136,9 @@
 
 | 물리 테이블 | TS export | 핵심 컬럼 (총) | 인덱스·유니크 | FK·관계 | Drizzle 소유·사용 |
 |------|------|------|------|------|------|
-| `mail_accounts` | `mailAccounts` | `id`(PK), `user_id`, `provider`, `email`, `display_name`, `signature`(text, nullable — 계정별 서명), `credentials`, `imap_*`/`smtp_*`, `is_active`, `last_sync_at`, `sync_cursor`, `better_auth_account_id`(소프트), `sort_order`(int not null default 0 — 사용자별 계정 표시 순서, 2026-12-13 추가·**db:push 필요**) (21) | uq(`user_id`,`email`); `idx_mail_accounts_user`(`sort_order` 전용 인덱스 없음 — 사용자당 최대 10행) | `user_id → user.id` (cascade) | `compose/mail.ts` (+ `scripts/backfill-thread-id.ts`) |
+| `mail_accounts` | `mailAccounts` | `id`(PK), `user_id`, `provider`, `email`, `display_name`, `signature`(text, nullable — 계정별 서명), `credentials`, `imap_*`/`smtp_*`, `is_active`, `last_sync_at`, `sync_cursor`, `better_auth_account_id`(소프트), `sort_order`(int not null default 0 — 사용자별 계정 표시 순서, 2026-12-13 추가·2026-12-13 프로덕션 반영 완료) (21) | uq(`user_id`,`email`); `idx_mail_accounts_user`(`sort_order` 전용 인덱스 없음 — 사용자당 최대 10행) | `user_id → user.id` (cascade) | `compose/mail.ts` (+ `scripts/backfill-thread-id.ts`) |
 | `mail_folders` | `mailFolders` | `id`(PK), `account_id`, `remote_folder_id`, `name`, `type`(기본 `custom`), `parent_id`(소프트 self), `uid_validity`, `sync_cursor` (12) | uq(`account_id`,`remote_folder_id`); `idx_mail_folders_account` | `account_id → mail_accounts.id` (cascade) | `compose/mail.ts` |
-| `mail_messages` | `mailMessages` | `id`(PK), `account_id`, `folder_id`, `remote_message_id`, `message_id_header`, `thread_id`, `in_reply_to`, `references_header`, `from/to/cc/bcc`(json), `body_html`/`body_text`(longtext), `is_read`/`is_starred`/`is_draft`/`has_attachments`, `uid` (25) | uq(`account_id`,`folder_id`,`remote_message_id`)(제약명 `uq_mail_messages_account_remote` 유지, 2026-09-07 반영); 인덱스 7개(`account_remote`(`account_id`,`remote_message_id` — Gmail 계정 단위 경로, 2026-09-07 복원·**db:push 필요**), `folder`, `sent_at`, `thread`, `account_read`, `account_folder_received`, `account_received`) + **스키마 밖 FULLTEXT** `ft_mail_messages_subject_body`(`subject`,`body_text`) `WITH PARSER ngram` — drizzle 0.45.2 미표현이라 `db/schema.ts` 에 없고 `scripts/mail-fulltext-index.ts`(raw DDL, 멱등)로 적용, `db:push` 미관리 | `account_id`·`folder_id` cascade | `compose/mail.ts` |
+| `mail_messages` | `mailMessages` | `id`(PK), `account_id`, `folder_id`, `remote_message_id`, `message_id_header`, `thread_id`, `in_reply_to`, `references_header`, `from/to/cc/bcc`(json), `body_html`/`body_text`(longtext), `is_read`/`is_starred`/`is_draft`/`has_attachments`, `uid` (25) | uq(`account_id`,`folder_id`,`remote_message_id`)(제약명 `uq_mail_messages_account_remote` 유지, 2026-09-07 반영); 인덱스 7개(`account_remote`(`account_id`,`remote_message_id` — Gmail 계정 단위 경로, 2026-09-07 복원·반영 완료), `folder`, `sent_at`, `thread`, `account_read`, `account_folder_received`, `account_received`) + **스키마 밖 FULLTEXT** `ft_mail_messages_subject_body`(`subject`,`body_text`) `WITH PARSER ngram` — drizzle 0.45.2 미표현이라 `db/schema.ts` 에 없고 `scripts/mail-fulltext-index.ts`(raw DDL, 멱등)로 적용, `db:push` 미관리 | `account_id`·`folder_id` cascade | `compose/mail.ts` |
 | `mail_attachments` | `mailAttachments` | `id`(PK), `message_id`, `remote_attachment_id`, `filename`, `mime_type`, `size_bytes`, `content_id`, `is_inline`, `r2_key` (10) | uq(`message_id`,`remote_attachment_id`); `idx_mail_attachments_message` | `message_id → mail_messages.id` (cascade) | `compose/mail.ts` |
 | `mail_sync_logs` | `mailSyncLogs` | `id`(PK), `account_id`, `sync_type`, `status`, `folder_id`(제약 없음), `messages_added`/`updated`/`deleted`, `duration_ms`, `error_message` (13) | `idx_mail_sync_logs_account`(account_id, FK 인덱스) + `idx_mail_sync_logs_account_created`(account_id,created_at) — 4차 추가, 2026-09-07 반영 | `account_id → mail_accounts.id` (cascade) | `compose/mail.ts` |
 | `mail_sync_sessions` | `mailSyncSessions` | `id`(PK), `account_id`, `folder_id`(제약 없음), `sync_type`, `status`, `total_estimate`, `synced_count`, `cursor` (12) | `idx_mail_sync_sessions_account_status`(account_id,status) | `account_id → mail_accounts.id` (cascade) | `compose/mail.ts` |
