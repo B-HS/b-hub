@@ -3,6 +3,18 @@
 > 베이스 룰: `CLAUDE.md` + `~/.claude/convention/*`(arrow only, 반환타입 추론, any/unknown 금지, 코드 주석 금지, named export, Factory DI + ServiceDb, `z.infer`/`ReturnType` 유도, 응답 헬퍼, 에러 3파일).
 > 문서 진입점: [index.md](./index.md) · 완료 작업 이력: [history/](./history/)
 
+## 진행 중 — mail 계정 순서 변경 · 메일 도메인 점검 (2026-12-13)
+
+> 합의: [acknowledge/2026-12-13-mail-account-order.md](./acknowledge/2026-12-13-mail-account-order.md). 브랜치 `feat/mail-account-order`. 프런트는 `~/development/mail` 의 `docs/PROCESS.md` 에서 관리한다.
+
+- [x] a. 메일 도메인 점검(읽기 전용) — 백엔드 20건 확정(전체 80건 중 78건 확정). 검증 보고서: [quality-assurance/2026-12-13-mail-audit/](./quality-assurance/2026-12-13-mail-audit/audit-verified-be.md). 수정 계획 · 계약(K-1 ~ K-7) · 미루는 항목: `~/development/mail/docs/quality-assurance/2026-12-13-audit/fix-plan.md`
+- [ ] b. 계정 순서(BE-1, 워크플로 진행 중): `db/schema.ts` `mail_accounts.sort_order` + 목록 정렬 + 신규 계정은 맨 뒤
+- [ ] c. 계정 순서: DTO · 서비스 · compose · 라우트(순서 저장 엔드포인트) + 테스트
+- [ ] d. 점검에서 확정된 버그 수정 + 테스트 — BE-2(동기화 · 프로바이더 · 계정) → BE-3(메시지 · 발송 · 첨부) 순차. 미루는 항목: `be-sync-account-5` · `be-sync-account-10` · `be-message-send-6` · 사라진 폴더 행 삭제
+- [ ] e. 검증 — `bunx tsc --noEmit` · 관련 `bun test` · prettier
+- [ ] f. 문서 — domains/mail · reference/api-endpoints · reference/db-schema · consumer-contracts
+- [ ] g. 커밋 · 푸시(작업 브랜치). **`db:push` 는 사용자 실행, `dev` 병합 전에 선행**
+
 ## 진행 중 — 전수 감사 후속: 소비자 계약 고정 후 버그·최적화 수정 (2026-09-06)
 
 > 배경: 2026-09-06 전수 감사(7개 도메인 에이전트 + 코어 직접 검토)로 BUG/RISK/PERF 약 150건 도출. 사용자 전제: **요청/응답 계약 불변 + 현재 돌아가는 소비자 동작 100% 보장**. 합의·레포 지도: [acknowledge/2026-09-06-consumer-repos-and-compat.md](./acknowledge/2026-09-06-consumer-repos-and-compat.md). 발견 목록: [quality-assurance/2026-09-06-audit-findings.md](./quality-assurance/2026-09-06-audit-findings.md)
