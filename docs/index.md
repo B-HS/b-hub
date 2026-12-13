@@ -42,6 +42,7 @@
 | [metrics-client-contract.md](./metrics-client-contract.md) | machboard 에이전트·ESP32 가 지켜야 할 시스템 정보 수집 계약(헤더·필드·재시도·온라인 판정) |
 | [hono-reference.md](./hono-reference.md) | Hono JSX SSR 어드민 작성용 프레임워크 레퍼런스 |
 | [DESIGN.md](./DESIGN.md) | 블로그 프론트(`gumyo.net` 블로그) 디자인 시스템 — 이 서버가 아닌 소비자 프론트의 시각 정본 |
+| [HANDOFF.md](./HANDOFF.md) | 세션 인수인계 스냅샷(새 세션의 단일 진입점, 매번 덮어씀) |
 | [PROCESS.md](./PROCESS.md) | 현재 작업 체크리스트(완료 시 history/ 이관) |
 
 ### domains/ — 도메인 문서

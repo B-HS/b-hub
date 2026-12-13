@@ -77,14 +77,14 @@
 ## 3. DB 반영
 
 - 스키마 반영은 마이그레이션 파일이 아니라 `bun run db:push`(`drizzle-kit push`)로 `db/schema.ts` 를 대상 DB 에 직접 반영한다.
-- **미반영 대기 중인 변경 3건**(전수 감사 배치에서 추가된 제약·인덱스. 배포 전 `db:push` 필요):
+- **전수 감사 배치의 제약·인덱스 변경은 2026-09-07 에 전부 프로덕션 반영됐다**(`db:push` 재실행 시 "No changes detected"). 아래는 그 이력이다. push 절차의 함정(unique 추가 시 TTY 프롬프트, FK 인덱스 삭제 순서, 유휴 타임아웃)은 [quality-assurance/2026-09-07-audit-deploy-verification.md](./quality-assurance/2026-09-07-audit-deploy-verification.md) 와 [acknowledge/2026-09-06-consumer-repos-and-compat.md](./acknowledge/2026-09-06-consumer-repos-and-compat.md) 의 "4차 배치 독립 회귀 리뷰 결과와 조정자 후속 조치" 참조:
 
 | 대상 | 변경 | 도입 | 주의 |
 |------|------|------|------|
 | `mail_messages` | unique `(account_id, folder_id, remote_message_id)`(제약명 `uq_mail_messages_account_remote` 유지) | 1차 배치(D-05) | 2026-09-07 반영 완료 |
-| `mail_messages` | index `idx_mail_messages_account_remote (account_id, remote_message_id)` | 2026-09-07 배포 후 수정 | Gmail 계정 단위 조회·삭제가 전체 스캔·lock wait 로 실패하던 문제([bug/2026-09-07-mail-sync-account-remote-index.md](./bug/2026-09-07-mail-sync-account-remote-index.md)). **적용 전까지 Gmail 동기화가 30초를 넘겨 실패한다** |
-| `calendar_subscription` | unique `uq_calendar_subscription_user`(`user_id`) | 3차 배치(R-25) | push 전에 `user_id` 중복 행이 남아 있으면 제약 생성이 실패한다 — 먼저 정리할 것([domains/calendar.md](./domains/calendar.md)) |
-| 8테이블 | 인덱스 **8종 추가 + 중복 3종 제거**(목록: [reference/db-schema.md](./reference/db-schema.md) "미반영 대기 중인 제약·인덱스". FK 컬럼의 `idx_subscription_user`·`idx_mail_sync_logs_account` 는 drizzle push 가 생성보다 삭제를 먼저 실행해 `ER_DROP_INDEX_FK` 가 나므로 유지) | 4차 배치(P-02) | 인덱스만 바뀌므로 응답 계약은 불변이다. **적용 후 동점 정렬 순서가 바뀔 수 있다** — `comments`(postId, created_at)·`messages`(userId, deleted_at, created_at) 목록이 filesort 대신 인덱스 순 스캔이 되어 같은 초에 저장된 행의 상대 순서가 달라진다. 코드에는 이미 `commentId` desc·`id` desc 타이브레이크를 넣어 결정적으로 고정했으므로, **인덱스 push 는 4차 코드가 배포된 뒤에** 한다 |
+| `mail_messages` | index `idx_mail_messages_account_remote (account_id, remote_message_id)` | 2026-09-07 배포 후 수정 | Gmail 계정 단위 조회·삭제가 전체 스캔·lock wait 로 실패하던 문제([bug/2026-09-07-mail-sync-account-remote-index.md](./bug/2026-09-07-mail-sync-account-remote-index.md)). 2026-09-07 반영 완료 |
+| `calendar_subscription` | unique `uq_calendar_subscription_user`(`user_id`) | 3차 배치(R-25) | 2026-09-07 반영 완료(push 전 중복 검사 0건). 재실행 시 `user_id` 중복 행이 있으면 제약 생성이 실패한다([domains/calendar.md](./domains/calendar.md)) |
+| 8테이블 | 인덱스 **8종 추가 + 중복 3종 제거**(목록: [reference/db-schema.md](./reference/db-schema.md) "미반영 대기 중인 제약·인덱스". FK 컬럼의 `idx_subscription_user`·`idx_mail_sync_logs_account` 는 drizzle push 가 생성보다 삭제를 먼저 실행해 `ER_DROP_INDEX_FK` 가 나므로 유지) | 4차 배치(P-02) | 인덱스만 바뀌므로 응답 계약은 불변이다. **적용 후 동점 정렬 순서가 바뀔 수 있다** — `comments`(postId, created_at)·`messages`(userId, deleted_at, created_at) 목록이 filesort 대신 인덱스 순 스캔이 되어 같은 초에 저장된 행의 상대 순서가 달라진다. 코드에는 이미 `commentId` desc·`id` desc 타이브레이크를 넣어 결정적으로 고정했다. 2026-09-07 반영 완료 |
 - **마이그레이션 파일 없음**: `drizzle.config.ts` 의 `out: './drizzle'` 은 `.gitignore` 에 포함되어 커밋되지 않는다. `db:generate` 는 `db:push` 전 DDL 미리보기·검증 용도([guidelines/db-schema-change.md](./guidelines/db-schema-change.md)), `db:studio` 는 브라우징 용도다.
 - `drizzle.config.ts`: `schema: './db/schema.ts'`, `dialect: 'mysql'`, `dbCredentials.url: DATABASE_URL`. `db:push` 실행 시 `DATABASE_URL` 필요.
 - 명령 표 상세는 [architecture.md](./architecture.md) §8.

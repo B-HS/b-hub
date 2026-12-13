@@ -166,4 +166,19 @@
 
 - Vercel Production 환경변수는 코드가 읽는 항목 전부 존재(`DATABASE_URL`·R2 4종·`UPLOAD_SERVER_SECRET`/`URL`·`KMA_API_KEY`·`MONGODB_URI`·`AI_ENCRYPTION_KEY`·`MAIL_ENCRYPTION_KEY`·`REDIS_URL`·OAuth 3쌍·`BETTER_AUTH_SECRET`·`TRUSTED_ORIGINS`·`BASE_URL`·`GDRIVE_ROOT_FOLDER_ID`·`R2_CUSTOME_DOMAIN`·`CRON_SECRET`). `SENTRY_DSN`·`DISCORD_WEBHOOK_URL` 은 선택이라 사용자 결정으로 보류. `GDRIVE_SERVICE_ACCOUNT_KEY`·`GDRIVE_OWNER_EMAIL` 은 코드 미사용(삭제 가능).
 - **Vercel 크론은 사용자가 비활성화한 상태다(2026-09-07).** 따라서 drive evict-r2·auto-promote, metrics archive, logs purge 가 돌지 않아 R2 L1 정리·Mongo 핫 보관 아카이브·`log_events`/`weather_api_log`/`mail_sync_logs` 보존 삭제가 누적된다. 다시 켤 때는 Vercel 이 보내는 `CRON_SECRET` 과 코드가 비교하는 `UPLOAD_SERVER_SECRET` 값이 같아야 하거나, 코드가 `CRON_SECRET` 을 직접 읽도록 수정(A안)해야 한다.
+
+## 2026-09-07 배포·장애 대응 결정 (배포 당일)
+
+배경: 4개 브랜치 스택을 dev 에 fast-forward 병합해 Vercel 프로덕션에 배포했고(`d226fc7` 시점), 프로덕션 `db:push` 는 사용자가 터미널에서 실행했다. 배포 후 Gmail 동기화 실패와 weather 실패가 보고됐다.
+
+| 결정 | 채택 | 기각한 대안과 이유 |
+|------|------|------|
+| 프로덕션 DB 접근 방식 | 사용자가 `.env.production.local`(gitignore 의 `.env.*.local`)에 `DATABASE_URL` 한 줄을 두고, 조정자는 `bun --env-file=.env.production.local run …` 로만 넘긴다(값을 읽지 않음). 작업 후 삭제 | 채팅에 URL 붙이기(시크릿 노출) · 조정자가 `.env` 읽기(컨벤션 금지) |
+| `db:push` 실행 주체 | 사용자 터미널(TTY) | 조정자 Bash — drizzle-kit 은 MySQL unique 추가 시 `--force` 와 무관하게 대화형 truncate 질문을 내므로 TTY 없이는 불가(소스 확인) |
+| 첫 push 가 `ER_DROP_INDEX_FK` 로 중단된 뒤 | FK 컬럼 단일 인덱스 2종(`idx_subscription_user`·`idx_mail_sync_logs_account`)을 스키마에 유지하고 재실행 | 삭제 순서 조정(drizzle 가 CREATE 전에 DROP 을 실행하므로 불가) · 2단계 push(운영 부담 대비 이득 없음) |
+| Gmail 동기화 실패의 근본 수정 | `idx_mail_messages_account_remote (account_id, remote_message_id)` 인덱스 추가(`fe0fab8`) | 1차 unique 를 2열로 되돌리기 — IMAP 폴더 간 덮어쓰기 버그(D-05)가 재발하므로 기각 · 폴더 병렬 동기화를 직렬화 — 증상 완화일 뿐 접근 경로 문제가 남으므로 기각 |
+| 실패 원문 가시화 | 동기화 catch 의 메시지 2000자 절단 + 기록 실패 격리(`04a8ce3`), AppError 사유를 오류 로그 설명에 기록(`48268a8`), DrizzleQueryError 의 cause 를 앞에 기록(`fe0fab8`) | 로그 컬럼 확장(longtext) — 원문 전문 저장은 본문 노출·용량 문제라 기각 |
+| weather `WEATHER_KMA_API_ERROR (HTTP 401)` | **사용자 결정으로 보류**. 실측: KMA 는 `serviceKey` 가 비어 있으면 401, 잘못된 키면 403 이고, 코드의 키 주입(`compose/weather.ts` → `env.KMA_API_KEY`)은 감사 전후 동일 → Vercel 의 `KMA_API_KEY` 값 문제로 추정 | 코드 측 수정(변경된 것이 없음) |
+| mail 클라이언트 콘솔 `Blocked script execution … sandboxed` | 조치 없음 — 메일 본문 iframe 의 의도된 sandbox 동작 | — |
+| 조정자의 브라우저(Chrome) 자동화로 어드민 로그 읽기 | 사용자가 거부 → 사용하지 않는다 | — |
 - 워크플로 에이전트의 도구 규칙: 파일 읽기는 Read·검색은 Grep·Glob, Bash 는 `bun test <경로>`·`bunx prettier --write <파일>`·`bunx tsc --noEmit`·`git diff HEAD -- <경로>`·`git status --short` 만(권한 프롬프트 방지, 2026-09-07 확정 원인은 전역 `blockReadsOutsideWorkingDirectories`).
