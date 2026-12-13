@@ -1,10 +1,10 @@
 import type { MailAccount, NewMailAccount } from '../../../db/schema'
+import type { MailAccountOrderUpdate } from '../../../dto/mail/account'
 import type { MailCrypto } from './mail-crypto'
 import type { MailProviderFactory } from './mail-provider-factory'
 import type { MailProvider } from './mail-provider'
 import { createAppError } from '../../../lib/error'
-
-const MAX_ACCOUNTS_PER_USER = 10
+import { MAX_ACCOUNTS_PER_USER } from '../../../dto/mail/account'
 
 type MailAccountDb = {
     list: (userId: string) => Promise<MailAccount[]>
@@ -17,6 +17,7 @@ type MailAccountDb = {
 
     remove: (id: number) => Promise<void>
     countByUser: (userId: string) => Promise<number>
+    reorder: (userId: string, orderedIds: number[]) => Promise<void>
 }
 
 type MailAccountServiceDeps = {
@@ -105,6 +106,14 @@ export const createMailAccountService = (deps: MailAccountServiceDeps) => {
         await deps.db.remove(accountId)
     }
 
+    const reorder = async (userId: string, { accountIds }: MailAccountOrderUpdate) => {
+        const ownedIds = new Set((await deps.db.list(userId)).map((account) => account.id))
+        const requestedIds = new Set(accountIds)
+        const isSameSet = requestedIds.size === accountIds.length && requestedIds.size === ownedIds.size && accountIds.every((id) => ownedIds.has(id))
+        if (!isSameSet) throw createAppError('MAIL_ACCOUNT_NOT_FOUND')
+        await deps.db.reorder(userId, accountIds)
+    }
+
     const testConnection = async (accountId: number, userId: string) => {
         const account = await assertOwnership(accountId, userId)
         const provider = deps.providerFactory.create(account)
@@ -126,7 +135,7 @@ export const createMailAccountService = (deps: MailAccountServiceDeps) => {
         await deps.db.update(accountId, updateData)
     }
 
-    return { list, getById, create, update, remove, testConnection, getProvider, updateSyncStatus }
+    return { list, getById, create, update, remove, reorder, testConnection, getProvider, updateSyncStatus }
 }
 
 export type MailAccountService = ReturnType<typeof createMailAccountService>

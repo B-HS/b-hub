@@ -26,6 +26,7 @@ const createMockDeps = () => ({
         create: mock(() => Promise.resolve({ id: 2 })),
         update: mock(() => Promise.resolve()),
         remove: mock(() => Promise.resolve()),
+        reorder: mock(() => Promise.resolve()),
         testConnection: mock(() => Promise.resolve({ success: true })),
     },
     getSession: mock(() => Promise.resolve({ user: { id: 'user-1', name: 'Test', email: 'test@test.com', role: 'user', image: null } })),
@@ -54,6 +55,70 @@ describe('GET /mail/accounts', () => {
         const { app } = createApp(deps)
         const res = await app.request('/mail/accounts')
         expect(res.status).toBe(401)
+    })
+})
+
+const putOrder = (app: ReturnType<typeof createApp>['app'], body: unknown) =>
+    app.request('/mail/accounts/order', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    })
+
+describe('PUT /mail/accounts/order', () => {
+    test('순서를 저장하고 updated: true 를 반환한다', async () => {
+        const { app, deps } = createApp()
+        const res = await putOrder(app, { accountIds: [2, 1] })
+        expect(res.status).toBe(200)
+        const body = await res.json()
+        expect(body).toEqual({ success: true, data: { updated: true } })
+        expect(deps.mailAccountService.reorder).toHaveBeenCalledWith('user-1', { accountIds: [2, 1] })
+    })
+
+    test('순서 저장만 호출하고 다른 계정 메서드는 호출하지 않는다', async () => {
+        const { app, deps } = createApp()
+        const res = await putOrder(app, { accountIds: [1] })
+        expect(res.status).toBe(200)
+        expect(deps.mailAccountService.reorder).toHaveBeenCalledTimes(1)
+        expect(deps.mailAccountService.getById).not.toHaveBeenCalled()
+        expect(deps.mailAccountService.update).not.toHaveBeenCalled()
+        expect(deps.mailAccountService.remove).not.toHaveBeenCalled()
+    })
+
+    test('인증 없으면 401을 반환한다', async () => {
+        const deps = createMockDeps()
+        deps.getSession = mock(() => Promise.resolve(null))
+        const { app } = createApp(deps)
+        const res = await putOrder(app, { accountIds: [1] })
+        expect(res.status).toBe(401)
+        expect(deps.mailAccountService.reorder).not.toHaveBeenCalled()
+    })
+
+    test('잘못된 바디는 400을 반환한다', async () => {
+        const { app, deps } = createApp()
+        const invalidBodies = [
+            {},
+            { accountIds: [] },
+            { accountIds: [1, 1] },
+            { accountIds: [0] },
+            { accountIds: Array.from({ length: 11 }, (_, index) => index + 1) },
+        ]
+        for (const body of invalidBodies) {
+            const res = await putOrder(app, body)
+            expect(res.status).toBe(400)
+        }
+        expect(deps.mailAccountService.reorder).not.toHaveBeenCalled()
+    })
+
+    test('사용자 계정 집합과 다르면 404 MAIL_ACCOUNT_NOT_FOUND 를 반환한다', async () => {
+        const deps = createMockDeps()
+        deps.mailAccountService.reorder = mock(() => Promise.reject(createAppError('MAIL_ACCOUNT_NOT_FOUND')))
+        const { app } = createApp(deps)
+        const res = await putOrder(app, { accountIds: [1, 99] })
+        expect(res.status).toBe(404)
+        const body = await res.json()
+        expect(body.success).toBe(false)
+        expect(body.error.code).toBe('MAIL_ACCOUNT_NOT_FOUND')
     })
 })
 

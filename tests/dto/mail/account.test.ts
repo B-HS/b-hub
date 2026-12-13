@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { mailAccountCreateSchema, mailAccountUpdateSchema, mailAccountParamSchema } from '../../../dto/mail/account'
+import {
+    MAX_ACCOUNTS_PER_USER,
+    mailAccountCreateSchema,
+    mailAccountUpdateSchema,
+    mailAccountOrderUpdateSchema,
+    mailAccountParamSchema,
+} from '../../../dto/mail/account'
+
+const sequentialIds = (count: number) => Array.from({ length: count }, (_, index) => index + 1)
 
 describe('mailAccountCreateSchema', () => {
     test('유효한 gmail 데이터를 파싱한다', () => {
@@ -224,5 +232,45 @@ describe('mailAccountUpdateSchema', () => {
     test('signature를 null로 초기화할 수 있다', () => {
         const result = mailAccountUpdateSchema.parse({ signature: null })
         expect(result.signature).toBeNull()
+    })
+})
+
+describe('mailAccountOrderUpdateSchema', () => {
+    test('순서대로 나열한 계정 ID 배열을 그대로 파싱한다', () => {
+        const result = mailAccountOrderUpdateSchema.parse({ accountIds: [3, 1, 2] })
+        expect(result.accountIds).toEqual([3, 1, 2])
+    })
+
+    test('계정 1개와 최대 개수(10개)를 허용한다', () => {
+        expect(mailAccountOrderUpdateSchema.parse({ accountIds: [7] }).accountIds).toEqual([7])
+        expect(mailAccountOrderUpdateSchema.parse({ accountIds: sequentialIds(MAX_ACCOUNTS_PER_USER) }).accountIds).toHaveLength(
+            MAX_ACCOUNTS_PER_USER,
+        )
+    })
+
+    test('빈 배열은 실패한다', () => {
+        expect(() => mailAccountOrderUpdateSchema.parse({ accountIds: [] })).toThrow()
+    })
+
+    test('11개 이상은 실패한다', () => {
+        expect(() => mailAccountOrderUpdateSchema.parse({ accountIds: sequentialIds(MAX_ACCOUNTS_PER_USER + 1) })).toThrow()
+    })
+
+    test('같은 ID 가 두 번 있으면 실패한다', () => {
+        expect(() => mailAccountOrderUpdateSchema.parse({ accountIds: [1, 2, 1] })).toThrow()
+    })
+
+    test('0 이하의 ID 는 실패한다', () => {
+        expect(() => mailAccountOrderUpdateSchema.parse({ accountIds: [0, 1] })).toThrow()
+        expect(() => mailAccountOrderUpdateSchema.parse({ accountIds: [1, -2] })).toThrow()
+    })
+
+    test('정수가 아니거나 숫자가 아닌 ID 는 실패한다', () => {
+        expect(() => mailAccountOrderUpdateSchema.parse({ accountIds: [1.5] })).toThrow()
+        expect(() => mailAccountOrderUpdateSchema.parse({ accountIds: ['1'] })).toThrow()
+    })
+
+    test('accountIds 가 없으면 실패한다', () => {
+        expect(() => mailAccountOrderUpdateSchema.parse({})).toThrow()
     })
 })

@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { isBlockedHost } from '../../lib/mail-utils'
 
+export const MAX_ACCOUNTS_PER_USER = 10
+
 const safeHost = z
     .string()
     .max(255)
@@ -32,6 +34,14 @@ export const mailAccountUpdateSchema = z.object({
     isActive: z.boolean().optional(),
 })
 
+export const mailAccountOrderUpdateSchema = z.object({
+    accountIds: z
+        .array(z.number().int().positive())
+        .min(1)
+        .max(MAX_ACCOUNTS_PER_USER)
+        .refine((ids) => new Set(ids).size === ids.length, { error: '같은 계정 ID 를 두 번 보낼 수 없습니다' }),
+})
+
 export const mailAccountResponseSchema = z.object({
     id: z.number(),
     provider: z.string(),
@@ -51,3 +61,4 @@ export const mailAccountParamSchema = z.object({
 
 export type MailAccountCreate = z.infer<typeof mailAccountCreateSchema>
 export type MailAccountUpdate = z.infer<typeof mailAccountUpdateSchema>
+export type MailAccountOrderUpdate = z.infer<typeof mailAccountOrderUpdateSchema>

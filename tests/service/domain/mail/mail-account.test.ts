@@ -32,7 +32,10 @@ const createMockDb = () => ({
     update: mock(() => Promise.resolve()),
     remove: mock(() => Promise.resolve()),
     countByUser: mock(() => Promise.resolve(1)),
+    reorder: mock(() => Promise.resolve()),
 })
+
+const ownedAccounts = (ids: number[]) => mock(() => Promise.resolve(ids.map((id) => mockAccount({ id }))))
 
 const createMockCrypto = () => ({
     encrypt: mock((text: string) => `encrypted:${text}`),
@@ -289,6 +292,55 @@ describe('createMailAccountService', () => {
             await expect(service.remove(1, 'user-2')).rejects.toMatchObject({
                 code: 'MAIL_ACCOUNT_NOT_FOUND',
             })
+        })
+    })
+
+    describe('reorder', () => {
+        test('사용자 계정 id 집합과 같으면 입력 순서 그대로 db.reorder 를 호출한다', async () => {
+            const deps = createDeps({ db: { list: ownedAccounts([1, 2, 3]) } })
+            const service = createMailAccountService(deps)
+            await service.reorder('user-1', { accountIds: [3, 1, 2] })
+            expect(deps.db.list).toHaveBeenCalledWith('user-1')
+            expect(deps.db.reorder).toHaveBeenCalledTimes(1)
+            expect(deps.db.reorder).toHaveBeenCalledWith('user-1', [3, 1, 2])
+        })
+
+        test('다른 사용자의 계정 id 가 섞이면 MAIL_ACCOUNT_NOT_FOUND 를 던진다', async () => {
+            const deps = createDeps({ db: { list: ownedAccounts([1, 2]) } })
+            const service = createMailAccountService(deps)
+            await expect(service.reorder('user-1', { accountIds: [1, 99] })).rejects.toMatchObject({
+                code: 'MAIL_ACCOUNT_NOT_FOUND',
+                statusCode: 404,
+            })
+            expect(deps.db.reorder).not.toHaveBeenCalled()
+        })
+
+        test('사용자 계정 id 가 빠지면 MAIL_ACCOUNT_NOT_FOUND 를 던진다', async () => {
+            const deps = createDeps({ db: { list: ownedAccounts([1, 2, 3]) } })
+            const service = createMailAccountService(deps)
+            await expect(service.reorder('user-1', { accountIds: [1, 2] })).rejects.toMatchObject({ code: 'MAIL_ACCOUNT_NOT_FOUND' })
+            expect(deps.db.reorder).not.toHaveBeenCalled()
+        })
+
+        test('사용자 계정보다 많은 id 를 보내면 MAIL_ACCOUNT_NOT_FOUND 를 던진다', async () => {
+            const deps = createDeps({ db: { list: ownedAccounts([1, 2]) } })
+            const service = createMailAccountService(deps)
+            await expect(service.reorder('user-1', { accountIds: [1, 2, 3] })).rejects.toMatchObject({ code: 'MAIL_ACCOUNT_NOT_FOUND' })
+            expect(deps.db.reorder).not.toHaveBeenCalled()
+        })
+
+        test('개수가 같아도 같은 id 가 두 번 있으면 MAIL_ACCOUNT_NOT_FOUND 를 던진다', async () => {
+            const deps = createDeps({ db: { list: ownedAccounts([1, 2]) } })
+            const service = createMailAccountService(deps)
+            await expect(service.reorder('user-1', { accountIds: [1, 1] })).rejects.toMatchObject({ code: 'MAIL_ACCOUNT_NOT_FOUND' })
+            expect(deps.db.reorder).not.toHaveBeenCalled()
+        })
+
+        test('계정이 하나도 없으면 MAIL_ACCOUNT_NOT_FOUND 를 던진다', async () => {
+            const deps = createDeps({ db: { list: ownedAccounts([]) } })
+            const service = createMailAccountService(deps)
+            await expect(service.reorder('user-1', { accountIds: [1] })).rejects.toMatchObject({ code: 'MAIL_ACCOUNT_NOT_FOUND' })
+            expect(deps.db.reorder).not.toHaveBeenCalled()
         })
     })
 
