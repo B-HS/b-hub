@@ -13,7 +13,7 @@
 - [x] d. 점검에서 확정된 버그 수정 + 테스트 — BE-2(동기화 · 프로바이더 · 계정 8항목) → BE-3(메시지 · 발송 · 첨부 11항목) → 독립 리뷰 2개(blocker · major 0건) → 후속 보완 5건(메시지별 지속 오류는 건너뛰기, 계정이 섞인 이동 거부, 목록 · 검색 정렬 동률 고정, 전달 크기 검사와 첨부 헤더). 기록: [bug/2026-12-13-mail-audit-sync-fixes.md](./bug/2026-12-13-mail-audit-sync-fixes.md) · [bug/2026-12-13-mail-audit-message-fixes.md](./bug/2026-12-13-mail-audit-message-fixes.md). 미룬 항목(사용자 결정 필요): `be-sync-account-5` · `be-sync-account-10` · `be-message-send-6` · 사라진 폴더 행 삭제
 - [x] e. 검증 — `bunx tsc --noEmit` 오류 0 · `bun test` 전체 3577 통과 0 실패(변경 전 3437) · 바뀐 코드 · 테스트 prettier 통과. 실제 Gmail · IMAP 서버로는 확인하지 못함(테스트는 전부 모의 응답)
 - [x] f. 문서 — domains/mail · reference/api-endpoints · reference/db-schema(`sort_order` 반영 완료 표기) · consumer-contracts · lib-utilities · manage-features · bug 기록 2건
-- [ ] g. 커밋 · 푸시(작업 브랜치). 계정 순서 기능은 `b586bf3` 으로 푸시 완료. **프로덕션 `db:push` 완료(2026-12-13, 사용자 실행, `mail_accounts.sort_order` 추가, "Changes applied")** — `dev` 병합의 선행 조건 충족
+- [x] g. 커밋 · 푸시 · 배포(2026-12-13) — 작업 브랜치 커밋 5개(`1a7d227` 이전 세션 문서, `b586bf3` 계정 순서, `a46bd71` 문서, `04e80fe` 결함 수정, `a8c5f14` 문서). 프로덕션 `db:push` 완료(사용자 실행, `mail_accounts.sort_order` 추가, "Changes applied") → 사용자 지시로 `dev` 에 fast-forward 푸시(`c8bfcee..a8c5f14`) → Vercel 자동 배포 반영 확인(`PUT /api/mail/accounts/order` 무인증 응답이 404 → 401, 약 1분). 무인증 스모크: `/api/health` 200, `/api/mail/accounts` 401, `/api/blog/posts` 200. 인증이 필요한 동작과 실제 Gmail · IMAP 확인은 [quality-assurance/2026-12-13-mail-audit/fix-result.md](./quality-assurance/2026-12-13-mail-audit/fix-result.md) 의 체크리스트로 사용자 수행
 
 ## 진행 중 — 전수 감사 후속: 소비자 계약 고정 후 버그·최적화 수정 (2026-09-06)
 
