@@ -233,6 +233,15 @@ describe('mailAccountUpdateSchema', () => {
         const result = mailAccountUpdateSchema.parse({ signature: null })
         expect(result.signature).toBeNull()
     })
+
+    test('displayName 을 null 로 보내 이름을 지울 수 있다', () => {
+        const result = mailAccountUpdateSchema.parse({ displayName: null })
+        expect(result.displayName).toBeNull()
+    })
+
+    test('displayName 최대 길이(100자)는 수정에서도 검증한다', () => {
+        expect(mailAccountUpdateSchema.safeParse({ displayName: 'a'.repeat(101) }).success).toBe(false)
+    })
 })
 
 describe('mailAccountOrderUpdateSchema', () => {

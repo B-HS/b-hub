@@ -269,6 +269,13 @@ describe('createMailAccountService', () => {
             expect(deps.db.update).toHaveBeenCalledWith(1, { signature: null })
         })
 
+        test('displayName 을 null 로 지운다', async () => {
+            const deps = createDeps()
+            const service = createMailAccountService(deps)
+            await service.update(1, 'user-1', { displayName: null })
+            expect(deps.db.update).toHaveBeenCalledWith(1, { displayName: null })
+        })
+
         test('소유권 검증 실패 시 에러를 발생시킨다', async () => {
             const deps = createDeps()
             const service = createMailAccountService(deps)

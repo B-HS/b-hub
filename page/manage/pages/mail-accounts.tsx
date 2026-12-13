@@ -235,7 +235,8 @@ export const createManageMailAccountsRoute = (deps: ManageMailAccountsDeps) => {
         const id = parseId(c.req.param('id'))
         if (id === null) return c.redirect(flashPath(MAIL_ACCOUNTS_PATH, 'err', 'validation'), 303)
         try {
-            await deps.mailAccountService.testConnection(id, user.id)
+            const result = await deps.mailAccountService.testConnection(id, user.id)
+            if (!result.success) return c.redirect(flashPath(MAIL_ACCOUNTS_PATH, 'err', 'connection_failed'), 303)
             return c.redirect(flashPath(MAIL_ACCOUNTS_PATH, 'ok'), 303)
         } catch (error) {
             return c.redirect(flashPath(MAIL_ACCOUNTS_PATH, 'err', errorToFlashCode(error)), 303)

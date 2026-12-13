@@ -14,6 +14,9 @@ import type {
     ProviderAttachment,
 } from '../mail-provider'
 import { sanitizeHeaderValue, sanitizeEmailName, deriveThreadId, htmlToPlainText } from '../../../../lib/mail-utils'
+import { captureException } from '../../../../lib/sentry'
+
+const UNSELECTABLE_MAILBOX_FLAGS = ['\\Noselect', '\\NonExistent']
 
 const toValidDate = (value: string | number) => {
     const date = new Date(value)
@@ -81,8 +84,8 @@ export const createImapProvider = (deps: ImapProviderDeps): MailProvider => {
         return client
     }
 
-    const createClient = () =>
-        new ImapFlow({
+    const createClient = () => {
+        const imap = new ImapFlow({
             host: deps.imapHost,
             port: deps.imapPort,
             secure: deps.imapTls,
@@ -90,6 +93,9 @@ export const createImapProvider = (deps: ImapProviderDeps): MailProvider => {
             logger: false,
             tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' },
         })
+        imap.on('error', captureException)
+        return imap
+    }
 
     const parseEnvelope = (msg: Record<string, unknown>): Partial<ProviderMessage> => {
         const envelope = msg.envelope as Record<string, unknown> | undefined
@@ -177,6 +183,7 @@ export const createImapProvider = (deps: ImapProviderDeps): MailProvider => {
 
             const folders: ProviderFolder[] = []
             for (const mb of mailboxes) {
+                if (UNSELECTABLE_MAILBOX_FLAGS.some((flag) => mb.flags?.has(flag))) continue
                 let messageCount = 0
                 let unreadCount = 0
                 if (includeCounts) {
@@ -259,10 +266,14 @@ export const createImapProvider = (deps: ImapProviderDeps): MailProvider => {
 
                     let bodyHtml: string | null = null
                     let bodyText: string | null = null
+                    let relatedContentIds = new Set<string>()
                     if (msg.source) {
                         const parsed = await simpleParser(msg.source)
                         bodyHtml = parsed.html || null
                         bodyText = parsed.text || null
+                        relatedContentIds = new Set(
+                            parsed.attachments.flatMap((attachment) => (attachment.related && attachment.cid ? [attachment.cid] : [])),
+                        )
                     }
 
                     const attachments: ProviderAttachment[] = []
@@ -273,6 +284,7 @@ export const createImapProvider = (deps: ImapProviderDeps): MailProvider => {
                             const partId = node.part as string | undefined
 
                             if (partId && (disposition === 'attachment' || disposition === 'inline')) {
+                                const contentId = ((node as Record<string, string>).id ?? '').replace(/[<>]/g, '') || null
                                 attachments.push({
                                     id: partId,
                                     filename:
@@ -281,8 +293,8 @@ export const createImapProvider = (deps: ImapProviderDeps): MailProvider => {
                                         null,
                                     mimeType: (node.type as string) || null,
                                     sizeBytes: (node.size as number) ?? null,
-                                    contentId: ((node as Record<string, string>).id ?? '').replace(/[<>]/g, '') || null,
-                                    isInline: disposition === 'inline',
+                                    contentId,
+                                    isInline: contentId !== null && relatedContentIds.has(contentId),
                                 })
                             }
 
@@ -490,6 +502,7 @@ export const createImapProvider = (deps: ImapProviderDeps): MailProvider => {
                     filename: att.filename,
                     content: att.content,
                     contentType: att.mimeType,
+                    cid: att.contentId,
                 })),
             })
 

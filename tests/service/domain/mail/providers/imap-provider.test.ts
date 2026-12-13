@@ -1,5 +1,7 @@
 import { describe, expect, test, mock, beforeEach } from 'bun:test'
+import { EventEmitter } from 'node:events'
 
+let capturedImapClients: EventEmitter[] = []
 let capturedImapConfig: Record<string, unknown> | null = null
 let capturedSmtpConfig: Record<string, unknown> | null = null
 let capturedFetchQueries: unknown[] = []
@@ -16,13 +18,18 @@ let mockInternalDateByUid: Record<number, string> = {}
 let capturedLockPaths: string[] = []
 let capturedMailboxOps: { op: string; range: unknown; arg?: unknown; lockedPaths: string[] }[] = []
 let mockMoveResult: unknown = false
-let mockMailboxes: { path: string; name: string; parentPath?: string; specialUse?: string }[] = []
+let mockMailboxes: { path: string; name: string; parentPath?: string; specialUse?: string; flags?: Set<string> }[] = []
 let capturedStatusPaths: string[] = []
+let mockBodyStructureByUid: Record<number, Record<string, unknown>> = {}
+let mockSourceByUid: Record<number, Buffer> = {}
+let capturedSendMailOptions: Record<string, unknown> | null = null
 
 mock.module('imapflow', () => ({
-    ImapFlow: class {
+    ImapFlow: class extends EventEmitter {
         constructor(config: Record<string, unknown>) {
+            super()
             capturedImapConfig = config
+            capturedImapClients.push(this)
         }
         connect = mockImapConnect
         logout = mockImapLogout
@@ -84,8 +91,8 @@ mock.module('imapflow', () => ({
                                             subject: `Mail ${uid}`,
                                             date: new Date().toISOString(),
                                         },
-                                        bodyStructure: {},
-                                        source: Buffer.from(''),
+                                        bodyStructure: mockBodyStructureByUid[uid] ?? {},
+                                        source: mockSourceByUid[uid] ?? Buffer.from(''),
                                         internalDate: mockInternalDateByUid[uid] ?? new Date().toISOString(),
                                         headers: references ? Buffer.from(`References: ${references}\r\n`) : undefined,
                                     },
@@ -105,7 +112,10 @@ mock.module('nodemailer', () => ({
         createTransport: (config: Record<string, unknown>) => {
             capturedSmtpConfig = config
             return {
-                sendMail: mock(() => Promise.resolve({ messageId: '<test@msg>' })),
+                sendMail: mock((options: Record<string, unknown>) => {
+                    capturedSendMailOptions = options
+                    return Promise.resolve({ messageId: '<test@msg>' })
+                }),
             }
         },
     },
@@ -125,6 +135,7 @@ const baseDeps = {
 }
 
 beforeEach(() => {
+    capturedImapClients = []
     capturedImapConfig = null
     capturedSmtpConfig = null
     capturedFetchQueries = []
@@ -139,6 +150,9 @@ beforeEach(() => {
     mockMoveResult = false
     mockMailboxes = []
     capturedStatusPaths = []
+    mockBodyStructureByUid = {}
+    mockSourceByUid = {}
+    capturedSendMailOptions = null
 })
 
 describe('createImapProvider auth.user', () => {
@@ -191,6 +205,26 @@ describe('createImapProvider auth.user', () => {
 
         const auth = capturedImapConfig!.auth as { user: string; pass: string }
         expect(auth.user).toBe('bbb301')
+    })
+})
+
+describe('ImapFlow error 이벤트', () => {
+    test('connect 가 만든 클라이언트에 error 리스너를 등록해 연결 후 소켓 오류가 프로세스를 죽이지 않는다', async () => {
+        const provider = createImapProvider({ ...baseDeps })
+        await provider.connect()
+
+        const [client] = capturedImapClients
+        expect(client.listenerCount('error')).toBeGreaterThan(0)
+        expect(() => client.emit('error', Object.assign(new Error('socket closed'), { code: 'ECONNRESET' }))).not.toThrow()
+    })
+
+    test('testConnection 이 만든 클라이언트에도 error 리스너를 등록한다', async () => {
+        const provider = createImapProvider({ ...baseDeps })
+        await provider.testConnection()
+
+        const [client] = capturedImapClients
+        expect(client.listenerCount('error')).toBeGreaterThan(0)
+        expect(() => client.emit('error', new Error('timeout'))).not.toThrow()
     })
 })
 
@@ -557,5 +591,130 @@ describe('fetchFolders includeCounts', () => {
 
         expect(capturedStatusPaths).toEqual(['INBOX', 'Sent'])
         expect(folders[0].messageCount).toBe(7)
+    })
+
+    test('\\Noselect · \\NonExistent 메일함은 선택할 수 없으므로 폴더 목록에서 뺀다', async () => {
+        mockMailboxes = [
+            { path: 'INBOX', name: 'INBOX', specialUse: '\\Inbox', flags: new Set(['\\HasNoChildren']) },
+            { path: '[Gmail]', name: '[Gmail]', flags: new Set(['\\Noselect', '\\HasChildren']) },
+            { path: 'Ghost', name: 'Ghost', flags: new Set(['\\NonExistent']) },
+            { path: 'Work', name: 'Work', flags: new Set() },
+        ]
+        const provider = createImapProvider({ ...baseDeps })
+        await provider.connect()
+        const folders = await provider.fetchFolders()
+
+        expect(folders.map((f) => f.id)).toEqual(['INBOX', 'Work'])
+        expect(capturedStatusPaths).toEqual(['INBOX', 'Work'])
+    })
+})
+
+describe('첨부 isInline 판정', () => {
+    const RELATED_AND_INLINE_PDF_SOURCE = [
+        'From: a@x.com',
+        'To: b@y.com',
+        'Subject: inline test',
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/mixed; boundary="mix"',
+        '',
+        '--mix',
+        'Content-Type: multipart/related; boundary="rel"',
+        '',
+        '--rel',
+        'Content-Type: text/html; charset=utf-8',
+        '',
+        '<p><img src="cid:logo@x"></p>',
+        '--rel',
+        'Content-Type: image/png; name="logo.png"',
+        'Content-Transfer-Encoding: base64',
+        'Content-ID: <logo@x>',
+        'Content-Disposition: inline; filename="logo.png"',
+        '',
+        'iVBORw0KGgo=',
+        '--rel--',
+        '--mix',
+        'Content-Type: application/pdf; name="report.pdf"',
+        'Content-Transfer-Encoding: base64',
+        'Content-ID: <apple-pdf@x>',
+        'Content-Disposition: inline; filename="report.pdf"',
+        '',
+        'JVBERi0=',
+        '--mix--',
+        '',
+    ].join('\r\n')
+
+    const RELATED_AND_INLINE_PDF_STRUCTURE = {
+        type: 'multipart/mixed',
+        childNodes: [
+            {
+                type: 'multipart/related',
+                part: '1',
+                childNodes: [
+                    { type: 'text/html', part: '1.1' },
+                    {
+                        type: 'image/png',
+                        part: '1.2',
+                        disposition: 'inline',
+                        dispositionParameters: { filename: 'logo.png' },
+                        id: '<logo@x>',
+                        size: 12,
+                    },
+                ],
+            },
+            {
+                type: 'application/pdf',
+                part: '2',
+                disposition: 'inline',
+                dispositionParameters: { filename: 'report.pdf' },
+                id: '<apple-pdf@x>',
+                size: 8,
+            },
+        ],
+    }
+
+    test('multipart/related 안의 cid 파트만 inline 이고, Content-Disposition: inline 인 PDF 는 첨부로 남는다', async () => {
+        mockUids = [7]
+        mockSourceByUid = { 7: Buffer.from(RELATED_AND_INLINE_PDF_SOURCE) }
+        mockBodyStructureByUid = { 7: RELATED_AND_INLINE_PDF_STRUCTURE }
+        const provider = createImapProvider({ ...baseDeps })
+        await provider.connect()
+        const result = await provider.fetchMessages({ folderId: 'INBOX', batchSize: 100 })
+
+        expect(result.messages[0].attachments.map((a) => [a.id, a.filename, a.contentId, a.isInline])).toEqual([
+            ['1.2', 'logo.png', 'logo@x', true],
+            ['2', 'report.pdf', 'apple-pdf@x', false],
+        ])
+    })
+
+    test('원문이 없으면 inline 으로 판정하지 않는다', async () => {
+        mockUids = [8]
+        mockBodyStructureByUid = { 8: RELATED_AND_INLINE_PDF_STRUCTURE }
+        const provider = createImapProvider({ ...baseDeps })
+        await provider.connect()
+        const result = await provider.fetchMessages({ folderId: 'INBOX', batchSize: 100 })
+
+        expect(result.messages[0].attachments.every((a) => !a.isInline)).toBe(true)
+    })
+})
+
+describe('sendMessage 첨부 Content-ID', () => {
+    test('contentId 가 있는 첨부는 nodemailer cid 로 넘긴다', async () => {
+        const provider = createImapProvider({ ...baseDeps })
+        const logo = Buffer.from('png-bytes')
+        const report = Buffer.from('pdf-bytes')
+        await provider.sendMessage({
+            to: [{ name: '', address: 'to@test.com' }],
+            subject: 'Fwd: Report',
+            bodyHtml: '<p><img src="cid:logo@x"></p>',
+            attachments: [
+                { content: logo, filename: 'logo.png', mimeType: 'image/png', contentId: 'logo@x' },
+                { content: report, filename: 'report.pdf', mimeType: 'application/pdf' },
+            ],
+        })
+
+        expect(capturedSendMailOptions!.attachments).toEqual([
+            { filename: 'logo.png', content: logo, contentType: 'image/png', cid: 'logo@x' },
+            { filename: 'report.pdf', content: report, contentType: 'application/pdf', cid: undefined },
+        ])
     })
 })

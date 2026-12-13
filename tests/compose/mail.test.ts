@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { drizzle } from 'drizzle-orm/mysql-proxy'
 import * as schema from '../../db/schema'
 import { composeMail } from '../../compose/mail'
+import { createOAuthState } from '../../lib/hmac-state'
 
 type ComposeMailArgs = Parameters<typeof composeMail>[0]
 
@@ -464,7 +465,7 @@ describe('composeMail mailSyncDb.deleteMessagesByRemoteIds', () => {
         expect(deleteQuery?.params).toEqual([1, 7, 'a', 'b'])
     })
 
-    test('account 범위는 folderId 조건 없이 계정 전체에서 지운다', async () => {
+    test('account 범위(Gmail 에서 실제로 삭제된 메시지)는 folderId 조건 없이 계정 전체에서 지운다', async () => {
         const { composed, queries } = createRecordingCompose()
         await composed.mailSyncDb.deleteMessagesByRemoteIds({ accountId: 1, folderId: 7, identityScope: 'account', remoteIds: ['a'] })
 
@@ -478,6 +479,237 @@ describe('composeMail mailSyncDb.deleteMessagesByRemoteIds', () => {
         await composed.mailSyncDb.deleteMessagesByRemoteIds({ accountId: 1, folderId: 7, identityScope: 'folder', remoteIds: [] })
 
         expect(queries).toHaveLength(0)
+    })
+})
+
+type StoredMessageRow = [id: number, folderId: number, remoteMessageId: string]
+
+const createRelocateCompose = (storedRows: StoredMessageRow[]) => {
+    const queries: { sql: string; params: unknown[] }[] = []
+    let transactionCalls = 0
+    const baseDb = drizzle(
+        async (sql, params) => {
+            queries.push({ sql, params })
+            if (sql.startsWith('select')) return { rows: storedRows }
+            return { rows: [{ insertId: 0, affectedRows: 1 }] }
+        },
+        { schema, mode: 'default' },
+    )
+    const db: unknown = new Proxy(baseDb, {
+        get: (target, prop) => {
+            if (prop === 'transaction') {
+                return async (fn: (tx: unknown) => Promise<void>) => {
+                    transactionCalls += 1
+                    return fn(db)
+                }
+            }
+            const value = Reflect.get(target, prop)
+            return typeof value === 'function' ? value.bind(target) : value
+        },
+    })
+
+    const composed = composeMail({
+        db: db as ComposeMailArgs['db'],
+        env: { MAIL_ENCRYPTION_KEY: 'test-encryption-key' } as unknown as ComposeMailArgs['env'],
+        storageService: {} as unknown as ComposeMailArgs['storageService'],
+    })
+
+    return { composed, queries, stats: () => ({ transactionCalls }) }
+}
+
+const INBOX_FOLDER_ID = 7
+const WORK_FOLDER_ID = 9
+
+describe('composeMail mailSyncDb.relocateMessagesFromFolder', () => {
+    test('한 트랜잭션에서 (account_id, remote_message_id) 인덱스 조건으로 행을 잠가 읽고, 원래 폴더 행만 대상 폴더로 옮긴다', async () => {
+        const { composed, queries, stats } = createRelocateCompose([[11, INBOX_FOLDER_ID, 'm1']])
+        await composed.mailSyncDb.relocateMessagesFromFolder({
+            accountId: 1,
+            fromFolderId: INBOX_FOLDER_ID,
+            moves: [{ remoteMessageId: 'm1', toFolderId: WORK_FOLDER_ID }],
+        })
+
+        expect(stats().transactionCalls).toBe(1)
+        const lockQuery = queries.find((q) => q.sql.startsWith('select'))
+        expect(lockQuery?.sql).toStartWith('select `id`, `folder_id`, `remote_message_id` from `mail_messages`')
+        expect(lockQuery?.sql).toContain('where (`mail_messages`.`account_id` = ? and `mail_messages`.`remote_message_id` in (?))')
+        expect(lockQuery?.sql).toEndWith('for update')
+        expect(lockQuery?.params).toEqual([1, 'm1'])
+
+        const updates = queries.filter((q) => q.sql.startsWith('update `mail_messages`'))
+        expect(updates).toHaveLength(1)
+        expect(updates[0].sql).toContain('`folder_id` = ?')
+        expect(updates[0].sql).toContain('where `mail_messages`.`id` in (?)')
+        expect(updates[0].params[0]).toBe(WORK_FOLDER_ID)
+        expect(updates[0].params.at(-1)).toBe(11)
+        expect(queries.some((q) => q.sql.startsWith('delete from `mail_messages`'))).toBe(false)
+    })
+
+    test('남은 동기화 폴더가 없으면(toFolderId null) 그 폴더 행만 id 로 지운다', async () => {
+        const { composed, queries } = createRelocateCompose([[11, INBOX_FOLDER_ID, 'm1']])
+        await composed.mailSyncDb.relocateMessagesFromFolder({
+            accountId: 1,
+            fromFolderId: INBOX_FOLDER_ID,
+            moves: [{ remoteMessageId: 'm1', toFolderId: null }],
+        })
+
+        const deletes = queries.filter((q) => q.sql.startsWith('delete from `mail_messages`'))
+        expect(deletes).toHaveLength(1)
+        expect(deletes[0].sql).toBe('delete from `mail_messages` where `mail_messages`.`id` in (?)')
+        expect(deletes[0].params).toEqual([11])
+        expect(queries.some((q) => q.sql.startsWith('update `mail_messages`'))).toBe(false)
+    })
+
+    test('대상 폴더에 같은 메시지 행이 이미 있으면 unique 충돌을 피하려고 옮기던 행을 지우고 대상 행은 남긴다', async () => {
+        const { composed, queries } = createRelocateCompose([
+            [11, INBOX_FOLDER_ID, 'm1'],
+            [12, WORK_FOLDER_ID, 'm1'],
+        ])
+        await composed.mailSyncDb.relocateMessagesFromFolder({
+            accountId: 1,
+            fromFolderId: INBOX_FOLDER_ID,
+            moves: [{ remoteMessageId: 'm1', toFolderId: WORK_FOLDER_ID }],
+        })
+
+        const deletes = queries.filter((q) => q.sql.startsWith('delete from `mail_messages`'))
+        expect(deletes).toHaveLength(1)
+        expect(deletes[0].params).toEqual([11])
+        expect(queries.some((q) => q.sql.startsWith('update `mail_messages`'))).toBe(false)
+    })
+
+    test('메시지 행이 다른 폴더에 있으면(원래 폴더 행 없음) 아무 행도 바꾸지 않는다', async () => {
+        const { composed, queries } = createRelocateCompose([[12, WORK_FOLDER_ID, 'm1']])
+        await composed.mailSyncDb.relocateMessagesFromFolder({
+            accountId: 1,
+            fromFolderId: INBOX_FOLDER_ID,
+            moves: [{ remoteMessageId: 'm1', toFolderId: null }],
+        })
+
+        expect(queries.some((q) => q.sql.startsWith('delete from `mail_messages`'))).toBe(false)
+        expect(queries.some((q) => q.sql.startsWith('update `mail_messages`'))).toBe(false)
+    })
+
+    test('여러 건은 삭제 한 번과 대상 폴더별 UPDATE 한 번으로 묶는다', async () => {
+        const { composed, queries } = createRelocateCompose([
+            [11, INBOX_FOLDER_ID, 'm1'],
+            [12, INBOX_FOLDER_ID, 'm2'],
+            [13, INBOX_FOLDER_ID, 'm3'],
+        ])
+        await composed.mailSyncDb.relocateMessagesFromFolder({
+            accountId: 1,
+            fromFolderId: INBOX_FOLDER_ID,
+            moves: [
+                { remoteMessageId: 'm1', toFolderId: WORK_FOLDER_ID },
+                { remoteMessageId: 'm2', toFolderId: WORK_FOLDER_ID },
+                { remoteMessageId: 'm3', toFolderId: null },
+            ],
+        })
+
+        const lockQuery = queries.find((q) => q.sql.startsWith('select'))
+        expect(lockQuery?.params).toEqual([1, 'm1', 'm2', 'm3'])
+        const deletes = queries.filter((q) => q.sql.startsWith('delete from `mail_messages`'))
+        expect(deletes.map((q) => q.params)).toEqual([[13]])
+        const updates = queries.filter((q) => q.sql.startsWith('update `mail_messages`'))
+        expect(updates).toHaveLength(1)
+        expect(updates[0].params[0]).toBe(WORK_FOLDER_ID)
+        expect(updates[0].params.slice(-2)).toEqual([11, 12])
+    })
+
+    test('옮길 항목이 없으면 트랜잭션도 쿼리도 실행하지 않는다', async () => {
+        const { composed, queries, stats } = createRelocateCompose([])
+        await composed.mailSyncDb.relocateMessagesFromFolder({ accountId: 1, fromFolderId: INBOX_FOLDER_ID, moves: [] })
+
+        expect(stats().transactionCalls).toBe(0)
+        expect(queries).toHaveLength(0)
+    })
+})
+
+const OAUTH_TEST_SECRET = 'test-hmac-secret-key-that-is-long-enough'
+const GMAIL_MODIFY_SCOPE = 'https://www.googleapis.com/auth/gmail.modify'
+const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
+
+const runOAuthCallbackWithStoredScope = async (storedScope: string | null) => {
+    const queries: { sql: string; params: unknown[] }[] = []
+    let transactionCalls = 0
+    const baseDb = drizzle(
+        async (sql, params) => {
+            queries.push({ sql, params })
+            if (sql.startsWith('select `scope` from `account`')) return { rows: storedScope === null ? [] : [[storedScope]] }
+            if (sql.startsWith('select `id` from `account`')) return { rows: storedScope === null ? [] : [['ba-1']] }
+            if (sql.startsWith('select `id`, `better_auth_account_id` from `mail_accounts`')) return { rows: [[7, 'ba-1']] }
+            if (sql.startsWith('select')) return { rows: [] }
+            return { rows: [{ insertId: 0, affectedRows: 1 }] }
+        },
+        { schema, mode: 'default' },
+    )
+    const db: unknown = new Proxy(baseDb, {
+        get: (target, prop) => {
+            if (prop === 'transaction') {
+                return async (fn: (tx: unknown) => Promise<unknown>) => {
+                    transactionCalls += 1
+                    return fn(db)
+                }
+            }
+            const value = Reflect.get(target, prop)
+            return typeof value === 'function' ? value.bind(target) : value
+        },
+    })
+    const composed = composeMail({
+        db: db as ComposeMailArgs['db'],
+        env: {
+            MAIL_ENCRYPTION_KEY: 'test-encryption-key',
+            BETTER_AUTH_SECRET: OAUTH_TEST_SECRET,
+            GOOGLE_CLIENT_ID: 'client-id',
+            GOOGLE_CLIENT_SECRET: 'client-secret',
+        } as unknown as ComposeMailArgs['env'],
+        storageService: {} as unknown as ComposeMailArgs['storageService'],
+    })
+
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        if (url.startsWith('https://oauth2.googleapis.com/token')) {
+            return Response.json({ access_token: 'access', refresh_token: 'refresh', expires_in: 3600, scope: `openid ${GMAIL_MODIFY_SCOPE}` })
+        }
+        return Response.json({ sub: 'google-sub', email: 'me@gmail.com' })
+    }) as typeof fetch
+    try {
+        const state = await createOAuthState({ userId: 'user-1', redirect: null }, OAUTH_TEST_SECRET, 60_000)
+        await composed.mailOAuthConnect.handleCallback('code', state, 'user-1', 'https://hub.test')
+    } finally {
+        globalThis.fetch = originalFetch
+    }
+
+    return { queries, transactionCalls }
+}
+
+describe('composeMail mailOAuthConnect upsertAccount scope', () => {
+    test('메일 OAuth 가 기존 account 행의 scope(drive.file 등)를 덮어쓰지 않고 합집합으로 저장한다', async () => {
+        const { queries, transactionCalls } = await runOAuthCallbackWithStoredScope(`openid,email,${DRIVE_FILE_SCOPE}`)
+
+        expect(transactionCalls).toBe(1)
+        const lockQuery = queries.find((q) => q.sql.startsWith('select `scope` from `account`'))
+        expect(lockQuery?.sql).toEndWith('for update')
+        expect(lockQuery?.params).toEqual(['ba-1', 1])
+
+        const insertQuery = queries.find((q) => q.sql.startsWith('insert into `account`'))
+        const mergedScope = `openid,email,${DRIVE_FILE_SCOPE},${GMAIL_MODIFY_SCOPE}`
+        expect(insertQuery?.params.filter((param) => param === mergedScope)).toHaveLength(2)
+        expect(insertQuery?.params).not.toContain(`openid ${GMAIL_MODIFY_SCOPE}`)
+    })
+
+    test('예전 코드가 공백 구분으로 저장한 scope 도 나눠서 합친다', async () => {
+        const { queries } = await runOAuthCallbackWithStoredScope(`openid ${DRIVE_FILE_SCOPE}`)
+
+        const insertQuery = queries.find((q) => q.sql.startsWith('insert into `account`'))
+        expect(insertQuery?.params).toContain(`openid,${DRIVE_FILE_SCOPE},${GMAIL_MODIFY_SCOPE}`)
+    })
+
+    test('기존 행이 없으면 응답 scope 를 better-auth 저장 형식(쉼표 구분)으로 넣는다', async () => {
+        const { queries } = await runOAuthCallbackWithStoredScope(null)
+
+        const insertQuery = queries.find((q) => q.sql.startsWith('insert into `account`'))
+        expect(insertQuery?.params).toContain(`openid,${GMAIL_MODIFY_SCOPE}`)
     })
 })
 
@@ -721,6 +953,59 @@ describe('composeMail mailMessageDb.deleteMessages', () => {
         await composed.mailMessageDb.deleteMessages([])
 
         expect(queries).toHaveLength(0)
+    })
+})
+
+const createMessageQueryCompose = (options: { isFulltextReady?: boolean } = {}) => {
+    const messageQueries: string[] = []
+    const db = drizzle(
+        async (sql) => {
+            if (sql.includes('information_schema')) return { rows: options.isFulltextReady ? [[1]] : [] }
+            if (sql.startsWith('select `id` from `mail_accounts`')) return { rows: [[1]] }
+            if (sql.includes('COUNT(*)')) return { rows: [[0]] }
+            messageQueries.push(sql)
+            return { rows: [] }
+        },
+        { schema, mode: 'default' },
+    ) as unknown as ComposeMailArgs['db']
+    const composed = composeMail({
+        db,
+        env: { MAIL_ENCRYPTION_KEY: 'test-encryption-key' } as unknown as ComposeMailArgs['env'],
+        storageService: {} as unknown as ComposeMailArgs['storageService'],
+    })
+    return { composed, messageQueries }
+}
+
+const RECENCY_ORDER_BY = 'order by `mail_messages`.`received_at` desc, `mail_messages`.`id` desc limit ?'
+
+describe('composeMail 메시지 목록·검색 정렬', () => {
+    test('목록은 received_at desc 뒤에 id desc 를 더해 같은 시각의 순서를 고정한다', async () => {
+        const { composed, messageQueries } = createMessageQueryCompose()
+        await composed.mailMessageDb.list({ accountId: 1, folderId: 7, userId: 'user-1', page: 2, limit: 20 })
+
+        expect(messageQueries).toHaveLength(1)
+        expect(messageQueries[0]).toContain(RECENCY_ORDER_BY)
+    })
+
+    test('q 없는 검색과 LIKE 폴백 검색도 received_at desc, id desc 로 정렬한다', async () => {
+        const { composed, messageQueries } = createMessageQueryCompose()
+        await composed.mailMessageDb.search({ accountId: 1, userId: 'user-1', page: 1, limit: 20 })
+        await composed.mailMessageDb.search({ q: 'hello', accountId: 1, userId: 'user-1', page: 1, limit: 20 })
+
+        expect(messageQueries).toHaveLength(2)
+        expect(messageQueries[0]).toContain(RECENCY_ORDER_BY)
+        expect(messageQueries[1]).toContain('LIKE')
+        expect(messageQueries[1]).toContain(RECENCY_ORDER_BY)
+    })
+
+    test('관련도 정렬일 때도 마지막 기준으로 id desc 를 더한다', async () => {
+        const { composed, messageQueries } = createMessageQueryCompose({ isFulltextReady: true })
+        await composed.mailMessageDb.search({ q: 'hello', accountId: 1, userId: 'user-1', page: 1, limit: 20 })
+
+        expect(messageQueries).toHaveLength(1)
+        expect(messageQueries[0]).toContain(
+            'order by MATCH(`mail_messages`.`subject`, `mail_messages`.`body_text`) AGAINST(? IN NATURAL LANGUAGE MODE) desc, `mail_messages`.`received_at` desc, `mail_messages`.`id` desc limit ?',
+        )
     })
 })
 

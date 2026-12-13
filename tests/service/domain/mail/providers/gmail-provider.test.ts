@@ -1,5 +1,6 @@
-import { describe, expect, test, mock, beforeEach, afterEach } from 'bun:test'
+import { describe, expect, test, mock, beforeEach, afterEach, spyOn } from 'bun:test'
 import { createGmailProvider } from '../../../../../service/domain/mail/providers/gmail-provider'
+import * as sentry from '../../../../../lib/sentry'
 
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me'
 
@@ -218,6 +219,84 @@ describe('fetchMessageDetail', () => {
         expect(msg!.subject).toBe('Bad date')
     })
 
+    test('text/plain 파트가 없는 HTML 전용 메일은 HTML 에서 bodyText 를 만든다', async () => {
+        setFetchResponse('/messages/msg-html-only', {
+            id: 'msg-html-only',
+            threadId: 'thread-1',
+            snippet: 'gmail snippet',
+            labelIds: ['INBOX'],
+            internalDate: '1700000000000',
+            payload: {
+                headers: [{ name: 'Subject', value: 'HTML only' }],
+                mimeType: 'text/html',
+                body: { data: Buffer.from('<p>분기 <b>보고서</b> 첨부</p>').toString('base64url') },
+            },
+        })
+
+        const provider = createGmailProvider(createDeps())
+        const msg = await provider.fetchMessageDetail('msg-html-only')
+
+        expect(msg!.bodyHtml).toBe('<p>분기 <b>보고서</b> 첨부</p>')
+        expect(msg!.bodyText).toBe('분기 보고서 첨부')
+        expect(msg!.snippet).toBe('gmail snippet')
+    })
+
+    test('text/plain 파트가 있으면 그 값을 bodyText 로 둔다', async () => {
+        setFetchResponse('/messages/msg-alt', {
+            id: 'msg-alt',
+            labelIds: [],
+            payload: {
+                headers: [],
+                mimeType: 'multipart/alternative',
+                body: {},
+                parts: [
+                    { mimeType: 'text/plain', body: { data: Buffer.from('plain body').toString('base64url') } },
+                    { mimeType: 'text/html', body: { data: Buffer.from('<p>html body</p>').toString('base64url') } },
+                ],
+            },
+        })
+
+        const provider = createGmailProvider(createDeps())
+        const msg = await provider.fetchMessageDetail('msg-alt')
+
+        expect(msg!.bodyText).toBe('plain body')
+    })
+
+    test('본문이 cid 로 참조하는 파트만 isInline 이다', async () => {
+        setFetchResponse('/messages/msg-cid', {
+            id: 'msg-cid',
+            labelIds: [],
+            payload: {
+                headers: [],
+                mimeType: 'multipart/mixed',
+                body: {},
+                parts: [
+                    { mimeType: 'text/html', body: { data: Buffer.from('<p><img src="cid:logo@x"></p>').toString('base64url') } },
+                    {
+                        mimeType: 'image/png',
+                        filename: 'logo.png',
+                        body: { attachmentId: 'att-logo', size: 10 },
+                        headers: [{ name: 'Content-ID', value: '<logo@x>' }],
+                    },
+                    {
+                        mimeType: 'application/pdf',
+                        filename: 'report.pdf',
+                        body: { attachmentId: 'att-pdf', size: 20 },
+                        headers: [{ name: 'Content-ID', value: '<f_report>' }],
+                    },
+                ],
+            },
+        })
+
+        const provider = createGmailProvider(createDeps())
+        const msg = await provider.fetchMessageDetail('msg-cid')
+
+        expect(msg!.attachments.map((a) => [a.id, a.contentId, a.isInline])).toEqual([
+            ['att-logo', 'logo@x', true],
+            ['att-pdf', 'f_report', false],
+        ])
+    })
+
     test('실패 시 null을 반환한다', async () => {
         fetchResponses.set('/messages/missing', () => mockResponse({}, 404))
         const provider = createGmailProvider(createDeps())
@@ -396,6 +475,112 @@ describe('sendMessage', () => {
         expect(decoded).toContain('Plain body')
         expect(decoded).toContain('<p>Rich</p>')
     })
+
+    test('threadId 가 있으면 send 바디에 함께 보낸다', async () => {
+        setFetchResponse('/messages/send', { id: 'sent-thread' })
+
+        const provider = createGmailProvider(createDeps())
+        await provider.sendMessage({ to: [{ name: '', address: 'to@test.com' }], subject: 'Re: Test', bodyText: 'Hi', threadId: 't1' })
+
+        const call = fetchCalls.find((c) => c.url.includes('/messages/send'))!
+        const body = JSON.parse(call.options.body as string)
+        expect(body.threadId).toBe('t1')
+        expect(body.raw).toBeDefined()
+    })
+
+    test('threadId 가 없으면 send 바디는 raw 만 담는다', async () => {
+        setFetchResponse('/messages/send', { id: 'sent-no-thread' })
+
+        const provider = createGmailProvider(createDeps())
+        await provider.sendMessage({ to: [{ name: '', address: 'to@test.com' }], subject: 'New', bodyText: 'Hi' })
+
+        const call = fetchCalls.find((c) => c.url.includes('/messages/send'))!
+        expect(Object.keys(JSON.parse(call.options.body as string))).toEqual(['raw'])
+    })
+
+    test('contentId 가 있는 첨부는 같은 Content-ID 의 multipart/related 인라인 파트로, 나머지는 multipart/mixed 첨부로 싣는다', async () => {
+        setFetchResponse('/messages/send', { id: 'sent-att' })
+
+        const provider = createGmailProvider(createDeps())
+        await provider.sendMessage({
+            to: [{ name: '', address: 'to@test.com' }],
+            subject: 'Fwd: Report',
+            bodyHtml: '<p><img src="cid:logo@x"></p>',
+            attachments: [
+                { content: Buffer.from('png-bytes'), filename: 'logo.png', mimeType: 'image/png', contentId: 'logo@x' },
+                { content: Buffer.from('pdf-bytes'), filename: 'report.pdf', mimeType: 'application/pdf' },
+            ],
+        })
+
+        const call = fetchCalls.find((c) => c.url.includes('/messages/send'))!
+        const decoded = Buffer.from(JSON.parse(call.options.body as string).raw, 'base64url').toString()
+        const mixedIndex = decoded.indexOf('Content-Type: multipart/mixed')
+        const relatedIndex = decoded.indexOf('Content-Type: multipart/related')
+        const alternativeIndex = decoded.indexOf('Content-Type: multipart/alternative')
+        expect(mixedIndex).toBeGreaterThan(-1)
+        expect(relatedIndex).toBeGreaterThan(mixedIndex)
+        expect(alternativeIndex).toBeGreaterThan(relatedIndex)
+        expect(decoded).toContain('Content-ID: <logo@x>\r\nContent-Disposition: inline; filename="logo.png"')
+        expect(decoded).toContain(Buffer.from('png-bytes').toString('base64'))
+        expect(decoded).toContain('Content-Disposition: attachment; filename="report.pdf"')
+        expect(decoded.indexOf('report.pdf')).toBeGreaterThan(decoded.indexOf('logo.png'))
+    })
+
+    test('multipart/related 에 루트 파트의 MIME 타입을 type 파라미터로 단다', async () => {
+        setFetchResponse('/messages/send', { id: 'sent-related' })
+        const inlineLogo = { content: Buffer.from('png-bytes'), filename: 'logo.png', mimeType: 'image/png', contentId: 'logo@x' }
+
+        const provider = createGmailProvider(createDeps())
+        await provider.sendMessage({
+            to: [{ name: '', address: 'to@test.com' }],
+            subject: 'Html',
+            bodyHtml: '<img src="cid:logo@x">',
+            attachments: [inlineLogo],
+        })
+        await provider.sendMessage({ to: [{ name: '', address: 'to@test.com' }], subject: 'Text', bodyText: 'plain', attachments: [inlineLogo] })
+
+        const [htmlRaw, textRaw] = fetchCalls
+            .filter((c) => c.url.includes('/messages/send'))
+            .map((c) => Buffer.from(JSON.parse(c.options.body as string).raw, 'base64url').toString())
+        expect(htmlRaw).toMatch(/Content-Type: multipart\/related; boundary="[^"]+"; type="multipart\/alternative"\r\n/)
+        expect(textRaw).toMatch(/Content-Type: multipart\/related; boundary="[^"]+"; type="text\/plain"\r\n/)
+    })
+
+    test('첨부 파일 이름의 따옴표·역슬래시는 quoted-string 을 깨지 않게 _ 로 바꾼다', async () => {
+        setFetchResponse('/messages/send', { id: 'sent-quoted' })
+
+        const provider = createGmailProvider(createDeps())
+        await provider.sendMessage({
+            to: [{ name: '', address: 'to@test.com' }],
+            subject: 'File',
+            bodyText: 'see attached',
+            attachments: [{ content: Buffer.from('pdf-bytes'), filename: 're"port\\v1 보고서.pdf', mimeType: 'application/pdf' }],
+        })
+
+        const call = fetchCalls.find((c) => c.url.includes('/messages/send'))!
+        const decoded = Buffer.from(JSON.parse(call.options.body as string).raw, 'base64url').toString()
+        expect(decoded).toContain('Content-Type: application/pdf; name="re_port_v1 보고서.pdf"')
+        expect(decoded).toContain('Content-Disposition: attachment; filename="re_port_v1 보고서.pdf"')
+    })
+
+    test('일반 첨부만 있으면 multipart/related 없이 multipart/mixed 로 싣는다', async () => {
+        setFetchResponse('/messages/send', { id: 'sent-mixed' })
+
+        const provider = createGmailProvider(createDeps())
+        await provider.sendMessage({
+            to: [{ name: '', address: 'to@test.com' }],
+            subject: 'File',
+            bodyText: 'see attached',
+            attachments: [{ content: Buffer.from('pdf-bytes'), filename: 'report.pdf', mimeType: 'application/pdf' }],
+        })
+
+        const call = fetchCalls.find((c) => c.url.includes('/messages/send'))!
+        const decoded = Buffer.from(JSON.parse(call.options.body as string).raw, 'base64url').toString()
+        expect(decoded).toContain('Content-Type: multipart/mixed')
+        expect(decoded).not.toContain('multipart/related')
+        expect(decoded).not.toContain('Content-ID')
+        expect(decoded).toContain('Content-Disposition: attachment; filename="report.pdf"')
+    })
 })
 
 describe('fetchMessages', () => {
@@ -480,17 +665,228 @@ describe('fetchMessages', () => {
         expect(result.deletedIds).not.toContain('new-1')
     })
 
-    test('incremental: 폴더 라벨(INBOX) 제거 시에만 삭제 처리한다', async () => {
+    test('incremental: 폴더 라벨(INBOX)만 빠지고 다른 라벨이 남으면 삭제가 아니라 남은 라벨과 함께 removedFromFolder 로 돌려준다', async () => {
         setFetchResponse('/history?', {
             history: [{ labelsRemoved: [{ message: { id: 'moved-1' }, labelIds: ['INBOX'] }] }],
+            historyId: '99999',
+        })
+        setFetchResponse('/messages/moved-1', { ...makeFullMessage('moved-1'), labelIds: ['Label_Work', 'IMPORTANT'] })
+
+        const provider = createGmailProvider(createDeps())
+        const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
+
+        expect(result.messages.length).toBe(0)
+        expect(result.deletedIds).toEqual([])
+        expect(result.removedFromFolder).toEqual([{ id: 'moved-1', remainingFolderIds: ['Label_Work', 'IMPORTANT'] }])
+    })
+
+    test('incremental: 받은편지함에서만 빠진(보관) 메일도 삭제가 아니라 removedFromFolder 다', async () => {
+        setFetchResponse('/history?', {
+            history: [{ labelsRemoved: [{ message: { id: 'archived-1' }, labelIds: ['INBOX'] }] }],
+            historyId: '99999',
+        })
+        setFetchResponse('/messages/archived-1', { ...makeFullMessage('archived-1'), labelIds: ['CATEGORY_UPDATES'] })
+
+        const provider = createGmailProvider(createDeps())
+        const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
+
+        expect(result.deletedIds).toEqual([])
+        expect(result.removedFromFolder).toEqual([{ id: 'archived-1', remainingFolderIds: ['CATEGORY_UPDATES'] }])
+    })
+
+    test('incremental: 라벨이 빠진 메일을 다시 조회했을 때 404 면 실제로 지워진 것이므로 deletedIds 로 돌려준다', async () => {
+        setFetchResponse('/history?', {
+            history: [{ labelsRemoved: [{ message: { id: 'gone-1' }, labelIds: ['INBOX'] }] }],
+            historyId: '99999',
+        })
+        fetchResponses.set('/messages/gone-1', () => mockResponse({ error: { code: 404 } }, 404))
+
+        const provider = createGmailProvider(createDeps())
+        const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
+
+        expect(result.deletedIds).toEqual(['gone-1'])
+        expect(result.removedFromFolder).toEqual([])
+        expect(result.messages).toEqual([])
+    })
+
+    test('incremental: 같은 기간에 폴더 라벨이 빠졌다가 다시 붙었으면 현재 라벨 기준으로 upsert 대상이다', async () => {
+        setFetchResponse('/history?', {
+            history: [
+                { labelsRemoved: [{ message: { id: 'back-1' }, labelIds: ['INBOX'] }] },
+                { labelsAdded: [{ message: { id: 'back-1' }, labelIds: ['INBOX'] }] },
+            ],
+            historyId: '99999',
+        })
+        setFetchResponse('/messages/back-1', makeFullMessage('back-1'))
+
+        const provider = createGmailProvider(createDeps())
+        const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
+
+        expect(result.messages.map((m) => m.id)).toEqual(['back-1'])
+        expect(result.removedFromFolder).toEqual([])
+        expect(result.deletedIds).toEqual([])
+        expect(fetchCalls.filter((c) => c.url.includes('/messages/back-1'))).toHaveLength(1)
+    })
+
+    test('incremental: 실제 삭제(messagesDeleted)는 다시 조회하지 않고 deletedIds 로만 돌려준다', async () => {
+        setFetchResponse('/history?', {
+            history: [{ labelsRemoved: [{ message: { id: 'del-1' }, labelIds: ['INBOX'] }] }, { messagesDeleted: [{ message: { id: 'del-1' } }] }],
             historyId: '99999',
         })
 
         const provider = createGmailProvider(createDeps())
         const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
 
-        expect(result.messages.length).toBe(0)
-        expect(result.deletedIds).toContain('moved-1')
+        expect(result.deletedIds).toEqual(['del-1'])
+        expect(result.removedFromFolder).toEqual([])
+        expect(fetchCalls.some((c) => c.url.includes('/messages/del-1'))).toBe(false)
+    })
+
+    test('incremental: 다른 기기의 읽음(UNREAD 제거) 변화는 메일을 다시 조회해 isRead 를 반영한다', async () => {
+        setFetchResponse('/history?', {
+            history: [{ labelsRemoved: [{ message: { id: 'read-1' }, labelIds: ['UNREAD'] }] }],
+            historyId: '99999',
+        })
+        setFetchResponse('/messages/read-1', makeFullMessage('read-1'))
+
+        const provider = createGmailProvider(createDeps())
+        const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
+
+        expect(result.messages.map((m) => m.id)).toEqual(['read-1'])
+        expect(result.messages[0].isRead).toBe(true)
+        expect(result.deletedIds).toEqual([])
+        expect(result.removedFromFolder).toEqual([])
+    })
+
+    test('incremental: 다른 기기의 별표 해제(STARRED 제거)·안읽음 표시(UNREAD 추가)도 다시 조회한다', async () => {
+        setFetchResponse('/history?', {
+            history: [
+                { labelsRemoved: [{ message: { id: 'unstar-1' }, labelIds: ['STARRED'] }] },
+                { labelsAdded: [{ message: { id: 'unread-1' }, labelIds: ['UNREAD'] }] },
+            ],
+            historyId: '99999',
+        })
+        setFetchResponse('/messages/unstar-1', makeFullMessage('unstar-1'))
+        setFetchResponse('/messages/unread-1', { ...makeFullMessage('unread-1'), labelIds: ['INBOX', 'UNREAD'] })
+
+        const provider = createGmailProvider(createDeps())
+        const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
+
+        expect(result.messages.map((m) => m.id).sort()).toEqual(['unread-1', 'unstar-1'])
+        expect(result.messages.find((m) => m.id === 'unread-1')?.isRead).toBe(false)
+        expect(result.messages.find((m) => m.id === 'unstar-1')?.isStarred).toBe(false)
+    })
+
+    test('incremental: 메시지 조회가 503 이면 건너뛰지 않고 실패시켜 커서를 전진시키지 않는다', async () => {
+        setFetchResponse('/history?', {
+            history: [{ messagesAdded: [{ message: { id: 'm1' } }, { message: { id: 'm2' } }] }],
+            historyId: '99999',
+        })
+        setFetchResponse('/messages/m1', makeFullMessage('m1'))
+        fetchResponses.set('/messages/m2', () => mockResponse({ error: { code: 503 } }, 503))
+
+        const provider = createGmailProvider(createDeps())
+        await expect(provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })).rejects.toThrow(/Gmail API error 503/)
+    })
+
+    test('incremental: 메시지 조회가 네트워크 오류면 실패시킨다', async () => {
+        setFetchResponse('/history?', {
+            history: [{ messagesAdded: [{ message: { id: 'm1' } }] }],
+            historyId: '99999',
+        })
+        const baseFetch = globalThis.fetch
+        globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+            const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+            if (url.includes('/messages/m1')) return Promise.reject(new TypeError('fetch failed'))
+            return baseFetch(input, init)
+        }) as typeof fetch
+
+        const provider = createGmailProvider(createDeps())
+        await expect(provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })).rejects.toThrow('fetch failed')
+    })
+
+    test('incremental: 메시지 조회 400 은 history 만료로 오인해 전체 목록 폴백을 하지 않고 그 메시지만 기록 후 건너뛴다', async () => {
+        const captureSpy = spyOn(sentry, 'captureException')
+        setFetchResponse('/history?', {
+            history: [{ messagesAdded: [{ message: { id: 'm1' } }, { message: { id: 'm2' } }] }],
+            historyId: '99999',
+        })
+        fetchResponses.set('/messages/m1', () => mockResponse({ error: { code: 400 } }, 400))
+        setFetchResponse('/messages/m2', makeFullMessage('m2'))
+
+        const provider = createGmailProvider(createDeps())
+        const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
+
+        expect(result.messages.map((m) => m.id)).toEqual(['m2'])
+        expect(result.newSyncCursor).toBe('99999')
+        expect(fetchCalls.some((c) => c.url.includes('/profile'))).toBe(false)
+        expect(captureSpy).toHaveBeenCalledTimes(1)
+        expect((captureSpy.mock.calls[0][0] as Error).message).toBe('Gmail API error 400')
+        captureSpy.mockRestore()
+    })
+
+    test('incremental: 한 메시지의 parseMessage 가 던지면 그 메시지만 기록 후 건너뛰고 나머지를 돌려주며 커서를 전진시킨다', async () => {
+        const captureSpy = spyOn(sentry, 'captureException')
+        setFetchResponse('/history?', {
+            history: [{ messagesAdded: [{ message: { id: 'm1' } }, { message: { id: 'broken-1' } }, { message: { id: 'm2' } }] }],
+            historyId: '99999',
+        })
+        setFetchResponse('/messages/m1', makeFullMessage('m1'))
+        setFetchResponse('/messages/broken-1', { id: 'broken-1', labelIds: ['INBOX'] })
+        setFetchResponse('/messages/m2', makeFullMessage('m2'))
+
+        const provider = createGmailProvider(createDeps())
+        const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
+
+        expect(result.messages.map((m) => m.id)).toEqual(['m1', 'm2'])
+        expect(result.newSyncCursor).toBe('99999')
+        expect(captureSpy).toHaveBeenCalledTimes(1)
+        expect(captureSpy.mock.calls[0][0]).toBeInstanceOf(TypeError)
+        captureSpy.mockRestore()
+    })
+
+    test('incremental: 메시지 응답이 JSON 이 아니면 그 메시지만 기록 후 건너뛴다', async () => {
+        const captureSpy = spyOn(sentry, 'captureException')
+        setFetchResponse('/history?', {
+            history: [{ messagesAdded: [{ message: { id: 'm1' } }, { message: { id: 'garbled-1' } }] }],
+            historyId: '99999',
+        })
+        setFetchResponse('/messages/m1', makeFullMessage('m1'))
+        fetchResponses.set('/messages/garbled-1', () => new Response('<html>not json</html>', { status: 200 }))
+
+        const provider = createGmailProvider(createDeps())
+        const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
+
+        expect(result.messages.map((m) => m.id)).toEqual(['m1'])
+        expect(result.newSyncCursor).toBe('99999')
+        expect(captureSpy.mock.calls[0][0]).toBeInstanceOf(SyntaxError)
+        captureSpy.mockRestore()
+    })
+
+    test('incremental: 메시지 조회 403(Gmail 사용량 한도 포함)은 건너뛰지 않고 실패시킨다', async () => {
+        setFetchResponse('/history?', {
+            history: [{ messagesAdded: [{ message: { id: 'm1' } }] }],
+            historyId: '99999',
+        })
+        fetchResponses.set('/messages/m1', () => mockResponse({ error: { code: 403 } }, 403))
+
+        const provider = createGmailProvider(createDeps())
+        await expect(provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })).rejects.toThrow(/Gmail API error 403/)
+    })
+
+    test('incremental: 메시지 조회가 404 인 메일만 건너뛰고 나머지는 돌려준다', async () => {
+        setFetchResponse('/history?', {
+            history: [{ messagesAdded: [{ message: { id: 'm1' } }, { message: { id: 'm2' } }] }],
+            historyId: '99999',
+        })
+        setFetchResponse('/messages/m1', makeFullMessage('m1'))
+        fetchResponses.set('/messages/m2', () => mockResponse({ error: { code: 404 } }, 404))
+
+        const provider = createGmailProvider(createDeps())
+        const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
+
+        expect(result.messages.map((m) => m.id)).toEqual(['m1'])
+        expect(result.newSyncCursor).toBe('99999')
     })
 
     test('incremental: History API 페이지네이션을 처리한다', async () => {
@@ -528,21 +924,24 @@ describe('fetchMessages', () => {
         expect(ids).toContain('new-1')
     })
 
-    test('incremental: labelsAdded에서 폴더 라벨이 추가된 메시지만 fetch한다', async () => {
+    test('incremental: labelsAdded 는 폴더 라벨·STARRED 추가만 다시 조회하고 그 밖의 라벨 추가는 무시한다', async () => {
         setFetchResponse('/history?', {
             history: [
                 { labelsAdded: [{ message: { id: 'labeled-1' }, labelIds: ['INBOX'] }] },
                 { labelsAdded: [{ message: { id: 'starred-1' }, labelIds: ['STARRED'] }] },
+                { labelsAdded: [{ message: { id: 'other-1' }, labelIds: ['Label_Other'] }] },
             ],
             historyId: '99999',
         })
         setFetchResponse('/messages/labeled-1', makeFullMessage('labeled-1'))
+        setFetchResponse('/messages/starred-1', { ...makeFullMessage('starred-1'), labelIds: ['INBOX', 'STARRED'] })
 
         const provider = createGmailProvider(createDeps())
         const result = await provider.fetchMessages({ folderId: 'INBOX', cursor: '12345' })
 
-        expect(result.messages.length).toBe(1)
-        expect(result.messages[0].id).toBe('labeled-1')
+        expect(result.messages.map((m) => m.id).sort()).toEqual(['labeled-1', 'starred-1'])
+        expect(result.messages.find((m) => m.id === 'starred-1')?.isStarred).toBe(true)
+        expect(fetchCalls.some((c) => c.url.includes('/messages/other-1'))).toBe(false)
     })
 })
 

@@ -7,7 +7,35 @@ import {
     mailReplySchema,
     mailForwardSchema,
     mailMessageParamSchema,
+    mailMessageDetailQuerySchema,
+    mailMessageDetailResponseSchema,
 } from '../../../dto/mail/message'
+
+describe('mailMessageDetailQuerySchema', () => {
+    test('markRead 를 생략하면 true 다', () => {
+        expect(mailMessageDetailQuerySchema.parse({}).markRead).toBe(true)
+    })
+
+    test("'true' · 'false' 를 불리언으로 바꾼다", () => {
+        expect(mailMessageDetailQuerySchema.parse({ markRead: 'true' }).markRead).toBe(true)
+        expect(mailMessageDetailQuerySchema.parse({ markRead: 'false' }).markRead).toBe(false)
+    })
+
+    test("'true' · 'false' 외의 값은 거부한다", () => {
+        for (const markRead of ['0', '1', 'yes', 'FALSE', 'True', '']) {
+            expect(mailMessageDetailQuerySchema.safeParse({ markRead }).success).toBe(false)
+        }
+    })
+})
+
+describe('mailMessageDetailResponseSchema', () => {
+    test('첨부에 contentId(string | null)를 담는다', () => {
+        const shape = mailMessageDetailResponseSchema.shape.attachments.element.shape
+        expect(shape.contentId.safeParse(null).success).toBe(true)
+        expect(shape.contentId.safeParse('logo@x').success).toBe(true)
+        expect(shape.contentId.safeParse(undefined).success).toBe(false)
+    })
+})
 
 describe('mailMessageListQuerySchema', () => {
     test('기본값을 적용한다', () => {

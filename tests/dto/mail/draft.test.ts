@@ -80,6 +80,17 @@ describe('mailDraftUpdateSchema', () => {
     test('subject에 CRLF가 포함되면 실패한다', () => {
         expect(() => mailDraftUpdateSchema.parse({ subject: 'Hello\nEvil' })).toThrow()
     })
+
+    test('accountId(선택)를 받는다', () => {
+        expect(mailDraftUpdateSchema.parse({ accountId: 2 }).accountId).toBe(2)
+        expect(mailDraftUpdateSchema.parse({}).accountId).toBeUndefined()
+    })
+
+    test('accountId 가 양의 정수가 아니면 실패한다', () => {
+        expect(() => mailDraftUpdateSchema.parse({ accountId: 0 })).toThrow()
+        expect(() => mailDraftUpdateSchema.parse({ accountId: 1.5 })).toThrow()
+        expect(() => mailDraftUpdateSchema.parse({ accountId: '2' })).toThrow()
+    })
 })
 
 describe('mailDraftParamSchema', () => {

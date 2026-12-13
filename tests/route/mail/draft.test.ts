@@ -142,6 +142,70 @@ describe('PUT /mail/drafts/:id', () => {
         })
         expect(res.status).toBe(400)
     })
+
+    test('accountId 를 서비스에 넘기고 응답 모양은 그대로다', async () => {
+        const deps = createMockDeps()
+        deps.mailDraftService.updateDraft = mock(() => Promise.resolve(mockDraft({ accountId: 2, folderId: 19 })))
+        const { app } = createApp(deps)
+        const res = await app.request('/mail/drafts/100', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accountId: 2 }),
+        })
+        expect(res.status).toBe(200)
+        const body = await res.json()
+        expect(body.data.accountId).toBe(2)
+        expect(body.data.folderId).toBe(19)
+        expect(Object.keys(body.data).sort()).toEqual(
+            [
+                'id',
+                'accountId',
+                'folderId',
+                'subject',
+                'snippet',
+                'fromAddress',
+                'toAddresses',
+                'ccAddresses',
+                'bccAddresses',
+                'bodyHtml',
+                'bodyText',
+                'isRead',
+                'isStarred',
+                'isDraft',
+                'hasAttachments',
+                'threadId',
+                'messageIdHeader',
+                'inReplyTo',
+                'references',
+                'sentAt',
+                'receivedAt',
+            ].sort(),
+        )
+        expect(deps.mailDraftService.updateDraft).toHaveBeenCalledWith('user-1', 100, { accountId: 2 })
+    })
+
+    test('accountId 가 양의 정수가 아니면 400을 반환한다', async () => {
+        const { app } = createApp()
+        const res = await app.request('/mail/drafts/100', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accountId: 0 }),
+        })
+        expect(res.status).toBe(400)
+    })
+
+    test('소유하지 않은 계정이면 404를 반환한다', async () => {
+        const deps = createMockDeps()
+        deps.mailDraftService.updateDraft = mock(() => Promise.reject({ code: 'MAIL_ACCOUNT_NOT_FOUND', message: 'x', statusCode: 404 }))
+        const { app } = createApp(deps)
+        const res = await app.request('/mail/drafts/100', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accountId: 3 }),
+        })
+        expect(res.status).toBe(404)
+        expect((await res.json()).error.code).toBe('MAIL_ACCOUNT_NOT_FOUND')
+    })
 })
 
 describe('DELETE /mail/drafts/:id', () => {

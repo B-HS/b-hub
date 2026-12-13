@@ -1,10 +1,19 @@
 import type { MailMessage, MailAttachment } from '../../../db/schema'
 import type { MailAccountService } from './mail-account'
-import type { AttachmentData, ComposeEmailData, EmailAddress, MailProvider, ProviderAttachment } from './mail-provider'
+import type { AttachmentData, ComposeAttachment, ComposeEmailData, EmailAddress, MailProvider, ProviderAttachment } from './mail-provider'
 import type { MailUploadService } from './mail-upload'
+import { ATTACHMENT_MAX_SIZE } from './mail-upload'
 import { createAppError, isAppError } from '../../../lib/error'
 import { captureException } from '../../../lib/sentry'
-import { escapeHtml, sanitizeFilename, sanitizeHeaderValue, maskProviderError } from '../../../lib/mail-utils'
+import { escapeHtml, extractReferencedContentIds, sanitizeFilename, sanitizeHeaderValue, maskProviderError } from '../../../lib/mail-utils'
+
+const REPLY_SUBJECT_PREFIX_PATTERN = /^\s*(re|회신|답장)\s*:/i
+const FORWARD_SUBJECT_PREFIX_PATTERN = /^\s*(fwd?|전달)\s*:/i
+
+const withSubjectPrefix = (subject: string | null, prefix: string, existingPrefixPattern: RegExp) => {
+    const originalSubject = subject ?? ''
+    return sanitizeHeaderValue(existingPrefixPattern.test(originalSubject) ? originalSubject : `${prefix} ${originalSubject}`)
+}
 
 type MailMessageSummary = Omit<MailMessage, 'bodyHtml' | 'bodyText'>
 
@@ -156,14 +165,23 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
         })
     }
 
-    const getById = async (userId: string, messageId: number) => {
+    const recountFolders = async (folderIds: number[]) => {
+        await Promise.all(
+            [...new Set(folderIds)].map(async (folderId) => {
+                const counts = await deps.db.countsByFolder(folderId)
+                await deps.db.updateFolderCounts(folderId, counts.messageCount, counts.unreadCount)
+            }),
+        )
+    }
+
+    const getById = async (userId: string, messageId: number, options: { markRead?: boolean } = {}) => {
         const msg = await deps.db.getById(messageId)
         if (!msg) throw createAppError('MAIL_MESSAGE_NOT_FOUND')
 
         const accounts = await deps.accountService.list(userId)
         if (!accounts.some((a) => a.id === msg.accountId)) throw createAppError('MAIL_MESSAGE_NOT_FOUND')
 
-        if (!msg.isRead) {
+        if (!msg.isRead && options.markRead !== false) {
             await applyFlagAction(userId, [messageId], 'markRead', { remoteSync: 'background' }).catch(captureException)
         }
 
@@ -203,7 +221,7 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
 
     const applyFlagAction = async (userId: string, messageIds: number[], action: FlagAction, options: { remoteSync?: 'background' } = {}) => {
         const msgInfos = await deps.db.getAccountIdsByMessageIds(messageIds, userId)
-        if (msgInfos.length !== messageIds.length) throw createAppError('MAIL_MESSAGE_NOT_FOUND')
+        if (msgInfos.length === 0) throw createAppError('MAIL_MESSAGE_NOT_FOUND')
 
         const flagUpdate: Partial<Pick<MailMessage, 'isRead' | 'isStarred'>> =
             action === 'markRead'
@@ -217,23 +235,17 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
         if (options.remoteSync === 'background') syncFlagActionToProvider(userId, msgInfos, action).catch(captureException)
         else await syncFlagActionToProvider(userId, msgInfos, action)
 
-        await deps.db.updateFlags(messageIds, flagUpdate)
+        await deps.db.updateFlags(
+            msgInfos.map((info) => info.messageId),
+            flagUpdate,
+        )
 
-        if (action === 'markRead' || action === 'markUnread') {
-            const affectedFolderIds = [...new Set(msgInfos.map((m) => m.folderId))]
-            await Promise.all(
-                affectedFolderIds.map(async (fid) => {
-                    const counts = await deps.db.countsByFolder(fid)
-                    await deps.db.updateFolderCounts(fid, counts.messageCount, counts.unreadCount)
-                }),
-            )
-        }
+        if (action === 'markRead' || action === 'markUnread') await recountFolders(msgInfos.map((m) => m.folderId))
     }
 
     const markRead = (userId: string, messageIds: number[]) => applyFlagAction(userId, messageIds, 'markRead')
     const markUnread = (userId: string, messageIds: number[]) => applyFlagAction(userId, messageIds, 'markUnread')
 
-    // 메일함(folderId) 또는 계정(accountId) 단위로 안읽은 메일 전체를 읽음 처리한다.
     const markAllRead = async (userId: string, params: { accountId?: number; folderId?: number }) => {
         let accountId: number
         if (params.folderId) {
@@ -258,6 +270,12 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
             grouped.set(m.folderId, arr)
         }
 
+        await deps.db.updateFlags(
+            unread.map((m) => m.id),
+            { isRead: true },
+        )
+        await recountFolders([...grouped.keys()])
+
         try {
             const { provider } = await deps.accountService.getProvider(accountId, userId)
             await provider.connect()
@@ -273,18 +291,6 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
             captureException(error)
         }
 
-        await deps.db.updateFlags(
-            unread.map((m) => m.id),
-            { isRead: true },
-        )
-
-        await Promise.all(
-            [...grouped.keys()].map(async (fid) => {
-                const counts = await deps.db.countsByFolder(fid)
-                await deps.db.updateFolderCounts(fid, counts.messageCount, counts.unreadCount)
-            }),
-        )
-
         return { updated: unread.length }
     }
 
@@ -293,15 +299,11 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
 
     const moveToFolder = async (userId: string, messageIds: number[], targetFolderId: number) => {
         const msgInfos = await deps.db.getAccountIdsByMessageIds(messageIds, userId)
-        if (msgInfos.length !== messageIds.length) throw createAppError('MAIL_MESSAGE_NOT_FOUND')
+        if (msgInfos.length === 0) throw createAppError('MAIL_MESSAGE_NOT_FOUND')
 
         const targetFolder = await deps.db.getFolderById(targetFolderId)
         if (!targetFolder) throw createAppError('MAIL_FOLDER_NOT_FOUND')
-
-        const accountIds = [...new Set(msgInfos.map((info) => info.accountId))]
-        if (!accountIds.includes(targetFolder.accountId)) {
-            throw createAppError('MAIL_FOLDER_NOT_FOUND')
-        }
+        if (msgInfos.some((info) => info.accountId !== targetFolder.accountId)) throw createAppError('MAIL_FOLDER_NOT_FOUND')
 
         const movedRemoteIds = new Map<number, { remoteMessageId: string; uid: number | null }>()
 
@@ -337,18 +339,19 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
         }
 
         await deps.db.moveMessages(
-            messageIds.map((messageId) => {
+            msgInfos.map(({ messageId }) => {
                 const moved = movedRemoteIds.get(messageId)
                 if (!moved) return { messageId }
                 return { messageId, remoteMessageId: moved.remoteMessageId, uid: moved.uid }
             }),
             targetFolderId,
         )
+        await recountFolders([...msgInfos.map((info) => info.folderId), targetFolderId])
     }
 
     const deleteMessages = async (userId: string, messageIds: number[]) => {
         const msgInfos = await deps.db.getAccountIdsByMessageIds(messageIds, userId)
-        if (msgInfos.length !== messageIds.length) throw createAppError('MAIL_MESSAGE_NOT_FOUND')
+        if (msgInfos.length === 0) throw createAppError('MAIL_MESSAGE_NOT_FOUND')
 
         for (const { accountId, folderId, infos } of groupByAccountFolder(msgInfos)) {
             try {
@@ -368,7 +371,8 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
             }
         }
 
-        await deps.db.deleteMessages(messageIds)
+        await deps.db.deleteMessages(msgInfos.map((info) => info.messageId))
+        await recountFolders(msgInfos.map((info) => info.folderId))
     }
 
     const search = async (
@@ -479,11 +483,14 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
         return { content: data.content, filename, mimeType }
     }
 
+    const resolveUploadedAttachments = async (userId: string, attachmentIds: number[] | undefined) => {
+        if (!attachmentIds?.length || !deps.uploadService) return []
+        return deps.uploadService.resolveForSend(attachmentIds, userId)
+    }
+
     const send = async (userId: string, accountId: number, data: ComposeEmailData) => {
-        if (data.attachmentIds?.length && deps.uploadService) {
-            const resolved = await deps.uploadService.resolveForSend(data.attachmentIds, userId)
-            data = { ...data, attachments: resolved }
-        }
+        const uploaded = await resolveUploadedAttachments(userId, data.attachmentIds)
+        if (uploaded.length > 0) data = { ...data, attachments: [...(data.attachments ?? []), ...uploaded] }
 
         const { provider } = await deps.accountService.getProvider(accountId, userId)
         try {
@@ -521,11 +528,12 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
             to,
             cc: data.cc,
             bcc: data.bcc,
-            subject: sanitizeHeaderValue(`Re: ${original.subject ?? ''}`),
+            subject: withSubjectPrefix(original.subject, 'Re:', REPLY_SUBJECT_PREFIX_PATTERN),
             bodyHtml: data.bodyHtml,
             bodyText: data.bodyText,
             inReplyTo,
             references,
+            threadId: original.threadId ?? undefined,
             attachmentIds: data.attachmentIds,
         })
     }
@@ -543,16 +551,30 @@ export const createMailMessageService = (deps: MailMessageServiceDeps) => {
     ) => {
         const original = await getById(userId, messageId)
 
-        const body = data.bodyHtml ?? original.bodyHtml ?? original.bodyText ?? ''
-        const forwardBody = `<br/><br/>---------- Forwarded message ----------<br/>From: ${escapeHtml(original.fromAddress?.address ?? '')}<br/>Subject: ${escapeHtml(original.subject ?? '')}<br/><br/>${body}`
+        const originalBody = original.bodyHtml ?? (original.bodyText ? escapeHtml(original.bodyText).replace(/\r?\n/g, '<br/>') : '')
+        const forwardBody = `${data.bodyHtml ?? ''}<br/><br/>---------- Forwarded message ----------<br/>From: ${escapeHtml(original.fromAddress?.address ?? '')}<br/>Subject: ${escapeHtml(original.subject ?? '')}<br/><br/>${originalBody}`
+
+        const uploaded = await resolveUploadedAttachments(userId, data.attachmentIds)
+        let totalBytes = Buffer.byteLength(forwardBody) + uploaded.reduce((sum, attachment) => sum + attachment.content.length, 0)
+        if (totalBytes > ATTACHMENT_MAX_SIZE) throw createAppError('MAIL_UPLOAD_TOO_LARGE')
+
+        const referencedContentIds = extractReferencedContentIds(original.bodyHtml)
+        const forwardedAttachments: ComposeAttachment[] = []
+        for (const attachment of original.attachments) {
+            const file = await downloadAttachment(userId, messageId, attachment.id)
+            totalBytes += file.content.length
+            if (totalBytes > ATTACHMENT_MAX_SIZE) throw createAppError('MAIL_UPLOAD_TOO_LARGE')
+            const contentId = attachment.contentId && referencedContentIds.has(attachment.contentId) ? attachment.contentId : undefined
+            forwardedAttachments.push({ content: file.content, filename: file.filename, mimeType: file.mimeType, contentId })
+        }
 
         return send(userId, original.accountId, {
             to: data.to,
             cc: data.cc,
             bcc: data.bcc,
-            subject: sanitizeHeaderValue(`Fwd: ${original.subject ?? ''}`),
+            subject: withSubjectPrefix(original.subject, 'Fwd:', FORWARD_SUBJECT_PREFIX_PATTERN),
             bodyHtml: forwardBody,
-            attachmentIds: data.attachmentIds,
+            attachments: [...forwardedAttachments, ...uploaded],
         })
     }
 

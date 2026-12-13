@@ -79,6 +79,7 @@ const createMockDb = () => ({
         Promise.resolve(params.messages.map((_, index) => ({ id: index + 1, isNew: true }))),
     ),
     deleteMessagesByRemoteIds: mock(() => Promise.resolve()),
+    relocateMessagesFromFolder: mock(() => Promise.resolve()),
     upsertAttachments: mock(() => Promise.resolve()),
     createSyncLog: mock(() => Promise.resolve(mockSyncLog())),
     updateSyncLog: mock(() => Promise.resolve()),
@@ -269,8 +270,39 @@ describe('createMailSyncService', () => {
             ])
         })
 
+        test('hasAttachments 는 inline 이 아닌 첨부가 있을 때만 true 다', async () => {
+            const accountService = createMockAccountService()
+            const inlineOnly = {
+                ...mockMessage('msg-inline-only'),
+                attachments: [{ id: 'att-logo', filename: 'logo.png', mimeType: 'image/png', sizeBytes: 10, contentId: 'logo', isInline: true }],
+            }
+            const withFile = {
+                ...mockMessage('msg-with-file'),
+                attachments: [
+                    { id: 'att-logo', filename: 'logo.png', mimeType: 'image/png', sizeBytes: 10, contentId: 'logo', isInline: true },
+                    { id: 'att-pdf', filename: 'doc.pdf', mimeType: 'application/pdf', sizeBytes: 20, contentId: null, isInline: false },
+                ],
+            }
+            accountService._provider.fetchMessages = mock(() =>
+                Promise.resolve({ messages: [inlineOnly, withFile, mockMessage('msg-plain')], deletedIds: [], newSyncCursor: 'cursor-has-att' }),
+            )
+            const deps = createDeps({ accountService })
+            const service = createMailSyncService(deps)
+            await service.syncAccount(1, 'user-1')
+
+            const upserted = deps.db.upsertMessages.mock.calls[0][0] as { messages: { remoteMessageId: string; hasAttachments: boolean }[] }
+            expect(upserted.messages.map((m) => [m.remoteMessageId, m.hasAttachments])).toEqual([
+                ['msg-inline-only', false],
+                ['msg-with-file', true],
+                ['msg-plain', false],
+            ])
+        })
+
         test('삭제를 folderId 스코프로 위임한다', async () => {
             const accountService = createMockAccountService()
+            accountService._provider.fetchFolders = mock(() =>
+                Promise.resolve([{ id: 'ARCHIVE', name: 'Archive', type: 'archive' as const, messageCount: 0, unreadCount: 0 }]),
+            ) as never
             accountService._provider.fetchMessages = mock(() =>
                 Promise.resolve({
                     messages: [],
@@ -295,6 +327,9 @@ describe('createMailSyncService', () => {
 
         test('메시지를 folderId 와 함께 upsert 한다', async () => {
             const accountService = createMockAccountService()
+            accountService._provider.fetchFolders = mock(() =>
+                Promise.resolve([{ id: 'ARCHIVE', name: 'Archive', type: 'archive' as const, messageCount: 0, unreadCount: 0 }]),
+            ) as never
             const deps = createDeps({
                 accountService,
                 db: { getFoldersByAccount: mock(() => Promise.resolve([mockFolder({ id: 7, remoteFolderId: 'ARCHIVE', type: 'archive' })])) },
@@ -454,6 +489,12 @@ describe('createMailSyncService', () => {
 
         test('증분 동기화에서 한 폴더가 실패해도 나머지 폴더를 끝까지 동기화한 뒤 MAIL_PROVIDER_ERROR 를 던진다', async () => {
             const accountService = createMockAccountService()
+            accountService._provider.fetchFolders = mock(() =>
+                Promise.resolve([
+                    { id: 'BROKEN', name: 'Broken', type: 'custom' as const, messageCount: 0, unreadCount: 0 },
+                    { id: 'INBOX', name: 'Inbox', type: 'inbox' as const, messageCount: 0, unreadCount: 0 },
+                ]),
+            ) as never
             accountService._provider.fetchMessages = mock((params: { folderId: string }) =>
                 params.folderId === 'BROKEN'
                     ? Promise.reject(new Error('folder failed'))
@@ -953,6 +994,329 @@ describe('createMailSyncService', () => {
             await service.syncHistorical(1, 'user-1', {})
 
             expect(deps.db.upsertMessages).toHaveBeenCalledWith(expect.objectContaining({ identityScope: 'account' }))
+        })
+
+        test('IMAP 결과에는 라벨 제거가 없으므로 폴더 이동 반영을 호출하지 않는다', async () => {
+            const accountService = createMockAccountService('imap')
+            const deps = createDeps({ accountService })
+            const service = createMailSyncService(deps)
+            await service.syncAccount(1, 'user-1')
+
+            expect(deps.db.relocateMessagesFromFolder).not.toHaveBeenCalled()
+        })
+    })
+
+    describe('원격 폴더 목록 기준 동기화 대상', () => {
+        const remoteFolder = (id: string, type: 'inbox' | 'custom' = 'custom') => ({ id, name: id, type, messageCount: 0, unreadCount: 0 })
+
+        test('증분 동기화는 원격에서 사라진 폴더를 건너뛰고 성공으로 끝내며 그 폴더 행은 지우지 않는다', async () => {
+            const accountService = createMockAccountService()
+            accountService._provider.fetchFolders = mock(() => Promise.resolve([remoteFolder('INBOX', 'inbox')])) as never
+            const deps = createDeps({
+                accountService,
+                db: {
+                    getFoldersByAccount: mock(() =>
+                        Promise.resolve([
+                            mockFolder({ id: 1, remoteFolderId: 'INBOX', syncCursor: '10' }),
+                            mockFolder({ id: 2, remoteFolderId: 'OLD', type: 'custom', syncCursor: '20' }),
+                        ]),
+                    ),
+                },
+            })
+            const service = createMailSyncService(deps)
+            await service.syncAccount(1, 'user-1')
+
+            expect(accountService._provider.fetchMessages).toHaveBeenCalledTimes(1)
+            expect(accountService._provider.fetchMessages).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'INBOX' }))
+            expect(accountService.updateSyncStatus).toHaveBeenCalledWith(1, 'success')
+            expect(deps.db.upsertFolder).not.toHaveBeenCalledWith(expect.objectContaining({ remoteFolderId: 'OLD' }))
+            expect(deps.db.updateFolderCounts).not.toHaveBeenCalledWith(2, expect.anything(), expect.anything())
+        })
+
+        test('초기 동기화(순차)도 사라진 폴더 때문에 뒤 폴더 동기화가 멈추지 않는다', async () => {
+            const accountService = createMockAccountService()
+            accountService._provider.fetchFolders = mock(() => Promise.resolve([remoteFolder('INBOX', 'inbox')])) as never
+            accountService._provider.fetchMessages = mock((params: { folderId: string }) =>
+                params.folderId === 'OLD'
+                    ? Promise.reject(new Error('Mailbox does not exist'))
+                    : Promise.resolve({ messages: [mockMessage('ok-1')], deletedIds: [], newSyncCursor: '5' }),
+            ) as never
+            const deps = createDeps({
+                accountService,
+                db: {
+                    getFoldersByAccount: mock(() =>
+                        Promise.resolve([
+                            mockFolder({ id: 2, remoteFolderId: 'OLD', type: 'custom' }),
+                            mockFolder({ id: 1, remoteFolderId: 'INBOX' }),
+                        ]),
+                    ),
+                },
+            })
+            const service = createMailSyncService(deps)
+            const result = await service.syncAccount(1, 'user-1')
+
+            expect(result.added).toBe(1)
+            expect(accountService._provider.fetchMessages).toHaveBeenCalledTimes(1)
+            expect(deps.db.updateFolderSyncCursor).toHaveBeenCalledWith(1, '5')
+        })
+
+        test('folderId 로 원격에 없는 폴더를 지정하면 동기화하지 않고 0 결과로 끝낸다', async () => {
+            const accountService = createMockAccountService()
+            accountService._provider.fetchFolders = mock(() => Promise.resolve([remoteFolder('INBOX', 'inbox')])) as never
+            const deps = createDeps({
+                accountService,
+                db: {
+                    getFoldersByAccount: mock(() =>
+                        Promise.resolve([
+                            mockFolder({ id: 1, remoteFolderId: 'INBOX' }),
+                            mockFolder({ id: 2, remoteFolderId: 'OLD', type: 'custom' }),
+                        ]),
+                    ),
+                },
+            })
+            const service = createMailSyncService(deps)
+            const result = await service.syncAccount(1, 'user-1', 2)
+
+            expect(accountService._provider.fetchMessages).not.toHaveBeenCalled()
+            expect(result.added).toBe(0)
+        })
+
+        test('historical 의 대상 폴더 자동 선택도 원격 목록에 있는 폴더 중에서 고른다', async () => {
+            const accountService = createMockAccountService()
+            accountService._provider.fetchFolders = mock(() => Promise.resolve([remoteFolder('INBOX', 'inbox')])) as never
+            const folders = [
+                mockFolder({ id: 1, remoteFolderId: 'OLD_INBOX', type: 'inbox' }),
+                mockFolder({ id: 2, remoteFolderId: 'INBOX', type: 'inbox' }),
+            ]
+            const deps = createDeps({
+                accountService,
+                db: {
+                    getFoldersByAccount: mock(() => Promise.resolve(folders)),
+                    getFolderById: mock((id: number) => Promise.resolve(folders.find((folder) => folder.id === id) ?? null)) as never,
+                },
+            })
+            const service = createMailSyncService(deps)
+            const result = await service.syncHistorical(1, 'user-1', {})
+
+            expect(result.folderId).toBe(2)
+            expect(accountService._provider.fetchMessages).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'INBOX' }))
+        })
+    })
+
+    describe('Gmail 라벨 제거와 실제 삭제 구분', () => {
+        type StoredRow = { id: number; folderId: number; remoteMessageId: string }
+        type FolderScript = {
+            messages?: ReturnType<typeof mockMessage>[]
+            deletedIds?: string[]
+            removedFromFolder?: { id: string; remainingFolderIds: string[] }[]
+            delayMs?: number
+        }
+
+        const INBOX_FOLDER_ID = 1
+        const WORK_FOLDER_ID = 2
+        const TRASH_FOLDER_ID = 3
+        const gmailFolders = [
+            mockFolder({ id: INBOX_FOLDER_ID, remoteFolderId: 'INBOX', type: 'inbox', syncCursor: 'h-1' }),
+            mockFolder({ id: WORK_FOLDER_ID, remoteFolderId: 'Label_Work', name: 'Work', type: 'custom', syncCursor: 'h-1' }),
+            mockFolder({ id: TRASH_FOLDER_ID, remoteFolderId: 'TRASH', name: 'Trash', type: 'trash', syncCursor: 'h-1' }),
+        ]
+        const gmailRemoteFolders = [
+            { id: 'INBOX', name: 'INBOX', type: 'inbox' as const, messageCount: 0, unreadCount: 0 },
+            { id: 'Label_Work', name: 'Work', type: 'custom' as const, messageCount: 0, unreadCount: 0 },
+            { id: 'TRASH', name: 'TRASH', type: 'trash' as const, messageCount: 0, unreadCount: 0 },
+        ]
+
+        const createRowStore = (initialRows: Omit<StoredRow, 'id'>[]) => {
+            let nextId = 100
+            let rows: StoredRow[] = initialRows.map((row) => ({ ...row, id: nextId++ }))
+            const isSameMessage = (row: StoredRow, remoteMessageId: string, identityScope: 'account' | 'folder', folderId: number) =>
+                row.remoteMessageId === remoteMessageId && (identityScope === 'account' || row.folderId === folderId)
+
+            return {
+                rows: () => rows,
+                db: {
+                    upsertMessages: mock(
+                        (params: { folderId: number; identityScope: 'account' | 'folder'; messages: { remoteMessageId: string }[] }) =>
+                            Promise.resolve(
+                                params.messages.map((message) => {
+                                    const existing = rows.find((row) =>
+                                        isSameMessage(row, message.remoteMessageId, params.identityScope, params.folderId),
+                                    )
+                                    if (existing) return { id: existing.id, isNew: false }
+                                    const inserted = { id: nextId++, folderId: params.folderId, remoteMessageId: message.remoteMessageId }
+                                    rows = [...rows, inserted]
+                                    return { id: inserted.id, isNew: true }
+                                }),
+                            ),
+                    ),
+                    deleteMessagesByRemoteIds: mock((params: { folderId: number; identityScope: 'account' | 'folder'; remoteIds: string[] }) => {
+                        rows = rows.filter(
+                            (row) => !params.remoteIds.some((remoteId) => isSameMessage(row, remoteId, params.identityScope, params.folderId)),
+                        )
+                        return Promise.resolve()
+                    }),
+                    relocateMessagesFromFolder: mock(
+                        (params: { fromFolderId: number; moves: { remoteMessageId: string; toFolderId: number | null }[] }) => {
+                            for (const move of params.moves) {
+                                const source = rows.find(
+                                    (row) => row.remoteMessageId === move.remoteMessageId && row.folderId === params.fromFolderId,
+                                )
+                                if (!source) continue
+                                const toFolderId = move.toFolderId
+                                const hasTargetRow = rows.some((row) => row.remoteMessageId === move.remoteMessageId && row.folderId === toFolderId)
+                                rows =
+                                    toFolderId === null || hasTargetRow
+                                        ? rows.filter((row) => row !== source)
+                                        : rows.map((row) => (row === source ? { ...row, folderId: toFolderId } : row))
+                            }
+                            return Promise.resolve()
+                        },
+                    ),
+                    countsByFolder: mock((folderId: number) =>
+                        Promise.resolve({ messageCount: rows.filter((row) => row.folderId === folderId).length, unreadCount: 0 }),
+                    ),
+                },
+            }
+        }
+
+        const runGmailSync = async (initialRows: Omit<StoredRow, 'id'>[], scripts: Record<string, FolderScript>) => {
+            const store = createRowStore(initialRows)
+            const accountService = createMockAccountService('gmail')
+            accountService._provider.fetchFolders = mock(() => Promise.resolve(gmailRemoteFolders)) as never
+            accountService._provider.fetchMessages = mock(async (params: { folderId: string }) => {
+                const script = scripts[params.folderId] ?? {}
+                if (script.delayMs) await new Promise((resolve) => setTimeout(resolve, script.delayMs))
+                return {
+                    messages: script.messages ?? [],
+                    deletedIds: script.deletedIds ?? [],
+                    removedFromFolder: script.removedFromFolder ?? [],
+                    newSyncCursor: 'h-2',
+                }
+            }) as never
+            const deps = createDeps({ accountService, db: { getFoldersByAccount: mock(() => Promise.resolve(gmailFolders)), ...store.db } })
+            const service = createMailSyncService(deps)
+            const result = await service.syncAccount(1, 'user-1')
+            return { result, rows: store.rows(), deps }
+        }
+
+        test('받은편지함에서만 빠진(보관) 메일은 그 폴더 행만 지우고 계정 전체 삭제를 하지 않는다', async () => {
+            const { result, rows, deps } = await runGmailSync([{ folderId: INBOX_FOLDER_ID, remoteMessageId: 'm1' }], {
+                INBOX: { removedFromFolder: [{ id: 'm1', remainingFolderIds: ['CATEGORY_UPDATES', 'IMPORTANT'] }] },
+            })
+
+            expect(rows).toEqual([])
+            expect(result.deleted).toBe(1)
+            expect(deps.db.deleteMessagesByRemoteIds).not.toHaveBeenCalled()
+            expect(deps.db.relocateMessagesFromFolder).toHaveBeenCalledWith({
+                accountId: 1,
+                fromFolderId: INBOX_FOLDER_ID,
+                moves: [{ remoteMessageId: 'm1', toFolderId: null }],
+            })
+        })
+
+        test('다른 동기화 대상 라벨에 남아 있으면 같은 행(PK)을 그 폴더로 옮기고 두 폴더 카운트를 다시 센다', async () => {
+            const { result, rows, deps } = await runGmailSync([{ folderId: INBOX_FOLDER_ID, remoteMessageId: 'm1' }], {
+                INBOX: { removedFromFolder: [{ id: 'm1', remainingFolderIds: ['Label_Work', 'IMPORTANT'] }] },
+            })
+
+            expect(rows).toEqual([{ id: 100, folderId: WORK_FOLDER_ID, remoteMessageId: 'm1' }])
+            expect(result.deleted).toBe(0)
+            expect(deps.db.updateFolderCounts).toHaveBeenCalledWith(INBOX_FOLDER_ID, 0, 0)
+            expect(deps.db.updateFolderCounts).toHaveBeenCalledWith(WORK_FOLDER_ID, 1, 0)
+        })
+
+        test('행이 이미 다른 폴더에 있으면 라벨 제거는 그 행을 건드리지 않는다', async () => {
+            const { rows } = await runGmailSync([{ folderId: WORK_FOLDER_ID, remoteMessageId: 'm1' }], {
+                INBOX: { removedFromFolder: [{ id: 'm1', remainingFolderIds: [] }] },
+            })
+
+            expect(rows).toEqual([{ id: 100, folderId: WORK_FOLDER_ID, remoteMessageId: 'm1' }])
+        })
+
+        test('같은 회차에 INBOX 제거와 Work 추가가 오면 어느 폴더가 먼저 끝나도 행은 하나이고 Work 에 남는다', async () => {
+            const scenarios = [
+                { inboxDelayMs: 0, workDelayMs: 20 },
+                { inboxDelayMs: 20, workDelayMs: 0 },
+            ]
+            for (const { inboxDelayMs, workDelayMs } of scenarios) {
+                const { rows } = await runGmailSync([{ folderId: INBOX_FOLDER_ID, remoteMessageId: 'm1' }], {
+                    INBOX: { removedFromFolder: [{ id: 'm1', remainingFolderIds: ['Label_Work'] }], delayMs: inboxDelayMs },
+                    Label_Work: { messages: [mockMessage('m1')], delayMs: workDelayMs },
+                })
+
+                expect(rows).toEqual([{ id: 100, folderId: WORK_FOLDER_ID, remoteMessageId: 'm1' }])
+            }
+        })
+
+        test('휴지통으로 옮긴 메일은 다른 라벨이 남아 있어도 휴지통 폴더로 옮긴다', async () => {
+            const { rows } = await runGmailSync([{ folderId: INBOX_FOLDER_ID, remoteMessageId: 'm1' }], {
+                INBOX: { removedFromFolder: [{ id: 'm1', remainingFolderIds: ['Label_Work', 'TRASH'] }], delayMs: 10 },
+                TRASH: { messages: [mockMessage('m1')] },
+            })
+
+            expect(rows).toEqual([{ id: 100, folderId: TRASH_FOLDER_ID, remoteMessageId: 'm1' }])
+        })
+
+        test('실제 삭제(messagesDeleted)는 계정 범위로 지워 다른 폴더 행도 사라진다', async () => {
+            const { result, rows, deps } = await runGmailSync([{ folderId: WORK_FOLDER_ID, remoteMessageId: 'm1' }], {
+                INBOX: { deletedIds: ['m1'] },
+            })
+
+            expect(rows).toEqual([])
+            expect(result.deleted).toBe(1)
+            expect(deps.db.deleteMessagesByRemoteIds).toHaveBeenCalledWith({
+                accountId: 1,
+                folderId: INBOX_FOLDER_ID,
+                identityScope: 'account',
+                remoteIds: ['m1'],
+            })
+        })
+
+        test('옮길 폴더에 같은 메시지 행이 이미 있으면 unique 충돌 대신 옮기던 행을 지우고 대상 행을 남긴다', async () => {
+            const { rows } = await runGmailSync(
+                [
+                    { folderId: INBOX_FOLDER_ID, remoteMessageId: 'm1' },
+                    { folderId: WORK_FOLDER_ID, remoteMessageId: 'm1' },
+                ],
+                { INBOX: { removedFromFolder: [{ id: 'm1', remainingFolderIds: ['Label_Work'] }] } },
+            )
+
+            expect(rows).toEqual([{ id: 101, folderId: WORK_FOLDER_ID, remoteMessageId: 'm1' }])
+        })
+
+        test('남은 라벨이 여러 동기화 폴더면 휴지통·스팸이 아니면 가장 먼저 만든(id 가 작은) 폴더로 정한다', async () => {
+            const { deps } = await runGmailSync([{ folderId: TRASH_FOLDER_ID, remoteMessageId: 'm1' }], {
+                TRASH: { removedFromFolder: [{ id: 'm1', remainingFolderIds: ['Label_Work', 'INBOX'] }] },
+            })
+
+            expect(deps.db.relocateMessagesFromFolder).toHaveBeenCalledWith(
+                expect.objectContaining({ fromFolderId: TRASH_FOLDER_ID, moves: [{ remoteMessageId: 'm1', toFolderId: INBOX_FOLDER_ID }] }),
+            )
+        })
+
+        test('라벨 제거 반영이 실패하면 그 폴더 커서를 전진시키지 않는다', async () => {
+            const accountService = createMockAccountService('gmail')
+            accountService._provider.fetchFolders = mock(() => Promise.resolve(gmailRemoteFolders)) as never
+            accountService._provider.fetchMessages = mock((params: { folderId: string }) =>
+                Promise.resolve({
+                    messages: [],
+                    deletedIds: [],
+                    removedFromFolder: params.folderId === 'INBOX' ? [{ id: 'm1', remainingFolderIds: [] }] : [],
+                    newSyncCursor: 'h-2',
+                }),
+            ) as never
+            const deps = createDeps({
+                accountService,
+                db: {
+                    getFoldersByAccount: mock(() => Promise.resolve(gmailFolders)),
+                    relocateMessagesFromFolder: mock(() => Promise.reject(new Error('lock wait timeout'))),
+                },
+            })
+            const service = createMailSyncService(deps)
+
+            await expect(service.syncAccount(1, 'user-1')).rejects.toMatchObject({ code: 'MAIL_PROVIDER_ERROR' })
+            expect(deps.db.updateFolderSyncCursor).not.toHaveBeenCalledWith(INBOX_FOLDER_ID, 'h-2')
+            expect(deps.db.updateFolderSyncCursor).toHaveBeenCalledWith(WORK_FOLDER_ID, 'h-2')
         })
     })
 })

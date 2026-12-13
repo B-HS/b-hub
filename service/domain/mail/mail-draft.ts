@@ -35,7 +35,18 @@ type DraftInsert = {
 type DraftUpdate = Partial<
     Pick<
         MailMessage,
-        'toAddresses' | 'ccAddresses' | 'bccAddresses' | 'subject' | 'bodyHtml' | 'bodyText' | 'snippet' | 'inReplyTo' | 'referencesHeader'
+        | 'accountId'
+        | 'folderId'
+        | 'fromAddress'
+        | 'toAddresses'
+        | 'ccAddresses'
+        | 'bccAddresses'
+        | 'subject'
+        | 'bodyHtml'
+        | 'bodyText'
+        | 'snippet'
+        | 'inReplyTo'
+        | 'referencesHeader'
     >
 >
 
@@ -163,6 +174,7 @@ export const createMailDraftService = (deps: MailDraftServiceDeps) => {
         userId: string,
         draftId: number,
         input: {
+            accountId?: number
             to?: EmailAddress[]
             cc?: EmailAddress[]
             bcc?: EmailAddress[]
@@ -176,6 +188,13 @@ export const createMailDraftService = (deps: MailDraftServiceDeps) => {
         const draft = await assertDraftOwnership(userId, draftId)
 
         const updateData: DraftUpdate = {}
+        if (input.accountId !== undefined && input.accountId !== draft.accountId) {
+            const account = await deps.accountService.getById(input.accountId, userId)
+            const folder = await ensureDraftsFolder(input.accountId)
+            updateData.accountId = input.accountId
+            updateData.folderId = folder.id
+            updateData.fromAddress = { name: account.displayName ?? '', address: account.email }
+        }
         if (input.to !== undefined) updateData.toAddresses = input.to
         if (input.cc !== undefined) updateData.ccAddresses = input.cc
         if (input.bcc !== undefined) updateData.bccAddresses = input.bcc
@@ -191,6 +210,7 @@ export const createMailDraftService = (deps: MailDraftServiceDeps) => {
         }
 
         if (Object.keys(updateData).length > 0) await deps.db.updateDraft(draftId, updateData)
+        if (updateData.folderId !== undefined) await Promise.all([refreshFolderCounts(draft.folderId), refreshFolderCounts(updateData.folderId)])
 
         const updated = await deps.db.getMessageById(draftId)
         if (!updated) throw createAppError('MAIL_MESSAGE_NOT_FOUND')

@@ -57,9 +57,15 @@ export type FetchMessagesOptions = {
     direction?: 'forward' | 'backward'
 }
 
+export type ProviderFolderRemoval = {
+    id: string
+    remainingFolderIds: string[]
+}
+
 export type ProviderSyncResult = {
     messages: ProviderMessage[]
     deletedIds: string[]
+    removedFromFolder?: ProviderFolderRemoval[]
     newSyncCursor: string | null
     totalEstimate?: number
 }
@@ -68,6 +74,7 @@ export type ComposeAttachment = {
     content: Buffer
     filename: string
     mimeType: string
+    contentId?: string
 }
 
 export type ComposeEmailData = {
@@ -79,6 +86,7 @@ export type ComposeEmailData = {
     bodyText?: string
     inReplyTo?: string
     references?: string
+    threadId?: string
     attachmentIds?: number[]
     attachments?: ComposeAttachment[]
 }

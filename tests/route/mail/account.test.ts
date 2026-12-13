@@ -197,6 +197,18 @@ describe('PATCH /mail/accounts/:accountId', () => {
         expect(res.status).toBe(200)
         expect(deps.mailAccountService.update).toHaveBeenCalledWith(1, 'user-1', expect.objectContaining({ signature: '-- \nNew sig' }))
     })
+
+    test('displayName 에 null 을 보내면 이름을 지우도록 null 을 그대로 넘긴다', async () => {
+        const { app, deps } = createApp()
+        const res = await app.request('/mail/accounts/1', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ displayName: null }),
+        })
+        expect(res.status).toBe(200)
+        expect(await res.json()).toEqual({ success: true, data: { updated: true } })
+        expect(deps.mailAccountService.update).toHaveBeenCalledWith(1, 'user-1', { displayName: null })
+    })
 })
 
 describe('DELETE /mail/accounts/:accountId', () => {

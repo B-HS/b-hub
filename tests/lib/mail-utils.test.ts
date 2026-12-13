@@ -9,7 +9,40 @@ import {
     maskProviderError,
     deriveThreadId,
     isLocalMailFolder,
+    extractReferencedContentIds,
+    sanitizeQuotedFilename,
 } from '../../lib/mail-utils'
+
+describe('sanitizeQuotedFilename', () => {
+    test('quoted-string 을 깨는 따옴표·역슬래시를 _ 로 바꾸고 나머지는 그대로 둔다', () => {
+        expect(sanitizeQuotedFilename('re"port\\v1 보고서.pdf')).toBe('re_port_v1 보고서.pdf')
+        expect(sanitizeQuotedFilename('plain.txt')).toBe('plain.txt')
+    })
+})
+
+describe('extractReferencedContentIds', () => {
+    test('본문의 cid: 참조를 모은다', () => {
+        const ids = extractReferencedContentIds(`<img src="cid:logo@x"><img src='CID:photo.png@01D9'><img src=cid:bare>`)
+        expect(ids.has('logo@x')).toBe(true)
+        expect(ids.has('photo.png@01D9')).toBe(true)
+        expect(ids.has('bare')).toBe(true)
+    })
+
+    test('퍼센트 인코딩된 참조는 디코딩한 값도 넣는다', () => {
+        const ids = extractReferencedContentIds('<img src="cid:part%401">')
+        expect(ids.has('part%401')).toBe(true)
+        expect(ids.has('part@1')).toBe(true)
+    })
+
+    test('잘못된 퍼센트 인코딩도 원래 값으로 넣는다', () => {
+        expect(extractReferencedContentIds('<img src="cid:bad%zz">').has('bad%zz')).toBe(true)
+    })
+
+    test('본문이 없으면 빈 집합이다', () => {
+        expect(extractReferencedContentIds(null).size).toBe(0)
+        expect(extractReferencedContentIds('<p>no images</p>').size).toBe(0)
+    })
+})
 
 describe('sanitizeHeaderValue', () => {
     test('일반 문자열을 그대로 반환한다', () => {

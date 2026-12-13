@@ -21,6 +21,7 @@ export const mailDraftCreateSchema = z.object({
 })
 
 export const mailDraftUpdateSchema = z.object({
+    accountId: z.number().int().positive().optional(),
     to: z.array(emailAddressSchema).optional(),
     cc: z.array(emailAddressSchema).optional(),
     bcc: z.array(emailAddressSchema).optional(),

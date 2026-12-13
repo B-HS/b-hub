@@ -29,7 +29,7 @@ export const mailAccountCreateSchema = z.object({
 })
 
 export const mailAccountUpdateSchema = z.object({
-    displayName: z.string().max(100).optional(),
+    displayName: z.string().max(100).nullable().optional(),
     signature: z.string().max(10000).nullable().optional(),
     isActive: z.boolean().optional(),
 })

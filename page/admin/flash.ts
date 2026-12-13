@@ -14,6 +14,7 @@ export const FLASH_ERROR_MESSAGE: Record<string, string> = {
     ai_credentials_invalid: 'AI 자격증명 검증에 실패했습니다. 입력값을 확인한 뒤 다시 시도해 주세요.',
     ai_reauth_required: 'AI 프로바이더 재인증이 필요합니다. 자격증명을 다시 등록해 주세요.',
     not_configured: '해당 기능이 아직 구성되지 않았습니다.',
+    connection_failed: '연결 테스트에 실패했습니다. 계정 연결 정보를 확인해 주세요.',
     unknown: DEFAULT_ERR_MESSAGE,
 }
 

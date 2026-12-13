@@ -215,6 +215,89 @@ describe('createMailDraftService', () => {
             const service = createMailDraftService(deps)
             await expect(service.updateDraft('user-1', 999, { subject: 'x' })).rejects.toMatchObject({ code: 'MAIL_MESSAGE_NOT_FOUND' })
         })
+
+        describe('accountId 로 보내는 계정 바꾸기', () => {
+            const createSwitchAccountService = () => ({
+                ...(createMockAccountService() as Record<string, unknown>),
+                getById: mock((accountId: number) =>
+                    accountId === 2
+                        ? Promise.resolve({ id: 2, userId: 'user-1', email: 'other@test.com', displayName: 'Other' })
+                        : Promise.reject({ code: 'MAIL_ACCOUNT_NOT_FOUND', message: 'x', statusCode: 404 }),
+                ),
+            })
+            const findDraftsFolderByAccount = mock((accountId: number) =>
+                Promise.resolve(mockDraftsFolder({ id: accountId === 2 ? 19 : 9, accountId })),
+            )
+
+            test('그 계정의 drafts 폴더로 옮기고 보낸 사람을 바꾼 뒤 두 폴더 카운트를 다시 센다', async () => {
+                const accountService = createSwitchAccountService()
+                const deps = createDeps({ accountService, db: { findDraftsFolder: findDraftsFolderByAccount } })
+                const service = createMailDraftService(deps)
+                await service.updateDraft('user-1', 100, { accountId: 2, subject: 'Moved' })
+
+                expect(accountService.getById).toHaveBeenCalledWith(2, 'user-1')
+                expect(deps.db.updateDraft).toHaveBeenCalledWith(
+                    100,
+                    expect.objectContaining({
+                        accountId: 2,
+                        folderId: 19,
+                        fromAddress: { name: 'Other', address: 'other@test.com' },
+                        subject: 'Moved',
+                    }),
+                )
+                expect(deps.db.countMessagesByFolder).toHaveBeenCalledWith(9)
+                expect(deps.db.countMessagesByFolder).toHaveBeenCalledWith(19)
+                expect(deps.db.updateFolderCounts).toHaveBeenCalledWith(9, 1, 0)
+                expect(deps.db.updateFolderCounts).toHaveBeenCalledWith(19, 1, 0)
+            })
+
+            test('그 계정에 drafts 폴더가 없으면 지금 방식으로 만든다', async () => {
+                const accountService = createSwitchAccountService()
+                const deps = createDeps({
+                    accountService,
+                    db: {
+                        findDraftsFolder: mock(() => Promise.resolve(null)),
+                        createDraftsFolder: mock((data: { accountId: number }) =>
+                            Promise.resolve(mockDraftsFolder({ id: 29, accountId: data.accountId })),
+                        ),
+                    },
+                })
+                const service = createMailDraftService(deps)
+                await service.updateDraft('user-1', 100, { accountId: 2 })
+
+                expect(deps.db.createDraftsFolder).toHaveBeenCalledWith({
+                    accountId: 2,
+                    remoteFolderId: '__local_drafts__',
+                    name: 'Drafts',
+                    type: 'drafts',
+                })
+                expect(deps.db.updateDraft).toHaveBeenCalledWith(100, expect.objectContaining({ accountId: 2, folderId: 29 }))
+            })
+
+            test('소유하지 않은 계정이면 MAIL_ACCOUNT_NOT_FOUND 이고 아무것도 바꾸지 않는다', async () => {
+                const accountService = createSwitchAccountService()
+                const deps = createDeps({ accountService, db: { findDraftsFolder: findDraftsFolderByAccount } })
+                const service = createMailDraftService(deps)
+
+                await expect(service.updateDraft('user-1', 100, { accountId: 3, subject: 'x' })).rejects.toMatchObject({
+                    code: 'MAIL_ACCOUNT_NOT_FOUND',
+                })
+                expect(deps.db.updateDraft).not.toHaveBeenCalled()
+                expect(deps.db.updateFolderCounts).not.toHaveBeenCalled()
+            })
+
+            test('지금 계정과 같으면 폴더·보낸 사람을 건드리지 않는다', async () => {
+                const accountService = createSwitchAccountService()
+                const deps = createDeps({ accountService })
+                const service = createMailDraftService(deps)
+                await service.updateDraft('user-1', 100, { accountId: 1, subject: 'Same' })
+
+                expect(accountService.getById).not.toHaveBeenCalled()
+                const updateArg = deps.db.updateDraft.mock.calls[0][1] as Record<string, unknown>
+                expect(updateArg).toEqual({ subject: 'Same' })
+                expect(deps.db.updateFolderCounts).not.toHaveBeenCalled()
+            })
+        })
     })
 
     describe('deleteDraft', () => {
