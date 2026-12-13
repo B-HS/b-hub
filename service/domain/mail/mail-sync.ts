@@ -54,6 +54,11 @@ type MailSyncDb = {
         identityScope: 'account' | 'folder'
         remoteIds: string[]
     }) => Promise<void>
+    relocateMessagesFromFolder: (params: {
+        accountId: number
+        fromFolderId: number
+        moves: { remoteMessageId: string; toFolderId: number | null }[]
+    }) => Promise<void>
 
     upsertAttachments: (
         items: {
@@ -119,6 +124,15 @@ const SYNC_ERROR_MESSAGE_MAX_LENGTH = 2000
 
 const truncate = (value: string | null | undefined, maxLength: number) => (value == null ? null : value.slice(0, maxLength))
 
+const toRemoteFolderKey = (remoteFolderId: string) => remoteFolderId.slice(0, REMOTE_FOLDER_ID_MAX_LENGTH)
+
+const pickRelocationTargetId = (remainingFolderIds: string[], syncableFolderByRemoteId: Map<string, MailFolder>) => {
+    const candidates = remainingFolderIds.flatMap((remoteFolderId) => syncableFolderByRemoteId.get(toRemoteFolderKey(remoteFolderId)) ?? [])
+    if (candidates.length === 0) return null
+    const junkFolder = candidates.find((candidate) => candidate.type === 'trash') ?? candidates.find((candidate) => candidate.type === 'spam')
+    return junkFolder?.id ?? Math.min(...candidates.map((candidate) => candidate.id))
+}
+
 export const createMailSyncService = (deps: MailSyncServiceDeps) => {
     const upsertMessagesFromProvider = async (
         accountId: number,
@@ -149,7 +163,7 @@ export const createMailSyncService = (deps: MailSyncServiceDeps) => {
                 isRead: msg.isRead,
                 isStarred: msg.isStarred,
                 isDraft: msg.isDraft,
-                hasAttachments: msg.attachments.length > 0,
+                hasAttachments: msg.attachments.some((attachment) => !attachment.isInline),
                 sentAt: msg.sentAt,
                 receivedAt: msg.receivedAt,
                 uid: msg.uid ?? null,
@@ -190,7 +204,14 @@ export const createMailSyncService = (deps: MailSyncServiceDeps) => {
         return { added, updated }
     }
 
-    const syncFolder = async (provider: MailProvider, accountId: number, accountProvider: string, folder: MailFolder, fallbackCursor?: string) => {
+    const syncFolder = async (
+        provider: MailProvider,
+        accountId: number,
+        accountProvider: string,
+        folder: MailFolder,
+        syncableFolderByRemoteId: Map<string, MailFolder>,
+        fallbackCursor?: string,
+    ) => {
         const identityScope = accountProvider === GMAIL_PROVIDER ? 'account' : 'folder'
         const cursor = folder.syncCursor ?? fallbackCursor ?? undefined
         const result = await provider.fetchMessages({
@@ -205,14 +226,26 @@ export const createMailSyncService = (deps: MailSyncServiceDeps) => {
             await deps.db.deleteMessagesByRemoteIds({ accountId, folderId: folder.id, identityScope, remoteIds: result.deletedIds })
         }
 
+        const moves = (result.removedFromFolder ?? []).map((removal) => ({
+            remoteMessageId: removal.id,
+            toFolderId: pickRelocationTargetId(removal.remainingFolderIds, syncableFolderByRemoteId),
+        }))
+        if (moves.length > 0) {
+            await deps.db.relocateMessagesFromFolder({ accountId, fromFolderId: folder.id, moves })
+        }
+
         if (result.newSyncCursor) {
             await deps.db.updateFolderSyncCursor(folder.id, result.newSyncCursor)
         }
 
-        const counts = await deps.db.countsByFolder(folder.id)
-        await deps.db.updateFolderCounts(folder.id, counts.messageCount, counts.unreadCount)
+        const relocatedFolderIds = moves.flatMap((move) => (move.toFolderId === null ? [] : [move.toFolderId]))
+        for (const countedFolderId of new Set([folder.id, ...relocatedFolderIds])) {
+            const counts = await deps.db.countsByFolder(countedFolderId)
+            await deps.db.updateFolderCounts(countedFolderId, counts.messageCount, counts.unreadCount)
+        }
 
-        return { added, updated, deleted: result.deletedIds.length }
+        const removedCount = moves.filter((move) => move.toFolderId === null).length
+        return { added, updated, deleted: result.deletedIds.length + removedCount }
     }
 
     const syncAccount = async (accountId: number, userId: string, folderId?: number) => {
@@ -245,6 +278,7 @@ export const createMailSyncService = (deps: MailSyncServiceDeps) => {
                 const isIncremental = existingFolders.some((f) => f.syncCursor)
 
                 const folders = await provider.fetchFolders({ includeCounts: !isIncremental })
+                const remoteFolderKeys = new Set(folders.map((f) => toRemoteFolderKey(f.id)))
                 await Promise.all(
                     folders.map((f) =>
                         deps.db.upsertFolder({
@@ -266,12 +300,15 @@ export const createMailSyncService = (deps: MailSyncServiceDeps) => {
                 let totalUpdated = 0
                 let totalDeleted = 0
 
-                const syncableFolders = dbFolders.filter((f) => !isLocalMailFolder(f.remoteFolderId))
+                const syncableFolders = dbFolders.filter((f) => !isLocalMailFolder(f.remoteFolderId) && remoteFolderKeys.has(f.remoteFolderId))
+                const syncableFolderByRemoteId = new Map(syncableFolders.map((f) => [f.remoteFolderId, f]))
                 const foldersToSync = folderId ? syncableFolders.filter((f) => f.id === folderId) : syncableFolders
 
                 if (isIncremental) {
                     const results = await Promise.allSettled(
-                        foldersToSync.map((folder) => syncFolder(provider, accountId, account.provider, folder, account.syncCursor ?? undefined)),
+                        foldersToSync.map((folder) =>
+                            syncFolder(provider, accountId, account.provider, folder, syncableFolderByRemoteId, account.syncCursor ?? undefined),
+                        ),
                     )
                     for (const r of results) {
                         if (r.status !== 'fulfilled') continue
@@ -283,7 +320,14 @@ export const createMailSyncService = (deps: MailSyncServiceDeps) => {
                     if (failed) throw failed.reason
                 } else {
                     for (const folder of foldersToSync) {
-                        const r = await syncFolder(provider, accountId, account.provider, folder, account.syncCursor ?? undefined)
+                        const r = await syncFolder(
+                            provider,
+                            accountId,
+                            account.provider,
+                            folder,
+                            syncableFolderByRemoteId,
+                            account.syncCursor ?? undefined,
+                        )
                         totalAdded += r.added
                         totalUpdated += r.updated
                         totalDeleted += r.deleted
@@ -351,6 +395,7 @@ export const createMailSyncService = (deps: MailSyncServiceDeps) => {
             let targetFolderId = options.folderId
             if (!targetFolderId) {
                 const folders = await provider.fetchFolders()
+                const remoteFolderKeys = new Set(folders.map((f) => toRemoteFolderKey(f.id)))
                 await Promise.all(
                     folders.map((f) =>
                         deps.db.upsertFolder({
@@ -366,7 +411,9 @@ export const createMailSyncService = (deps: MailSyncServiceDeps) => {
                     ),
                 )
 
-                const dbFolders = (await deps.db.getFoldersByAccount(accountId)).filter((f) => !isLocalMailFolder(f.remoteFolderId))
+                const dbFolders = (await deps.db.getFoldersByAccount(accountId)).filter(
+                    (f) => !isLocalMailFolder(f.remoteFolderId) && remoteFolderKeys.has(f.remoteFolderId),
+                )
                 const inbox = dbFolders.find((f) => f.type === 'inbox')
                 targetFolderId = inbox?.id ?? dbFolders[0]?.id
             }

@@ -42,6 +42,14 @@ describe('createMailOAuthConnectService', () => {
             expect(url).toContain('prompt=consent')
         })
 
+        test('이미 받은 권한(로그인용 drive.file 등)을 잃지 않도록 include_granted_scopes=true 를 보낸다', async () => {
+            const deps = createMockDeps()
+            const service = createMailOAuthConnectService(deps)
+
+            const url = await service.generateAuthUrl('user-1', 'https://api.gumyo.net')
+            expect(new URL(url).searchParams.get('include_granted_scopes')).toBe('true')
+        })
+
         test('redirect_uri에 콜백 경로가 포함된다', async () => {
             const deps = createMockDeps()
             const service = createMailOAuthConnectService(deps)

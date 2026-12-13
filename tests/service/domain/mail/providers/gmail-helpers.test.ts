@@ -267,28 +267,69 @@ describe('getAttachments', () => {
             filename: 'doc.pdf',
             mimeType: 'application/pdf',
             sizeBytes: 1024,
-            contentId: '',
+            contentId: null,
             isInline: false,
         })
     })
 
-    test('inline 첨부파일을 식별한다', () => {
+    test('본문이 cid 로 참조하는 파트만 inline 으로 식별한다', () => {
         const payload = {
-            mimeType: 'multipart/mixed',
+            mimeType: 'multipart/related',
             body: {},
             parts: [
                 {
                     mimeType: 'image/png',
                     filename: 'logo.png',
                     body: { attachmentId: 'att-2', size: 512 },
-                    headers: [{ name: 'Content-Id', value: '<logo-cid>' }],
+                    headers: [
+                        { name: 'Content-Id', value: '<logo-cid>' },
+                        { name: 'Content-Disposition', value: 'inline; filename="logo.png"' },
+                    ],
                 },
             ],
         }
-        const result = getAttachments(payload)
+        const result = getAttachments(payload, '<p><img src="cid:logo-cid"></p>')
         expect(result).toHaveLength(1)
         expect(result[0].contentId).toBe('logo-cid')
         expect(result[0].isInline).toBe(true)
+    })
+
+    test('Content-ID 가 있어도 본문이 참조하지 않으면 inline 이 아니다', () => {
+        const payload = {
+            mimeType: 'multipart/mixed',
+            body: {},
+            parts: [
+                {
+                    mimeType: 'application/pdf',
+                    filename: 'report.pdf',
+                    body: { attachmentId: 'att-5', size: 2048 },
+                    headers: [{ name: 'Content-Id', value: '<f_abc123>' }],
+                },
+            ],
+        }
+        expect(getAttachments(payload, '<p>본문</p>')[0].isInline).toBe(false)
+        expect(getAttachments(payload)[0].isInline).toBe(false)
+    })
+
+    test('Content-Disposition 이 attachment 면 본문이 참조해도 inline 이 아니다', () => {
+        const payload = {
+            mimeType: 'multipart/mixed',
+            body: {},
+            parts: [
+                {
+                    mimeType: 'application/pdf',
+                    filename: 'report.pdf',
+                    body: { attachmentId: 'att-6', size: 2048 },
+                    headers: [
+                        { name: 'Content-Id', value: '<f_abc123>' },
+                        { name: 'Content-Disposition', value: 'attachment; filename="report.pdf"' },
+                    ],
+                },
+            ],
+        }
+        const result = getAttachments(payload, '<a href="cid:f_abc123">x</a>')
+        expect(result[0].contentId).toBe('f_abc123')
+        expect(result[0].isInline).toBe(false)
     })
 
     test('Content-Id에서 꺾쇠를 제거한다', () => {

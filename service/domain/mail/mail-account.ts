@@ -92,7 +92,11 @@ export const createMailAccountService = (deps: MailAccountServiceDeps) => {
         return result
     }
 
-    const update = async (accountId: number, userId: string, input: { displayName?: string; signature?: string | null; isActive?: boolean }) => {
+    const update = async (
+        accountId: number,
+        userId: string,
+        input: { displayName?: string | null; signature?: string | null; isActive?: boolean },
+    ) => {
         await assertOwnership(accountId, userId)
         const updateData: Partial<Pick<MailAccount, 'displayName' | 'signature' | 'isActive'>> = {}
         if (input.displayName !== undefined) updateData.displayName = input.displayName

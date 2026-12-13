@@ -75,7 +75,7 @@ export const createMailDraftRoute = (deps: MailDraftRouteDeps) => {
                     description: '수정된 임시보관 메일',
                     content: { 'application/json': { schema: resolver(z.object({ success: z.literal(true), data: mailDraftResponseSchema })) } },
                 },
-                ...errorResponses(['UNAUTHORIZED', 'MAIL_MESSAGE_NOT_FOUND']),
+                ...errorResponses(['UNAUTHORIZED', 'MAIL_ACCOUNT_NOT_FOUND', 'MAIL_MESSAGE_NOT_FOUND']),
             },
         }),
         validator('param', mailDraftParamSchema),

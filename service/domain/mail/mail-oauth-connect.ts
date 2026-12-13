@@ -56,6 +56,7 @@ export const createMailOAuthConnectService = (deps: MailOAuthConnectDeps) => {
             scope: GMAIL_SCOPES,
             access_type: 'offline',
             prompt: 'consent',
+            include_granted_scopes: 'true',
             state,
         })
 

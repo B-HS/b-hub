@@ -17,10 +17,11 @@ import {
     mailReplySchema,
     mailForwardSchema,
     mailMessageParamSchema,
+    mailMessageDetailQuerySchema,
     mailSenderListQuerySchema,
 } from '../../dto/mail/message'
 import { mailAttachmentDownloadParamSchema } from '../../dto/mail/attachment'
-import { sanitizeHeaderValue } from '../../lib/mail-utils'
+import { sanitizeHeaderValue, sanitizeQuotedFilename } from '../../lib/mail-utils'
 import type { MailMessageService } from '../../service/domain/mail/mail-message'
 import type { AuthContext } from '../../lib/hono-types'
 
@@ -114,10 +115,12 @@ export const createMailMessageRoute = (deps: MailMessageRouteDeps) => {
             responses: { 200: { description: '메시지 상세' }, ...errorResponses(['UNAUTHORIZED', 'MAIL_MESSAGE_NOT_FOUND']) },
         }),
         validator('param', mailMessageParamSchema),
+        validator('query', mailMessageDetailQuerySchema),
         withErrorHandling(
             withAuth({ getSession: deps.getSession })(async (c, user) => {
                 const { messageId } = c.req.valid('param' as never) as z.infer<typeof mailMessageParamSchema>
-                const message = await deps.mailMessageService.getById(user.id, messageId)
+                const { markRead } = c.req.valid('query' as never) as z.infer<typeof mailMessageDetailQuerySchema>
+                const message = await deps.mailMessageService.getById(user.id, messageId, { markRead })
                 return c.json(successResponse(message))
             }),
         ),
@@ -292,7 +295,14 @@ export const createMailMessageRoute = (deps: MailMessageRouteDeps) => {
             summary: '전달',
             responses: {
                 200: { description: '발송 완료' },
-                ...errorResponses(['UNAUTHORIZED', 'MAIL_MESSAGE_NOT_FOUND', 'MAIL_SEND_FAILED', 'RATE_LIMIT_EXCEEDED']),
+                ...errorResponses([
+                    'UNAUTHORIZED',
+                    'MAIL_MESSAGE_NOT_FOUND',
+                    'MAIL_SEND_FAILED',
+                    'RATE_LIMIT_EXCEEDED',
+                    'MAIL_UPLOAD_TOO_LARGE',
+                    'MAIL_ATTACHMENT_DOWNLOAD_FAILED',
+                ]),
             },
         }),
         validator('param', mailMessageParamSchema),
@@ -321,10 +331,15 @@ export const createMailMessageRoute = (deps: MailMessageRouteDeps) => {
             withAuth({ getSession: deps.getSession })(async (c, user) => {
                 const { messageId, attachmentId } = c.req.valid('param' as never) as z.infer<typeof mailAttachmentDownloadParamSchema>
                 const data = await deps.mailMessageService.downloadAttachment(user.id, messageId, attachmentId)
+                const asciiFilename = sanitizeQuotedFilename(data.filename.replace(/[^\x20-\x7e]/g, '_'))
+                const encodedFilename = encodeURIComponent(data.filename).replace(
+                    /['()*]/g,
+                    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+                )
                 return new Response(new Uint8Array(data.content), {
                     headers: {
                         'Content-Type': sanitizeHeaderValue(data.mimeType),
-                        'Content-Disposition': `attachment; filename="${encodeURIComponent(data.filename)}"`,
+                        'Content-Disposition': `attachment; filename="${asciiFilename}"; filename*=UTF-8''${encodedFilename}`,
                         'Content-Length': data.content.length.toString(),
                         'X-Content-Type-Options': 'nosniff',
                     },

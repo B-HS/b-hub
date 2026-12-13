@@ -1,4 +1,5 @@
 import type { EmailAddress, ProviderAttachment } from '../mail-provider'
+import { extractReferencedContentIds } from '../../../../lib/mail-utils'
 
 const EMBEDDED_MESSAGE_MIME_TYPE = 'message/rfc822'
 
@@ -69,8 +70,9 @@ export const getBody = (payload: Record<string, unknown>): { html: string | null
     return { html, text }
 }
 
-export const getAttachments = (payload: Record<string, unknown>): ProviderAttachment[] => {
+export const getAttachments = (payload: Record<string, unknown>, html: string | null = null): ProviderAttachment[] => {
     const attachments: ProviderAttachment[] = []
+    const referencedContentIds = extractReferencedContentIds(html)
 
     const traverse = (part: Record<string, unknown>) => {
         const body = part.body as { attachmentId?: string; size?: number }
@@ -80,14 +82,15 @@ export const getAttachments = (payload: Record<string, unknown>): ProviderAttach
         const parts = part.parts as Record<string, unknown>[] | undefined
 
         if (body?.attachmentId) {
-            const contentId = getHeader(headers, 'Content-Id')?.replace(/[<>]/g, '') ?? null
+            const contentId = getHeader(headers, 'Content-Id').replace(/[<>]/g, '').trim() || null
+            const isAttachmentDisposition = getHeader(headers, 'Content-Disposition').trim().toLowerCase().startsWith('attachment')
             attachments.push({
                 id: body.attachmentId,
                 filename: filename || null,
                 mimeType: mimeType || null,
                 sizeBytes: body.size ?? null,
                 contentId,
-                isInline: !!contentId,
+                isInline: contentId !== null && !isAttachmentDisposition && referencedContentIds.has(contentId),
             })
         }
 

@@ -1,5 +1,7 @@
 import { describe, expect, test, mock } from 'bun:test'
 import { createMailMessageService } from '../../../../service/domain/mail/mail-message'
+import { ATTACHMENT_MAX_SIZE } from '../../../../service/domain/mail/mail-upload'
+import { createAppError } from '../../../../lib/error'
 
 const mockMessage = (overrides = {}) => ({
     id: 1,
@@ -282,6 +284,191 @@ describe('createMailMessageService', () => {
 
             expect(result.id).toBe(1)
         })
+
+        test('markRead: false 면 안읽은 메시지도 읽음 처리하지 않는다', async () => {
+            const accountService = createMockAccountService()
+            const deps = createDeps({ accountService: accountService as never })
+            const service = createMailMessageService(deps)
+            const result = await service.getById('user-1', 1, { markRead: false })
+
+            expect(result.isRead).toBe(false)
+            expect(deps.db.updateFlags).not.toHaveBeenCalled()
+            expect(deps.db.updateFolderCounts).not.toHaveBeenCalled()
+            expect(accountService.getProvider).not.toHaveBeenCalled()
+        })
+
+        test('markRead: true 는 생략과 같다', async () => {
+            const deps = createDeps()
+            const service = createMailMessageService(deps)
+            await service.getById('user-1', 1, { markRead: true })
+
+            expect(deps.db.updateFlags).toHaveBeenCalledWith([1], { isRead: true })
+        })
+    })
+
+    describe('일괄 처리에서 일부 id 가 없을 때', () => {
+        const onlyFirstFound = {
+            getAccountIdsByMessageIds: mock(() => Promise.resolve([{ messageId: 1, accountId: 1, remoteMessageId: 'remote-1', folderId: 1 }])),
+        }
+
+        test('플래그는 찾은 메시지만 갱신하고 404 를 내지 않는다', async () => {
+            const deps = createDeps({ db: onlyFirstFound as never })
+            const service = createMailMessageService(deps)
+            await service.markRead('user-1', [1, 99])
+            await service.markStarred('user-1', [1, 99])
+
+            expect(deps.db.updateFlags).toHaveBeenCalledWith([1], { isRead: true })
+            expect(deps.db.updateFlags).toHaveBeenCalledWith([1], { isStarred: true })
+        })
+
+        test('같은 id 가 중복돼도 실패하지 않는다', async () => {
+            const deps = createDeps({ db: onlyFirstFound as never })
+            const service = createMailMessageService(deps)
+            await service.markUnread('user-1', [1, 1])
+
+            expect(deps.db.updateFlags).toHaveBeenCalledWith([1], { isRead: false })
+        })
+
+        test('이동은 찾은 메시지만 옮긴다', async () => {
+            const deps = createDeps({ db: onlyFirstFound as never })
+            const service = createMailMessageService(deps)
+            await service.moveToFolder('user-1', [1, 99], 2)
+
+            expect(deps.db.moveMessages).toHaveBeenCalledWith([{ messageId: 1 }], 2)
+        })
+
+        test('삭제는 찾은 메시지만 지운다', async () => {
+            const deps = createDeps({ db: onlyFirstFound as never })
+            const service = createMailMessageService(deps)
+            await service.deleteMessages('user-1', [1, 99])
+
+            expect(deps.db.deleteMessages).toHaveBeenCalledWith([1])
+        })
+
+        test('하나도 없으면 지금처럼 MAIL_MESSAGE_NOT_FOUND 다', async () => {
+            const deps = createDeps({ db: { getAccountIdsByMessageIds: mock(() => Promise.resolve([])) } as never })
+            const service = createMailMessageService(deps)
+
+            await expect(service.markRead('user-1', [99])).rejects.toMatchObject({ code: 'MAIL_MESSAGE_NOT_FOUND' })
+            await expect(service.moveToFolder('user-1', [99], 2)).rejects.toMatchObject({ code: 'MAIL_MESSAGE_NOT_FOUND' })
+            await expect(service.deleteMessages('user-1', [99])).rejects.toMatchObject({ code: 'MAIL_MESSAGE_NOT_FOUND' })
+            expect(deps.db.updateFlags).not.toHaveBeenCalled()
+            expect(deps.db.moveMessages).not.toHaveBeenCalled()
+            expect(deps.db.deleteMessages).not.toHaveBeenCalled()
+        })
+    })
+
+    describe('이동·삭제 뒤 폴더 카운트 재계산', () => {
+        test('이동하면 출발·도착 폴더 카운트를 다시 센다', async () => {
+            const deps = createDeps({
+                db: {
+                    getAccountIdsByMessageIds: mock(() =>
+                        Promise.resolve([
+                            { messageId: 1, accountId: 1, remoteMessageId: 'remote-1', folderId: 1 },
+                            { messageId: 2, accountId: 1, remoteMessageId: 'remote-2', folderId: 3 },
+                        ]),
+                    ),
+                    countsByFolder: mock((folderId: number) => Promise.resolve({ messageCount: folderId * 10, unreadCount: folderId })),
+                } as never,
+            })
+            const service = createMailMessageService(deps)
+            await service.moveToFolder('user-1', [1, 2], 2)
+
+            expect(deps.db.updateFolderCounts).toHaveBeenCalledTimes(3)
+            expect(deps.db.updateFolderCounts).toHaveBeenCalledWith(1, 10, 1)
+            expect(deps.db.updateFolderCounts).toHaveBeenCalledWith(3, 30, 3)
+            expect(deps.db.updateFolderCounts).toHaveBeenCalledWith(2, 20, 2)
+        })
+
+        test('삭제하면 출발 폴더 카운트를 다시 센다', async () => {
+            const deps = createDeps()
+            const service = createMailMessageService(deps)
+            await service.deleteMessages('user-1', [1])
+
+            expect(deps.db.countsByFolder).toHaveBeenCalledWith(1)
+            expect(deps.db.updateFolderCounts).toHaveBeenCalledWith(1, 10, 3)
+        })
+
+        test('원격 이동이 실패해도 DB 이동 뒤 카운트를 다시 센다', async () => {
+            const accountService = createMockAccountService()
+            accountService._provider.moveMessage = mock(() => Promise.reject(createAppError('MAIL_PROVIDER_ERROR')))
+            const deps = createDeps({ accountService: accountService as never })
+            const service = createMailMessageService(deps)
+            await service.moveToFolder('user-1', [1], 2)
+
+            expect(deps.db.updateFolderCounts).toHaveBeenCalledWith(1, 10, 3)
+            expect(deps.db.updateFolderCounts).toHaveBeenCalledWith(2, 10, 3)
+        })
+    })
+
+    describe('markAllRead', () => {
+        const unreadRows = [
+            { id: 1, remoteMessageId: 'r-1', folderId: 1 },
+            { id: 2, remoteMessageId: 'r-2', folderId: 2 },
+        ]
+
+        test('DB 읽음 갱신과 폴더 카운트를 원격 반영보다 먼저 한다', async () => {
+            const order: string[] = []
+            const accountService = createMockAccountService()
+            accountService._provider.connect = mock(() => {
+                order.push('connect')
+                return Promise.resolve()
+            })
+            accountService._provider.markRead = mock(() => {
+                order.push('remote')
+                return Promise.resolve()
+            })
+            const deps = createDeps({
+                accountService: accountService as never,
+                db: {
+                    getUnreadMessages: mock(() => Promise.resolve(unreadRows)),
+                    updateFlags: mock(() => {
+                        order.push('db')
+                        return Promise.resolve()
+                    }),
+                    updateFolderCounts: mock(() => {
+                        order.push('count')
+                        return Promise.resolve()
+                    }),
+                } as never,
+            })
+            const service = createMailMessageService(deps)
+            const result = await service.markAllRead('user-1', { accountId: 1 })
+
+            expect(result).toEqual({ updated: 2 })
+            expect(order).toEqual(['db', 'count', 'count', 'connect', 'remote', 'remote'])
+            expect(deps.db.updateFlags).toHaveBeenCalledWith([1, 2], { isRead: true })
+        })
+
+        test('원격 연결이 끝나지 않아도 DB 갱신은 이미 끝나 있다', async () => {
+            const accountService = createMockAccountService()
+            accountService._provider.connect = mock(() => new Promise<void>(() => {}))
+            const deps = createDeps({
+                accountService: accountService as never,
+                db: { getUnreadMessages: mock(() => Promise.resolve(unreadRows)) } as never,
+            })
+            const service = createMailMessageService(deps)
+            void service.markAllRead('user-1', { accountId: 1 })
+            await new Promise((resolve) => setTimeout(resolve, 0))
+
+            expect(accountService._provider.connect).toHaveBeenCalled()
+            expect(deps.db.updateFlags).toHaveBeenCalledWith([1, 2], { isRead: true })
+            expect(deps.db.updateFolderCounts).toHaveBeenCalledTimes(2)
+        })
+
+        test('원격 반영이 실패해도 DB 는 읽음으로 남고 성공 응답한다', async () => {
+            const accountService = createMockAccountService()
+            accountService.getProvider = mock(() => Promise.reject(createAppError('MAIL_CONNECTION_FAILED'))) as never
+            const deps = createDeps({
+                accountService: accountService as never,
+                db: { getUnreadMessages: mock(() => Promise.resolve(unreadRows)) } as never,
+            })
+            const service = createMailMessageService(deps)
+            const result = await service.markAllRead('user-1', { accountId: 1 })
+
+            expect(result).toEqual({ updated: 2 })
+            expect(deps.db.updateFlags).toHaveBeenCalledWith([1, 2], { isRead: true })
+        })
     })
 
     describe('markRead', () => {
@@ -424,6 +611,57 @@ describe('createMailMessageService', () => {
                 code: 'MAIL_MESSAGE_NOT_FOUND',
             })
         })
+
+        test('원문 threadId 를 provider 에 넘긴다', async () => {
+            const accountService = createMockAccountService()
+            const deps = createDeps({ accountService: accountService as never })
+            const service = createMailMessageService(deps)
+            await service.reply('user-1', 1, { bodyText: 'Reply' })
+
+            const sendCall = accountService._provider.sendMessage.mock.calls[0][0] as Record<string, unknown>
+            expect(sendCall.threadId).toBe('thread-1')
+        })
+
+        test('원문 threadId 가 없으면 threadId 를 넘기지 않는다', async () => {
+            const accountService = createMockAccountService()
+            const deps = createDeps({
+                accountService: accountService as never,
+                db: { getById: mock(() => Promise.resolve(mockMessage({ threadId: null }))) } as never,
+            })
+            const service = createMailMessageService(deps)
+            await service.reply('user-1', 1, { bodyText: 'Reply' })
+
+            const sendCall = accountService._provider.sendMessage.mock.calls[0][0] as Record<string, unknown>
+            expect(sendCall.threadId).toBeUndefined()
+        })
+
+        test('제목에 이미 답장 접두가 있으면 다시 붙이지 않는다', async () => {
+            for (const subject of ['RE: 회의', 're:회의', 'Re : 회의', '회신: 회의', '답장: 회의']) {
+                const accountService = createMockAccountService()
+                const deps = createDeps({
+                    accountService: accountService as never,
+                    db: { getById: mock(() => Promise.resolve(mockMessage({ subject }))) } as never,
+                })
+                const service = createMailMessageService(deps)
+                await service.reply('user-1', 1, { bodyText: 'Reply' })
+
+                const sendCall = accountService._provider.sendMessage.mock.calls[0][0] as Record<string, unknown>
+                expect(sendCall.subject).toBe(subject)
+            }
+        })
+
+        test('전달 접두만 있는 제목에는 답장 접두를 붙인다', async () => {
+            const accountService = createMockAccountService()
+            const deps = createDeps({
+                accountService: accountService as never,
+                db: { getById: mock(() => Promise.resolve(mockMessage({ subject: 'Fwd: 회의' }))) } as never,
+            })
+            const service = createMailMessageService(deps)
+            await service.reply('user-1', 1, { bodyText: 'Reply' })
+
+            const sendCall = accountService._provider.sendMessage.mock.calls[0][0] as Record<string, unknown>
+            expect(sendCall.subject).toBe('Re: Fwd: 회의')
+        })
     })
 
     describe('forward', () => {
@@ -452,17 +690,199 @@ describe('createMailMessageService', () => {
             expect(sendCall.bodyHtml as string).toContain('sender@test.com')
         })
 
-        test('bodyHtml 우선순위', async () => {
+        test('보낸 본문 + Forwarded 머리 + 원문 본문 순서로 조립한다', async () => {
             const accountService = createMockAccountService()
-            const deps = createDeps({ accountService: accountService as never })
+            const deps = createDeps({
+                accountService: accountService as never,
+                db: { getById: mock(() => Promise.resolve(mockMessage({ bodyHtml: '<p>ORIG</p>' }))) } as never,
+            })
             const service = createMailMessageService(deps)
             await service.forward('user-1', 1, {
                 to: [{ name: 'Third', address: 'third@test.com' }],
-                bodyHtml: '<p>Custom forward body</p>',
+                bodyHtml: '<p>COMMENT</p>',
             })
 
-            const sendCall = accountService._provider.sendMessage.mock.calls[0][0] as Record<string, unknown>
-            expect(sendCall.bodyHtml as string).toContain('Custom forward body')
+            const body = (accountService._provider.sendMessage.mock.calls[0][0] as Record<string, unknown>).bodyHtml as string
+            const commentIndex = body.indexOf('<p>COMMENT</p>')
+            const headerIndex = body.indexOf('---------- Forwarded message ----------')
+            const originalIndex = body.indexOf('<p>ORIG</p>')
+            expect(commentIndex).toBe(0)
+            expect(headerIndex).toBeGreaterThan(commentIndex)
+            expect(originalIndex).toBeGreaterThan(headerIndex)
+        })
+
+        test('보낸 본문이 없으면 Forwarded 머리부터 시작하고 원문을 싣는다', async () => {
+            const accountService = createMockAccountService()
+            const deps = createDeps({
+                accountService: accountService as never,
+                db: { getById: mock(() => Promise.resolve(mockMessage({ bodyHtml: '<p>ORIG</p>' }))) } as never,
+            })
+            const service = createMailMessageService(deps)
+            await service.forward('user-1', 1, { to: [{ name: 'Third', address: 'third@test.com' }] })
+
+            const body = (accountService._provider.sendMessage.mock.calls[0][0] as Record<string, unknown>).bodyHtml as string
+            expect(body.startsWith('<br/><br/>---------- Forwarded message ----------')).toBe(true)
+            expect(body).toContain('<p>ORIG</p>')
+        })
+
+        test('원문에 HTML 이 없으면 bodyText 를 이스케이프해 싣는다', async () => {
+            const accountService = createMockAccountService()
+            const deps = createDeps({
+                accountService: accountService as never,
+                db: { getById: mock(() => Promise.resolve(mockMessage({ bodyHtml: null, bodyText: '1 < 2\n<script>x</script>' }))) } as never,
+            })
+            const service = createMailMessageService(deps)
+            await service.forward('user-1', 1, { to: [{ name: 'Third', address: 'third@test.com' }], bodyHtml: '<p>COMMENT</p>' })
+
+            const body = (accountService._provider.sendMessage.mock.calls[0][0] as Record<string, unknown>).bodyHtml as string
+            expect(body).toContain('1 &lt; 2<br/>&lt;script&gt;x&lt;/script&gt;')
+            expect(body).not.toContain('<script>')
+        })
+
+        test('제목에 이미 전달 접두가 있으면 다시 붙이지 않는다', async () => {
+            for (const subject of ['Fwd: a', 'FW: a', 'fwd:a', '전달: a']) {
+                const accountService = createMockAccountService()
+                const deps = createDeps({
+                    accountService: accountService as never,
+                    db: { getById: mock(() => Promise.resolve(mockMessage({ subject }))) } as never,
+                })
+                const service = createMailMessageService(deps)
+                await service.forward('user-1', 1, { to: [{ name: 'Third', address: 'third@test.com' }] })
+
+                const sendCall = accountService._provider.sendMessage.mock.calls[0][0] as Record<string, unknown>
+                expect(sendCall.subject).toBe(subject)
+            }
+        })
+
+        describe('원문 첨부', () => {
+            const logoAttachment = mockAttachment({
+                id: 10,
+                remoteAttachmentId: 'att-logo',
+                filename: 'logo.png',
+                mimeType: 'image/png',
+                contentId: 'logo@x',
+                isInline: true,
+            })
+            const pdfAttachment = mockAttachment({ id: 11, remoteAttachmentId: 'att-pdf', filename: 'report.pdf', contentId: 'f_report' })
+            const originalWithAttachments = mockMessage({
+                bodyHtml: '<p><img src="cid:logo@x"></p>',
+                isRead: true,
+                attachments: [logoAttachment, pdfAttachment],
+            })
+            const attachmentDb = {
+                getById: mock(() => Promise.resolve(originalWithAttachments)),
+                getAttachment: mock((id: number) => Promise.resolve([logoAttachment, pdfAttachment].find((a) => a.id === id) ?? null)),
+            }
+            const createAttachmentAccountService = (sizes: Record<string, number> = {}) => {
+                const accountService = createMockAccountService()
+                accountService._provider.downloadAttachment = mock((_messageId: string, remoteAttachmentId: string) =>
+                    Promise.resolve({
+                        content: sizes[remoteAttachmentId] ? Buffer.alloc(sizes[remoteAttachmentId]) : Buffer.from(`bytes-${remoteAttachmentId}`),
+                        filename: 'ignored',
+                        mimeType: 'application/octet-stream',
+                    }),
+                ) as never
+                return accountService
+            }
+
+            test('본문이 cid 로 참조하는 파트는 같은 Content-ID 로, 나머지는 일반 첨부로 싣는다', async () => {
+                const accountService = createAttachmentAccountService()
+                const deps = createDeps({ accountService: accountService as never, db: attachmentDb as never })
+                const service = createMailMessageService(deps)
+                await service.forward('user-1', 1, { to: [{ name: 'Third', address: 'third@test.com' }] })
+
+                const sendCall = accountService._provider.sendMessage.mock.calls[0][0] as { attachments: Record<string, unknown>[] }
+                expect(sendCall.attachments).toEqual([
+                    { content: Buffer.from('bytes-att-logo'), filename: 'logo.png', mimeType: 'image/png', contentId: 'logo@x' },
+                    { content: Buffer.from('bytes-att-pdf'), filename: 'report.pdf', mimeType: 'application/pdf', contentId: undefined },
+                ])
+            })
+
+            test('사용자가 올린 첨부(attachmentIds)를 원문 첨부 뒤에 합친다', async () => {
+                const accountService = createAttachmentAccountService()
+                const uploadService = {
+                    resolveForSend: mock(() => Promise.resolve([{ content: Buffer.from('upload'), filename: 'mine.txt', mimeType: 'text/plain' }])),
+                }
+                const deps = {
+                    ...createDeps({ accountService: accountService as never, db: attachmentDb as never }),
+                    uploadService: uploadService as never,
+                }
+                const service = createMailMessageService(deps)
+                await service.forward('user-1', 1, { to: [{ name: 'Third', address: 'third@test.com' }], attachmentIds: [5] })
+
+                expect(uploadService.resolveForSend).toHaveBeenCalledWith([5], 'user-1')
+                const sendCall = accountService._provider.sendMessage.mock.calls[0][0] as { attachments: { filename: string }[] }
+                expect(sendCall.attachments.map((a) => a.filename)).toEqual(['logo.png', 'report.pdf', 'mine.txt'])
+            })
+
+            test('합계가 업로드 상한을 넘으면 MAIL_UPLOAD_TOO_LARGE 로 발송하지 않는다', async () => {
+                const accountService = createAttachmentAccountService({ 'att-pdf': ATTACHMENT_MAX_SIZE })
+                const uploadService = {
+                    resolveForSend: mock(() => Promise.resolve([{ content: Buffer.from('x'), filename: 'mine.txt', mimeType: 'text/plain' }])),
+                }
+                const deps = {
+                    ...createDeps({ accountService: accountService as never, db: attachmentDb as never }),
+                    uploadService: uploadService as never,
+                }
+                const service = createMailMessageService(deps)
+
+                await expect(
+                    service.forward('user-1', 1, { to: [{ name: 'Third', address: 'third@test.com' }], attachmentIds: [5] }),
+                ).rejects.toMatchObject({ code: 'MAIL_UPLOAD_TOO_LARGE' })
+                expect(accountService._provider.sendMessage).not.toHaveBeenCalled()
+            })
+
+            test('조립한 본문의 바이트 수도 합계에 넣어, 본문과 첨부가 각각 상한 아래여도 합이 넘으면 발송하지 않는다', async () => {
+                const halfLimit = ATTACHMENT_MAX_SIZE / 2
+                const accountService = createAttachmentAccountService({ 'att-pdf': halfLimit })
+                const largeBodyOriginal = mockMessage({
+                    bodyHtml: `<p>${'가'.repeat(Math.ceil(halfLimit / 3))}</p>`,
+                    isRead: true,
+                    attachments: [pdfAttachment],
+                })
+                const deps = createDeps({
+                    accountService: accountService as never,
+                    db: { ...attachmentDb, getById: mock(() => Promise.resolve(largeBodyOriginal)) } as never,
+                })
+                const service = createMailMessageService(deps)
+
+                await expect(service.forward('user-1', 1, { to: [{ name: 'Third', address: 'third@test.com' }] })).rejects.toMatchObject({
+                    code: 'MAIL_UPLOAD_TOO_LARGE',
+                })
+                expect(accountService._provider.sendMessage).not.toHaveBeenCalled()
+            })
+
+            test('원문 첨부를 내려받지 못하면 발송하지 않고 실패한다', async () => {
+                const accountService = createMockAccountService()
+                accountService._provider.downloadAttachment = mock(() => Promise.reject({ status: 500 })) as never
+                const deps = createDeps({ accountService: accountService as never, db: attachmentDb as never })
+                const service = createMailMessageService(deps)
+
+                await expect(service.forward('user-1', 1, { to: [{ name: 'Third', address: 'third@test.com' }] })).rejects.toMatchObject({
+                    code: 'MAIL_ATTACHMENT_DOWNLOAD_FAILED',
+                })
+                expect(accountService._provider.sendMessage).not.toHaveBeenCalled()
+            })
+        })
+    })
+
+    describe('send 첨부 병합', () => {
+        test('업로드 첨부를 기존 attachments 뒤에 합친다', async () => {
+            const accountService = createMockAccountService()
+            const uploadService = {
+                resolveForSend: mock(() => Promise.resolve([{ content: Buffer.from('upload'), filename: 'mine.txt', mimeType: 'text/plain' }])),
+            }
+            const deps = { ...createDeps({ accountService: accountService as never }), uploadService: uploadService as never }
+            const service = createMailMessageService(deps)
+            await service.send('user-1', 1, {
+                to: [{ name: 'To', address: 'to@test.com' }],
+                subject: 'Hi',
+                attachments: [{ content: Buffer.from('orig'), filename: 'orig.pdf', mimeType: 'application/pdf' }],
+                attachmentIds: [5],
+            })
+
+            const sendCall = accountService._provider.sendMessage.mock.calls[0][0] as { attachments: { filename: string }[] }
+            expect(sendCall.attachments.map((a) => a.filename)).toEqual(['orig.pdf', 'mine.txt'])
         })
     })
 
@@ -644,6 +1064,28 @@ describe('createMailMessageService', () => {
             await expect(service.moveToFolder('user-1', [1], 99)).rejects.toMatchObject({
                 code: 'MAIL_FOLDER_NOT_FOUND',
             })
+        })
+
+        test('선택한 메일에 대상 폴더와 다른 계정 메일이 섞이면 거부하고 DB·원격을 바꾸지 않는다', async () => {
+            const accountService = createMockAccountService()
+            const deps = createDeps({
+                accountService: accountService as never,
+                db: {
+                    getAccountIdsByMessageIds: mock(() =>
+                        Promise.resolve([
+                            { messageId: 1, accountId: 1, remoteMessageId: 'remote-1', folderId: 1 },
+                            { messageId: 2, accountId: 2, remoteMessageId: 'remote-2', folderId: 5 },
+                        ]),
+                    ),
+                    getFolderById: mock((id: number) => Promise.resolve({ id, accountId: 2, remoteFolderId: 'ARCHIVE' })),
+                } as never,
+            })
+            const service = createMailMessageService(deps)
+
+            await expect(service.moveToFolder('user-1', [1, 2], 6)).rejects.toMatchObject({ code: 'MAIL_FOLDER_NOT_FOUND' })
+            expect(deps.db.moveMessages).not.toHaveBeenCalled()
+            expect(deps.db.updateFolderCounts).not.toHaveBeenCalled()
+            expect(accountService._provider.moveMessage).not.toHaveBeenCalled()
         })
 
         test('같은 계정의 targetFolderId는 성공한다', async () => {

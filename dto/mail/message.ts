@@ -111,6 +111,10 @@ export const mailMessageParamSchema = z.object({
     messageId: z.coerce.number().int().positive(),
 })
 
+export const mailMessageDetailQuerySchema = z.object({
+    markRead: z.stringbool({ truthy: ['true'], falsy: ['false'], case: 'sensitive' }).default(true),
+})
+
 export const mailMessageResponseSchema = z.object({
     id: z.number(),
     accountId: z.number(),
@@ -141,6 +145,7 @@ export const mailMessageDetailResponseSchema = mailMessageResponseSchema.extend(
             filename: z.string().nullable(),
             mimeType: z.string().nullable(),
             sizeBytes: z.number().nullable(),
+            contentId: z.string().nullable(),
             isInline: z.boolean(),
         }),
     ),

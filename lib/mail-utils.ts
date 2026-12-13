@@ -46,8 +46,30 @@ export const sanitizeEmailName = (name: string): string => {
         .slice(0, 256)
 }
 
+export const sanitizeQuotedFilename = (filename: string) => filename.replace(/["\\]/g, '_')
+
 export const escapeHtml = (str: string): string => {
     return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+}
+
+const CID_REFERENCE_PATTERN = /cid:([^\s"'<>)]+)/gi
+
+const decodeContentIdReference = (reference: string) => {
+    try {
+        return decodeURIComponent(reference)
+    } catch {
+        return reference
+    }
+}
+
+export const extractReferencedContentIds = (html: string | null | undefined) => {
+    const contentIds = new Set<string>()
+    if (!html) return contentIds
+    for (const match of html.matchAll(CID_REFERENCE_PATTERN)) {
+        contentIds.add(match[1])
+        contentIds.add(decodeContentIdReference(match[1]))
+    }
+    return contentIds
 }
 
 export const htmlToPlainText = (html: string): string => {

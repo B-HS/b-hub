@@ -167,6 +167,34 @@ describe('GET /mail/messages/:messageId', () => {
         const res = await app.request('/mail/messages/1')
         expect(res.status).toBe(401)
     })
+
+    test('markRead 를 생략하면 읽음 처리 옵션 true 로 서비스를 부른다', async () => {
+        const { app, deps } = createApp()
+        await app.request('/mail/messages/1')
+        expect(deps.mailMessageService.getById).toHaveBeenCalledWith('user-1', 1, { markRead: true })
+    })
+
+    test('markRead=false 면 읽음 처리를 끄고 부른다', async () => {
+        const { app, deps } = createApp()
+        const res = await app.request('/mail/messages/1?markRead=false')
+        expect(res.status).toBe(200)
+        expect(deps.mailMessageService.getById).toHaveBeenCalledWith('user-1', 1, { markRead: false })
+    })
+
+    test('markRead=true 는 생략과 같다', async () => {
+        const { app, deps } = createApp()
+        await app.request('/mail/messages/1?markRead=true')
+        expect(deps.mailMessageService.getById).toHaveBeenCalledWith('user-1', 1, { markRead: true })
+    })
+
+    test("markRead 가 'true' · 'false' 가 아니면 400을 반환한다", async () => {
+        const { app, deps } = createApp()
+        for (const value of ['0', 'yes', 'FALSE']) {
+            const res = await app.request(`/mail/messages/1?markRead=${value}`)
+            expect(res.status).toBe(400)
+        }
+        expect(deps.mailMessageService.getById).not.toHaveBeenCalled()
+    })
 })
 
 describe('POST /mail/messages/mark-read', () => {
@@ -330,6 +358,28 @@ describe('GET /mail/messages/:messageId/attachments/:attachmentId', () => {
         const res = await app.request('/mail/messages/1/attachments/10')
         expect(res.headers.get('Content-Disposition')?.startsWith('attachment;')).toBe(true)
         expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff')
+    })
+
+    test('Content-Disposition 에 ASCII 대체 이름과 RFC 5987 filename* 를 함께 싣는다', async () => {
+        const deps = createMockDeps()
+        deps.mailMessageService.downloadAttachment = mock(() =>
+            Promise.resolve({ content: Buffer.from('data'), filename: '보고서 (최종).pdf', mimeType: 'application/pdf' }),
+        )
+        const { app } = createApp(deps)
+        const res = await app.request('/mail/messages/1/attachments/10')
+        expect(res.headers.get('Content-Disposition')).toBe(
+            `attachment; filename="___ (__).pdf"; filename*=UTF-8''%EB%B3%B4%EA%B3%A0%EC%84%9C%20%28%EC%B5%9C%EC%A2%85%29.pdf`,
+        )
+    })
+
+    test('ASCII 대체 이름에서 따옴표·역슬래시를 바꾼다', async () => {
+        const deps = createMockDeps()
+        deps.mailMessageService.downloadAttachment = mock(() =>
+            Promise.resolve({ content: Buffer.from('data'), filename: 'a"b\\c.txt', mimeType: 'text/plain' }),
+        )
+        const { app } = createApp(deps)
+        const res = await app.request('/mail/messages/1/attachments/10')
+        expect(res.headers.get('Content-Disposition')).toBe(`attachment; filename="a_b_c.txt"; filename*=UTF-8''a%22b%5Cc.txt`)
     })
 
     test('잘못된 messageId는 400을 반환한다', async () => {

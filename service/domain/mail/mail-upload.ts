@@ -57,7 +57,7 @@ const ATTACHMENT_BLOCKED_MIME_TYPES = [
 ]
 const ATTACHMENT_BLOCKED_EXTENSIONS = new Set(['.exe', '.bat', '.cmd', '.scr', '.msi', '.pif', '.vbs', '.js', '.ps1', '.sh', '.com'])
 
-const ATTACHMENT_MAX_SIZE = 25 * 1024 * 1024
+export const ATTACHMENT_MAX_SIZE = 25 * 1024 * 1024
 
 export const createMailUploadService = (deps: MailUploadDeps) => {
     const upload = async (file: File, userId: string, inline: boolean) => {

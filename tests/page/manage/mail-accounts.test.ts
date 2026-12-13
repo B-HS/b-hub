@@ -75,6 +75,22 @@ describe('POST /manage/mail/accounts/:id/(test|delete)', () => {
         })
         expect(res.status).toBe(303)
         expect(testConnection).toHaveBeenCalledWith(3, 'u1')
+        expect(res.headers.get('location')).toBe('/manage/mail/accounts?flash=ok')
+    })
+
+    test('연결 테스트가 실패 결과를 돌려주면 성공 대신 connection_failed 오류 flash 로 보낸다', async () => {
+        const testConnection = mock(() => Promise.resolve({ success: false, error: 'AUTHENTICATIONFAILED' }))
+        const res = await createApp({ testConnection: testConnection as never }).request('/manage/mail/accounts/3/test', {
+            method: 'POST',
+            body: new URLSearchParams(),
+        })
+        expect(res.status).toBe(303)
+        expect(res.headers.get('location')).toBe('/manage/mail/accounts?flash=err&code=connection_failed')
+    })
+
+    test('connection_failed flash 는 연결 테스트 실패 문구로 보인다', async () => {
+        const html = await (await createApp().request('/manage/mail/accounts?flash=err&code=connection_failed')).text()
+        expect(html).toContain('연결 테스트에 실패했습니다')
     })
 
     test('remove를 호출한다', async () => {

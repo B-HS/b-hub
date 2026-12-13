@@ -16,6 +16,8 @@ import type { ComposeMailArgs } from './types'
 
 const SYNC_LOCK_HELD_STATUS = 'running'
 const SYNC_LOCK_INTERRUPTED_STATUS = 'error'
+const OAUTH_SCOPE_SEPARATOR_PATTERN = /[\s,]+/
+const OAUTH_SCOPE_STORAGE_SEPARATOR = ','
 
 export const composeMail = ({ db, env, storageService, rateLimitStore }: ComposeMailArgs) => {
     if (!env.MAIL_ENCRYPTION_KEY) {
@@ -163,34 +165,47 @@ export const composeMail = ({ db, env, storageService, rateLimitStore }: Compose
                 .limit(1)
             return acc ?? null
         },
-        upsertAccount: async (data) => {
-            const updateSet: Record<string, unknown> = {
-                accessToken: data.accessToken,
-                accessTokenExpiresAt: data.accessTokenExpiresAt,
-                scope: data.scope,
-                updatedAt: new Date(),
-            }
-            if (data.refreshToken !== undefined) {
-                updateSet.refreshToken = data.refreshToken
-            }
+        upsertAccount: async (data) =>
+            db.transaction(async (tx) => {
+                const [existing] = await tx
+                    .select({ scope: schema.account.scope })
+                    .from(schema.account)
+                    .where(eq(schema.account.id, data.id))
+                    .limit(1)
+                    .for('update')
+                const scope = [
+                    ...new Set([...(existing?.scope ?? '').split(OAUTH_SCOPE_SEPARATOR_PATTERN), ...data.scope.split(OAUTH_SCOPE_SEPARATOR_PATTERN)]),
+                ]
+                    .filter(Boolean)
+                    .join(OAUTH_SCOPE_STORAGE_SEPARATOR)
 
-            await db
-                .insert(schema.account)
-                .values({
-                    id: data.id,
-                    accountId: data.accountId,
-                    providerId: data.providerId,
-                    userId: data.userId,
+                const updateSet: Record<string, unknown> = {
                     accessToken: data.accessToken,
-                    refreshToken: data.refreshToken ?? null,
                     accessTokenExpiresAt: data.accessTokenExpiresAt,
-                    scope: data.scope,
-                    createdAt: new Date(),
+                    scope,
                     updatedAt: new Date(),
-                } as never)
-                .onDuplicateKeyUpdate({ set: updateSet as never })
-            return { id: data.id }
-        },
+                }
+                if (data.refreshToken !== undefined) {
+                    updateSet.refreshToken = data.refreshToken
+                }
+
+                await tx
+                    .insert(schema.account)
+                    .values({
+                        id: data.id,
+                        accountId: data.accountId,
+                        providerId: data.providerId,
+                        userId: data.userId,
+                        accessToken: data.accessToken,
+                        refreshToken: data.refreshToken ?? null,
+                        accessTokenExpiresAt: data.accessTokenExpiresAt,
+                        scope,
+                        createdAt: new Date(),
+                        updatedAt: new Date(),
+                    } as never)
+                    .onDuplicateKeyUpdate({ set: updateSet as never })
+                return { id: data.id }
+            }),
         findMailAccountByEmail: async (userId: string, email: string) => {
             const [acc] = await db
                 .select({ id: schema.mailAccounts.id, betterAuthAccountId: schema.mailAccounts.betterAuthAccountId })
@@ -366,6 +381,50 @@ export const composeMail = ({ db, env, storageService, rateLimitStore }: Compose
             if (params.identityScope !== 'account') conditions.push(eq(schema.mailMessages.folderId, params.folderId))
             conditions.push(inArray(schema.mailMessages.remoteMessageId, params.remoteIds))
             await db.delete(schema.mailMessages).where(and(...conditions))
+        },
+        relocateMessagesFromFolder: async (params: {
+            accountId: number
+            fromFolderId: number
+            moves: { remoteMessageId: string; toFolderId: number | null }[]
+        }) => {
+            if (params.moves.length === 0) return
+            await db.transaction(async (tx) => {
+                const rows = await tx
+                    .select({
+                        id: schema.mailMessages.id,
+                        folderId: schema.mailMessages.folderId,
+                        remoteMessageId: schema.mailMessages.remoteMessageId,
+                    })
+                    .from(schema.mailMessages)
+                    .where(
+                        and(
+                            eq(schema.mailMessages.accountId, params.accountId),
+                            inArray(
+                                schema.mailMessages.remoteMessageId,
+                                params.moves.map((move) => move.remoteMessageId),
+                            ),
+                        ),
+                    )
+                    .for('update')
+
+                const deleteIds: number[] = []
+                const moveIdsByTargetFolder = new Map<number, number[]>()
+                for (const move of params.moves) {
+                    const sourceRow = rows.find((row) => row.remoteMessageId === move.remoteMessageId && row.folderId === params.fromFolderId)
+                    if (!sourceRow) continue
+                    const hasTargetRow = rows.some((row) => row.remoteMessageId === move.remoteMessageId && row.folderId === move.toFolderId)
+                    if (move.toFolderId === null || hasTargetRow) {
+                        deleteIds.push(sourceRow.id)
+                        continue
+                    }
+                    moveIdsByTargetFolder.set(move.toFolderId, [...(moveIdsByTargetFolder.get(move.toFolderId) ?? []), sourceRow.id])
+                }
+
+                if (deleteIds.length > 0) await tx.delete(schema.mailMessages).where(inArray(schema.mailMessages.id, deleteIds))
+                for (const [toFolderId, ids] of moveIdsByTargetFolder) {
+                    await tx.update(schema.mailMessages).set({ folderId: toFolderId }).where(inArray(schema.mailMessages.id, ids))
+                }
+            })
         },
 
         upsertAttachments: async (items: Record<string, unknown>[]) => {
@@ -583,7 +642,7 @@ export const composeMail = ({ db, env, storageService, rateLimitStore }: Compose
                     .select(mailMessageListColumns)
                     .from(schema.mailMessages)
                     .where(whereClause)
-                    .orderBy(desc(schema.mailMessages.receivedAt))
+                    .orderBy(desc(schema.mailMessages.receivedAt), desc(schema.mailMessages.id))
                     .limit(params.limit)
                     .offset(offset),
                 db
@@ -689,7 +748,8 @@ export const composeMail = ({ db, env, storageService, rateLimitStore }: Compose
             }
 
             const whereClause = and(...conditions)
-            const orderBy = matchExpr ? [desc(matchExpr), desc(schema.mailMessages.receivedAt)] : [desc(schema.mailMessages.receivedAt)]
+            const recencyOrderBy = [desc(schema.mailMessages.receivedAt), desc(schema.mailMessages.id)]
+            const orderBy = matchExpr ? [desc(matchExpr), ...recencyOrderBy] : recencyOrderBy
 
             const [data, [{ count }]] = await Promise.all([
                 db
@@ -967,6 +1027,9 @@ export const composeMail = ({ db, env, storageService, rateLimitStore }: Compose
             data: Partial<
                 Pick<
                     schema.MailMessage,
+                    | 'accountId'
+                    | 'folderId'
+                    | 'fromAddress'
                     | 'toAddresses'
                     | 'ccAddresses'
                     | 'bccAddresses'

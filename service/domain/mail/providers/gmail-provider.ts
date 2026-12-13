@@ -3,14 +3,17 @@ import type {
     ProviderFolder,
     ProviderMessage,
     ProviderSyncResult,
+    ProviderFolderRemoval,
     FetchMessagesOptions,
     FetchFoldersOptions,
+    ComposeAttachment,
     ComposeEmailData,
     AttachmentData,
     EmailAddress,
 } from '../mail-provider'
 import { parseEmailAddress, getHeader, getBody, getAttachments } from './gmail-helpers'
-import { sanitizeHeaderValue, encodeMimeWord, formatMailAddress, htmlToPlainText } from '../../../../lib/mail-utils'
+import { sanitizeHeaderValue, sanitizeQuotedFilename, encodeMimeWord, formatMailAddress, htmlToPlainText } from '../../../../lib/mail-utils'
+import { captureException } from '../../../../lib/sentry'
 
 type GmailProviderDeps = {
     email: string
@@ -19,8 +22,31 @@ type GmailProviderDeps = {
     refreshOAuthToken: (betterAuthAccountId: string, refreshToken: string) => Promise<string>
 }
 
+type GmailFetchedMessage = {
+    message: ProviderMessage
+    labelIds: string[]
+}
+
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me'
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000
+const GMAIL_NOT_FOUND_STATUS = 404
+const GMAIL_HISTORY_CURSOR_EXPIRED_STATUSES = [400, 404]
+const GMAIL_RETRYABLE_CLIENT_ERROR_STATUSES = [401, 403, 429]
+const GMAIL_SERVER_ERROR_MIN_STATUS = 500
+const MESSAGE_STATE_LABEL_IDS = ['UNREAD', 'STARRED']
+
+const createGmailApiError = (status: number) => Object.assign(new Error(`Gmail API error ${status}`), { gmailApiStatus: status })
+
+const getGmailApiStatus = (error: unknown) =>
+    error instanceof Error && 'gmailApiStatus' in error && typeof error.gmailApiStatus === 'number' ? error.gmailApiStatus : null
+
+const isRetryableGmailFetchError = (error: unknown) => {
+    const status = getGmailApiStatus(error)
+    if (status === null) return true
+    return GMAIL_RETRYABLE_CLIENT_ERROR_STATUSES.includes(status) || status >= GMAIL_SERVER_ERROR_MIN_STATUS
+}
+
+const hasMessageStateLabel = (labelIds: string[] | undefined) => !!labelIds?.some((labelId) => MESSAGE_STATE_LABEL_IDS.includes(labelId))
 
 const toValidDate = (value: string | number) => {
     const date = new Date(value)
@@ -110,7 +136,7 @@ export const createGmailProvider = (deps: GmailProviderDeps): MailProvider => {
         if (!res.ok) {
             await res.text()
             console.error(`Gmail API error ${res.status}`)
-            throw new Error(`Gmail API error ${res.status}`)
+            throw createGmailApiError(res.status)
         }
         return res
     }
@@ -136,35 +162,95 @@ export const createGmailProvider = (deps: GmailProviderDeps): MailProvider => {
             bcc: parseEmailAddress(getHeader(headers, 'Bcc')),
             subject: getHeader(headers, 'Subject') || null,
             bodyHtml: html,
-            bodyText: text,
+            bodyText: text ?? (html ? htmlToPlainText(html) : null),
             snippet,
             isRead: !labelIds.includes('UNREAD'),
             isStarred: labelIds.includes('STARRED'),
             isDraft: labelIds.includes('DRAFT'),
             sentAt: getHeader(headers, 'Date') ? toValidDate(getHeader(headers, 'Date')) : null,
             receivedAt: raw.internalDate ? toValidDate(parseInt(raw.internalDate as string, 10)) : null,
-            attachments: getAttachments(payload),
+            attachments: getAttachments(payload, html),
         }
     }
 
-    const fetchMessagesBatch = async (ids: string[], skipErrors = false): Promise<ProviderMessage[]> => {
-        const messages: ProviderMessage[] = []
+    const fetchMessagesBatch = async (ids: string[], skipNotFound = false) => {
+        const entries: GmailFetchedMessage[] = []
         for (let i = 0; i < ids.length; i += 15) {
             const batch = ids.slice(i, i + 15)
             const results = await Promise.all(
                 batch.map(async (id) => {
+                    let hasReceivedBody = false
                     try {
                         const res = await gmailFetch(`/messages/${id}?format=full`)
-                        return parseMessage((await res.json()) as Record<string, unknown>)
-                    } catch {
-                        if (skipErrors) return null
-                        throw new Error(`Failed to fetch message ${id}`)
+                        const body = await res.text()
+                        hasReceivedBody = true
+                        const raw = JSON.parse(body) as Record<string, unknown>
+                        return { message: parseMessage(raw), labelIds: (raw.labelIds as string[]) ?? [] }
+                    } catch (error) {
+                        if (!skipNotFound) throw new Error(`Failed to fetch message ${id}`)
+                        if (getGmailApiStatus(error) === GMAIL_NOT_FOUND_STATUS) return null
+                        if (!hasReceivedBody && isRetryableGmailFetchError(error)) throw error
+                        captureException(error)
+                        return null
                     }
                 }),
             )
-            messages.push(...results.filter((m): m is ProviderMessage => m !== null))
+            entries.push(...results.filter((entry): entry is GmailFetchedMessage => entry !== null))
         }
-        return messages
+        return entries
+    }
+
+    const listHistoryChanges = async (folderId: string, cursor: string, batchSize: number) => {
+        const changedIds = new Set<string>()
+        const labelRemovedIds = new Set<string>()
+        const deletedIds = new Set<string>()
+        let latestHistoryId: string | null = null
+        let pageToken: string | undefined
+
+        try {
+            do {
+                const params = new URLSearchParams({
+                    startHistoryId: cursor,
+                    maxResults: batchSize.toString(),
+                })
+                if (folderId) params.set('labelId', folderId)
+                if (pageToken) params.set('pageToken', pageToken)
+
+                const historyRes = await gmailFetch(`/history?${params}`)
+                const historyData = (await historyRes.json()) as Record<string, unknown>
+                const history = (historyData.history as Record<string, unknown>[]) ?? []
+                latestHistoryId = (historyData.historyId as string) ?? null
+                pageToken = historyData.nextPageToken as string | undefined
+
+                for (const entry of history) {
+                    const msgsAdded = entry.messagesAdded as { message: { id: string } }[] | undefined
+                    const msgsDeleted = entry.messagesDeleted as { message: { id: string } }[] | undefined
+                    const lblsAdded = entry.labelsAdded as { message: { id: string }; labelIds: string[] }[] | undefined
+                    const lblsRemoved = entry.labelsRemoved as { message: { id: string }; labelIds: string[] }[] | undefined
+                    if (msgsAdded) msgsAdded.forEach((m) => changedIds.add(m.message.id))
+                    if (msgsDeleted) msgsDeleted.forEach((m) => deletedIds.add(m.message.id))
+                    if (lblsAdded) {
+                        lblsAdded.forEach((m) => {
+                            if (!folderId || m.labelIds?.includes(folderId) || hasMessageStateLabel(m.labelIds)) {
+                                changedIds.add(m.message.id)
+                            }
+                        })
+                    }
+                    if (lblsRemoved) {
+                        lblsRemoved.forEach((m) => {
+                            if (folderId && m.labelIds?.includes(folderId)) labelRemovedIds.add(m.message.id)
+                            else if (hasMessageStateLabel(m.labelIds)) changedIds.add(m.message.id)
+                        })
+                    }
+                }
+            } while (pageToken)
+        } catch (error) {
+            const status = getGmailApiStatus(error)
+            if (status !== null && GMAIL_HISTORY_CURSOR_EXPIRED_STATUSES.includes(status)) return null
+            throw error
+        }
+
+        return { changedIds, labelRemovedIds, deletedIds, latestHistoryId }
     }
 
     return {
@@ -242,10 +328,10 @@ export const createGmailProvider = (deps: GmailProviderDeps): MailProvider => {
                 const listData = (await listRes.json()) as Record<string, unknown>
                 const messageRefs = (listData.messages as { id: string }[]) ?? []
 
-                const messages = await fetchMessagesBatch(messageRefs.map((r) => r.id))
+                const entries = await fetchMessagesBatch(messageRefs.map((r) => r.id))
 
                 return {
-                    messages,
+                    messages: entries.map((entry) => entry.message),
                     deletedIds: [],
                     newSyncCursor: (listData.nextPageToken as string) ?? null,
                     totalEstimate: (listData.resultSizeEstimate as number) ?? undefined,
@@ -253,63 +339,31 @@ export const createGmailProvider = (deps: GmailProviderDeps): MailProvider => {
             }
 
             if (cursor) {
-                try {
-                    const addedIds = new Set<string>()
-                    const deletedIds = new Set<string>()
-                    let latestHistoryId: string | null = null
-                    let pageToken: string | undefined
+                const changes = await listHistoryChanges(folderId, cursor, batchSize)
+                if (changes) {
+                    const { changedIds, labelRemovedIds, deletedIds } = changes
+                    for (const id of deletedIds) {
+                        changedIds.delete(id)
+                        labelRemovedIds.delete(id)
+                    }
+                    for (const id of labelRemovedIds) changedIds.delete(id)
 
-                    do {
-                        const params = new URLSearchParams({
-                            startHistoryId: cursor,
-                            maxResults: batchSize.toString(),
-                        })
-                        if (folderId) params.set('labelId', folderId)
-                        if (pageToken) params.set('pageToken', pageToken)
-
-                        const historyRes = await gmailFetch(`/history?${params}`)
-                        const historyData = (await historyRes.json()) as Record<string, unknown>
-                        const history = (historyData.history as Record<string, unknown>[]) ?? []
-                        latestHistoryId = (historyData.historyId as string) ?? null
-                        pageToken = historyData.nextPageToken as string | undefined
-
-                        for (const entry of history) {
-                            const msgsAdded = entry.messagesAdded as { message: { id: string } }[] | undefined
-                            const msgsDeleted = entry.messagesDeleted as { message: { id: string } }[] | undefined
-                            const lblsAdded = entry.labelsAdded as { message: { id: string }; labelIds: string[] }[] | undefined
-                            const lblsRemoved = entry.labelsRemoved as { message: { id: string }; labelIds: string[] }[] | undefined
-                            if (msgsAdded) msgsAdded.forEach((m) => addedIds.add(m.message.id))
-                            if (msgsDeleted) msgsDeleted.forEach((m) => deletedIds.add(m.message.id))
-                            if (lblsAdded) {
-                                lblsAdded.forEach((m) => {
-                                    if (!folderId || m.labelIds?.includes(folderId)) {
-                                        addedIds.add(m.message.id)
-                                    }
-                                })
-                            }
-                            if (lblsRemoved) {
-                                lblsRemoved.forEach((m) => {
-                                    if (!folderId || m.labelIds?.includes(folderId)) {
-                                        deletedIds.add(m.message.id)
-                                    }
-                                })
-                            }
-                        }
-                    } while (pageToken)
-
-                    for (const id of deletedIds) addedIds.delete(id)
-
-                    const messages = await fetchMessagesBatch(Array.from(addedIds), true)
+                    const fetched = await fetchMessagesBatch([...changedIds, ...labelRemovedIds], true)
+                    const fetchedById = new Map(fetched.map((entry) => [entry.message.id, entry]))
+                    const messages = [...changedIds].flatMap((id) => fetchedById.get(id)?.message ?? [])
+                    const removedFromFolder: ProviderFolderRemoval[] = []
+                    for (const id of labelRemovedIds) {
+                        const entry = fetchedById.get(id)
+                        if (!entry) deletedIds.add(id)
+                        else if (entry.labelIds.includes(folderId)) messages.push(entry.message)
+                        else removedFromFolder.push({ id, remainingFolderIds: entry.labelIds })
+                    }
 
                     return {
                         messages,
                         deletedIds: Array.from(deletedIds),
-                        newSyncCursor: latestHistoryId ?? cursor,
-                    }
-                } catch (error) {
-                    if (error instanceof Error && /Gmail API error (404|400)/.test(error.message)) {
-                    } else {
-                        throw error
+                        removedFromFolder,
+                        newSyncCursor: changes.latestHistoryId ?? cursor,
                     }
                 }
             }
@@ -325,10 +379,10 @@ export const createGmailProvider = (deps: GmailProviderDeps): MailProvider => {
             const listData = (await listRes.json()) as Record<string, unknown>
             const messageRefs = (listData.messages as { id: string }[]) ?? []
 
-            const messages = await fetchMessagesBatch(messageRefs.map((r) => r.id))
+            const entries = await fetchMessagesBatch(messageRefs.map((r) => r.id))
 
             return {
-                messages,
+                messages: entries.map((entry) => entry.message),
                 deletedIds: [],
                 newSyncCursor: baselineHistoryId,
                 totalEstimate: (listData.resultSizeEstimate as number) ?? undefined,
@@ -444,57 +498,70 @@ export const createGmailProvider = (deps: GmailProviderDeps): MailProvider => {
             const buildContentEntity = () => {
                 if (html && text !== undefined) {
                     const altBoundary = `----=_Alt_${Date.now()}_${Math.random().toString(36).slice(2)}`
-                    return [
-                        `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
-                        '',
-                        `--${altBoundary}`,
-                        'Content-Type: text/plain; charset=utf-8',
-                        '',
-                        text,
-                        `--${altBoundary}`,
-                        'Content-Type: text/html; charset=utf-8',
-                        '',
-                        html,
-                        `--${altBoundary}--`,
-                    ]
+                    return {
+                        mimeType: 'multipart/alternative',
+                        lines: [
+                            `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+                            '',
+                            `--${altBoundary}`,
+                            'Content-Type: text/plain; charset=utf-8',
+                            '',
+                            text,
+                            `--${altBoundary}`,
+                            'Content-Type: text/html; charset=utf-8',
+                            '',
+                            html,
+                            `--${altBoundary}--`,
+                        ],
+                    }
                 }
-                if (html) return ['Content-Type: text/html; charset=utf-8', '', html]
-                if (text !== undefined) return ['Content-Type: text/plain; charset=utf-8', '', text]
-                return ['Content-Type: text/html; charset=utf-8', '', '']
+                if (html) return { mimeType: 'text/html', lines: ['Content-Type: text/html; charset=utf-8', '', html] }
+                if (text !== undefined) return { mimeType: 'text/plain', lines: ['Content-Type: text/plain; charset=utf-8', '', text] }
+                return { mimeType: 'text/html', lines: ['Content-Type: text/html; charset=utf-8', '', ''] }
             }
 
-            const entity = buildContentEntity()
-
-            let rawMessage: string
-            if (data.attachments?.length) {
-                const boundary = `----=_Part_${Date.now()}_${Math.random().toString(36).slice(2)}`
-                headers.push(`Content-Type: multipart/mixed; boundary="${boundary}"`)
-
-                const parts: string[] = [headers.join('\r\n'), '', `--${boundary}`, ...entity]
-
-                for (const att of data.attachments) {
-                    const safeMime = sanitizeHeaderValue(att.mimeType)
-                    const safeName = sanitizeHeaderValue(att.filename)
-                    parts.push(`--${boundary}`)
-                    parts.push(`Content-Type: ${safeMime}; name="${safeName}"`)
-                    parts.push('Content-Transfer-Encoding: base64')
-                    parts.push(`Content-Disposition: attachment; filename="${safeName}"`)
-                    parts.push('')
-                    parts.push(att.content.toString('base64'))
-                }
-
-                parts.push(`--${boundary}--`)
-                rawMessage = parts.join('\r\n')
-            } else {
-                rawMessage = [...headers, ...entity].join('\r\n')
+            const buildAttachmentPart = (att: ComposeAttachment) => {
+                const safeMime = sanitizeHeaderValue(att.mimeType)
+                const safeName = sanitizeQuotedFilename(sanitizeHeaderValue(att.filename))
+                const contentIdHeaders = att.contentId ? [`Content-ID: <${sanitizeHeaderValue(att.contentId).replace(/[<>]/g, '')}>`] : []
+                return [
+                    `Content-Type: ${safeMime}; name="${safeName}"`,
+                    'Content-Transfer-Encoding: base64',
+                    ...contentIdHeaders,
+                    `Content-Disposition: ${att.contentId ? 'inline' : 'attachment'}; filename="${safeName}"`,
+                    '',
+                    att.content.toString('base64'),
+                ]
             }
 
-            const raw = Buffer.from(rawMessage).toString('base64url')
+            const wrapMultipart = (subtype: 'mixed' | 'related', firstPart: string[], attachments: ComposeAttachment[], rootMimeType?: string) => {
+                const boundary = `----=_${subtype}_${Date.now()}_${Math.random().toString(36).slice(2)}`
+                const typeParameter = rootMimeType ? `; type="${rootMimeType}"` : ''
+                return [
+                    `Content-Type: multipart/${subtype}; boundary="${boundary}"${typeParameter}`,
+                    '',
+                    `--${boundary}`,
+                    ...firstPart,
+                    ...attachments.flatMap((att) => [`--${boundary}`, ...buildAttachmentPart(att)]),
+                    `--${boundary}--`,
+                ]
+            }
+
+            const inlineAttachments = (data.attachments ?? []).filter((att) => att.contentId)
+            const fileAttachments = (data.attachments ?? []).filter((att) => !att.contentId)
+            const contentEntity = buildContentEntity()
+            const relatedEntity =
+                inlineAttachments.length > 0
+                    ? wrapMultipart('related', contentEntity.lines, inlineAttachments, contentEntity.mimeType)
+                    : contentEntity.lines
+            const entity = fileAttachments.length > 0 ? wrapMultipart('mixed', relatedEntity, fileAttachments) : relatedEntity
+
+            const raw = Buffer.from([...headers, ...entity].join('\r\n')).toString('base64url')
 
             const res = await gmailFetch('/messages/send', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ raw }),
+                body: JSON.stringify(data.threadId ? { raw, threadId: data.threadId } : { raw }),
             })
             const result = (await res.json()) as { id: string }
             return { messageId: result.id }
