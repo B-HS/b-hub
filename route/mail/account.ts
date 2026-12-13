@@ -6,7 +6,13 @@ import { withAuth } from '../../lib/with-auth'
 import { successResponse } from '../../lib/api-response'
 import { errorResponses } from '../../dto/error-response'
 import { createAppError } from '../../lib/error'
-import { mailAccountCreateSchema, mailAccountUpdateSchema, mailAccountResponseSchema, mailAccountParamSchema } from '../../dto/mail/account'
+import {
+    mailAccountCreateSchema,
+    mailAccountUpdateSchema,
+    mailAccountOrderUpdateSchema,
+    mailAccountResponseSchema,
+    mailAccountParamSchema,
+} from '../../dto/mail/account'
 import type { MailAccountService } from '../../service/domain/mail/mail-account'
 import type { MailOAuthConnectService } from '../../service/domain/mail/mail-oauth-connect'
 import type { AuthContext } from '../../lib/hono-types'
@@ -65,6 +71,26 @@ export const createMailAccountRoute = (deps: MailAccountRouteDeps) => {
             withAuth({ getSession: deps.getSession })(async (c, user) => {
                 const accounts = await deps.mailAccountService.list(user.id)
                 return c.json(successResponse(accounts.map(formatAccount)))
+            }),
+        ),
+    )
+
+    route.put(
+        '/order',
+        describeRoute({
+            tags: ['Mail'],
+            summary: '메일 계정 순서 저장',
+            responses: {
+                200: { description: '저장 완료' },
+                ...errorResponses(['UNAUTHORIZED', 'VALIDATION_ERROR', 'MAIL_ACCOUNT_NOT_FOUND']),
+            },
+        }),
+        validator('json', mailAccountOrderUpdateSchema),
+        withErrorHandling(
+            withAuth({ getSession: deps.getSession })(async (c, user) => {
+                const body = c.req.valid('json' as never) as z.infer<typeof mailAccountOrderUpdateSchema>
+                await deps.mailAccountService.reorder(user.id, body)
+                return c.json(successResponse({ updated: true }))
             }),
         ),
     )

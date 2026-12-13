@@ -1,6 +1,6 @@
 # mail 도메인
 
-> 기준: 2026-09-07 (fix/audit-batch4-performance @ 4차 배치 커밋 완료, 비교 기준 `bab14e8`) 코드 검증. 다루는 코드: `dto/mail/*`, `route/mail/*`, `service/domain/mail/**`, `compose/mail.ts`, `lib/mail-utils.ts`, `lib/mail-thread.ts`, `lib/credential-crypto.ts`(자격증명 암복호화 공용 구현), `lib/rate-limit.ts`, `scripts/backfill-thread-id.ts`, `db/schema.ts`(mail_* 테이블)
+> 기준: 2026-12-13 (feat/mail-account-order @ 계정 순서 저장 작업 트리, 비교 기준 `1a7d227`) 코드 검증. 다루는 코드: `dto/mail/*`, `route/mail/*`, `service/domain/mail/**`, `compose/mail.ts`, `lib/mail-utils.ts`, `lib/mail-thread.ts`, `lib/credential-crypto.ts`(자격증명 암복호화 공용 구현), `lib/rate-limit.ts`, `scripts/backfill-thread-id.ts`, `db/schema.ts`(mail_* 테이블)
 
 ## 개요
 
@@ -12,13 +12,13 @@
 
 | 파일 | 역할 |
 |------|------|
-| `dto/mail/account.ts` | 계정 생성/수정/응답/파라미터 Zod 스키마. `safeHost`(SSRF 차단 `isBlockedHost`), provider enum(`gmail`/`naver`/`daum`/`imap`) |
+| `dto/mail/account.ts` | 계정 생성/수정/순서 저장/응답/파라미터 Zod 스키마. `safeHost`(SSRF 차단 `isBlockedHost`), provider enum(`gmail`/`naver`/`daum`/`imap`), 계정 수 상한 `MAX_ACCOUNTS_PER_USER`(서비스 생성 한도와 순서 저장 배열 상한이 같이 쓴다) |
 | `dto/mail/folder.ts` | 폴더 목록 쿼리(`accountId`)·응답 스키마 |
 | `dto/mail/message.ts` | 목록/검색/스레드/발신자 쿼리, 읽음·별표·이동·삭제 바디, 작성/답장/전달 바디, 메시지 응답·상세 응답 스키마 |
 | `dto/mail/draft.ts` | 임시보관 생성/수정 바디, `id` 파라미터, 임시보관 응답 스키마 |
 | `dto/mail/attachment.ts` | 첨부 다운로드 파라미터(`messageId`·`attachmentId`) |
 | `dto/mail/sync.ts` | incremental 트리거·historical 배치·상태조회 쿼리 스키마 |
-| `route/mail/account.ts` | 계정 CRUD·연결테스트·Gmail OAuth connect/callback |
+| `route/mail/account.ts` | 계정 CRUD·순서 저장·연결테스트·Gmail OAuth connect/callback |
 | `route/mail/folder.ts` | 폴더 목록 조회 |
 | `route/mail/message.ts` | 목록·검색·스레드·발신자·상세·플래그·이동·삭제·발송·답장·전달·첨부 다운로드 |
 | `route/mail/draft.ts` | 임시보관(Drafts) 생성·수정·삭제 (로컬 전용) |
@@ -29,7 +29,7 @@
 | `service/domain/mail/providers/gmail-provider.ts` | Gmail API 구현(토큰 리프레시, history/list 동기화, MIME 발송) |
 | `service/domain/mail/providers/gmail-helpers.ts` | Gmail payload 파서(주소·헤더·본문·첨부) |
 | `service/domain/mail/providers/imap-provider.ts` | IMAP/SMTP 구현(UID 커서, References 헤더 fetch, mailbox lock) |
-| `service/domain/mail/mail-account.ts` | 계정 소유권 검증·CRUD·provider 획득·동기화 상태 갱신 |
+| `service/domain/mail/mail-account.ts` | 계정 소유권 검증·CRUD·순서 저장(계정 id 집합 검증)·provider 획득·동기화 상태 갱신 |
 | `service/domain/mail/mail-oauth-connect.ts` | Gmail OAuth authURL 생성·콜백 처리(토큰 교환·userinfo·better-auth account upsert·mail 계정 연결) |
 | `service/domain/mail/mail-crypto.ts` | 공용 `lib/credential-crypto.ts` 를 감싸는 얇은 래퍼(`createMailCrypto = createCredentialCrypto`). 실제 암복호화 구현은 아래 lib 파일 |
 | `service/domain/mail/mail-sync.ts` | incremental/historical 동기화 오케스트레이션, sync log/session 관리 |
@@ -50,7 +50,7 @@
 
 | 테이블(물리명) | 핵심 컬럼 | 인덱스/제약 | 관계 |
 |---|---|---|---|
-| `mail_accounts` | `provider`, `email`, `display_name`, `signature`(text, nullable — 계정별 서명), `credentials`(암호화 text), `imap_host/port/tls`, `smtp_host/port/tls`, `last_sync_at/status`, `sync_cursor`, `better_auth_account_id` | idx(`user_id`), unique(`user_id`,`email`) | `user_id`→`user`(cascade) |
+| `mail_accounts` | `provider`, `email`, `display_name`, `signature`(text, nullable — 계정별 서명), `credentials`(암호화 text), `imap_host/port/tls`, `smtp_host/port/tls`, `last_sync_at/status`, `sync_cursor`, `better_auth_account_id`, `sort_order`(int not null default 0 — 사용자별 계정 표시 순서, 2026-12-13 추가·**db:push 필요**) | idx(`user_id`), unique(`user_id`,`email`). `sort_order` 용 인덱스는 두지 않는다(사용자당 최대 10행이라 `idx(user_id)` 로 충분) | `user_id`→`user`(cascade) |
 | `mail_folders` | `remote_folder_id`, `name`, `type`, `parent_id`, `message_count`, `unread_count`, `uid_validity`, `sync_cursor` | idx(`account_id`), unique(`account_id`,`remote_folder_id`) | `account_id`→`mail_accounts`(cascade) |
 | `mail_messages` | `remote_message_id`, `message_id_header`, `thread_id`, `in_reply_to`, `references_header`, `from/to/cc/bcc_address`(json), `subject`, `body_html/text`(longtext), `snippet`, `is_read/starred/draft`, `has_attachments`, `sent_at`, `received_at`, `uid` | **unique(`account_id`,`folder_id`,`remote_message_id`)**(제약명은 `uq_mail_messages_account_remote` 유지); idx(`account_id`,`remote_message_id`) = `idx_mail_messages_account_remote`(Gmail 계정 단위 identity 조회·삭제 경로, 2026-09-07 복원 — [bug](../bug/2026-09-07-mail-sync-account-remote-index.md)),(`folder_id`),(`sent_at`),(`thread_id`),(`account_id`,`is_read`),(`account_id`,`folder_id`,`received_at`),(`account_id`,`received_at`) | `account_id`→`mail_accounts`, `folder_id`→`mail_folders`(cascade) |
 | `mail_attachments` | `remote_attachment_id`, `filename`, `mime_type`, `size_bytes`, `content_id`, `is_inline`, `r2_key`(캐시 키) | idx(`message_id`), unique(`message_id`,`remote_attachment_id`) | `message_id`→`mail_messages`(cascade) |
@@ -68,7 +68,8 @@
 
 | Method | Path | 인증 | 설명 |
 |---|---|---|---|
-| GET | `/api/mail/accounts` | 세션 | 계정 목록 |
+| GET | `/api/mail/accounts` | 세션 | 계정 목록(`sort_order asc, id asc`) |
+| PUT | `/api/mail/accounts/order` | 세션 | 계정 순서 저장(body=`{ accountIds: number[] }` 1..10개·중복 없음, 사용자 계정 전체를 원하는 순서로). 응답 `{ updated: true }` |
 | GET | `/api/mail/accounts/:accountId` | 세션 | 계정 상세 |
 | POST | `/api/mail/accounts` | 세션 | 계정 연결(IMAP 수동/프리셋; body=`mailAccountCreateSchema`) |
 | PATCH | `/api/mail/accounts/:accountId` | 세션 | 계정 수정(`displayName`/`signature`/`isActive`) |
@@ -110,9 +111,17 @@
 ### 계정 연결 — 2경로
 
 1. **Gmail OAuth(`mail-oauth-connect.ts`)**: `GET connect/google` → `generateAuthUrl`(scope: `openid email profile gmail.modify gmail.send`, `access_type=offline`, `prompt=consent`, HMAC state=userId+redirect, TTL 10분) → Google 동의 → `callback` 에서 `handleCallback`: state 검증(userId 일치) → code→토큰 교환 → userinfo 조회 → better-auth `account`(providerId=`google`) upsert → 같은 이메일 mail 계정이 있으면 `better_auth_account_id` 링크, 없으면 provider=`gmail` 로 mail 계정 생성. 자격증명(`credentials`)은 저장하지 않고 better-auth account 의 토큰을 재사용한다.
-2. **IMAP 수동(`POST /api/mail/accounts`)**: provider=`naver`/`daum`(프리셋) 또는 `imap`(host/port 직접). `credentials.password` 필수. `mail-account.ts create` 가 `crypto.encrypt(JSON.stringify(credentials))` 로 암호화해 `credentials` 컬럼에 저장. 계정 수 상한 `MAX_ACCOUNTS_PER_USER=10`.
+2. **IMAP 수동(`POST /api/mail/accounts`)**: provider=`naver`/`daum`(프리셋) 또는 `imap`(host/port 직접). `credentials.password` 필수. `mail-account.ts create` 가 `crypto.encrypt(JSON.stringify(credentials))` 로 암호화해 `credentials` 컬럼에 저장. 계정 수 상한 `MAX_ACCOUNTS_PER_USER=10`(`dto/mail/account.ts`).
 
-- **중복 계정은 409 `MAIL_ACCOUNT_ALREADY_EXISTS`**: `mail_accounts` 에 `unique(user_id, email)`(`uq_mail_accounts_user_email`, `db/schema.ts:398`)이 걸려 있다. `compose/mail.ts` 의 `insert` 는 INSERT 를 try/catch 로 감싸 `isDuplicateKeyError`(`lib/db-helper.ts`)면 `null` 을 돌려주고, 서비스가 `null` 을 받으면 `MAIL_ACCOUNT_ALREADY_EXISTS`(409)를 던진다(`service/domain/mail/mail-account.ts:89`). 이전에는 드라이버 `ER_DUP_ENTRY` 가 그대로 올라와 `INTERNAL_ERROR`(500)였다. `POST /api/mail/accounts` 의 OpenAPI 응답 선언에도 이 코드가 포함된다(`route/mail/account.ts:102`).
+- **중복 계정은 409 `MAIL_ACCOUNT_ALREADY_EXISTS`**: `mail_accounts` 에 `unique(user_id, email)`(`uq_mail_accounts_user_email`, `db/schema.ts:419`)이 걸려 있다. `compose/mail.ts` 의 `insert` 는 INSERT 를 try/catch 로 감싸 `isDuplicateKeyError`(`lib/db-helper.ts`)면 `null` 을 돌려주고, 서비스가 `null` 을 받으면 `MAIL_ACCOUNT_ALREADY_EXISTS`(409)를 던진다(`service/domain/mail/mail-account.ts:90`). 이전에는 드라이버 `ER_DUP_ENTRY` 가 그대로 올라와 `INTERNAL_ERROR`(500)였다. `POST /api/mail/accounts` 의 OpenAPI 응답 선언에도 이 코드가 포함된다(`route/mail/account.ts:128`).
+- **새 계정은 맨 뒤에 붙는다**: 생성 경로(수동 `POST` · `/manage` 폼 · Gmail OAuth 콜백)가 모두 `mailAccountService.create` → `compose/mail.ts` 의 `insert` 를 타므로, insert 가 INSERT 직전에 그 사용자의 `COALESCE(MAX(sort_order) + 1, 0)` 을 읽어 `sort_order` 로 넣는다(계정이 없으면 0). OAuth 콜백에서 같은 이메일 계정이 이미 있으면 새로 만들지 않으므로 순서도 바뀌지 않는다.
+
+### 계정 순서 (`sort_order`)
+
+- **목록 정렬**: `mailAccountDb.list`(`compose/mail.ts`)가 `ORDER BY sort_order asc, id asc` 로 돌려준다. 이 목록을 `GET /api/mail/accounts` 와 `/manage` 의 계정 · 메시지 · 동기화 화면이 함께 쓴다. 어드민 전체 계정 목록(`page/admin/db.ts` 의 `listMailAccounts`, 전 사용자 대상 `created_at desc`)은 사용자별 순서 개념이 없어 바꾸지 않았다. 컬럼 추가 전 기존 행은 전부 0 이라 `id` 순, 즉 종전 순서가 그대로 유지된다.
+- **저장(`PUT /api/mail/accounts/order`)**: 바디 `{ accountIds: number[] }` 를 `mailAccountOrderUpdateSchema`(1..10개, 양의 정수, 중복 금지)로 검증한다. 서비스 `reorder` 는 `list(userId)` 로 사용자 계정 id 집합을 얻어 입력 집합과 **정확히 같을 때만** 진행하고, 다른 사용자의 id 가 섞이거나 · 일부가 빠지거나 · 남는 id 가 있으면 `MAIL_ACCOUNT_NOT_FOUND`(404) 를 던진다. 새 에러 코드는 만들지 않았다.
+- **DB 반영**: `mailAccountDb.reorder` 가 트랜잭션 하나 안에서 `SELECT id, sort_order … WHERE user_id = ? FOR UPDATE` 로 현재 값을 잠가 읽고, 배열 인덱스와 **값이 다른 행만** `UPDATE … SET sort_order = 인덱스 WHERE id = ? AND user_id = ?` 한다. `updated_at` 의 `$onUpdate` 가 순서가 그대로인 계정까지 갱신하지 않게 하기 위해서이고, 동시에 두 요청이 와도 잠금 때문에 뒤 요청이 앞 요청의 결과를 기준으로 비교한다. 순서가 그대로면 UPDATE 는 0건이다.
+- **응답 계약**: 기존 엔드포인트의 요청 · 응답 모양(`formatAccount` 10개 필드)은 그대로다. `sortOrder` 는 응답에 넣지 않으며, 클라이언트는 목록 배열 순서로 순서를 안다. 라우트는 `/:accountId` 계열보다 앞에 등록돼 있다(`PUT` 은 같은 메서드의 `/:accountId` 라우트가 없어 충돌 자체가 없지만, 등록 순서로도 막아 둔다).
 
 ### provider 추상화 (`mail-provider-factory.ts`)
 
@@ -216,7 +225,7 @@
 
 | 코드 | 소스에서 throw | 위치/비고 |
 |---|---|---|
-| `MAIL_ACCOUNT_NOT_FOUND` | O | 소유권 검증 실패 |
+| `MAIL_ACCOUNT_NOT_FOUND` | O | 소유권 검증 실패 · 순서 저장의 계정 id 집합 불일치(`mail-account.ts` `reorder`) |
 | `MAIL_ACCOUNT_LIMIT_EXCEEDED` | O | 계정 10개 초과 |
 | `MAIL_FOLDER_NOT_FOUND` | O | 대상 폴더 없음 |
 | `MAIL_MESSAGE_NOT_FOUND` | O | 메시지 없음/소유 불일치 |
@@ -241,9 +250,10 @@
 
 `bun test`(부분: `bun test <경로>`). 관련 파일:
 
-- dto: `tests/dto/mail/account.test.ts`(+signature), `message.test.ts`, `draft.test.ts`, `folder.test.ts`, `sync.test.ts`, `attachment.test.ts`
-- route: `tests/route/mail/account.test.ts`(+signature), `message.test.ts`, `draft.test.ts`, `folder.test.ts`, `sync.test.ts`, `upload.test.ts`
-- service: `tests/service/domain/mail/mail-account.test.ts`(+signature), `mail-message.test.ts`, `mail-draft.test.ts`, `mail-oauth-connect.test.ts`, `mail-provider-factory.test.ts`, `mail-sync.test.ts`, `mail-upload.test.ts`, `mail-crypto.test.ts`
+- dto: `tests/dto/mail/account.test.ts`(+signature, +순서 저장 스키마), `message.test.ts`, `draft.test.ts`, `folder.test.ts`, `sync.test.ts`, `attachment.test.ts`
+- route: `tests/route/mail/account.test.ts`(+signature, +`PUT /order` 200·401·400·404·`/:accountId` 미충돌), `message.test.ts`, `draft.test.ts`, `folder.test.ts`, `sync.test.ts`, `upload.test.ts`
+- compose: `tests/compose/mail.test.ts`(+계정 목록 ORDER BY, 새 계정 순서 값, reorder 의 바뀐 행만 UPDATE)
+- service: `tests/service/domain/mail/mail-account.test.ts`(+signature, +reorder 집합 검증), `mail-message.test.ts`, `mail-draft.test.ts`, `mail-oauth-connect.test.ts`, `mail-provider-factory.test.ts`, `mail-sync.test.ts`, `mail-upload.test.ts`, `mail-crypto.test.ts`
 - provider: `tests/service/domain/mail/providers/imap-provider.test.ts`, `gmail-provider.test.ts`, `gmail-helpers.test.ts`
 - lib: `tests/lib/mail-utils.test.ts`, `tests/lib/mail-thread.test.ts`
 - 어드민: `tests/page/admin/mail.test.ts`
@@ -251,6 +261,8 @@
 ## 주의사항 / 함정
 
 - **incremental 판정은 폴더의 `sync_cursor` 존재로 한다**(`mail-sync.ts`). 커서가 없으면 초기 동기화로 간주한다. 폴더 목록 fetch·upsert 자체는 두 경우 모두 수행하고, 초기 동기화에서만 폴더 카운트(`includeCounts`)를 함께 받는다.
+- **`mail_accounts.sort_order` 는 배포 전에 `bun run db:push` 로 먼저 반영해야 한다.** 새 코드는 계정 목록 · insert 에서 이 컬럼을 읽고 쓰므로, 컬럼 없이 배포하면 계정 관련 쿼리가 실패한다. 반대로 컬럼만 먼저 추가하는 것은 현재 배포된 코드와 호환된다(not null + default 0). 순서는 `db:push`(사용자 실행) → `dev` 병합이다([../acknowledge/2026-12-13-mail-account-order.md](../acknowledge/2026-12-13-mail-account-order.md)).
+- **목록의 첫 계정이 mail 프런트의 기본 계정이다.** 프런트는 URL 에 `accountId` 가 없을 때 `accounts[0]` 을 선택 계정으로 쓴다. 사용자가 순서를 바꿔 맨 위 계정이 달라지면 `/mail` 첫 진입 때 열리는 계정도 달라지는데, 이는 의도된 동작이다.
 - **`mail_messages` unique 변경은 DB 에 아직 반영되지 않았다.** `db/schema.ts` 는 `(account_id, folder_id, remote_message_id)` 이지만 실제 DB 는 `bun run db:push` 전까지 이전 2열 unique 다. push 전에는 폴더 스코프 upsert 가 기대대로 동작하지 않을 수 있다.
 - **IMAP thread 는 References 헤더가 있어야 안정적으로 묶인다.** envelope 에 References 가 없어 별도 fetch(`headers:['references']`)가 필요하고, `upsertMessage` 의 `onDuplicateKeyUpdate` set 에 `threadId`/`messageIdHeader`/`inReplyTo`/`referencesHeader` 가 포함되어야 재동기화 시 backfill 된다(과거 누락으로 인한 버그 이력: [../bug/mail-imap-thread-id.md](../bug/mail-imap-thread-id.md)).
 - **Gmail attachmentId 는 불안정**하다. 캐시 miss 후 다운로드 실패 시 메시지 재조회로 remote id 를 다시 매칭(`downloadAttachmentViaProvider`)한다. IMAP 은 UID 안정적이나 다운로드 전 mailbox lock(폴더 open)이 선행되어야 한다.

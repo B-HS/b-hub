@@ -409,6 +409,7 @@ export const mailAccounts = mysqlTable(
         lastSyncStatus: varchar('last_sync_status', { length: 20 }).default('pending'),
         syncCursor: text('sync_cursor'),
         betterAuthAccountId: varchar('better_auth_account_id', { length: 36 }),
+        sortOrder: int('sort_order').notNull().default(0),
         createdAt: timestamp('created_at', { fsp: 3 }).defaultNow().notNull(),
         updatedAt: timestamp('updated_at', { fsp: 3 })
             .defaultNow()

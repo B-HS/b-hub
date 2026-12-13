@@ -95,6 +95,140 @@ describe('composeMail mailAccountDb.insert', () => {
     })
 })
 
+const NEW_ACCOUNT_ID = 5
+
+type AccountOrderRow = [id: number, sortOrder: number]
+
+const createAccountOrderCompose = (options: { nextSortOrder?: number | null; currentRows?: AccountOrderRow[] } = {}) => {
+    const queries: { sql: string; params: unknown[] }[] = []
+    let transactionCalls = 0
+    const currentRows = options.currentRows ?? []
+    const baseDb = drizzle(
+        async (sql, params) => {
+            queries.push({ sql, params })
+            if (!sql.startsWith('select')) return { rows: [{ insertId: NEW_ACCOUNT_ID, affectedRows: 1 }] }
+            if (sql.includes('MAX(')) return { rows: options.nextSortOrder === null ? [] : [[options.nextSortOrder ?? 0]] }
+            if (sql.includes('COUNT(*)')) return { rows: [[currentRows.length]] }
+            if (sql.endsWith('for update')) return { rows: currentRows }
+            return { rows: currentRows.map(([id]) => [id]) }
+        },
+        { schema, mode: 'default' },
+    )
+    const db: unknown = new Proxy(baseDb, {
+        get: (target, prop) => {
+            if (prop === 'transaction') {
+                return async (fn: (tx: unknown) => Promise<void>) => {
+                    transactionCalls += 1
+                    return fn(db)
+                }
+            }
+            const value = Reflect.get(target, prop)
+            return typeof value === 'function' ? value.bind(target) : value
+        },
+    })
+
+    const composed = composeMail({
+        db: db as ComposeMailArgs['db'],
+        env: { MAIL_ENCRYPTION_KEY: 'test-encryption-key' } as unknown as ComposeMailArgs['env'],
+        storageService: {} as unknown as ComposeMailArgs['storageService'],
+    })
+
+    return { composed, queries, stats: () => ({ transactionCalls }) }
+}
+
+const ACCOUNT_LIST_PREFIX = 'select `id`, `user_id`'
+
+describe('composeMail mailAccountDb 계정 순서', () => {
+    test('list 는 sort_order asc, id asc 로 정렬해 사용자 계정만 조회한다', async () => {
+        const { composed, queries } = createAccountOrderCompose({ currentRows: [[1, 0]] })
+        await composed.mailAccountService.list('user-1')
+
+        const listQuery = queries.find((q) => q.sql.startsWith(ACCOUNT_LIST_PREFIX))
+        expect(listQuery?.sql).toContain('from `mail_accounts` where `mail_accounts`.`user_id` = ?')
+        expect(listQuery?.sql).toEndWith('order by `mail_accounts`.`sort_order` asc, `mail_accounts`.`id` asc')
+        expect(listQuery?.params).toEqual(['user-1'])
+    })
+
+    test('새 계정은 그 사용자의 MAX(sort_order) + 1 로 넣는다', async () => {
+        const { composed, queries } = createAccountOrderCompose({ nextSortOrder: 3 })
+        const result = await composed.mailAccountService.create('user-1', { provider: 'imap', email: 'new@test.com' })
+
+        expect(result).toEqual({ id: NEW_ACCOUNT_ID })
+        const nextSortOrderQuery = queries.find((q) => q.sql.includes('MAX('))
+        expect(nextSortOrderQuery?.sql).toStartWith('select COALESCE(MAX(`sort_order`) + 1, 0) from `mail_accounts`')
+        expect(nextSortOrderQuery?.sql).toContain('where `mail_accounts`.`user_id` = ?')
+        expect(nextSortOrderQuery?.params).toEqual(['user-1'])
+        const insertQuery = queries.find((q) => q.sql.startsWith('insert into `mail_accounts`'))
+        expect(insertQuery?.sql).toContain('`sort_order`')
+        expect(insertQuery?.params.at(-1)).toBe(3)
+    })
+
+    test('MAX 조회 결과가 없으면 새 계정의 순서는 0 이다', async () => {
+        const { composed, queries } = createAccountOrderCompose({ nextSortOrder: null })
+        await composed.mailAccountService.create('user-1', { provider: 'imap', email: 'first@test.com' })
+
+        const insertQuery = queries.find((q) => q.sql.startsWith('insert into `mail_accounts`'))
+        expect(insertQuery?.params.at(-1)).toBe(0)
+    })
+
+    test('reorder 는 한 트랜잭션에서 순서 값이 바뀌는 행만 id 와 user_id 조건으로 UPDATE 한다', async () => {
+        const { composed, queries, stats } = createAccountOrderCompose({
+            currentRows: [
+                [1, 0],
+                [2, 1],
+                [3, 2],
+            ],
+        })
+        await composed.mailAccountService.reorder('user-1', { accountIds: [1, 3, 2] })
+
+        expect(stats().transactionCalls).toBe(1)
+        const lockQuery = queries.find((q) => q.sql.endsWith('for update'))
+        expect(lockQuery?.sql).toStartWith('select `id`, `sort_order` from `mail_accounts`')
+        expect(lockQuery?.params).toEqual(['user-1'])
+
+        const updates = queries.filter((q) => q.sql.startsWith('update `mail_accounts`'))
+        expect(updates).toHaveLength(2)
+        for (const update of updates) {
+            expect(update.sql).toContain('`sort_order` = ?')
+            expect(update.sql).toContain('where (`mail_accounts`.`id` = ? and `mail_accounts`.`user_id` = ?)')
+        }
+        expect(updates.map((q) => [q.params[0], ...q.params.slice(-2)])).toEqual([
+            [1, 3, 'user-1'],
+            [2, 2, 'user-1'],
+        ])
+    })
+
+    test('reorder 는 순서가 그대로면 UPDATE 를 하지 않는다', async () => {
+        const { composed, queries, stats } = createAccountOrderCompose({
+            currentRows: [
+                [1, 0],
+                [2, 1],
+            ],
+        })
+        await composed.mailAccountService.reorder('user-1', { accountIds: [1, 2] })
+
+        expect(stats().transactionCalls).toBe(1)
+        expect(queries.some((q) => q.sql.startsWith('update `mail_accounts`'))).toBe(false)
+    })
+
+    test('reorder 는 기존 행이 모두 0 이면 둘째 행부터 1, 2 로 다시 매긴다', async () => {
+        const { composed, queries } = createAccountOrderCompose({
+            currentRows: [
+                [1, 0],
+                [2, 0],
+                [3, 0],
+            ],
+        })
+        await composed.mailAccountService.reorder('user-1', { accountIds: [1, 2, 3] })
+
+        const updates = queries.filter((q) => q.sql.startsWith('update `mail_accounts`'))
+        expect(updates.map((q) => [q.params[0], q.params.at(-2)])).toEqual([
+            [1, 2],
+            [2, 3],
+        ])
+    })
+})
+
 describe('composeMail mailSyncDb.upsertMessages', () => {
     test('account 범위는 folderId 없이 (accountId, remoteMessageId) 로 기존 행을 찾는다', async () => {
         const { composed, queries } = createRecordingCompose()

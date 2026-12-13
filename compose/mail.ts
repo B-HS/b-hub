@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
 import * as schema from '../db/schema'
 import { escapeLikePattern } from '../lib/sql-utils'
 import { isDuplicateKeyError } from '../lib/db-helper'
@@ -83,15 +83,26 @@ export const composeMail = ({ db, env, storageService, rateLimitStore }: Compose
 
     const mailAccountDb = {
         list: async (userId: string) => {
-            return db.select().from(schema.mailAccounts).where(eq(schema.mailAccounts.userId, userId))
+            return db
+                .select()
+                .from(schema.mailAccounts)
+                .where(eq(schema.mailAccounts.userId, userId))
+                .orderBy(asc(schema.mailAccounts.sortOrder), asc(schema.mailAccounts.id))
         },
         getById: async (id: number) => {
             const [account] = await db.select().from(schema.mailAccounts).where(eq(schema.mailAccounts.id, id)).limit(1)
             return account ?? null
         },
         insert: async (data: typeof schema.mailAccounts.$inferInsert) => {
+            const [nextSortOrderRow] = await db
+                .select({ value: sql`COALESCE(MAX(${schema.mailAccounts.sortOrder}) + 1, 0)`.mapWith(Number) })
+                .from(schema.mailAccounts)
+                .where(eq(schema.mailAccounts.userId, data.userId))
             try {
-                const [result] = await db.insert(schema.mailAccounts).values(data).$returningId()
+                const [result] = await db
+                    .insert(schema.mailAccounts)
+                    .values({ ...data, sortOrder: nextSortOrderRow?.value ?? 0 })
+                    .$returningId()
                 return result
             } catch (error) {
                 if (isDuplicateKeyError(error)) return null
@@ -113,6 +124,23 @@ export const composeMail = ({ db, env, storageService, rateLimitStore }: Compose
                 .from(schema.mailAccounts)
                 .where(eq(schema.mailAccounts.userId, userId))
             return result?.count ?? 0
+        },
+        reorder: async (userId: string, orderedIds: number[]) => {
+            await db.transaction(async (tx) => {
+                const rows = await tx
+                    .select({ id: schema.mailAccounts.id, sortOrder: schema.mailAccounts.sortOrder })
+                    .from(schema.mailAccounts)
+                    .where(eq(schema.mailAccounts.userId, userId))
+                    .for('update')
+                const currentSortOrders = new Map(rows.map((row) => [row.id, row.sortOrder]))
+                for (const [sortOrder, id] of orderedIds.entries()) {
+                    if (currentSortOrders.get(id) === sortOrder) continue
+                    await tx
+                        .update(schema.mailAccounts)
+                        .set({ sortOrder })
+                        .where(and(eq(schema.mailAccounts.id, id), eq(schema.mailAccounts.userId, userId)))
+                }
+            })
         },
     }
 

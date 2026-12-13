@@ -1,6 +1,6 @@
 # API 엔드포인트 전수 인벤토리
 
-> 기준: 2026-09-07 (fix/audit-batch4-performance @ 4차 배치 반영) 코드 검증. 다루는 코드: `index.ts`, `route/index.ts`, `route/**`, `page/index.ts`, `page/home.tsx`, `page/policy.tsx`, `page/well-known.ts`, `page/admin/index.ts`, `page/admin/guard.ts`, `middleware/index.ts`, `middleware/require-*.ts`, `lib/with-auth.ts`, `lib/with-spotify-auth.ts`, `lib/rate-limit.ts`, `lib/with-rate-limit.ts`, `lib/cron-auth.ts`, `vercel.json`
+> 기준: 2026-12-13 (feat/mail-account-order @ 메일 계정 순서 저장 반영) 코드 검증. 다루는 코드: `index.ts`, `route/index.ts`, `route/**`, `page/index.ts`, `page/home.tsx`, `page/policy.tsx`, `page/well-known.ts`, `page/admin/index.ts`, `page/admin/guard.ts`, `middleware/index.ts`, `middleware/require-*.ts`, `lib/with-auth.ts`, `lib/with-spotify-auth.ts`, `lib/rate-limit.ts`, `lib/with-rate-limit.ts`, `lib/cron-auth.ts`, `vercel.json`
 
 ## 범위
 
@@ -140,7 +140,8 @@
 
 | Method | 전체 Path | 인증 | 설명 | 핸들러 파일 |
 |--------|-----------|------|------|-------------|
-| GET | `/api/mail/accounts` | 세션 | 메일 계정 목록 | `route/mail/account.ts` |
+| GET | `/api/mail/accounts` | 세션 | 메일 계정 목록(`sort_order asc, id asc`) | `route/mail/account.ts` |
+| PUT | `/api/mail/accounts/order` | 세션 | 메일 계정 순서 저장. 바디 `{ accountIds }`(1..10개·중복 없음)가 사용자 계정 id 집합과 다르면 404 `MAIL_ACCOUNT_NOT_FOUND`. `/:accountId` 계열보다 먼저 등록 | `route/mail/account.ts` |
 | GET | `/api/mail/accounts/:accountId` | 세션 | 메일 계정 상세 | `route/mail/account.ts` |
 | POST | `/api/mail/accounts` | 세션 | 메일 계정 연결. 같은 사용자·이메일 중복이면 409 `MAIL_ACCOUNT_ALREADY_EXISTS` | `route/mail/account.ts` |
 | PATCH | `/api/mail/accounts/:accountId` | 세션 | 메일 계정 수정 | `route/mail/account.ts` |
@@ -174,7 +175,7 @@
 | POST | `/api/mail/uploads` | 세션 | 첨부/인라인 이미지 업로드(multipart) | `route/mail/upload.ts` |
 | DELETE | `/api/mail/uploads/:uploadId` | 세션 | 업로드 파일 삭제 | `route/mail/upload.ts` |
 
-파일 카운트: `account.ts` = 8, `folder.ts` = 1, `message.ts` = 16, `draft.ts` = 3, `sync.ts` = 3, `upload.ts` = 2. 상세: [../domains/mail.md](../domains/mail.md).
+파일 카운트: `account.ts` = 9, `folder.ts` = 1, `message.ts` = 16, `draft.ts` = 3, `sync.ts` = 3, `upload.ts` = 2. 상세: [../domains/mail.md](../domains/mail.md).
 
 ---
 
@@ -426,7 +427,7 @@
 
 | 파일 | 카운트 | 파일 | 카운트 |
 |------|:---:|------|:---:|
-| `route/health.ts` | 1 | `route/mail/account.ts` | 8 |
+| `route/health.ts` | 1 | `route/mail/account.ts` | 9 |
 | `route/auth/oauth.ts` | 1 | `route/mail/folder.ts` | 1 |
 | `route/auth/token.ts` | 3 | `route/mail/message.ts` | 16 |
 | `route/badge.ts` | 2 | `route/mail/sync.ts` | 3 |
@@ -452,4 +453,4 @@
 | `route/metrics/query.ts` | 3 | `route/metrics/archive.ts` | 1 |
 | `route/logs/purge.ts` | 1 | | |
 
-- API(`/api/*`) 라우트 등록 합계 = **182**(4차 배치는 라우트 증감 없음. 2026-09-07 3차 배치에서 `route/logs/purge.ts` 의 크론 GET 1개 추가. 그 이전 181 = 기존 172 + metrics 9 — heartbeat-check 는 2026-07-22 사용자 결정으로 제거, archive 는 같은 날 추가). CalDAV(`/caldav/*`) = **24**. 페이지/well-known = **11**(`home` 2 + `policy` 1 + `well-known` 8). 메타(`index.ts` 인라인) = **2**(비프로덕션). 어드민(`/admin/*`)은 위임(카운트 제외).
+- API(`/api/*`) 라우트 등록 합계 = **183**(2026-12-13 `route/mail/account.ts` 에 `PUT /order` 1개 추가. 그 이전 182 — 4차 배치는 라우트 증감 없음. 2026-09-07 3차 배치에서 `route/logs/purge.ts` 의 크론 GET 1개 추가. 그 이전 181 = 기존 172 + metrics 9 — heartbeat-check 는 2026-07-22 사용자 결정으로 제거, archive 는 같은 날 추가). CalDAV(`/caldav/*`) = **24**. 페이지/well-known = **11**(`home` 2 + `policy` 1 + `well-known` 8). 메타(`index.ts` 인라인) = **2**(비프로덕션). 어드민(`/admin/*`)은 위임(카운트 제외).
