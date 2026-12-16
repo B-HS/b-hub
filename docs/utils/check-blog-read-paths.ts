@@ -2,7 +2,7 @@ import { S3Client } from '@aws-sdk/client-s3'
 import { and, asc, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { int, mysqlSchema, varchar } from 'drizzle-orm/mysql-core'
 import { drizzle } from 'drizzle-orm/mysql2'
-import mysql from 'mysql2/promise'
+import mysql, { type FieldPacket, type QueryResult } from 'mysql2/promise'
 import sharp from 'sharp'
 import { z } from 'zod'
 import { composeBlog } from '../../compose/blog'
@@ -34,6 +34,9 @@ const PUBLIC_INDEX_COLUMNS = ['isPublished', 'isHide', 'published_at']
 const PRIMARY_SELECT_TYPES: readonly string[] = ['PRIMARY', 'SIMPLE']
 const NON_PUBLIC_STATUSES: readonly PostListStatus[] = ['draft', 'scheduled', 'hidden']
 const FULL_SCAN_TYPE = 'ALL'
+const EXPLAIN_STATEMENT_PREFIX = 'EXPLAIN '
+const EXPLAIN_TRADITIONAL_STATEMENT_PREFIX = 'EXPLAIN FORMAT=TRADITIONAL '
+const SINGLE_COLUMN_PLAN_FIELD_COUNT = 1
 const LIST_LIMIT = 100
 const MESSAGE_PAGE = 1
 const MESSAGE_PAGE_SIZE = 50
@@ -120,6 +123,8 @@ const explainRowSchema = z
         Extra: z.string().nullable(),
     })
     .loose()
+const explainValueSchema = z.union([z.string(), z.number(), z.null()])
+const explainRawRowsSchema = z.array(z.union([z.array(explainValueSchema), z.record(z.string(), explainValueSchema)]))
 const readOnlyProbeSchema = z.array(z.object({ readOnly: z.coerce.number() }))
 const checkOptionsSchema = z.object({
     postId: z.coerce.number().int().positive().optional(),
@@ -140,6 +145,9 @@ type CheckStatus = 'ok' | 'warn' | 'fail' | 'skip'
 type CheckResult = { name: string; status: CheckStatus; detail: Record<string, JsonValue> }
 type RecordedQuery = { sql: string; params: unknown[] }
 type ExplainRow = z.infer<typeof explainRowSchema>
+type ExplainRawRow = z.infer<typeof explainRawRowsSchema>[number]
+type ExplainQueryResult = [QueryResult, FieldPacket[]]
+type ExplainPool = { query: (options: { sql: string; values: unknown[]; rowsAsArray: boolean }) => Promise<ExplainQueryResult> }
 type PostSummary = z.infer<typeof postSummarySchema>
 type PostFull = z.infer<typeof postResponseSchema>
 type PostListQueryInput = z.input<typeof postListQuerySchema>
@@ -152,7 +160,7 @@ export type BlogReadPathCheckDeps = {
     blog: Blog
     db: Database
     recorder: QueryRecorder
-    explain: (query: RecordedQuery) => Promise<ExplainRow[]>
+    explain: (query: RecordedQuery) => Promise<ExplainQueryResult>
     imagePublicBaseUrl: string
     isSessionReadOnly: boolean
     options: CheckOptions
@@ -286,6 +294,24 @@ const countImageRefs = (description: string, imagePublicBaseUrl: string) =>
 const deriveKeyword = (items: PostFull[]) =>
     items.flatMap((item) => item.title.split(/\s+/)).find((word) => [...word].length >= KEYWORD_MIN_LENGTH) ?? null
 
+const toExplainRecord = (row: ExplainRawRow, columnNames: string[]) =>
+    Array.isArray(row) ? Object.fromEntries(columnNames.map((name, index) => [name, row[index] ?? null])) : row
+
+export const readExplainRows = ([rows, fields]: ExplainQueryResult) => {
+    const columnNames = fields.map((field) => field.name)
+    const rawRows = explainRawRowsSchema.safeParse(rows)
+    if (!rawRows.success) return { success: false as const, columns: columnNames }
+
+    const records = rawRows.data.map((row) => toExplainRecord(row, columnNames))
+    const parsed = z.array(explainRowSchema).safeParse(records)
+    if (parsed.success) return { success: true as const, rows: parsed.data }
+
+    return { success: false as const, columns: columnNames.length > 0 ? columnNames : Object.keys(records[0] ?? {}) }
+}
+
+const recordUnreadablePlan = (report: Report, name: string, columns: string[]) =>
+    report.record(name, 'warn', { reason: 'EXPLAIN 결과에 표 형식 열(select_type · table · type)이 없음', columns })
+
 const summarizePlanRow = (row: ExplainRow) => ({
     selectType: row.select_type,
     table: row.table,
@@ -307,10 +333,10 @@ const checkTaxonomy = async ({ blog, recorder, report }: SectionContext) => {
         })
     }
 
-    const tagCall = await captureQueries(recorder, () => blog.tagDb.getTagList())
+    const tagCall = await captureQueries(recorder, () => blog.tagDb.getTagList({ publicOnly: true }))
     const tags = parseOrRecord(report, 'taxonomy.tags', z.array(tagWithCountSchema), tagCall.result)
     if (tags) {
-        report.record('taxonomy.tags', 'ok', {
+        report.record('taxonomy.tags', resolveStatus({ isFailed: tags.some((tag) => tag.postCount === 0) }), {
             count: tags.length,
             withPublicPosts: tags.filter((tag) => tag.postCount > 0).length,
             postCountSum: tags.reduce((sum, tag) => sum + tag.postCount, 0),
@@ -644,7 +670,12 @@ const checkTools = async ({ blog, db, report }: SectionContext) => {
 }
 
 const explainPostsQuery = async ({ explain, report }: SectionContext, name: string, query: RecordedQuery) => {
-    const plan = await explain(query)
+    const result = readExplainRows(await explain(query))
+    if (!result.success) {
+        recordUnreadablePlan(report, name, result.columns)
+        return
+    }
+    const plan = result.rows
     const postsRow = plan.find((row) => row.table === 'posts' && PRIMARY_SELECT_TYPES.includes(row.select_type))
     const isPublicIndexUsed = postsRow?.key === PUBLIC_INDEX_NAME
     const isPublicIndexPossible = (postsRow?.possible_keys?.split(',') ?? []).includes(PUBLIC_INDEX_NAME)
@@ -659,7 +690,12 @@ const explainSubqueryPlan = async ({ explain, report }: SectionContext, name: st
         report.record(name, 'skip', { reason: '기록된 쿼리가 없음' })
         return
     }
-    const plan = await explain(query)
+    const result = readExplainRows(await explain(query))
+    if (!result.success) {
+        recordUnreadablePlan(report, name, result.columns)
+        return
+    }
+    const plan = result.rows
     const fullScans = plan.filter((row) => row.select_type !== 'PRIMARY' && row.type === FULL_SCAN_TYPE).map((row) => row.table)
     report.record(name, resolveStatus({ isFailed: false, isWarned: fullScans.length > 0 }), {
         fullScanTables: fullScans,
@@ -768,10 +804,16 @@ const readSessionReadOnly = async (pool: mysql.Pool) => {
     return probe?.readOnly === READ_ONLY_FLAG_ON
 }
 
-const explainQuery = async (pool: mysql.Pool, query: RecordedQuery) => {
+const runExplain = (pool: ExplainPool, prefix: string, query: RecordedQuery) =>
+    pool.query({ sql: `${prefix}${query.sql}`, values: query.params, rowsAsArray: false })
+
+export const createPoolExplain = (pool: ExplainPool) => async (query: RecordedQuery) => {
     if (!isSelectStatement(query.sql)) throw new Error(`${LOG_PREFIX} SELECT 가 아닌 문장은 EXPLAIN 하지 않습니다`)
-    const [rows] = await pool.query(`EXPLAIN ${query.sql}`, query.params)
-    return z.array(explainRowSchema).parse(rows)
+    const result = await runExplain(pool, EXPLAIN_STATEMENT_PREFIX, query)
+    const [, fields] = result
+    if (fields.length !== SINGLE_COLUMN_PLAN_FIELD_COUNT) return result
+
+    return runExplain(pool, EXPLAIN_TRADITIONAL_STATEMENT_PREFIX, query)
 }
 
 const run = async () => {
@@ -797,7 +839,7 @@ const run = async () => {
         blog,
         db,
         recorder,
-        explain: (query) => explainQuery(pool, query),
+        explain: createPoolExplain(pool),
         imagePublicBaseUrl: storageService.getUrl(''),
         isSessionReadOnly,
         options,

@@ -50,13 +50,14 @@
 
 | 항목 | 2026-12-16 (`feat/blog-redesign-api`) | 2026-09-07 (`fix/audit-batch4-performance`) | 2026-07-02 (`chore/deps-update`) |
 |------|-----|-----|-----|
-| pass | **3969** | 3427 | 2269 |
+| pass | **4000** | 3427 | 2269 |
 | fail | **0** | 0 | 0 |
-| 파일 | **264** | 253 | 182 |
-| expect() calls | 9909 | (미측정) | 5510 |
-| 소요 | 약 28초 | (미측정) | 23.37s |
+| 파일 | **265** | 253 | 182 |
+| expect() calls | 10045 | (미측정) | 5510 |
+| 소요 | 약 29초 | (미측정) | 23.37s |
 
 - 2026-12-16 측정은 블로그 재디자인 API(H1 ~ H4 + 주변 API) 반영 뒤 전체 `bun test` 1회 결과다. 직전 기준선(메일 점검 반영 뒤, 2026-12-13)은 3577 pass 였고 그 사이 순증 381건이 블로그 재디자인 테스트다(공개 판정 · 쓰기 전이 · 어드민 · 주변 API · 스크립트).
+- 같은 날 독립 리뷰 반영(어드민 토글의 서비스 경유 · 예약 글 임시저장 엄격 검증 · 잠근 뒤의 `now` · 태그 공개 범위 · 댓글 수정 · 삭제 공개 판정 · 로그의 쿼리 값 제거 등) 뒤 4000 pass(반영 전 3969, 순증 31 — 어드민 db 의 글 토글 테스트는 서비스 `toggleFlag` 테스트로 옮겼다).
 - 블로그 묶음만 빠르게 돌릴 때: `bun test tests/route/blog tests/service/domain/blog tests/compose/blog.test.ts tests/dto/blog`.
 
 - 콘솔에 찍히는 `[mail] attachment download failed ...`, `[prepare] quota=... `, `Gmail API error 500/404/403` 등의 로그는 **테스트 실패가 아니다.** 에러 경로(다운로드 실패·쿼터 초과·API 오류)를 의도적으로 트리거하는 케이스에서 SUT 자체 로깅이 출력된 것이며, 해당 테스트는 통과한다(0 fail).
@@ -121,11 +122,14 @@ expect(body.success).toBe(true)
 
 ```
 const app = new Hono()
-app.route('/admin/blog', createBlogRoute({ getSession: sessionOf(mockAdmin), adminDb: stubAdminDb({ listPosts: () => Promise.resolve({ rows: [samplePost], total: 1 }) }) }))
+const toggleFlag = mock(() => Promise.resolve(TOGGLE_RESULT))
+app.route('/admin/blog', createBlogRoute({ getSession: sessionOf(mockAdmin), adminDb: stubAdminDb(), postService: { toggleFlag } }))
 const res = await app.request('/admin/blog/posts/1/publish', { method: 'POST', body: new URLSearchParams() })
 expect(res.status).toBe(303)
-expect(togglePostFlag).toHaveBeenCalledWith(1, 'isPublished')
+expect(toggleFlag).toHaveBeenCalledWith(1, 'isPublished')
 ```
+
+- 글 토글처럼 어드민 페이지가 서비스를 주입받는 경우(`postService` · `metricsTokenService`)는 그 서비스 메서드만 담은 mock 객체를 넘긴다. 서비스가 던지는 `createAppError('VALIDATION_ERROR')` 는 페이지가 `?flash=err&code=validation` 으로 바꾸는지 본다.
 
 ### 4.5 middleware — 게이트 검증 (`tests/middleware/`)
 
