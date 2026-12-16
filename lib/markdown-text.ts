@@ -4,6 +4,9 @@ export const READING_CHARS_PER_MINUTE = 500
 const EXCERPT_ELLIPSIS = '…'
 const MIN_READING_MINUTES = 1
 const CODE_FENCE_PATTERN = /```[\s\S]*?```/g
+const ZERO_WIDTH_PATTERN = /[\u200B\u2060\uFEFF]/g
+const DASH_RULE_PATTERN = /^(?=.*-{3})[ \t|:-]+$/gm
+const UNDERSCORE_RULE_PATTERN = /^[ \t]*(?:_[ \t]*){3,}$/gm
 const URL_PATTERN = /https?:\/\/\S+/g
 const IMAGE_PATTERN = /!\[[^\]]*\]\([^)]*\)/g
 const LINK_PATTERN = /\[([^\]]*)\]\([^)]*\)/g
@@ -18,7 +21,10 @@ const WHITESPACE_PATTERN = /\s/g
 
 export const stripMarkdown = (markdown: string) =>
     markdown
+        .replace(ZERO_WIDTH_PATTERN, '')
         .replace(CODE_FENCE_PATTERN, ' ')
+        .replace(DASH_RULE_PATTERN, ' ')
+        .replace(UNDERSCORE_RULE_PATTERN, ' ')
         .replace(IMAGE_PATTERN, ' ')
         .replace(LINK_PATTERN, '$1')
         .replace(URL_PATTERN, ' ')
