@@ -169,10 +169,10 @@ describe('db/schema posts 예약 발행 · 임시저장 컬럼', () => {
         ])
     })
 
-    test('description 은 text NOT NULL 이다', () => {
+    test('description 은 longtext NOT NULL 이다', () => {
         const column = columnOf(posts, 'description')
 
-        expect(column?.getSQLType()).toBe('text')
+        expect(column?.getSQLType()).toBe('longtext')
         expect(column?.notNull).toBe(true)
     })
 

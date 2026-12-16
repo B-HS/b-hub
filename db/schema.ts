@@ -129,7 +129,7 @@ export const posts = mysqlTable(
         postId: int('postId').autoincrement().primaryKey().notNull(),
         categoryId: int('categoryId').references(() => categories.categoryId),
         title: varchar('title', { length: 255 }).notNull(),
-        description: text('description').notNull(),
+        description: longtext('description').notNull(),
         updatedAt: datetime('updated_at').notNull(),
         createdAt: datetime('created_at').notNull(),
         publishedAt: datetime('published_at'),
