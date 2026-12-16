@@ -5,14 +5,19 @@ import type { Database } from '../../../db'
 import { composeBlog } from '../../../compose/blog'
 import {
     checkBlogReadPaths,
+    createPoolExplain,
     createQueryRecorder,
     createReadOnlyDb,
     isSelectStatement,
+    readExplainRows,
     type BlogReadPathCheckDeps,
 } from '../../../docs/utils/check-blog-read-paths'
 
 type ComposeBlogArgs = Parameters<typeof composeBlog>[0]
 type RecordedQuery = Parameters<BlogReadPathCheckDeps['explain']>[0]
+type ExplainQueryResult = Awaited<ReturnType<BlogReadPathCheckDeps['explain']>>
+type ExplainPool = Parameters<typeof createPoolExplain>[0]
+type ExplainRowFixture = Record<string, string | number | null>
 
 const PUBLIC_POST_ID = 1
 const DRAFT_POST_ID = 2
@@ -81,25 +86,49 @@ const respond = (sqlText: string, params: unknown[], composeImageOrder: string[]
     return sqlText.startsWith('select COUNT(*)') ? [[rows.length]] : rows
 }
 
+const EXPLAIN_COLUMNS = ['id', 'select_type', 'table', 'partitions', 'type', 'possible_keys', 'key', 'key_len', 'ref', 'rows', 'filtered', 'Extra']
+
+const createPlanRow = (overrides: ExplainRowFixture) => ({
+    id: 1,
+    partitions: null,
+    key_len: null,
+    ref: null,
+    filtered: '100.00',
+    Extra: null,
+    ...overrides,
+})
+
 const createExplainRows = (query: RecordedQuery) => {
     if (query.sql.includes(') from `categories`') || query.sql.includes(') from `tags`')) {
         return [
-            { select_type: 'PRIMARY', table: 'categories', type: 'ALL', possible_keys: null, key: null, rows: 1, Extra: null },
-            {
+            createPlanRow({ select_type: 'PRIMARY', table: 'categories', type: 'ALL', possible_keys: null, key: null, rows: 1 }),
+            createPlanRow({
+                id: 2,
                 select_type: 'DEPENDENT SUBQUERY',
                 table: 'posts',
                 type: 'ref',
                 possible_keys: PUBLIC_INDEX_NAME,
                 key: PUBLIC_INDEX_NAME,
                 rows: 1,
-                Extra: null,
-            },
+            }),
         ]
     }
-    return [{ select_type: 'PRIMARY', table: 'posts', type: 'range', possible_keys: PUBLIC_INDEX_NAME, key: PUBLIC_INDEX_NAME, rows: 1, Extra: null }]
+    return [
+        createPlanRow({ select_type: 'PRIMARY', table: 'posts', type: 'range', possible_keys: PUBLIC_INDEX_NAME, key: PUBLIC_INDEX_NAME, rows: 1 }),
+    ]
 }
 
-const createFakeCheck = ({ composeImageOrder = WRITTEN_IMAGE_ORDER }: { composeImageOrder?: string[] } = {}) => {
+const toFieldPackets = (columns: string[]) => columns.map((name) => ({ name }))
+
+const toMysqlResult = (rows: (ExplainRowFixture | (string | number | null)[])[], columns = EXPLAIN_COLUMNS) =>
+    [rows, toFieldPackets(columns)] as unknown as ExplainQueryResult
+
+const TREE_PLAN_RESULT = toMysqlResult([{ EXPLAIN: '-> Index range scan on posts using idx_posts_public_published' }], ['EXPLAIN'])
+
+const createFakeCheck = ({
+    composeImageOrder = WRITTEN_IMAGE_ORDER,
+    explainResult = (query: RecordedQuery) => toMysqlResult(createExplainRows(query)),
+}: { composeImageOrder?: string[]; explainResult?: (query: RecordedQuery) => ExplainQueryResult } = {}) => {
     const recorder = createQueryRecorder()
     const explained: RecordedQuery[] = []
     const proxyDb = drizzle(async (sqlText, params) => ({ rows: respond(sqlText, params, composeImageOrder) }), {
@@ -124,7 +153,7 @@ const createFakeCheck = ({ composeImageOrder = WRITTEN_IMAGE_ORDER }: { composeI
         recorder,
         explain: async (query) => {
             explained.push(query)
-            return createExplainRows(query)
+            return explainResult(query)
         },
         imagePublicBaseUrl: 'https://cdn.test/',
         isSessionReadOnly: true,
@@ -174,6 +203,74 @@ describe('isSelectStatement', () => {
     })
 })
 
+describe('readExplainRows (mysql2 pool.query 의 [rows, fields] 모양)', () => {
+    const PLAN_QUERY = { sql: 'select `postId` from `posts`', params: [] }
+
+    test('기본 모양(열 이름을 키로 갖는 객체 행)을 읽는다', () => {
+        const result = readExplainRows(toMysqlResult(createExplainRows(PLAN_QUERY)))
+
+        expect(result).toMatchObject({ success: true, rows: [{ select_type: 'PRIMARY', table: 'posts', key: PUBLIC_INDEX_NAME }] })
+    })
+
+    test('행이 배열(rowsAsArray)로 오면 fields 의 열 이름으로 맞춰 읽는다', () => {
+        const arrayRows = createExplainRows(PLAN_QUERY).map((row) => EXPLAIN_COLUMNS.map((column) => row[column as keyof typeof row] ?? null))
+
+        const result = readExplainRows(toMysqlResult(arrayRows))
+
+        expect(result).toMatchObject({ success: true, rows: [{ select_type: 'PRIMARY', table: 'posts', type: 'range', rows: 1 }] })
+    })
+
+    test('표 형식이 아닌 결과(TREE · JSON 의 EXPLAIN 한 열)는 실패로 돌려주고 받은 열 이름을 남긴다', () => {
+        expect(readExplainRows(TREE_PLAN_RESULT)).toEqual({ success: false, columns: ['EXPLAIN'] })
+    })
+
+    test('행 모양을 알 수 없으면(문자열 · 숫자 · null 이 아닌 값) 던지지 않고 실패로 돌려준다', () => {
+        const result = readExplainRows([[{ select_type: { nested: true } }], toFieldPackets(['select_type'])] as unknown as ExplainQueryResult)
+
+        expect(result).toEqual({ success: false, columns: ['select_type'] })
+    })
+})
+
+describe('createPoolExplain', () => {
+    const PLAN_QUERY = { sql: 'select `postId` from `posts` where `posts`.`postId` = ?', params: [1] }
+
+    const createFakePool = (firstResult: ExplainQueryResult) => {
+        const calls: { sql: string; values: unknown[]; rowsAsArray: boolean }[] = []
+        const pool = {
+            query: async (options: { sql: string; values: unknown[]; rowsAsArray: boolean }) => {
+                calls.push(options)
+                return options.sql.startsWith('EXPLAIN FORMAT=TRADITIONAL ') ? toMysqlResult(createExplainRows(PLAN_QUERY)) : firstResult
+            },
+        } as unknown as ExplainPool
+        return { pool, calls }
+    }
+
+    test('객체 행으로 EXPLAIN 을 한 번 실행하고 바인딩 값을 그대로 넘긴다', async () => {
+        const { pool, calls } = createFakePool(toMysqlResult(createExplainRows(PLAN_QUERY)))
+
+        const result = await createPoolExplain(pool)(PLAN_QUERY)
+
+        expect(calls).toEqual([{ sql: `EXPLAIN ${PLAN_QUERY.sql}`, values: [1], rowsAsArray: false }])
+        expect(readExplainRows(result).success).toBe(true)
+    })
+
+    test('서버 기본 형식이 TREE · JSON(한 열)이면 FORMAT=TRADITIONAL 로 다시 실행한다', async () => {
+        const { pool, calls } = createFakePool(TREE_PLAN_RESULT)
+
+        const result = await createPoolExplain(pool)(PLAN_QUERY)
+
+        expect(calls.map((call) => call.sql)).toEqual([`EXPLAIN ${PLAN_QUERY.sql}`, `EXPLAIN FORMAT=TRADITIONAL ${PLAN_QUERY.sql}`])
+        expect(readExplainRows(result).success).toBe(true)
+    })
+
+    test('SELECT 가 아닌 문장은 실행하지 않는다', async () => {
+        const { pool, calls } = createFakePool(TREE_PLAN_RESULT)
+
+        await expect(createPoolExplain(pool)({ sql: 'update `posts` set `views` = 1', params: [] })).rejects.toThrow('SELECT')
+        expect(calls).toEqual([])
+    })
+})
+
 describe('checkBlogReadPaths', () => {
     test('모든 절을 돌려도 실행한 SQL 은 전부 SELECT 이고 실패가 없다', async () => {
         const { deps, recorder } = createFakeCheck()
@@ -207,6 +304,16 @@ describe('checkBlogReadPaths', () => {
         expect(explained.every((query) => isSelectStatement(query.sql))).toBe(true)
         expect(checks.find((check) => check.name === 'explain.publicList')).toMatchObject({ status: 'ok', detail: { usesPublicIndex: true } })
         expect(checks.find((check) => check.name === 'explain.publicIndexDefinition')?.status).toBe('ok')
+    })
+
+    test('EXPLAIN 결과를 표로 읽지 못하면 절 전체를 실패시키지 않고 항목별 경고와 받은 열 이름을 남긴다', async () => {
+        const { deps } = createFakeCheck({ explainResult: () => TREE_PLAN_RESULT })
+
+        const { checks } = await checkBlogReadPaths(deps)
+
+        expect(checks.find((check) => check.name === 'explain')).toBeUndefined()
+        expect(checks.find((check) => check.name === 'explain.publicList')).toMatchObject({ status: 'warn', detail: { columns: ['EXPLAIN'] } })
+        expect(checks.find((check) => check.name === 'explain.tagPostCount')).toMatchObject({ status: 'warn', detail: { columns: ['EXPLAIN'] } })
     })
 
     test('메시지 피드의 이미지 순서를 message_images 의 작성 순서(order, NULL 은 뒤)와 맞춰 보고 order NULL 행을 경고로 남긴다', async () => {
