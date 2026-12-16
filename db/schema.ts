@@ -127,20 +127,23 @@ export const posts = mysqlTable(
     'posts',
     {
         postId: int('postId').autoincrement().primaryKey().notNull(),
-        categoryId: int('categoryId')
-            .notNull()
-            .references(() => categories.categoryId),
+        categoryId: int('categoryId').references(() => categories.categoryId),
         title: varchar('title', { length: 255 }).notNull(),
         description: text('description').notNull(),
         updatedAt: datetime('updated_at').notNull(),
         createdAt: datetime('created_at').notNull(),
+        publishedAt: datetime('published_at'),
+        revision: int('revision').default(0).notNull(),
         views: int('views').default(0).notNull(),
         isPublished: boolean('isPublished').default(false).notNull(),
         isHide: boolean('isHide').default(false).notNull(),
         isNotice: boolean('isNotice').default(false).notNull(),
         isComment: boolean('isComment').default(true).notNull(),
     },
-    (table) => [index('idx_posts_published_hide_created').on(table.isPublished, table.isHide, table.createdAt)],
+    (table) => [
+        index('idx_posts_published_hide_created').on(table.isPublished, table.isHide, table.createdAt),
+        index('idx_posts_public_published').on(table.isPublished, table.isHide, table.publishedAt),
+    ],
 )
 
 export const comments = mysqlTable(
@@ -183,6 +186,40 @@ export const postTags = mysqlTable(
             .references(() => tags.tagId, { onDelete: 'cascade' }),
     },
     (table) => [unique().on(table.postId, table.tagId)],
+)
+
+export const postDrafts = mysqlTable('post_drafts', {
+    postId: int('post_id')
+        .primaryKey()
+        .notNull()
+        .references(() => posts.postId, { onDelete: 'cascade' }),
+    title: varchar('title', { length: 255 }).notNull(),
+    description: longtext('description').notNull(),
+    categoryId: int('category_id').references(() => categories.categoryId, { onDelete: 'set null' }),
+    tagIds: json('tag_ids').$type<number[]>(),
+    isNotice: boolean('is_notice').notNull(),
+    isHide: boolean('is_hide').notNull(),
+    isComment: boolean('is_comment').notNull(),
+    revision: int('revision').default(1).notNull(),
+    baseRevision: int('base_revision').notNull(),
+    savedAt: datetime('saved_at').notNull(),
+    createdAt: datetime('created_at').notNull(),
+})
+
+export const siteTools = mysqlTable(
+    'site_tools',
+    {
+        id: int('id').autoincrement().primaryKey().notNull(),
+        slug: varchar('slug', { length: 50 }).notNull(),
+        label: varchar('label', { length: 100 }).notNull(),
+        href: varchar('href', { length: 500 }).notNull(),
+        icon: varchar('icon', { length: 50 }).notNull(),
+        sortOrder: int('sort_order').default(0).notNull(),
+        isHide: boolean('is_hide').default(false).notNull(),
+        createdAt: datetime('created_at').notNull(),
+        updatedAt: datetime('updated_at').notNull(),
+    },
+    (table) => [unique('uq_site_tools_slug').on(table.slug), index('idx_site_tools_hide_sort').on(table.isHide, table.sortOrder)],
 )
 
 export const images = mysqlTable('images', {
@@ -796,6 +833,8 @@ export type User = typeof user.$inferSelect
 export type ApiToken = typeof apiToken.$inferSelect
 export type WeatherApiKey = typeof weatherApiKey.$inferSelect
 export type Post = typeof posts.$inferSelect
+export type PostDraft = typeof postDrafts.$inferSelect
+export type SiteTool = typeof siteTools.$inferSelect
 export type Comment = typeof comments.$inferSelect
 
 export const driveFolders = mysqlTable(

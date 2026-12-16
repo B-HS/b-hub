@@ -10,12 +10,33 @@ import {
     mailMessages,
     mailSyncLogs,
     messages,
+    postDrafts,
     posts,
     resumes,
+    siteTools,
     weatherApiLog,
 } from '../../db/schema'
 
 const indexNames = (table: MySqlTable) => getTableConfig(table).indexes.map((idx) => idx.config.name)
+
+const columnOf = (table: MySqlTable, name: string) => getTableConfig(table).columns.find((column) => column.name === name)
+
+const foreignKeysOf = (table: MySqlTable) =>
+    getTableConfig(table).foreignKeys.map((fk) => {
+        const reference = fk.reference()
+        return {
+            columns: reference.columns.map((column) => column.name),
+            foreignTable: getTableConfig(reference.foreignTable).name,
+            foreignColumns: reference.foreignColumns.map((column) => column.name),
+            onDelete: fk.onDelete,
+        }
+    })
+
+const uniqueConstraintColumns = (table: MySqlTable, name: string) => {
+    const found = getTableConfig(table).uniqueConstraints.find((uq) => uq.name === name)
+    if (!found) return null
+    return found.columns.map((column) => column.name)
+}
 
 const indexColumns = (table: MySqlTable, name: string) => {
     const found = getTableConfig(table).indexes.find((idx) => idx.config.name === name)
@@ -121,5 +142,107 @@ describe('db/schema 기존 인덱스 유지', () => {
 
     test('resumes 의 기존 사용자 인덱스가 그대로 있다', () => {
         expect(indexColumns(resumes, 'idx_resumes_user')).toEqual(['user_id'])
+    })
+})
+
+describe('db/schema posts 예약 발행 · 임시저장 컬럼', () => {
+    test('published_at 은 NULL 을 허용하는 datetime 이고 기본값이 없다', () => {
+        const column = columnOf(posts, 'published_at')
+
+        expect(column?.getSQLType()).toBe('datetime')
+        expect(column?.notNull).toBe(false)
+        expect(column?.hasDefault).toBe(false)
+    })
+
+    test('revision 은 기본값 0 인 NOT NULL 정수다', () => {
+        const column = columnOf(posts, 'revision')
+
+        expect(column?.getSQLType()).toBe('int')
+        expect(column?.notNull).toBe(true)
+        expect(column?.default).toBe(0)
+    })
+
+    test('categoryId 는 초안을 위해 NULL 을 허용하고 categories FK 는 그대로다', () => {
+        expect(columnOf(posts, 'categoryId')?.notNull).toBe(false)
+        expect(foreignKeysOf(posts)).toEqual([
+            { columns: ['categoryId'], foreignTable: 'categories', foreignColumns: ['categoryId'], onDelete: undefined },
+        ])
+    })
+
+    test('description 은 text NOT NULL 이다', () => {
+        const column = columnOf(posts, 'description')
+
+        expect(column?.getSQLType()).toBe('text')
+        expect(column?.notNull).toBe(true)
+    })
+
+    test('공개 조회용 idx_posts_public_published(isPublished, isHide, published_at) 를 더하고 옛 인덱스는 유지한다', () => {
+        expect(indexColumns(posts, 'idx_posts_public_published')).toEqual(['isPublished', 'isHide', 'published_at'])
+        expect(indexNames(posts).toSorted()).toEqual(['idx_posts_public_published', 'idx_posts_published_hide_created'])
+    })
+})
+
+describe('db/schema post_drafts', () => {
+    test('물리 테이블명은 post_drafts 이고 post_id 가 PK 다(글당 1행)', () => {
+        expect(getTableConfig(postDrafts).name).toBe('post_drafts')
+        expect(columnOf(postDrafts, 'post_id')?.primary).toBe(true)
+    })
+
+    test('post_id 는 posts 를 cascade 로, category_id 는 categories 를 set null 로 참조한다', () => {
+        expect(foreignKeysOf(postDrafts)).toEqual([
+            { columns: ['post_id'], foreignTable: 'posts', foreignColumns: ['postId'], onDelete: 'cascade' },
+            { columns: ['category_id'], foreignTable: 'categories', foreignColumns: ['categoryId'], onDelete: 'set null' },
+        ])
+    })
+
+    test('tag_ids 는 기본값 없는 NULL 허용 json 이다', () => {
+        const column = columnOf(postDrafts, 'tag_ids')
+
+        expect(column?.getSQLType()).toBe('json')
+        expect(column?.notNull).toBe(false)
+        expect(column?.hasDefault).toBe(false)
+    })
+
+    test('컬럼은 snake_case 이고 description 은 longtext, revision 기본값은 1 이다', () => {
+        expect(getTableConfig(postDrafts).columns.map((column) => column.name)).toEqual([
+            'post_id',
+            'title',
+            'description',
+            'category_id',
+            'tag_ids',
+            'is_notice',
+            'is_hide',
+            'is_comment',
+            'revision',
+            'base_revision',
+            'saved_at',
+            'created_at',
+        ])
+        expect(columnOf(postDrafts, 'description')?.getSQLType()).toBe('longtext')
+        expect(columnOf(postDrafts, 'revision')?.default).toBe(1)
+        expect(columnOf(postDrafts, 'base_revision')?.notNull).toBe(true)
+    })
+})
+
+describe('db/schema site_tools', () => {
+    test('slug 에 이름 있는 unique uq_site_tools_slug 를 둔다', () => {
+        expect(uniqueConstraintColumns(siteTools, 'uq_site_tools_slug')).toEqual(['slug'])
+    })
+
+    test('공개 목록용 idx_site_tools_hide_sort(is_hide, sort_order) 를 둔다', () => {
+        expect(indexColumns(siteTools, 'idx_site_tools_hide_sort')).toEqual(['is_hide', 'sort_order'])
+    })
+
+    test('sort_order 기본값 0, is_hide 기본값 false 이고 FK 는 없다', () => {
+        expect(columnOf(siteTools, 'sort_order')?.default).toBe(0)
+        expect(columnOf(siteTools, 'is_hide')?.default).toBe(false)
+        expect(foreignKeysOf(siteTools)).toEqual([])
+    })
+
+    test('길이 제한: slug 50 · label 100 · href 500 · icon 50', () => {
+        expect(columnOf(siteTools, 'slug')?.getSQLType()).toBe('varchar(50)')
+        expect(columnOf(siteTools, 'label')?.getSQLType()).toBe('varchar(100)')
+        expect(columnOf(siteTools, 'href')?.getSQLType()).toBe('varchar(500)')
+        expect(columnOf(siteTools, 'icon')?.getSQLType()).toBe('varchar(50)')
     })
 })
