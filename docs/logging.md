@@ -62,7 +62,7 @@
 
 - `status >= 400` 이면 `logEventService.captureServerError(...)` 를 **응답 반환 전에 `await`** 한다(미들웨어 전체가 try/catch 이므로 실패는 `captureException` 으로 흡수). 사용자 결정에 따라 **모든 4xx + 5xx** 를 적재한다. 이전에는 fire-and-forget 이라 서버리스에서 응답 후 인스턴스가 정지하면 insert 가 유실됐다 — 대신 오류 응답의 지연에 이 insert 시간이 포함된다.
 - `service` 는 `lib/log-service-name.ts` 의 `serviceNameFromPath()` 로 경로에서 도출, `severity` 는 `severityFromStatus()`(5xx=40, 4xx=30), `error_code` 는 `c.get('errorCode')`(AppError) 또는 status 폴백.
-- `error_description` 은 `c.get('errorDetail')`(미처리 예외의 실제 메시지) 또는 코드 메시지. 캐치 지점(`lib/with-error-handling.ts`·`middleware/error-handler.ts`)은 **DB·서비스 결합 없이** `c.set('errorDetail', ...)` 한 줄만 추가한다.
+- `error_description` 은 `c.get('errorDetail')`(미처리 예외의 원인 + 메시지, `describeThrownError`) 또는 코드 메시지. DrizzleQueryError 의 `\nparams: …`(바인딩 값)는 `stripQueryParams` 로 지워 남기지 않는다(2026-12-16 — 비공개 원고가 로그 · Sentry 로 복제되지 않게). Sentry 로 가는 이벤트도 `beforeSend`(`scrubSentryEvent`)가 같은 방식으로 지운다. 캐치 지점(`lib/with-error-handling.ts`·`middleware/error-handler.ts`)은 **DB·서비스 결합 없이** `c.set('errorDetail', ...)` 한 줄만 추가한다.
 
 ### 불변식 (중복·재귀 없음)
 

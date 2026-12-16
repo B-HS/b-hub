@@ -1,5 +1,5 @@
 import type { Context, Next } from 'hono'
-import { describeAppError, isAppError } from '../lib/error'
+import { describeAppError, describeThrownError, isAppError } from '../lib/error'
 import { ERROR_MESSAGE } from '../lib/error-message'
 import { errorResponse } from '../lib/api-response'
 import { captureException } from '../lib/sentry'
@@ -13,7 +13,7 @@ export const errorHandler = () => async (c: Context, next: Next) => {
             c.set('errorDetail', describeAppError(error))
             return c.json(errorResponse(error.code, error.message, error.details), error.statusCode as 400)
         }
-        const safeMessage = error instanceof Error ? error.message : 'Unknown error'
+        const safeMessage = describeThrownError(error)
         c.set('errorDetail', safeMessage)
         if (process.env.NODE_ENV !== 'production') {
             const safeStack = error instanceof Error ? error.stack : undefined

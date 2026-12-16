@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { initSentry, captureException } from '../../lib/sentry'
+import { initSentry, captureException, scrubSentryEvent } from '../../lib/sentry'
 
 describe('initSentry', () => {
     test('DSN이 없으면 에러 없이 실행된다', () => {
@@ -12,6 +12,29 @@ describe('initSentry', () => {
 
     test('잘못된 DSN이어도 에러를 던지지 않는다', () => {
         expect(() => initSentry('invalid-dsn')).not.toThrow()
+    })
+})
+
+describe('scrubSentryEvent', () => {
+    test('예외 메시지의 쿼리 바인딩 값(params)을 지우고 나머지 필드는 그대로 둔다', () => {
+        const event = {
+            event_id: 'e1',
+            exception: { values: [{ type: 'DrizzleQueryError', value: 'Failed query: select 1\nparams: 비공개 본문' }, { type: 'Error' }] },
+        }
+
+        expect(scrubSentryEvent(event)).toEqual({
+            event_id: 'e1',
+            exception: {
+                values: [
+                    { type: 'DrizzleQueryError', value: 'Failed query: select 1' },
+                    { type: 'Error', value: undefined },
+                ],
+            },
+        })
+    })
+
+    test('예외가 없는 이벤트는 그대로다', () => {
+        expect(scrubSentryEvent({ event_id: 'e2' })).toEqual({ event_id: 'e2', exception: undefined })
     })
 })
 
