@@ -27,6 +27,7 @@ const adminRoutes = [
     '/admin/blog/categories',
     '/admin/blog/tags',
     '/admin/blog/images',
+    '/admin/blog/tools',
     '/admin/messages',
     '/admin/messages/follows',
     '/admin/weather/keys',
