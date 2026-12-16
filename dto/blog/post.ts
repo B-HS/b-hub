@@ -3,6 +3,9 @@ import { POST_LIST_STATUSES } from '../../lib/post-visibility'
 
 export const POST_LIST_VIEWS = ['full', 'summary'] as const
 export const POST_TAG_MATCHES = ['any', 'all'] as const
+export const POST_TITLE_MAX_LENGTH = 255
+export const POST_DESCRIPTION_MAX_LENGTH = 300_000
+export const POST_TAG_IDS_MAX_COUNT = 50
 
 const POST_STATUSES = ['draft', 'scheduled', 'published'] as const
 const KEYWORD_MAX_LENGTH = 100
@@ -53,23 +56,69 @@ export const postIdParamSchema = z.object({
     id: z.coerce.number().int().positive(),
 })
 
+const postTitleSchema = z.string().max(POST_TITLE_MAX_LENGTH)
+const postDescriptionSchema = z.string().max(POST_DESCRIPTION_MAX_LENGTH)
+const postCategoryIdSchema = z.number().int().positive()
+const postTagIdSchema = z.number().int().positive()
+const postTagIdsSchema = z.array(postTagIdSchema).max(POST_TAG_IDS_MAX_COUNT)
+const postPublishedAtSchema = z.iso
+    .datetime({ offset: true })
+    .transform((value) => new Date(value))
+    .nullable()
+    .optional()
+const postRevisionSchema = z.string()
+
+export const postContentSchema = z.object({
+    title: postTitleSchema,
+    description: postDescriptionSchema,
+    categoryId: postCategoryIdSchema.nullable(),
+    tagIds: postTagIdsSchema,
+    isNotice: z.boolean(),
+    isHide: z.boolean(),
+    isComment: z.boolean(),
+})
+
 export const postCreateSchema = z.object({
-    title: z.string().min(1).max(255),
-    description: z.string().min(1),
-    categoryId: z.number().int().positive(),
-    tagIds: z.array(z.number().int().positive()).default([]),
+    title: postTitleSchema.optional(),
+    description: postDescriptionSchema.optional(),
+    categoryId: postCategoryIdSchema.nullable().optional(),
+    tagIds: postTagIdsSchema.default([]),
+    isNotice: z.boolean().optional(),
+    isHide: z.boolean().optional(),
+    isComment: z.boolean().optional(),
     isPublished: z.boolean().default(false),
+    publishedAt: postPublishedAtSchema,
 })
 
 export const postUpdateSchema = z.object({
-    title: z.string().min(1).max(255).optional(),
-    description: z.string().min(1).optional(),
-    categoryId: z.number().int().positive().optional(),
-    tagIds: z.array(z.number().int().positive()).optional(),
+    title: postTitleSchema.min(1).optional(),
+    description: postDescriptionSchema.min(1).optional(),
+    categoryId: postCategoryIdSchema.optional(),
+    tagIds: z.array(postTagIdSchema).optional(),
     isPublished: z.boolean().optional(),
     isHide: z.boolean().optional(),
     isNotice: z.boolean().optional(),
     isComment: z.boolean().optional(),
+    publishedAt: postPublishedAtSchema,
+    revision: postRevisionSchema.optional(),
+})
+
+export const postDraftSaveSchema = postContentSchema.extend({
+    revision: postRevisionSchema,
+    force: z.boolean().default(false),
+})
+
+export const postPublishSchema = z.object({
+    content: postContentSchema,
+    publishedAt: postPublishedAtSchema,
+    revision: postRevisionSchema,
+    force: z.boolean().default(false),
+})
+
+export const postUnpublishSchema = z.object({
+    content: postContentSchema,
+    revision: postRevisionSchema,
+    force: z.boolean().default(false),
 })
 
 const postTagResponseSchema = z.object({ tagId: z.number(), tag: z.string() })
@@ -98,5 +147,9 @@ export const postResponseSchema = z.object({
 
 export type PostListQuery = z.infer<typeof postListQuerySchema>
 export type PostFeedQuery = z.infer<typeof postFeedQuerySchema>
+export type PostContentInput = z.infer<typeof postContentSchema>
 export type PostCreateInput = z.infer<typeof postCreateSchema>
 export type PostUpdateInput = z.infer<typeof postUpdateSchema>
+export type PostDraftSaveInput = z.infer<typeof postDraftSaveSchema>
+export type PostPublishInput = z.infer<typeof postPublishSchema>
+export type PostUnpublishInput = z.infer<typeof postUnpublishSchema>

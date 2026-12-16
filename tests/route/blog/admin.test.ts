@@ -250,6 +250,19 @@ describe('PATCH /blog/admin/posts/:id', () => {
         })
         expect(res.status).toBe(200)
     })
+
+    test('숨김 토글은 플래그만 넘겨 글 수정 규칙(updated_at 그대로 · revision += 1)을 탄다', async () => {
+        const deps = createMockDeps()
+        const { app } = createApp(deps)
+
+        await app.request('/blog/admin/posts/1', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ isHide: false }),
+        })
+
+        expect(deps.postService.update).toHaveBeenCalledWith(1, { isHide: false })
+    })
 })
 
 describe('GET /blog/admin/comments', () => {

@@ -1,5 +1,22 @@
 import { describe, expect, test } from 'bun:test'
-import { postListQuerySchema, postFeedQuerySchema, postCreateSchema, postUpdateSchema, postIdParamSchema } from '../../../dto/blog/post'
+import {
+    postListQuerySchema,
+    postFeedQuerySchema,
+    postCreateSchema,
+    postUpdateSchema,
+    postIdParamSchema,
+    postContentSchema,
+    postDraftSaveSchema,
+    postPublishSchema,
+    postUnpublishSchema,
+    POST_DESCRIPTION_MAX_LENGTH,
+    POST_TAG_IDS_MAX_COUNT,
+    POST_TITLE_MAX_LENGTH,
+} from '../../../dto/blog/post'
+
+const LEGACY_POST_BODY = { title: 'Test Post', description: 'Content', categoryId: 1, tagIds: [1, 2], isPublished: true }
+
+const CONTENT_BODY = { title: '', description: '', categoryId: null, tagIds: [], isNotice: false, isHide: false, isComment: true }
 
 describe('postListQuerySchema', () => {
     test('기본값을 적용한다', () => {
@@ -142,10 +159,6 @@ describe('postCreateSchema', () => {
         expect(result.isPublished).toBe(false)
     })
 
-    test('제목이 없으면 실패한다', () => {
-        expect(() => postCreateSchema.parse({ description: 'Content', categoryId: 1 })).toThrow()
-    })
-
     test('제목이 255자를 초과하면 실패한다', () => {
         expect(() =>
             postCreateSchema.parse({
@@ -156,8 +169,45 @@ describe('postCreateSchema', () => {
         ).toThrow()
     })
 
-    test('categoryId가 없으면 실패한다', () => {
-        expect(() => postCreateSchema.parse({ title: 'Test', description: 'Content' })).toThrow()
+    test('옛 bblog 의 요청 본문(title · description · categoryId · tagIds · isPublished)은 그대로 유효하다', () => {
+        expect(postCreateSchema.parse(LEGACY_POST_BODY)).toEqual(LEGACY_POST_BODY)
+        expect(postCreateSchema.parse({ ...LEGACY_POST_BODY, isPublished: false }).isPublished).toBe(false)
+    })
+
+    test('초안은 느슨하게 받는다: 빈 본문 · 제목 · 카테고리 없음 · 빈 문자열을 허용한다', () => {
+        expect(postCreateSchema.parse({})).toEqual({ tagIds: [], isPublished: false })
+        expect(postCreateSchema.parse({ title: '', description: '', categoryId: null }).categoryId).toBeNull()
+    })
+
+    test('본문은 300,000자까지, 태그는 50개까지 받는다', () => {
+        expect(POST_TITLE_MAX_LENGTH).toBe(255)
+        expect(POST_DESCRIPTION_MAX_LENGTH).toBe(300_000)
+        expect(POST_TAG_IDS_MAX_COUNT).toBe(50)
+        expect(postCreateSchema.parse({ description: 'a'.repeat(POST_DESCRIPTION_MAX_LENGTH) }).description).toHaveLength(POST_DESCRIPTION_MAX_LENGTH)
+        expect(() => postCreateSchema.parse({ description: 'a'.repeat(POST_DESCRIPTION_MAX_LENGTH + 1) })).toThrow()
+        const tagIds = Array.from({ length: POST_TAG_IDS_MAX_COUNT + 1 }, (_, index) => index + 1)
+        expect(postCreateSchema.parse({ tagIds: tagIds.slice(1) }).tagIds).toHaveLength(POST_TAG_IDS_MAX_COUNT)
+        expect(() => postCreateSchema.parse({ tagIds })).toThrow()
+    })
+
+    test('플래그는 선택이고 주지 않으면 키가 없다(서비스가 DB 기본값을 채움)', () => {
+        const result = postCreateSchema.parse({ isNotice: true, isComment: false })
+        expect(result.isNotice).toBe(true)
+        expect(result.isComment).toBe(false)
+        expect('isHide' in result).toBe(false)
+    })
+
+    test('publishedAt 은 오프셋이 있는 ISO 문자열만 받아 Date 로 바꾸고 null 도 받는다', () => {
+        expect(postCreateSchema.parse({ publishedAt: '2026-12-20T10:00:00+09:00' }).publishedAt).toEqual(new Date('2026-12-20T01:00:00Z'))
+        expect(postCreateSchema.parse({ publishedAt: '2026-12-20T01:00:00.000Z' }).publishedAt).toEqual(new Date('2026-12-20T01:00:00Z'))
+        expect(postCreateSchema.parse({ publishedAt: null }).publishedAt).toBeNull()
+        expect(() => postCreateSchema.parse({ publishedAt: '2026-12-20T10:00:00' })).toThrow()
+        expect(() => postCreateSchema.parse({ publishedAt: '2026-12-20' })).toThrow()
+    })
+
+    test('categoryId 는 양의 정수 또는 null 이다', () => {
+        expect(() => postCreateSchema.parse({ categoryId: 0 })).toThrow()
+        expect(() => postCreateSchema.parse({ categoryId: '1' })).toThrow()
     })
 })
 
@@ -186,5 +236,72 @@ describe('postUpdateSchema', () => {
         })
         expect(result.isNotice).toBe(true)
         expect(result.isComment).toBe(false)
+    })
+
+    test('필드별 검증은 옛 규칙 그대로다: 빈 제목 · 빈 본문 · null 카테고리는 실패한다', () => {
+        expect(() => postUpdateSchema.parse({ title: '' })).toThrow()
+        expect(() => postUpdateSchema.parse({ description: '' })).toThrow()
+        expect(() => postUpdateSchema.parse({ categoryId: null })).toThrow()
+        expect(() => postUpdateSchema.parse({ title: 'a'.repeat(256) })).toThrow()
+    })
+
+    test('옛 bblog 의 요청 본문은 그대로 유효하다', () => {
+        expect(postUpdateSchema.parse(LEGACY_POST_BODY)).toEqual(LEGACY_POST_BODY)
+        expect(postUpdateSchema.parse({ ...LEGACY_POST_BODY, isPublished: false }).isPublished).toBe(false)
+    })
+
+    test('revision · publishedAt 을 선택으로 받는다', () => {
+        const result = postUpdateSchema.parse({ revision: '3.0', publishedAt: '2026-12-20T10:00:00+09:00' })
+        expect(result.revision).toBe('3.0')
+        expect(result.publishedAt).toEqual(new Date('2026-12-20T01:00:00Z'))
+        expect(postUpdateSchema.parse({ isHide: true })).toEqual({ isHide: true })
+    })
+})
+
+describe('postContentSchema · postDraftSaveSchema', () => {
+    test('작업 내용은 모든 필드가 필요하고 값은 느슨하게 받는다', () => {
+        expect(postContentSchema.parse(CONTENT_BODY)).toEqual(CONTENT_BODY)
+        expect(() => postContentSchema.parse({ ...CONTENT_BODY, isNotice: undefined })).toThrow()
+        expect(() => postContentSchema.parse({ ...CONTENT_BODY, categoryId: undefined })).toThrow()
+    })
+
+    test('임시저장은 내용과 revision 을 받고 force 기본값은 false 다', () => {
+        const result = postDraftSaveSchema.parse({ ...CONTENT_BODY, revision: '3.1' })
+        expect(result).toEqual({ ...CONTENT_BODY, revision: '3.1', force: false })
+        expect(postDraftSaveSchema.parse({ ...CONTENT_BODY, revision: '3.1', force: true }).force).toBe(true)
+    })
+
+    test('revision 이 없으면 실패한다', () => {
+        expect(() => postDraftSaveSchema.parse(CONTENT_BODY)).toThrow()
+    })
+
+    test('임시저장도 길이 상한은 지킨다', () => {
+        expect(() => postDraftSaveSchema.parse({ ...CONTENT_BODY, revision: '0.0', title: 'a'.repeat(256) })).toThrow()
+        expect(() =>
+            postDraftSaveSchema.parse({ ...CONTENT_BODY, revision: '0.0', tagIds: Array.from({ length: 51 }, (_, index) => index + 1) }),
+        ).toThrow()
+    })
+})
+
+describe('postPublishSchema · postUnpublishSchema', () => {
+    test('발행은 content · revision 을 받고 publishedAt 은 선택이다', () => {
+        const result = postPublishSchema.parse({ content: CONTENT_BODY, revision: '2.0', publishedAt: '2026-12-24T09:00:00+09:00' })
+        expect(result).toEqual({ content: CONTENT_BODY, revision: '2.0', force: false, publishedAt: new Date('2026-12-24T00:00:00Z') })
+        expect(postPublishSchema.parse({ content: CONTENT_BODY, revision: '2.0' }).publishedAt).toBeUndefined()
+        expect(postPublishSchema.parse({ content: CONTENT_BODY, revision: '2.0', publishedAt: null }).publishedAt).toBeNull()
+    })
+
+    test('발행은 content · revision 이 없으면 실패한다', () => {
+        expect(() => postPublishSchema.parse({ revision: '2.0' })).toThrow()
+        expect(() => postPublishSchema.parse({ content: CONTENT_BODY })).toThrow()
+    })
+
+    test('발행 취소는 content · revision 을 받는다', () => {
+        expect(postUnpublishSchema.parse({ content: CONTENT_BODY, revision: '2.0' })).toEqual({
+            content: CONTENT_BODY,
+            revision: '2.0',
+            force: false,
+        })
+        expect(() => postUnpublishSchema.parse({ content: CONTENT_BODY })).toThrow()
     })
 })
