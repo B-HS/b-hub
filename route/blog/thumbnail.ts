@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { describeRoute } from 'hono-openapi'
 import { withErrorHandling } from '../../lib/with-error-handling'
 import { createAppError } from '../../lib/error'
+import { errorResponses } from '../../dto/error-response'
 import { createCache } from '../../service/shared/cache'
 import type { PostService } from '../../service/domain/blog/post'
 import type { ImageGenerator } from '../../service/shared/image-generator'
@@ -82,14 +83,17 @@ export const createThumbnailRoute = (deps: ThumbnailRouteDeps) => {
         '/:id/thumbnail',
         describeRoute({
             tags: ['Blog'],
-            summary: '게시글 썸네일 이미지 생성',
-            responses: { 200: { description: 'PNG 이미지' } },
+            summary: '게시글 썸네일 이미지 생성 (공개 글만)',
+            responses: {
+                200: { description: 'PNG 이미지' },
+                ...errorResponses(['BLOG_POST_NOT_FOUND']),
+            },
         }),
         withErrorHandling(async (c) => {
             const id = Number(c.req.param('id'))
             if (isNaN(id)) throw createAppError('BLOG_POST_NOT_FOUND')
 
-            const post = await deps.postService.getByIdWithoutView(id)
+            const post = await deps.postService.getByIdWithoutView(id, { publicOnly: true })
             if (!post) throw createAppError('BLOG_POST_NOT_FOUND')
 
             const title = post.title

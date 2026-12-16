@@ -1,4 +1,4 @@
-import { and, eq, exists, gt, lte, type SQL } from 'drizzle-orm'
+import { and, eq, exists, gt, isNull, lte, or, type SQL } from 'drizzle-orm'
 import { QueryBuilder } from 'drizzle-orm/mysql-core'
 import { postDrafts, posts } from '../db/schema'
 
@@ -23,6 +23,16 @@ const isPublishedAtInRange = (requested: Date, now: Date) =>
 
 export const createPublicPostCondition = (now: Date) => and(eq(posts.isPublished, true), eq(posts.isHide, false), lte(posts.publishedAt, now))
 
+const createDraftCondition = () => eq(posts.isPublished, false)
+
+export const createLegacyPublishedCondition = (isPublished: boolean, now: Date) => {
+    if (!isPublished) return createDraftCondition()
+
+    return and(eq(posts.isPublished, true), lte(posts.publishedAt, now))
+}
+
+export const createNotPublishedCondition = (now: Date) => or(createDraftCondition(), isNull(posts.publishedAt), gt(posts.publishedAt, now))
+
 const createRevisingCondition = () =>
     exists(new QueryBuilder().select({ postId: postDrafts.postId }).from(postDrafts).where(eq(postDrafts.postId, posts.postId)))
 
@@ -30,7 +40,7 @@ const POST_STATUS_CONDITIONS = {
     all: () => undefined,
     published: createPublicPostCondition,
     scheduled: (now) => and(eq(posts.isPublished, true), eq(posts.isHide, false), gt(posts.publishedAt, now)),
-    draft: () => eq(posts.isPublished, false),
+    draft: createDraftCondition,
     hidden: () => and(eq(posts.isPublished, true), eq(posts.isHide, true)),
     revising: createRevisingCondition,
 } satisfies Record<PostListStatus, (now: Date) => SQL | undefined>

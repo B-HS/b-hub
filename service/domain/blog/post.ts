@@ -374,7 +374,7 @@ export const createPostService = (deps: PostServiceDeps) => {
             }
         },
 
-        getById: async (id: number, options?: { publicOnly?: boolean }) => {
+        getById: async (id: number, options?: { publicOnly?: boolean; shouldCountView?: boolean }) => {
             const now = deps.now()
             const isPublicOnly = options?.publicOnly ?? false
             const row = await deps.db.getPostById(id, { includeDraftFlag: !isPublicOnly })
@@ -388,13 +388,19 @@ export const createPostService = (deps: PostServiceDeps) => {
                 isPublic && row.publishedAt
                     ? deps.db.getAdjacentPosts({ postId: row.postId, publishedAt: row.publishedAt, now })
                     : EMPTY_ADJACENT_POSTS,
-                isPublic ? deps.db.incrementViews(id) : undefined,
+                isPublic && (options?.shouldCountView ?? true) ? deps.db.incrementViews(id) : undefined,
             ])
 
             return { post, prev: toAdjacentPost(adjacent.prev), next: toAdjacentPost(adjacent.next) }
         },
 
-        getByIdWithoutView: async (id: number) => deps.db.getPostById(id, { includeDraftFlag: false }),
+        getByIdWithoutView: async (id: number, options?: { publicOnly?: boolean }) => {
+            const row = await deps.db.getPostById(id, { includeDraftFlag: false })
+            if (!row) return null
+            if (options?.publicOnly && !isPublicPost(row, deps.now())) return null
+
+            return row
+        },
 
         listFeed: async (query: PostFeedQuery) => {
             const rows = await deps.db.getFeedPosts({ limit: query.limit, now: deps.now() })

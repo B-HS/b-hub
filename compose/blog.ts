@@ -2,12 +2,20 @@ import { and, asc, desc, eq, exists, gt, inArray, isNull, like, lt, notInArray, 
 import { QueryBuilder } from 'drizzle-orm/mysql-core'
 import * as schema from '../db/schema'
 import { escapeLikePattern } from '../lib/sql-utils'
-import { createPostStatusCondition, createPublicPostCondition, derivePostStatus, type PostListStatus } from '../lib/post-visibility'
+import {
+    createLegacyPublishedCondition,
+    createNotPublishedCondition,
+    createPostStatusCondition,
+    createPublicPostCondition,
+    derivePostStatus,
+    type PostListStatus,
+} from '../lib/post-visibility'
 import type { PostListQuery } from '../dto/blog/post'
 import { createPostService, type PostListSort, type PostListVisibility, type PostWriteStore } from '../service/domain/blog/post'
 import { createCommentService } from '../service/domain/blog/comment'
 import { createMessageService } from '../service/domain/blog/message'
 import { createBlogImageService } from '../service/domain/blog/blog-image'
+import { createToolService } from '../service/domain/blog/tool'
 import type { ComposeBlogArgs, Db } from './types'
 
 type DbTransaction = Parameters<Parameters<Db['transaction']>[0]>[0]
@@ -69,7 +77,7 @@ const createListVisibilityCondition = (visibility: PostListVisibility, now: Date
     if (visibility.scope === 'status') return createPostStatusCondition(visibility.status, now)
 
     return and(
-        visibility.isPublished !== undefined ? eq(posts.isPublished, visibility.isPublished) : undefined,
+        visibility.isPublished !== undefined ? createLegacyPublishedCondition(visibility.isPublished, now) : undefined,
         visibility.isHide !== undefined ? eq(posts.isHide, visibility.isHide) : undefined,
     )
 }
@@ -115,9 +123,26 @@ const createStatusCountExpression = (status: PostListStatus, now: Date) => {
     return sql<number>`COUNT(CASE WHEN ${condition} THEN 1 END)`.mapWith(Number)
 }
 
-const createNotPublishedCondition = (now: Date) => {
-    const { posts } = schema
-    return or(eq(posts.isPublished, false), isNull(posts.publishedAt), gt(posts.publishedAt, now))
+const createCategoryPostCountExpression = (now: Date) => {
+    const { posts, categories } = schema
+    return sql<number>`${new QueryBuilder()
+        .select({ count: sql`COUNT(*)` })
+        .from(posts)
+        .where(and(eq(posts.categoryId, categories.categoryId), createPublicPostCondition(now)))}`.mapWith(Number)
+}
+
+const createTagPostCountExpression = (now: Date) => {
+    const { posts, postTags, tags } = schema
+    return sql<number>`${new QueryBuilder()
+        .select({ count: sql`COUNT(*)` })
+        .from(postTags)
+        .innerJoin(posts, eq(postTags.postId, posts.postId))
+        .where(and(eq(postTags.tagId, tags.tagId), createPublicPostCondition(now)))}`.mapWith(Number)
+}
+
+const createMessageImageOrder = () => {
+    const { messageImages } = schema
+    return [messageImages.messageId, sql`${messageImages.order} IS NULL`, messageImages.order, messageImages.imageId]
 }
 
 const createPostWriteStore = (tx: DbTransaction) => {
@@ -398,12 +423,14 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
     })
 
     const commentService = createCommentService({
+        now,
         db: {
-            getPostCommentFlag: async (postId) => {
+            getCommentTargetPost: async (postId) => {
+                const { posts } = schema
                 const [post] = await db
-                    .select({ isComment: schema.posts.isComment })
-                    .from(schema.posts)
-                    .where(eq(schema.posts.postId, postId))
+                    .select({ isComment: posts.isComment, isPublished: posts.isPublished, isHide: posts.isHide, publishedAt: posts.publishedAt })
+                    .from(posts)
+                    .where(eq(posts.postId, postId))
                     .limit(1)
                 return post ?? null
             },
@@ -430,7 +457,6 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
                 return data.map((c) => ({
                     ...c,
                     userName: c.userName ?? '',
-                    comment: c.isHide ? '' : c.comment,
                 }))
             },
 
@@ -554,7 +580,7 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
                               .from(messageImages)
                               .leftJoin(imageAssets, eq(messageImages.imageId, imageAssets.id))
                               .where(inArray(messageImages.messageId, messageIds))
-                              .orderBy(messageImages.messageId, messageImages.imageId)
+                              .orderBy(...createMessageImageOrder())
 
                 const imagesByMessageId = new Map<
                     string,
@@ -662,6 +688,7 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
                     .from(messageImages)
                     .leftJoin(imageAssets, eq(messageImages.imageId, imageAssets.id))
                     .where(eq(messageImages.messageId, messageId))
+                    .orderBy(...createMessageImageOrder())
 
                 return {
                     id: msg.id,
@@ -748,7 +775,16 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
 
     const categoryDb = {
         getCategoryList: async () => {
-            return db.select().from(schema.categories).where(eq(schema.categories.isHide, false))
+            const { categories } = schema
+            return db
+                .select({
+                    categoryId: categories.categoryId,
+                    category: categories.category,
+                    isHide: categories.isHide,
+                    postCount: createCategoryPostCountExpression(now()),
+                })
+                .from(categories)
+                .where(eq(categories.isHide, false))
         },
         createCategory: async (category: string) => {
             const [result] = await db.insert(schema.categories).values({ category, isHide: false }).$returningId()
@@ -758,13 +794,34 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
 
     const tagDb = {
         getTagList: async () => {
-            return db.select().from(schema.tags)
+            const { tags } = schema
+            return db.select({ tagId: tags.tagId, tag: tags.tag, postCount: createTagPostCountExpression(now()) }).from(tags)
         },
         createTag: async (tag: string) => {
             const [result] = await db.insert(schema.tags).values({ tag }).$returningId()
             return { tagId: result.tagId, tag }
         },
     }
+
+    const toolService = createToolService({
+        db: {
+            getVisibleSiteTools: async () => {
+                const { siteTools } = schema
+                return db
+                    .select({
+                        id: siteTools.id,
+                        slug: siteTools.slug,
+                        label: siteTools.label,
+                        href: siteTools.href,
+                        icon: siteTools.icon,
+                        sortOrder: siteTools.sortOrder,
+                    })
+                    .from(siteTools)
+                    .where(eq(siteTools.isHide, false))
+                    .orderBy(asc(siteTools.sortOrder), asc(siteTools.id))
+            },
+        },
+    })
 
     const adminDb = {
         getAllUsers: async () => {
@@ -837,6 +894,7 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
         commentService,
         messageService,
         blogImageService,
+        toolService,
         categoryDb,
         tagDb,
         adminDb,

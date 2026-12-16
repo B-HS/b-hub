@@ -60,6 +60,16 @@ describe('GET /blog/messages/user/:userId/profile', () => {
         expect(body.data.name).toBe('Test')
     })
 
+    test('인증 없는 공개 응답에서 email 을 뺀다(나머지 키 · 순서는 그대로)', async () => {
+        const { app } = createApp()
+
+        const body = await (await app.request('/blog/messages/user/user-1/profile')).json()
+
+        expect(body.data).toEqual({ id: 'user-1', name: 'Test', image: null, followersCount: 0, followingCount: 0 })
+        expect(Object.keys(body.data)).toEqual(['id', 'name', 'image', 'followersCount', 'followingCount'])
+        expect(JSON.stringify(body)).not.toContain('test@test.com')
+    })
+
     test('존재하지 않는 사용자는 404를 반환한다', async () => {
         const { app } = createApp()
         const res = await app.request('/blog/messages/user/unknown/profile')

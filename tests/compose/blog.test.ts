@@ -158,26 +158,6 @@ describe('composeBlog postDb.deletePost', () => {
     })
 })
 
-describe('composeBlog commentDb.getPostCommentFlag', () => {
-    test('게시글이 없으면 댓글 생성이 post_not_found 로 막힌다', async () => {
-        const { commentService } = createServices(createQueryChain([]))
-
-        const result = await commentService.create('user-1', { postId: 999, comment: '안녕하세요', isHide: false })
-
-        expect(result.success).toBe(false)
-        expect(!result.success && result.reason).toBe('post_not_found')
-    })
-
-    test('isComment 가 false 면 댓글 생성이 comment_disabled 로 막힌다', async () => {
-        const { commentService } = createServices(createQueryChain([{ isComment: false }]))
-
-        const result = await commentService.create('user-1', { postId: 1, comment: '안녕하세요', isHide: false })
-
-        expect(result.success).toBe(false)
-        expect(!result.success && result.reason).toBe('comment_disabled')
-    })
-})
-
 type ComposeBlogArgs = Parameters<typeof composeBlog>[0]
 
 const createRecordingCompose = (respond: (sqlText: string) => unknown[]) => {
@@ -411,15 +391,50 @@ describe('composeBlog postDb.getPostList 공개 판정 (예약 · 초안 · 숨�
         expect(findListQuery(queries).sql).not.toContain('`posts`.`published_at` <=')
     })
 
-    test('admin 레거시 불리언은 시각 조건 없이 그대로 걸린다', async () => {
+    test('admin 의 레거시 isPublished=true 는 발행 시각이 지난 글만 고르고(예약 글 제외) isHide 는 그대로 건다', async () => {
         const { composed, queries } = createRecordingCompose(respondPostList)
+        const before = new Date()
 
         await composed.postService.list({ ...LIST_QUERY, isPublished: true, isHide: false }, { publicOnly: false })
+        const after = new Date()
+        const listQuery = findListQuery(queries)
+        const countQuery = findCountQuery(queries)
+        const expected = '((`posts`.`isPublished` = ? and `posts`.`published_at` <= ?) and `posts`.`isHide` = ?)'
+
+        expect(countQuery.sql).toBe(`select COUNT(*) from \`posts\` where ${expected}`)
+        expect(listQuery.sql).toContain(`where ${expected}`)
+        expect(countQuery.params[0]).toBe(true)
+        expect(countQuery.params[2]).toBe(false)
+        const bound = expectBoundBetween(countQuery.params, before, after)
+        expect(findBoundDatetimes(listQuery.params)).toEqual([bound])
+    })
+
+    test('admin 의 레거시 isPublished=true 는 isHide 없이 와도 발행 시각 조건이 붙는다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, isPublished: true }, { publicOnly: false })
+
+        expect(findCountQuery(queries).sql).toBe('select COUNT(*) from `posts` where (`posts`.`isPublished` = ? and `posts`.`published_at` <= ?)')
+        expect(findBoundDatetimes(findCountQuery(queries).params)).toHaveLength(1)
+    })
+
+    test('admin 의 레거시 isPublished=false 는 초안만 고르고 시각 조건이 없다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, isPublished: false, isHide: true }, { publicOnly: false })
         const countQuery = findCountQuery(queries)
 
-        expect(countQuery.sql).toContain('`posts`.`isPublished` = ? and `posts`.`isHide` = ?')
-        expect(countQuery.sql).not.toContain('published_at')
-        expect(countQuery.params).toEqual([true, false])
+        expect(countQuery.sql).toBe('select COUNT(*) from `posts` where (`posts`.`isPublished` = ? and `posts`.`isHide` = ?)')
+        expect(countQuery.params).toEqual([false, true])
+    })
+
+    test('admin 의 레거시 isHide 만 오면 숨김 여부만 건다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, isHide: true }, { publicOnly: false })
+
+        expect(findCountQuery(queries).sql).toBe('select COUNT(*) from `posts` where `posts`.`isHide` = ?')
+        expect(findCountQuery(queries).params).toEqual([true])
     })
 
     test('admin 의 hasDraft 는 post_drafts 상관 서브쿼리이고 비admin 은 FALSE 상수다', async () => {
@@ -915,6 +930,216 @@ describe('composeBlog categoryDb / tagDb 생성', () => {
         expect(queries).toHaveLength(1)
         expect(Object.keys(result)).toEqual(['tagId', 'tag'])
         expect(result).toEqual({ tagId: 9, tag: 'TypeScript' })
+    })
+})
+
+describe('composeBlog categoryDb / tagDb 공개 글 수', () => {
+    const PUBLIC_COUNT_CONDITION_SQL = '(`posts`.`isPublished` = ? and `posts`.`isHide` = ? and `posts`.`published_at` <= ?)'
+
+    test('카테고리 글 수는 공개 조건과 요청 시각을 건 상관 서브쿼리이고 숨긴 카테고리는 빠진다', async () => {
+        const { composed, queries } = createRecordingCompose(() => [
+            [1, 'Tech', 0, 3],
+            [2, 'Empty', 0, 0],
+        ])
+        const before = new Date()
+
+        const result = await composed.categoryDb.getCategoryList()
+        const after = new Date()
+
+        expect(queries).toHaveLength(1)
+        expect(queries[0].sql).toBe(
+            `select \`categoryId\`, \`category\`, \`isHide\`, (select COUNT(*) from \`posts\` where (\`posts\`.\`categoryId\` = \`categories\`.\`categoryId\` and ${PUBLIC_COUNT_CONDITION_SQL})) from \`categories\` where \`categories\`.\`isHide\` = ?`,
+        )
+        expect(queries[0].params.slice(0, 2)).toEqual([true, false])
+        expect(queries[0].params[3]).toBe(false)
+        expectBoundBetween(queries[0].params, before, after)
+        expect(Object.keys(result[0])).toEqual(['categoryId', 'category', 'isHide', 'postCount'])
+        expect(result).toEqual([
+            { categoryId: 1, category: 'Tech', isHide: false, postCount: 3 },
+            { categoryId: 2, category: 'Empty', isHide: false, postCount: 0 },
+        ])
+    })
+
+    test('태그 글 수는 post_tags ⨝ posts 를 공개 조건으로만 센다', async () => {
+        const { composed, queries } = createRecordingCompose(() => [[1, 'TypeScript', 4]])
+        const before = new Date()
+
+        const result = await composed.tagDb.getTagList()
+        const after = new Date()
+
+        expect(queries).toHaveLength(1)
+        expect(queries[0].sql).toBe(
+            `select \`tagId\`, \`tag\`, (select COUNT(*) from \`post_tags\` inner join \`posts\` on \`post_tags\`.\`postId\` = \`posts\`.\`postId\` where (\`post_tags\`.\`tagId\` = \`tags\`.\`tagId\` and ${PUBLIC_COUNT_CONDITION_SQL})) from \`tags\``,
+        )
+        expect(queries[0].params.slice(0, 2)).toEqual([true, false])
+        expectBoundBetween(queries[0].params, before, after)
+        expect(Object.keys(result[0])).toEqual(['tagId', 'tag', 'postCount'])
+        expect(result).toEqual([{ tagId: 1, tag: 'TypeScript', postCount: 4 }])
+    })
+})
+
+const COMMENT_TARGET_PUBLIC_ROW = [1, 1, 0, PAST_PUBLISHED_AT]
+const COMMENT_ROWS = [
+    [1, 10, 'author-1', '비밀 원문', '2026-11-02 09:00:00', '2026-11-02 09:00:00', 1, 'Author', null],
+    [2, 10, 'author-2', '공개 댓글', '2026-11-01 09:00:00', '2026-11-01 09:00:00', 0, null, null],
+]
+
+const respondComments = (targetRow: unknown[] | null) => (sqlText: string) => {
+    if (sqlText.startsWith('insert')) return [{ insertId: 5, affectedRows: 1 }]
+    if (sqlText.includes('from `comments`')) return COMMENT_ROWS
+    if (sqlText.includes('from `posts`')) return targetRow ? [targetRow] : []
+    return []
+}
+
+describe('composeBlog commentDb 공개 판정 · 마스킹', () => {
+    test('댓글 대상 글은 isComment 와 공개 판정 컬럼을 한 쿼리로 읽는다', async () => {
+        const { composed, queries } = createRecordingCompose(respondComments(COMMENT_TARGET_PUBLIC_ROW))
+
+        const result = await composed.commentService.create(
+            { userId: 'user-1', isAdmin: false },
+            { postId: 10, comment: '안녕하세요', isHide: false },
+        )
+
+        expect(result).toEqual({ success: true, commentId: 5 })
+        expect(queries[0].sql).toBe('select `isComment`, `isPublished`, `isHide`, `published_at` from `posts` where `posts`.`postId` = ? limit ?')
+        expect(queries[0].params).toEqual([10, 1])
+        expect(queries[1].sql.startsWith('insert into `comments`')).toBe(true)
+    })
+
+    test('게시글이 없으면 댓글 생성이 post_not_found 로 막힌다', async () => {
+        const { composed, queries } = createRecordingCompose(respondComments(null))
+
+        const result = await composed.commentService.create(
+            { userId: 'user-1', isAdmin: false },
+            { postId: 999, comment: '안녕하세요', isHide: false },
+        )
+
+        expect(result).toEqual({ success: false, reason: 'post_not_found' })
+        expect(queries).toHaveLength(1)
+    })
+
+    test('발행 시각이 미래인 글은 비admin 의 댓글 작성 · 목록이 막히고 댓글을 읽거나 쓰지 않는다', async () => {
+        const { composed, queries } = createRecordingCompose(respondComments([1, 1, 0, FUTURE_PUBLISHED_AT]))
+        const viewer = { userId: 'user-1', isAdmin: false }
+
+        const created = await composed.commentService.create(viewer, { postId: 10, comment: '안녕하세요', isHide: false })
+        const listed = await composed.commentService.listByPostId(10, null)
+
+        expect(created).toEqual({ success: false, reason: 'post_not_found' })
+        expect(listed).toBeNull()
+        expect(queries.every((query) => query.sql.startsWith('select `isComment`'))).toBe(true)
+    })
+
+    test('isComment 가 false 인 공개 글이면 comment_disabled 로 막힌다', async () => {
+        const { composed } = createRecordingCompose(respondComments([0, 1, 0, PAST_PUBLISHED_AT]))
+
+        const result = await composed.commentService.create(
+            { userId: 'user-1', isAdmin: false },
+            { postId: 10, comment: '안녕하세요', isHide: false },
+        )
+
+        expect(result).toEqual({ success: false, reason: 'comment_disabled' })
+    })
+
+    test('목록 쿼리는 원문을 읽고 서비스가 보는 사람 기준으로 비밀 댓글을 가린다', async () => {
+        const guest = createRecordingCompose(respondComments(COMMENT_TARGET_PUBLIC_ROW))
+        const author = createRecordingCompose(respondComments(COMMENT_TARGET_PUBLIC_ROW))
+
+        const guestComments = await guest.composed.commentService.listByPostId(10, null)
+        const authorComments = await author.composed.commentService.listByPostId(10, { userId: 'author-1', isAdmin: false })
+        const commentQuery = guest.queries.find((query) => query.sql.includes('from `comments`'))!
+
+        expect(commentQuery.sql).toContain('`comments`.`comment`')
+        expect(commentQuery.sql).toContain('order by `comments`.`created_at` desc, `comments`.`commentId` desc')
+        expect(guestComments!.map((comment) => comment.comment)).toEqual(['', '공개 댓글'])
+        expect(authorComments!.map((comment) => comment.comment)).toEqual(['비밀 원문', '공개 댓글'])
+        expect(guestComments![1].userName).toBe('')
+    })
+
+    test('admin 은 글 상태를 조회하지 않고 원문 목록을 받는다', async () => {
+        const { composed, queries } = createRecordingCompose(respondComments(null))
+
+        const comments = await composed.commentService.listByPostId(10, { userId: 'admin-1', isAdmin: true })
+
+        expect(queries).toHaveLength(1)
+        expect(comments!.map((comment) => comment.comment)).toEqual(['비밀 원문', '공개 댓글'])
+    })
+})
+
+describe('composeBlog messageDb 이미지 작성 순서', () => {
+    const MESSAGE_IMAGE_ORDER_SQL =
+        'order by `message_images`.`messageId`, `message_images`.`order` IS NULL, `message_images`.`order`, `message_images`.`imageId`'
+
+    test('목록의 이미지 일괄 조회는 메시지 · 작성 순서(order, NULL 은 뒤) · imageId 순으로 정렬한다', async () => {
+        const { composed, queries } = createRecordingCompose(respondMessages)
+
+        await composed.messageService.list('u1', 1, 10)
+        const imageQuery = queries.find((query) => query.sql.includes('`message_images`'))!
+
+        expect(imageQuery.sql).toContain(MESSAGE_IMAGE_ORDER_SQL)
+        expect(imageQuery.sql).not.toContain('order by `message_images`.`messageId`, `message_images`.`imageId`')
+    })
+
+    test('단건 조회(getMessageById)도 같은 순서로 이미지를 읽는다', async () => {
+        const { composed, queries } = createRecordingCompose((sqlText) => {
+            if (sqlText.startsWith('update')) return [{ affectedRows: 1, insertId: 0 }]
+            if (sqlText.includes('`message_images`')) return [['img-1', 'a.webp', 'image/webp', 10, 20]]
+            return [['m1', 'u1', 'hello', null, null, '2026-11-01 09:00:00', '2026-11-01 09:00:00', null, 'User One', null]]
+        })
+
+        const result = await composed.messageService.delete('m1', 'u1')
+        const imageQuery = queries.find((query) => query.sql.includes('`message_images`'))!
+
+        expect(result).toEqual({ success: true, id: 'm1' })
+        expect(imageQuery.sql).toContain(MESSAGE_IMAGE_ORDER_SQL)
+    })
+})
+
+describe('composeBlog toolService', () => {
+    test('숨기지 않은 TOOLS 를 sort_order · id 오름차순으로 읽는다', async () => {
+        const { composed, queries } = createRecordingCompose(() => [
+            [1, 'storage', '스토리지', 'https://storage.gumyo.net', 'box', 10],
+            [2, 'mail', '개인 메일함', 'https://mail.gumyo.net', 'mail', 20],
+        ])
+
+        const tools = await composed.toolService.listPublic()
+
+        expect(queries).toHaveLength(1)
+        expect(queries[0].sql).toBe(
+            'select `id`, `slug`, `label`, `href`, `icon`, `sort_order` from `site_tools` where `site_tools`.`is_hide` = ? order by `site_tools`.`sort_order` asc, `site_tools`.`id` asc',
+        )
+        expect(queries[0].params).toEqual([false])
+        expect(tools).toEqual([
+            { id: 1, slug: 'storage', label: '스토리지', href: 'https://storage.gumyo.net', icon: 'box', sortOrder: 10 },
+            { id: 2, slug: 'mail', label: '개인 메일함', href: 'https://mail.gumyo.net', icon: 'mail', sortOrder: 20 },
+        ])
+    })
+})
+
+describe('composeBlog postService.getByIdWithoutView 공개 조회(썸네일)', () => {
+    test('publicOnly 면 예약 · 초안 · 숨김 글은 null 이고 공개 글은 행을 준다', async () => {
+        const rows = {
+            published: createDetailRow(),
+            scheduled: createDetailRow({ publishedAt: FUTURE_PUBLISHED_AT }),
+            draft: createDetailRow({ isPublished: 0, publishedAt: null }),
+            hidden: createDetailRow({ isHide: 1 }),
+        }
+        const lookup = async (row: unknown[]) =>
+            createRecordingCompose(createDetailResponder(row)).composed.postService.getByIdWithoutView(10, { publicOnly: true })
+
+        expect((await lookup(rows.published))!.title).toBe('Detail')
+        expect(await lookup(rows.scheduled)).toBeNull()
+        expect(await lookup(rows.draft)).toBeNull()
+        expect(await lookup(rows.hidden)).toBeNull()
+    })
+
+    test('publicOnly 가 없으면 상태와 무관하게 행을 주고 조회수를 올리지 않는다', async () => {
+        const { composed, queries } = createRecordingCompose(createDetailResponder(createDetailRow({ publishedAt: FUTURE_PUBLISHED_AT })))
+
+        const post = await composed.postService.getByIdWithoutView(10)
+
+        expect(post!.postId).toBe(10)
+        expect(queries).toHaveLength(1)
     })
 })
 

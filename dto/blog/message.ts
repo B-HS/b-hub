@@ -45,7 +45,6 @@ export const messageResponseSchema = z.object({
 export const userProfileResponseSchema = z.object({
     id: z.string(),
     name: z.string(),
-    email: z.string(),
     image: z.string().nullable(),
     followersCount: z.number(),
     followingCount: z.number(),

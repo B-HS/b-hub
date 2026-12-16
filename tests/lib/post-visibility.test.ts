@@ -4,6 +4,8 @@ import { QueryBuilder } from 'drizzle-orm/mysql-core'
 import { posts } from '../../db/schema'
 import {
     POST_LIST_STATUSES,
+    createLegacyPublishedCondition,
+    createNotPublishedCondition,
     createPostStatusCondition,
     createPublicPostCondition,
     derivePostStatus,
@@ -82,6 +84,34 @@ describe('createPostStatusCondition', () => {
     test('all 은 조건이 없다', () => {
         expect(createPostStatusCondition('all', NOW)).toBeUndefined()
         expect(toQuery(createPostStatusCondition('all', NOW)).sql).not.toContain('where')
+    })
+})
+
+describe('createLegacyPublishedCondition', () => {
+    test('true 는 숨김 여부와 무관하게 발행 시각이 지난 발행 글이다(예약 글 제외)', () => {
+        const query = toQuery(createLegacyPublishedCondition(true, NOW))
+
+        expect(query.sql).toBe('select `postId` from `posts` where (`posts`.`isPublished` = ? and `posts`.`published_at` <= ?)')
+        expect(query.params).toEqual([true, NOW_BOUND])
+    })
+
+    test('false 는 draft 상태 조건과 같다', () => {
+        expect(toQuery(createLegacyPublishedCondition(false, NOW))).toEqual(toQuery(createPostStatusCondition('draft', NOW)))
+    })
+})
+
+describe('createNotPublishedCondition', () => {
+    test('초안 · published_at NULL · 미래 published_at 을 모두 고른다(derivePostStatus 가 published 가 아닌 경우)', () => {
+        const query = toQuery(createNotPublishedCondition(NOW))
+
+        expect(query.sql).toBe(
+            'select `postId` from `posts` where (`posts`.`isPublished` = ? or `posts`.`published_at` is null or `posts`.`published_at` > ?)',
+        )
+        expect(query.params).toEqual([false, NOW_BOUND])
+    })
+
+    test('SQL NOW() 를 쓰지 않는다', () => {
+        expect(toQuery(createNotPublishedCondition(NOW)).sql.toLowerCase()).not.toContain('now()')
     })
 })
 

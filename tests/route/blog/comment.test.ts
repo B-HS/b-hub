@@ -20,10 +20,10 @@ const createMockDeps = () => ({
             ]),
         ),
         create: mock(() => Promise.resolve({ success: true as const, commentId: 2 })),
-        update: mock(() => Promise.resolve({ success: true as const })),
-        delete: mock(() => Promise.resolve({ success: true as const })),
-        adminDelete: mock(() => Promise.resolve({ commentId: 1 })),
-        adminUpdateHide: mock(() => Promise.resolve({ commentId: 1, isHide: true })),
+        update: mock(() => Promise.resolve({ success: true as const, postId: 7 })),
+        delete: mock(() => Promise.resolve({ success: true as const, postId: 7 })),
+        adminDelete: mock(() => Promise.resolve({ commentId: 1, postId: 7 })),
+        adminUpdateHide: mock(() => Promise.resolve({ commentId: 1, isHide: true, postId: 7 })),
     },
     getSession: mock(() => Promise.resolve({ user: { id: 'user-1', role: 'user' } })),
 })
@@ -48,6 +48,53 @@ describe('GET /blog/comments', () => {
         const res = await app.request('/blog/comments')
         expect(res.status).not.toBe(200)
     })
+
+    test('세션이 없으면 손님(null)으로, 있으면 userId · admin 여부를 서비스에 넘긴다', async () => {
+        const guest = createMockDeps()
+        guest.getSession = mock(() => Promise.resolve(null))
+        const admin = createMockDeps()
+        admin.getSession = mock(() => Promise.resolve({ user: { id: 'admin-1', role: 'admin' } }))
+        const member = createMockDeps()
+
+        await createApp(guest).app.request('/blog/comments?postId=3')
+        await createApp(admin).app.request('/blog/comments?postId=3')
+        await createApp(member).app.request('/blog/comments?postId=3')
+
+        expect(guest.commentService.listByPostId).toHaveBeenCalledWith(3, null)
+        expect(admin.commentService.listByPostId).toHaveBeenCalledWith(3, { userId: 'admin-1', isAdmin: true })
+        expect(member.commentService.listByPostId).toHaveBeenCalledWith(3, { userId: 'user-1', isAdmin: false })
+    })
+
+    test('공개가 아닌 글(서비스가 null)이면 404 BLOG_POST_NOT_FOUND 를 반환한다', async () => {
+        const deps = createMockDeps()
+        deps.commentService.listByPostId = mock(() => Promise.resolve(null)) as never
+        const { app } = createApp(deps)
+
+        const res = await app.request('/blog/comments?postId=2')
+
+        expect(res.status).toBe(404)
+        const body = await res.json()
+        expect(body.error.code).toBe('BLOG_POST_NOT_FOUND')
+    })
+
+    test('응답 모양은 { comments } 그대로다', async () => {
+        const { app } = createApp()
+
+        const body = await (await app.request('/blog/comments?postId=1')).json()
+
+        expect(Object.keys(body.data)).toEqual(['comments'])
+        expect(Object.keys(body.data.comments[0])).toEqual([
+            'commentId',
+            'postId',
+            'userId',
+            'userName',
+            'userImage',
+            'comment',
+            'updatedAt',
+            'createdAt',
+            'isHide',
+        ])
+    })
 })
 
 describe('POST /blog/comments', () => {
@@ -61,6 +108,20 @@ describe('POST /blog/comments', () => {
         expect(res.status).toBe(200)
         const body = await res.json()
         expect(body.data.commentId).toBe(2)
+    })
+
+    test('작성자 · admin 여부를 서비스에 넘긴다', async () => {
+        const deps = createMockDeps()
+        deps.getSession = mock(() => Promise.resolve({ user: { id: 'admin-1', role: 'admin' } }))
+        const { app } = createApp(deps)
+
+        await app.request('/blog/comments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ postId: 3, comment: 'memo', isHide: true }),
+        })
+
+        expect(deps.commentService.create).toHaveBeenCalledWith({ userId: 'admin-1', isAdmin: true }, { postId: 3, comment: 'memo', isHide: true })
     })
 
     test('인증 없으면 401을 반환한다', async () => {
@@ -113,6 +174,8 @@ describe('PATCH /blog/comments/:id', () => {
             body: JSON.stringify({ comment: 'Updated' }),
         })
         expect(res.status).toBe(200)
+        const body = await res.json()
+        expect(body.data).toEqual({ success: true, postId: 7 })
     })
 
     test('댓글이 없으면 404를 반환한다', async () => {
@@ -163,6 +226,7 @@ describe('DELETE /blog/comments/:id', () => {
         expect(res.status).toBe(200)
         const body = await res.json()
         expect(body.success).toBe(true)
+        expect(body.data).toEqual({ success: true, postId: 7 })
     })
 
     test('인증 없이 요청하면 401을 반환한다', async () => {

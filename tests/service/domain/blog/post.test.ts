@@ -214,6 +214,17 @@ describe('createPostService', () => {
         expect(db.getPostById).toHaveBeenCalledWith(1, { includeDraftFlag: false })
         expect(db.incrementViews).toHaveBeenCalledWith(1)
     })
+
+    test('shouldCountView 가 false 면 공개 글도 조회수를 올리지 않고 이웃 글 · 본문 이미지는 그대로 돌려준다', async () => {
+        const { db, service } = createService()
+
+        const result = await service.getById(1, { publicOnly: true, shouldCountView: false })
+        expect(result!.post.postId).toBe(1)
+        expect(result!.post.images).toEqual([])
+        expect(result!.prev!.postId).toBe(0)
+        expect(db.getAdjacentPosts).toHaveBeenCalledTimes(1)
+        expect(db.incrementViews).not.toHaveBeenCalled()
+    })
 })
 
 describe('createPostService.list 목록 확장', () => {
