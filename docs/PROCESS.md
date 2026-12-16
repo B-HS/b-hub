@@ -15,6 +15,7 @@
 - [ ] H5. 문서 — api-endpoints · domains/blog · consumer-contracts · db-schema · lib-utilities · testing · admin-features · utils
 - [x] DB 반영(2026-12-16, 프로덕션, 사용자 지시로 메인 세션이 실행) — `bun --env-file=.env.production.local run db:push --verbose`: `post_drafts` · `site_tools` 생성, `posts.categoryId` NULL 허용, `posts.published_at` · `posts.revision` 추가, FK 2개, 인덱스 2개("Changes applied", 다시 돌려 "No changes detected"). 백필 `scripts/backfill-post-published-at.ts` 28건(`published_at = created_at`), 시드 `scripts/seed-site-tools.ts` 7건. 두 스크립트 모두 다시 돌려 대상 0건 확인
     - `posts.description` 의 longtext 확장: 사용자 결정(2026-12-16): 넓힌다. drizzle-kit push 는 이 타입 변경을 `truncate table posts` 로 처리하려 했으므로(미리 보기에서 확인, 적용 전에 중단) push 가 아니라 `scripts/widen-post-description.ts` 로 백업 뒤 직접 `ALTER TABLE posts MODIFY description longtext NOT NULL` 을 실행한다. 스키마는 longtext 로 맞췄다. 실행 결과는 메인 세션이 기록한다
+    - 실행(2026-12-16, 프로덕션, 메인 세션): `--dry-run` 으로 현재 타입 text · 글 28건 · 본문 100,965자 / 176,101바이트 확인 → `--backup-file drizzle/backup-posts-2026-12-16.json`(gitignore 대상, 28행)으로 실행 → 변경 후 타입 longtext, 글 수 · 길이 합 · 행별 SHA-256 28건이 변경 전과 같음. 다시 돌려 '이미 넓혀져 있음', `db:push` 미리 보기 'No changes detected'
     - 운영 중인 옛 코드는 새 글을 발행해도 `published_at` 을 채우지 않는다. 새 코드를 운영에 반영하기 직전에 백필을 한 번 더 돌린다
 - [ ] 커밋 · 푸시
 
