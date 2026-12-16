@@ -1,6 +1,7 @@
 import { describe, expect, test, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { createPostRoute } from '../../../route/blog/post'
+import { createAppError } from '../../../lib/error'
 
 const mockPostDetail = {
     postId: 1,
@@ -44,6 +45,11 @@ const mockFeedPost = {
     publishedAt: new Date(),
 }
 
+const SAVED_AT = new Date('2026-12-16T03:00:00Z')
+const SCHEDULED_AT = new Date('2026-12-24T00:00:00Z')
+
+const mockMutationResult = { postId: 1, status: 'published', publishedAt: new Date('2026-12-01T00:00:00Z'), revision: '4.0' }
+
 const createMockDeps = () => ({
     postService: {
         list: mock((_query: Record<string, unknown>, _options: { publicOnly: boolean }) =>
@@ -54,8 +60,18 @@ const createMockDeps = () => ({
         listFeed: mock((_query: { limit: number }) => Promise.resolve([mockFeedPost])),
         countByStatus: mock(() => Promise.resolve({ published: 1, scheduled: 0, draft: 0, hidden: 0, revising: 0 })),
         getEditorState: mock(() => Promise.resolve(null)),
-        create: mock(() => Promise.resolve({ postId: 2 })),
-        update: mock((id: number) => Promise.resolve(id === 1 ? { postId: 1 } : null)),
+        create: mock((_input: Record<string, unknown>) => Promise.resolve({ ...mockMutationResult, postId: 2 })),
+        update: mock((id: number, _input: Record<string, unknown>) => Promise.resolve(id === 1 ? mockMutationResult : null)),
+        saveDraft: mock((id: number, _input: Record<string, unknown>) =>
+            Promise.resolve(id === 1 ? { postId: 1, target: 'draft', revision: '3.1', savedAt: SAVED_AT } : null),
+        ),
+        discardDraft: mock((id: number) => Promise.resolve(id === 1 ? { postId: 1, discarded: true, revision: '4.0' } : null)),
+        publish: mock((id: number, _input: Record<string, unknown>) =>
+            Promise.resolve(id === 1 ? { postId: 1, status: 'scheduled', publishedAt: SCHEDULED_AT, revision: '4.0' } : null),
+        ),
+        unpublish: mock((id: number, _input: Record<string, unknown>) =>
+            Promise.resolve(id === 1 ? { postId: 1, status: 'draft', revision: '4.0' } : null),
+        ),
         delete: mock((id: number) => Promise.resolve(id === 1 ? { postId: 1 } : null)),
     },
     getSession: mock(() => Promise.resolve({ user: { id: 'user-1', role: 'admin' } })),
@@ -358,5 +374,238 @@ describe('GET /blog/posts/feed', () => {
 
         expect((await app.request('/blog/posts/feed?limit=0')).status).toBe(400)
         expect((await app.request('/blog/posts/feed?limit=5001')).status).toBe(400)
+    })
+})
+
+const CONTENT_BODY = { title: '', description: '', categoryId: null, tagIds: [], isNotice: false, isHide: false, isComment: true }
+
+const LEGACY_WRITE_BODY = { title: 'Legacy', description: 'Body', categoryId: 1, tagIds: [1, 2], isPublished: true }
+
+const jsonRequest = (method: string, body: unknown) => ({
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+})
+
+const createAppWithSession = (session: { user: { id: string; role: string | null } } | null) => {
+    const deps = createMockDeps()
+    deps.getSession = mock(() => Promise.resolve(session as never))
+    return createApp(deps)
+}
+
+const WRITE_ENDPOINTS = [
+    { name: 'PUT /:id/draft', path: '/blog/posts/1/draft', init: () => jsonRequest('PUT', { ...CONTENT_BODY, revision: '3.0' }) },
+    { name: 'DELETE /:id/draft', path: '/blog/posts/1/draft', init: () => ({ method: 'DELETE' }) },
+    { name: 'POST /:id/publish', path: '/blog/posts/1/publish', init: () => jsonRequest('POST', { content: CONTENT_BODY, revision: '3.0' }) },
+    { name: 'POST /:id/unpublish', path: '/blog/posts/1/unpublish', init: () => jsonRequest('POST', { content: CONTENT_BODY, revision: '3.0' }) },
+] as const
+
+describe('글 쓰기 엔드포인트 인증 · 404', () => {
+    for (const endpoint of WRITE_ENDPOINTS) {
+        test(`${endpoint.name}: 세션이 없으면 401, admin 이 아니면 403`, async () => {
+            expect((await createAppWithSession(null).app.request(endpoint.path, endpoint.init())).status).toBe(401)
+            expect((await createAppWithSession({ user: { id: 'user-1', role: 'user' } }).app.request(endpoint.path, endpoint.init())).status).toBe(
+                403,
+            )
+        })
+
+        test(`${endpoint.name}: 없는 글 · 숫자가 아닌 id 는 404 BLOG_POST_NOT_FOUND`, async () => {
+            const { app } = createApp()
+            const missing = await app.request(endpoint.path.replace('/1/', '/999/'), endpoint.init())
+            expect(missing.status).toBe(404)
+            expect((await missing.json()).error.code).toBe('BLOG_POST_NOT_FOUND')
+            expect((await app.request(endpoint.path.replace('/1/', '/abc/'), endpoint.init())).status).toBe(404)
+        })
+    }
+})
+
+describe('PUT /blog/posts/:id/draft', () => {
+    test('내용과 revision 을 서비스에 넘기고 { postId, target, revision, savedAt } 을 준다', async () => {
+        const { app, deps } = createApp()
+
+        const res = await app.request('/blog/posts/1/draft', jsonRequest('PUT', { ...CONTENT_BODY, revision: '3.0' }))
+
+        expect(res.status).toBe(200)
+        const body = await res.json()
+        expect(body).toEqual({ success: true, data: { postId: 1, target: 'draft', revision: '3.1', savedAt: SAVED_AT.toISOString() } })
+        expect(deps.postService.saveDraft).toHaveBeenCalledWith(1, { ...CONTENT_BODY, revision: '3.0', force: false })
+    })
+
+    test('force 를 그대로 넘긴다', async () => {
+        const { app, deps } = createApp()
+
+        await app.request('/blog/posts/1/draft', jsonRequest('PUT', { ...CONTENT_BODY, revision: '3.0', force: true }))
+
+        expect(deps.postService.saveDraft.mock.calls[0][1]).toMatchObject({ force: true })
+    })
+
+    test('revision · 내용 필드가 빠지거나 길이를 넘으면 400 이고 서비스를 부르지 않는다', async () => {
+        const { app, deps } = createApp()
+
+        for (const body of [
+            CONTENT_BODY,
+            { ...CONTENT_BODY, isNotice: undefined, revision: '3.0' },
+            { ...CONTENT_BODY, title: 'a'.repeat(256), revision: '3.0' },
+        ]) {
+            expect((await app.request('/blog/posts/1/draft', jsonRequest('PUT', body))).status).toBe(400)
+        }
+        expect(deps.postService.saveDraft).not.toHaveBeenCalled()
+    })
+
+    test('서비스의 충돌은 409 BLOG_POST_CONFLICT 로 나간다', async () => {
+        const deps = createMockDeps()
+        deps.postService.saveDraft = mock(() => Promise.reject(createAppError('BLOG_POST_CONFLICT')))
+        const { app } = createApp(deps)
+
+        const res = await app.request('/blog/posts/1/draft', jsonRequest('PUT', { ...CONTENT_BODY, revision: '1.0' }))
+
+        expect(res.status).toBe(409)
+        const body = await res.json()
+        expect(body.success).toBe(false)
+        expect(body.error.code).toBe('BLOG_POST_CONFLICT')
+        expect(body.error.message).toBe('다른 곳에서 글이 바뀌었습니다')
+    })
+
+    test('서비스의 카테고리 없음은 404 BLOG_CATEGORY_NOT_FOUND 로 나간다', async () => {
+        const deps = createMockDeps()
+        deps.postService.saveDraft = mock(() => Promise.reject(createAppError('BLOG_CATEGORY_NOT_FOUND')))
+        const { app } = createApp(deps)
+
+        const res = await app.request('/blog/posts/1/draft', jsonRequest('PUT', { ...CONTENT_BODY, categoryId: 99, revision: '1.0' }))
+
+        expect(res.status).toBe(404)
+        expect((await res.json()).error.code).toBe('BLOG_CATEGORY_NOT_FOUND')
+    })
+})
+
+describe('DELETE /blog/posts/:id/draft', () => {
+    test('{ postId, discarded, revision } 을 준다', async () => {
+        const { app, deps } = createApp()
+
+        const res = await app.request('/blog/posts/1/draft', { method: 'DELETE' })
+
+        expect(res.status).toBe(200)
+        expect((await res.json()).data).toEqual({ postId: 1, discarded: true, revision: '4.0' })
+        expect(deps.postService.discardDraft).toHaveBeenCalledWith(1)
+    })
+
+    test('/:id 의 다른 메서드와 섞이지 않는다', async () => {
+        const { app, deps } = createApp()
+
+        await app.request('/blog/posts/1/draft', { method: 'DELETE' })
+
+        expect(deps.postService.delete).not.toHaveBeenCalled()
+        expect(deps.postService.update).not.toHaveBeenCalled()
+    })
+})
+
+describe('POST /blog/posts/:id/publish', () => {
+    test('오프셋 ISO publishedAt 을 Date 로 바꿔 넘기고 { postId, status, publishedAt, revision } 을 준다', async () => {
+        const { app, deps } = createApp()
+
+        const res = await app.request(
+            '/blog/posts/1/publish',
+            jsonRequest('POST', { content: CONTENT_BODY, publishedAt: '2026-12-24T09:00:00+09:00', revision: '3.0' }),
+        )
+
+        expect(res.status).toBe(200)
+        expect((await res.json()).data).toEqual({ postId: 1, status: 'scheduled', publishedAt: SCHEDULED_AT.toISOString(), revision: '4.0' })
+        expect(deps.postService.publish).toHaveBeenCalledWith(1, {
+            content: CONTENT_BODY,
+            publishedAt: SCHEDULED_AT,
+            revision: '3.0',
+            force: false,
+        })
+    })
+
+    test('오프셋 없는 시각 · content 누락은 400 이다', async () => {
+        const { app, deps } = createApp()
+
+        expect(
+            (
+                await app.request(
+                    '/blog/posts/1/publish',
+                    jsonRequest('POST', { content: CONTENT_BODY, publishedAt: '2026-12-24T09:00:00', revision: '3.0' }),
+                )
+            ).status,
+        ).toBe(400)
+        expect((await app.request('/blog/posts/1/publish', jsonRequest('POST', { revision: '3.0' }))).status).toBe(400)
+        expect(deps.postService.publish).not.toHaveBeenCalled()
+    })
+
+    test('서비스의 엄격 검증 실패는 400 VALIDATION_ERROR 봉투로 나간다', async () => {
+        const deps = createMockDeps()
+        deps.postService.publish = mock(() => Promise.reject(createAppError('VALIDATION_ERROR')))
+        const { app } = createApp(deps)
+
+        const res = await app.request('/blog/posts/1/publish', jsonRequest('POST', { content: CONTENT_BODY, revision: '3.0' }))
+
+        expect(res.status).toBe(400)
+        expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+    })
+})
+
+describe('POST /blog/posts/:id/unpublish', () => {
+    test('{ postId, status: draft, revision } 을 준다', async () => {
+        const { app, deps } = createApp()
+
+        const res = await app.request('/blog/posts/1/unpublish', jsonRequest('POST', { content: CONTENT_BODY, revision: '3.0' }))
+
+        expect(res.status).toBe(200)
+        expect((await res.json()).data).toEqual({ postId: 1, status: 'draft', revision: '4.0' })
+        expect(deps.postService.unpublish).toHaveBeenCalledWith(1, { content: CONTENT_BODY, revision: '3.0', force: false })
+    })
+})
+
+describe('레거시 POST · PUT 하위 호환(옛 bblog 요청 본문)', () => {
+    test('POST 옛 본문은 그대로 서비스에 가고 응답 data 에 postId 가 있다(필드는 추가만)', async () => {
+        const { app, deps } = createApp()
+
+        const res = await app.request('/blog/posts', jsonRequest('POST', LEGACY_WRITE_BODY))
+
+        expect(res.status).toBe(200)
+        const body = await res.json()
+        expect(body.success).toBe(true)
+        expect(body.data.postId).toBe(2)
+        expect(Object.keys(body.data)).toEqual(['postId', 'status', 'publishedAt', 'revision'])
+        expect(deps.postService.create).toHaveBeenCalledWith(LEGACY_WRITE_BODY)
+    })
+
+    test('POST 임시저장(isPublished:false · 카테고리 없음)도 400 이 아니다', async () => {
+        const { app } = createApp()
+
+        const res = await app.request('/blog/posts', jsonRequest('POST', { title: '', description: '', tagIds: [], isPublished: false }))
+
+        expect(res.status).toBe(200)
+    })
+
+    test('PUT 옛 본문(isPublished true · false)은 그대로 서비스에 가고 응답 data 에 postId 가 있다', async () => {
+        for (const isPublished of [true, false]) {
+            const { app, deps } = createApp()
+
+            const res = await app.request('/blog/posts/1', jsonRequest('PUT', { ...LEGACY_WRITE_BODY, isPublished }))
+
+            expect(res.status).toBe(200)
+            expect((await res.json()).data.postId).toBe(1)
+            expect(deps.postService.update).toHaveBeenCalledWith(1, { ...LEGACY_WRITE_BODY, isPublished })
+        }
+    })
+
+    test('PUT 의 옛 필드 검증은 그대로다(빈 제목은 400)', async () => {
+        const { app, deps } = createApp()
+
+        expect((await app.request('/blog/posts/1', jsonRequest('PUT', { ...LEGACY_WRITE_BODY, title: '' }))).status).toBe(400)
+        expect(deps.postService.update).not.toHaveBeenCalled()
+    })
+
+    test('PUT 플래그 변경은 revision 과 함께 넘어가고 충돌은 409 다', async () => {
+        const deps = createMockDeps()
+        deps.postService.update = mock(() => Promise.reject(createAppError('BLOG_POST_CONFLICT')))
+        const { app } = createApp(deps)
+
+        const res = await app.request('/blog/posts/1', jsonRequest('PUT', { isNotice: true, revision: '2.0' }))
+
+        expect(res.status).toBe(409)
+        expect(deps.postService.update).toHaveBeenCalledWith(1, { isNotice: true, revision: '2.0' })
     })
 })

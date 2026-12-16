@@ -9,7 +9,7 @@
 
 - [x] H1. 스키마 · 공개 판정 헬퍼 · 스크립트 — `db/schema.ts`(posts `published_at` · `revision` · `categoryId` NULL 허용 · `idx_posts_public_published`, `post_drafts`, `site_tools`), `lib/post-visibility.ts` · `markdown-text.ts` · `markdown-images.ts` · `site-tool-icon.ts`, `scripts/backfill-post-published-at.ts` · `seed-site-tools.ts`, 테스트. 검증 tsc 0 · `bun test` 3659 통과 0 실패(변경 전 3577) · 바뀐 코드 prettier 통과. DB 에 닿는 명령은 실행하지 않음
 - [x] H2a. 글 읽기 경로 — 목록 · 상세 · 이웃 · 피드 공개 판정, admin 상태 필터 · 개수 · 편집 조회. 새 엔드포인트 `GET /posts/feed` · `GET /admin/posts/counts` · `GET /admin/posts/:id`. 검증 tsc 0 · `bun test tests/route/blog tests/service/domain/blog tests/compose/blog.test.ts tests/dto/blog` 301 통과(19 파일, 새 테스트 69) · `bun test` 전체 3782 통과 0 실패(H4 포함) · 바꾼 코드 · 테스트 prettier 통과
-- [ ] H2b. 글 쓰기 경로 — 임시저장 · 예약 · 발행 취소 · 충돌(`BLOG_POST_CONFLICT`)
+- [x] H2b. 글 쓰기 경로 — 임시저장 · 예약 · 발행 취소 · 충돌(`BLOG_POST_CONFLICT`). 새 엔드포인트 `PUT · DELETE /posts/:id/draft` · `POST /posts/:id/publish` · `POST /posts/:id/unpublish`, `POST /posts` · `PUT /posts/:id` 는 하위 호환 유지. 검증 tsc 0 · `bun test tests/route/blog tests/service/domain/blog tests/compose/blog.test.ts tests/dto/blog` 397 통과(19 파일, 301 에서 순증 96 · 옛 쓰기 규칙 테스트 6건은 새 규칙으로 대체) · `bun test` 전체 3886 통과 0 실패 · 바꾼 코드 · 테스트 prettier 통과
 - [ ] H3. 주변 API — 댓글 공개 필터 · 마스킹, 카테고리 · 태그 글 수, 메시지 이미지 순서, 썸네일 공개 필터, TOOLS 공개 API
 - [x] H4. SSR 어드민 — 글 상태 필터 · 발행 토글의 `published_at`, TOOLS 관리. 검증 `bun test tests/page/admin` 460 통과 0 실패(30 파일, 신규 tools · db-posts) · tsc 에서 H4 파일 오류 0(남은 2건은 진행 중인 H2a 의 `dto/blog/post.ts` · `route/blog/post.ts`) · 바꾼 파일 prettier 통과
 - [ ] H5. 문서 — api-endpoints · domains/blog · consumer-contracts · db-schema · lib-utilities · testing · admin-features · utils

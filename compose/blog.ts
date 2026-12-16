@@ -4,11 +4,13 @@ import * as schema from '../db/schema'
 import { escapeLikePattern } from '../lib/sql-utils'
 import { createPostStatusCondition, createPublicPostCondition, derivePostStatus, type PostListStatus } from '../lib/post-visibility'
 import type { PostListQuery } from '../dto/blog/post'
-import { createPostService, type PostListSort, type PostListVisibility } from '../service/domain/blog/post'
+import { createPostService, type PostListSort, type PostListVisibility, type PostWriteStore } from '../service/domain/blog/post'
 import { createCommentService } from '../service/domain/blog/comment'
 import { createMessageService } from '../service/domain/blog/message'
 import { createBlogImageService } from '../service/domain/blog/blog-image'
-import type { ComposeBlogArgs } from './types'
+import type { ComposeBlogArgs, Db } from './types'
+
+type DbTransaction = Parameters<Parameters<Db['transaction']>[0]>[0]
 
 const FEED_DESCRIPTION_HEAD_LENGTH = 4000
 const ADJACENT_POST_LIMIT = 1
@@ -111,6 +113,73 @@ const createStatusCountExpression = (status: PostListStatus, now: Date) => {
     if (!condition) return sql<number>`COUNT(*)`.mapWith(Number)
 
     return sql<number>`COUNT(CASE WHEN ${condition} THEN 1 END)`.mapWith(Number)
+}
+
+const createNotPublishedCondition = (now: Date) => {
+    const { posts } = schema
+    return or(eq(posts.isPublished, false), isNull(posts.publishedAt), gt(posts.publishedAt, now))
+}
+
+const createPostWriteStore = (tx: DbTransaction) => {
+    const { posts, postDrafts, postTags, tags, categories } = schema
+
+    return {
+        findExistingTagIds: async (tagIds) => {
+            if (tagIds.length === 0) return []
+            const rows = await tx.select({ tagId: tags.tagId }).from(tags).where(inArray(tags.tagId, tagIds))
+            const existingTagIds = new Set(rows.map((row) => row.tagId))
+            return tagIds.filter((tagId) => existingTagIds.has(tagId))
+        },
+
+        hasCategory: async (categoryId) => {
+            const [category] = await tx
+                .select({ categoryId: categories.categoryId })
+                .from(categories)
+                .where(eq(categories.categoryId, categoryId))
+                .limit(1)
+            return category !== undefined
+        },
+
+        insertPost: async (values) => {
+            const [post] = await tx.insert(posts).values(values).$returningId()
+            return post
+        },
+
+        updatePost: async ({ postId, revision, changes, notPublishedAt }) => {
+            const [result] = await tx
+                .update(posts)
+                .set({ ...changes, revision: sql`${posts.revision} + 1` })
+                .where(
+                    and(
+                        eq(posts.postId, postId),
+                        eq(posts.revision, revision),
+                        notPublishedAt ? createNotPublishedCondition(notPublishedAt) : undefined,
+                    ),
+                )
+            return result.affectedRows > 0
+        },
+
+        replacePostTags: async (postId, tagIds) => {
+            await tx.delete(postTags).where(eq(postTags.postId, postId))
+            if (tagIds.length > 0) await tx.insert(postTags).values(tagIds.map((tagId) => ({ postId, tagId })))
+        },
+
+        insertPostDraft: async (values) => {
+            await tx.insert(postDrafts).values({ ...values, createdAt: values.savedAt })
+        },
+
+        updatePostDraft: async ({ postId, revision, changes }) => {
+            const [result] = await tx
+                .update(postDrafts)
+                .set({ ...changes, revision: sql`${postDrafts.revision} + 1` })
+                .where(and(eq(postDrafts.postId, postId), eq(postDrafts.revision, revision)))
+            return result.affectedRows > 0
+        },
+
+        deletePostDraft: async (postId) => {
+            await tx.delete(postDrafts).where(eq(postDrafts.postId, postId))
+        },
+    } satisfies PostWriteStore
 }
 
 export const composeBlog = ({ db, env, storageService, imageProcessor }: ComposeBlogArgs) => {
@@ -271,51 +340,44 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
                 return post ?? null
             },
 
-            insertPost: async (data) => {
-                const { posts, postTags } = schema
-                return db.transaction(async (tx) => {
+            runPostInsert: async (write) => db.transaction(async (tx) => write(createPostWriteStore(tx))),
+
+            runLockedPostWrite: async (postId, write) =>
+                db.transaction(async (tx) => {
+                    const { posts, postDrafts } = schema
                     const [post] = await tx
-                        .insert(posts)
-                        .values({
-                            title: data.title,
-                            description: data.description,
-                            categoryId: data.categoryId,
-                            isPublished: data.isPublished,
-                            updatedAt: new Date(),
-                            createdAt: new Date(),
+                        .select({
+                            postId: posts.postId,
+                            title: posts.title,
+                            description: posts.description,
+                            categoryId: posts.categoryId,
+                            isPublished: posts.isPublished,
+                            isHide: posts.isHide,
+                            isNotice: posts.isNotice,
+                            isComment: posts.isComment,
+                            publishedAt: posts.publishedAt,
+                            revision: posts.revision,
                         })
-                        .$returningId()
+                        .from(posts)
+                        .where(eq(posts.postId, postId))
+                        .limit(1)
+                        .for('update')
+                    if (!post) return null
 
-                    if (data.tagIds.length > 0) {
-                        await tx.insert(postTags).values(data.tagIds.map((tagId) => ({ postId: post.postId, tagId })))
-                    }
-                    return post
-                })
-            },
+                    const [draft] = await tx
+                        .select({
+                            title: postDrafts.title,
+                            description: postDrafts.description,
+                            categoryId: postDrafts.categoryId,
+                            tagIds: postDrafts.tagIds,
+                            revision: postDrafts.revision,
+                        })
+                        .from(postDrafts)
+                        .where(eq(postDrafts.postId, postId))
+                        .limit(1)
 
-            updatePost: async (postId, data) => {
-                const { posts, postTags } = schema
-                return db.transaction(async (tx) => {
-                    const updateData: Record<string, unknown> = { updatedAt: new Date() }
-                    if (data.title !== undefined) updateData.title = data.title
-                    if (data.description !== undefined) updateData.description = data.description
-                    if (data.categoryId !== undefined) updateData.categoryId = data.categoryId
-                    if (data.isPublished !== undefined) updateData.isPublished = data.isPublished
-                    if (data.isHide !== undefined) updateData.isHide = data.isHide
-                    if (data.isNotice !== undefined) updateData.isNotice = data.isNotice
-                    if (data.isComment !== undefined) updateData.isComment = data.isComment
-
-                    await tx.update(posts).set(updateData).where(eq(posts.postId, postId))
-
-                    if (data.tagIds !== undefined) {
-                        await tx.delete(postTags).where(eq(postTags.postId, postId))
-                        if (data.tagIds.length > 0) {
-                            await tx.insert(postTags).values(data.tagIds.map((tagId) => ({ postId, tagId })))
-                        }
-                    }
-                    return { postId }
-                })
-            },
+                    return write({ post, draft: draft ?? null }, createPostWriteStore(tx))
+                }),
 
             deletePost: async (postId) => {
                 const { posts, comments } = schema

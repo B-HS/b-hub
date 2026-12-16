@@ -184,8 +184,9 @@ const createRecordingCompose = (respond: (sqlText: string) => unknown[]) => {
     const queries: { sql: string; params: unknown[] }[] = []
     let inFlight = 0
     let maxInFlight = 0
+    let transactionCalls = 0
 
-    const db = drizzle(
+    const proxyDb = drizzle(
         async (sqlText, params) => {
             queries.push({ sql: sqlText, params })
             inFlight += 1
@@ -195,7 +196,13 @@ const createRecordingCompose = (respond: (sqlText: string) => unknown[]) => {
             return { rows: respond(sqlText) }
         },
         { schema, mode: 'default' },
-    ) as unknown as ComposeBlogArgs['db']
+    )
+    const db = Object.assign(proxyDb, {
+        transaction: async (write: (tx: typeof proxyDb) => Promise<unknown>) => {
+            transactionCalls += 1
+            return write(proxyDb)
+        },
+    }) as unknown as ComposeBlogArgs['db']
 
     const composed = composeBlog({
         db,
@@ -212,7 +219,7 @@ const createRecordingCompose = (respond: (sqlText: string) => unknown[]) => {
         imageProcessor: {} as unknown as ComposeBlogArgs['imageProcessor'],
     })
 
-    return { composed, queries, stats: () => ({ maxInFlight }) }
+    return { composed, queries, stats: () => ({ maxInFlight, transactionCalls }) }
 }
 
 const POST_LIST_ROW = [1, 2, 'Tech', 'Test', 'Content', null, null, '2026-12-01 09:00:00', 0, 1, 0, 0, 1, [{ tagId: 1, tag: 'TypeScript' }], 4, 0]
@@ -761,16 +768,18 @@ describe('composeBlog postDb.getPostById / getPostIdById', () => {
         expect(post!.tags).toEqual([{ tagId: 1, tag: 'TypeScript' }])
     })
 
-    test('수정 전 존재 확인은 postId 만 읽는 경량 쿼리다', async () => {
-        const { composed, queries } = createRecordingCompose(() => [])
+    test('수정은 트랜잭션에서 글 행만 잠가 읽고 없으면 쓰지 않고 null 이다', async () => {
+        const { composed, queries, stats } = createRecordingCompose(() => [])
 
         const result = await composed.postService.update(999, { title: 'Updated' })
 
         expect(result).toBeNull()
+        expect(stats().transactionCalls).toBe(1)
         expect(queries).toHaveLength(1)
         expect(queries[0].sql).not.toContain('JSON_ARRAYAGG')
         expect(queries[0].sql).not.toContain('left join')
-        expect(queries[0].sql).toContain('`posts`.`postId`')
+        expect(queries[0].sql).toContain('for update')
+        expect(queries[0].params).toEqual([999, 1])
     })
 
     test('삭제 전 존재 확인도 경량 쿼리를 쓴다', async () => {
@@ -906,5 +915,184 @@ describe('composeBlog categoryDb / tagDb 생성', () => {
         expect(queries).toHaveLength(1)
         expect(Object.keys(result)).toEqual(['tagId', 'tag'])
         expect(result).toEqual({ tagId: 9, tag: 'TypeScript' })
+    })
+})
+
+const LOCKED_DRAFT_POST_ROW = [7, '제목', '본문', 2, 0, 0, 0, 1, null, 3]
+const LOCKED_SCHEDULED_POST_ROW = [7, '제목', '본문', 2, 1, 0, 0, 1, '2100-01-01 00:00:00', 3]
+const LOCKED_PUBLISHED_POST_ROW = [7, '제목', '본문', 2, 1, 0, 0, 1, '2000-01-01 00:00:00', 3]
+const LOCKED_DRAFT_ROW = ['작업본', '작업본 본문', 2, [3], 4]
+const WRITE_CONTENT = { title: '새 제목', description: '새 본문', categoryId: 2, tagIds: [3, 5, 7], isNotice: false, isHide: false, isComment: true }
+const IN_PLACE_GUARD_SQL = '(`posts`.`isPublished` = ? or `posts`.`published_at` is null or `posts`.`published_at` > ?)'
+
+const respondLockedWrite =
+    ({ post, draft = null, affectedRows = 1 }: { post: unknown[] | null; draft?: unknown[] | null; affectedRows?: number }) =>
+    (sqlText: string) => {
+        if (sqlText.includes('for update')) return post ? [post] : []
+        if (sqlText.startsWith('select') && sqlText.includes('from `post_drafts`')) return draft ? [draft] : []
+        if (sqlText.startsWith('select') && sqlText.includes('from `categories`')) return [[2]]
+        if (sqlText.startsWith('select') && sqlText.includes('from `tags`')) return [[3], [7]]
+        return [{ affectedRows, insertId: 42 }]
+    }
+
+const findQuery = (queries: { sql: string; params: unknown[] }[], prefix: string) => queries.find((query) => query.sql.startsWith(prefix))
+
+describe('composeBlog postDb 쓰기 경로 (잠금 · 조건부 갱신)', () => {
+    test('저장 · 발행 · 발행 취소 · 버리기 · 레거시 수정은 트랜잭션에서 posts 행을 FOR UPDATE 로 먼저 읽는다', async () => {
+        const writes = [
+            (composed: ReturnType<typeof composeBlog>) => composed.postService.saveDraft(7, { ...WRITE_CONTENT, revision: '3.0', force: false }),
+            (composed: ReturnType<typeof composeBlog>) => composed.postService.publish(7, { content: WRITE_CONTENT, revision: '3.0', force: false }),
+            (composed: ReturnType<typeof composeBlog>) =>
+                composed.postService.unpublish(7, { content: WRITE_CONTENT, revision: '3.0', force: false }),
+            (composed: ReturnType<typeof composeBlog>) => composed.postService.discardDraft(7),
+            (composed: ReturnType<typeof composeBlog>) => composed.postService.update(7, { isHide: true }),
+        ]
+        for (const write of writes) {
+            const { composed, queries, stats } = createRecordingCompose(respondLockedWrite({ post: LOCKED_DRAFT_POST_ROW }))
+
+            await write(composed)
+
+            expect(stats().transactionCalls).toBe(1)
+            expect(queries[0].sql).toStartWith('select `postId`, `title`, `description`, `categoryId`, `isPublished`')
+            expect(queries[0].sql).toEndWith('from `posts` where `posts`.`postId` = ? limit ? for update')
+            expect(queries[0].params).toEqual([7, 1])
+            expect(queries[1].sql).toContain('from `post_drafts` where `post_drafts`.`post_id` = ?')
+            expect(queries[1].sql).not.toContain('for update')
+        }
+    })
+
+    test('초안 · 예약 글의 제자리 저장 UPDATE 는 잠근 revision 과 "아직 공개 전" 조건을 같은 now 로 건다', async () => {
+        for (const post of [LOCKED_DRAFT_POST_ROW, LOCKED_SCHEDULED_POST_ROW]) {
+            const { composed, queries } = createRecordingCompose(respondLockedWrite({ post }))
+
+            const result = await composed.postService.saveDraft(7, { ...WRITE_CONTENT, revision: '3.0', force: false })
+
+            expect(result!.target).toBe('post')
+            const update = findQuery(queries, 'update `posts`')!
+            expect(update.sql).toContain('`revision` = `posts`.`revision` + 1')
+            expect(update.sql).toContain('where (`posts`.`postId` = ? and `posts`.`revision` = ? and ' + IN_PLACE_GUARD_SQL + ')')
+            expect(update.sql).not.toContain('`published_at` = ?')
+            expect(update.sql).not.toContain('`isPublished` = ?,')
+            const [updatedAt] = findBoundDatetimes(update.params)
+            expect(update.params.slice(-4)).toEqual([7, 3, false, updatedAt])
+            expect(findQuery(queries, 'insert into `post_drafts`')).toBeUndefined()
+            expect(findQuery(queries, 'insert into `post_tags`')!.params).toEqual([7, 3, 7, 7])
+        }
+    })
+
+    test('공개 글 저장은 posts 를 고치지 않고 post_drafts 에 기준 리비전 · 리비전 1 로 넣는다', async () => {
+        const { composed, queries } = createRecordingCompose(respondLockedWrite({ post: LOCKED_PUBLISHED_POST_ROW }))
+
+        const result = await composed.postService.saveDraft(7, { ...WRITE_CONTENT, revision: '3.0', force: false })
+
+        expect(result).toMatchObject({ target: 'draft', revision: '3.1' })
+        expect(queries.some((query) => query.sql.startsWith('update `posts`'))).toBe(false)
+        expect(queries.some((query) => query.sql.includes('`post_tags`'))).toBe(false)
+        const insert = findQuery(queries, 'insert into `post_drafts`')!
+        expect(insert.sql).toContain('`base_revision`')
+        const [savedAt, createdAt] = findBoundDatetimes(insert.params)
+        expect(insert.params).toEqual([7, '새 제목', '새 본문', 2, '[3,7]', false, false, true, 1, 3, savedAt, createdAt])
+        expect(createdAt).toBe(savedAt)
+    })
+
+    test('작업본이 있으면 post_drafts 를 작업본 리비전 조건으로 갱신하고 1 올린다', async () => {
+        const { composed, queries } = createRecordingCompose(respondLockedWrite({ post: LOCKED_PUBLISHED_POST_ROW, draft: LOCKED_DRAFT_ROW }))
+
+        const result = await composed.postService.saveDraft(7, { ...WRITE_CONTENT, revision: '3.4', force: false })
+
+        expect(result).toMatchObject({ target: 'draft', revision: '3.5' })
+        const update = findQuery(queries, 'update `post_drafts`')!
+        expect(update.sql).toContain('`revision` = `post_drafts`.`revision` + 1')
+        expect(update.sql).toEndWith('where (`post_drafts`.`post_id` = ? and `post_drafts`.`revision` = ?)')
+        expect(update.params.slice(-2)).toEqual([7, 4])
+        expect(update.sql).not.toContain('base_revision')
+    })
+
+    test('플래그만 바꾸는 UPDATE 는 updated_at · published_at · 내용 컬럼을 건드리지 않는다', async () => {
+        const { composed, queries } = createRecordingCompose(respondLockedWrite({ post: LOCKED_PUBLISHED_POST_ROW, draft: LOCKED_DRAFT_ROW }))
+
+        const result = await composed.postService.update(7, { isNotice: true, isComment: false })
+
+        expect(result).toMatchObject({ status: 'published', revision: '4.4' })
+        const update = findQuery(queries, 'update `posts`')!
+        expect(update.sql).toBe(
+            'update `posts` set `revision` = `posts`.`revision` + 1, `isNotice` = ?, `isComment` = ? where (`posts`.`postId` = ? and `posts`.`revision` = ?)',
+        )
+        expect(update.params).toEqual([true, false, 7, 3])
+        expect(queries.some((query) => query.sql.includes('`post_tags`') || query.sql.startsWith('delete from `post_drafts`'))).toBe(false)
+    })
+
+    test('변경 발행은 본행을 쓰고 작업본을 지우며 존재하는 태그만 다시 건다', async () => {
+        const { composed, queries } = createRecordingCompose(respondLockedWrite({ post: LOCKED_PUBLISHED_POST_ROW, draft: LOCKED_DRAFT_ROW }))
+
+        const result = await composed.postService.publish(7, { content: WRITE_CONTENT, revision: '3.4', force: false })
+
+        expect(result).toMatchObject({ status: 'published', publishedAt: new Date('2000-01-01T00:00:00Z'), revision: '4.0' })
+        const update = findQuery(queries, 'update `posts`')!
+        expect(update.sql).toContain('`isPublished` = ?')
+        expect(update.sql).toContain('`published_at` = ?')
+        expect(update.sql).toContain('`updated_at` = ?')
+        expect(update.sql).not.toContain(IN_PLACE_GUARD_SQL)
+        expect(update.params).toContain('2000-01-01 00:00:00.000')
+        expect(findQuery(queries, 'delete from `post_drafts`')!.params).toEqual([7])
+        expect(findQuery(queries, 'delete from `post_tags`')!.params).toEqual([7])
+        expect(findQuery(queries, 'insert into `post_tags`')!.params).toEqual([7, 3, 7, 7])
+    })
+
+    test('예약 취소는 published_at 을 NULL 로 쓴다', async () => {
+        const { composed, queries } = createRecordingCompose(respondLockedWrite({ post: LOCKED_SCHEDULED_POST_ROW }))
+
+        await composed.postService.unpublish(7, { content: WRITE_CONTENT, revision: '3.0', force: false })
+
+        const update = findQuery(queries, 'update `posts`')!
+        expect(update.sql).toContain('`published_at` = ?')
+        expect(update.params).toContain(null)
+    })
+
+    test('작업본 버리기는 post_drafts 를 지우고 posts 는 revision 만 올린다', async () => {
+        const { composed, queries } = createRecordingCompose(respondLockedWrite({ post: LOCKED_PUBLISHED_POST_ROW, draft: LOCKED_DRAFT_ROW }))
+
+        const result = await composed.postService.discardDraft(7)
+
+        expect(result).toEqual({ postId: 7, discarded: true, revision: '4.0' })
+        expect(findQuery(queries, 'delete from `post_drafts`')!.params).toEqual([7])
+        const update = findQuery(queries, 'update `posts`')!
+        expect(update.sql).toBe('update `posts` set `revision` = `posts`.`revision` + 1 where (`posts`.`postId` = ? and `posts`.`revision` = ?)')
+        expect(update.params).toEqual([7, 3])
+    })
+
+    test('잠근 뒤의 조건부 갱신이 0행이면 409 BLOG_POST_CONFLICT 로 끝나고 태그를 건드리지 않는다', async () => {
+        const { composed, queries } = createRecordingCompose(respondLockedWrite({ post: LOCKED_DRAFT_POST_ROW, affectedRows: 0 }))
+
+        await expect(composed.postService.saveDraft(7, { ...WRITE_CONTENT, revision: '3.0', force: false })).rejects.toMatchObject({
+            code: 'BLOG_POST_CONFLICT',
+        })
+        expect(queries.some((query) => query.sql.includes('`post_tags`'))).toBe(false)
+    })
+
+    test('revision 이 다르면 잠금 읽기 뒤 아무것도 쓰지 않는다', async () => {
+        const { composed, queries } = createRecordingCompose(respondLockedWrite({ post: LOCKED_PUBLISHED_POST_ROW, draft: LOCKED_DRAFT_ROW }))
+
+        await expect(composed.postService.publish(7, { content: WRITE_CONTENT, revision: '3.0', force: false })).rejects.toMatchObject({
+            code: 'BLOG_POST_CONFLICT',
+        })
+        expect(queries).toHaveLength(2)
+    })
+
+    test('생성은 트랜잭션에서 posts 를 넣고 존재하는 태그만 건다(초안은 published_at NULL, 발행은 생성 시각)', async () => {
+        const draft = createRecordingCompose(respondLockedWrite({ post: null }))
+        const created = await draft.composed.postService.create({ title: '', tagIds: [3, 5], isPublished: false })
+        expect(created).toMatchObject({ postId: 42, status: 'draft', publishedAt: null, revision: '0.0' })
+        expect(draft.stats().transactionCalls).toBe(1)
+        const draftInsert = findQuery(draft.queries, 'insert into `posts`')!
+        expect(draftInsert.params).toEqual([null, '', '', ...findBoundDatetimes(draftInsert.params), null, false, false, false, true])
+        expect(findQuery(draft.queries, 'insert into `post_tags`')!.params).toEqual([42, 3])
+
+        const published = createRecordingCompose(respondLockedWrite({ post: null }))
+        await published.composed.postService.create({ title: '제목', description: '본문', categoryId: 2, tagIds: [], isPublished: true })
+        const [updatedAt, createdAt, publishedAt] = findBoundDatetimes(findQuery(published.queries, 'insert into `posts`')!.params)
+        expect(publishedAt).toBe(createdAt)
+        expect(updatedAt).toBe(createdAt)
+        expect(published.queries.some((query) => query.sql.includes('`post_tags`'))).toBe(false)
     })
 })
