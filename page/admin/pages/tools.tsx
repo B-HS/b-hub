@@ -9,6 +9,7 @@ import type { AdminContext, AdminGetSession, AdminSessionUser } from '../guard'
 import { requireAdminPage } from '../guard'
 import type { AdminDb, SiteToolMoveDirection } from '../db'
 import { SITE_TOOL_ICONS } from '../../../lib/site-tool-icon'
+import { SITE_LINK_SECTIONS, type SiteLinkSection } from '../../../lib/site-link-section'
 
 type ToolRow = Awaited<ReturnType<AdminDb['listSiteTools']>>[number]
 type PageFlash = { kind: 'ok' | 'err'; message: string } | null
@@ -17,19 +18,34 @@ const TOOLS_PATH = '/admin/blog/tools'
 const SITE_TOOL_SLUG_PATTERN = /^[a-z0-9-]{1,50}$/
 const SITE_TOOL_LABEL_MAX_LENGTH = 100
 const SITE_TOOL_HREF_MAX_LENGTH = 500
-const SITE_TOOL_HREF_PROTOCOL = 'https:'
+const HTTPS_PROTOCOL = 'https:'
+const MAILTO_PROTOCOL = 'mailto:'
 const HREF_TRUNCATE_LENGTH = 60
+const DEFAULT_SITE_LINK_SECTION: SiteLinkSection = 'tools'
 
-const isHttpsUrl = (value: string) => URL.canParse(value) && new URL(value).protocol === SITE_TOOL_HREF_PROTOCOL
+const SITE_TOOL_HREF_PROTOCOLS: Record<SiteLinkSection, readonly string[]> = {
+    about: [HTTPS_PROTOCOL, MAILTO_PROTOCOL],
+    tools: [HTTPS_PROTOCOL],
+}
 
-const siteToolFormSchema = z.object({
-    slug: z.string().trim().regex(SITE_TOOL_SLUG_PATTERN),
-    label: z.string().trim().min(1).max(SITE_TOOL_LABEL_MAX_LENGTH),
-    href: z.string().trim().max(SITE_TOOL_HREF_MAX_LENGTH).refine(isHttpsUrl),
-    icon: z.enum(SITE_TOOL_ICONS),
-})
+const isAllowedHref = ({ section, href }: { section: SiteLinkSection; href: string }) => {
+    if (!URL.canParse(href)) return false
+    const url = new URL(href)
+    if (!SITE_TOOL_HREF_PROTOCOLS[section].includes(url.protocol)) return false
+    return url.protocol !== MAILTO_PROTOCOL || z.email().safeParse(url.pathname).success
+}
 
-type ToolFormBody = { slug?: string; label?: string; href?: string; icon?: string }
+const siteToolFormSchema = z
+    .object({
+        slug: z.string().trim().regex(SITE_TOOL_SLUG_PATTERN),
+        section: z.enum(SITE_LINK_SECTIONS),
+        label: z.string().trim().min(1).max(SITE_TOOL_LABEL_MAX_LENGTH),
+        href: z.string().trim().max(SITE_TOOL_HREF_MAX_LENGTH),
+        icon: z.enum(SITE_TOOL_ICONS),
+    })
+    .refine(isAllowedHref)
+
+type ToolFormBody = { slug?: string; section?: string; label?: string; href?: string; icon?: string }
 
 const ToolFields: FC<{ tool?: ToolRow }> = ({ tool }) => (
     <>
@@ -37,12 +53,22 @@ const ToolFields: FC<{ tool?: ToolRow }> = ({ tool }) => (
             <label for='tool-slug'>Slug</label>
             <input id='tool-slug' class='input' name='slug' value={tool?.slug ?? ''} pattern='[a-z0-9-]{1,50}' maxlength={50} required />
         </div>
+        <div class='field'>
+            <label for='tool-section'>Section</label>
+            <select id='tool-section' class='select' name='section'>
+                {SITE_LINK_SECTIONS.map((section) => (
+                    <option key={section} value={section} selected={(tool?.section ?? DEFAULT_SITE_LINK_SECTION) === section}>
+                        {section}
+                    </option>
+                ))}
+            </select>
+        </div>
         <div class='field field-grow'>
             <label for='tool-label'>Label</label>
             <input id='tool-label' class='input input-block' name='label' value={tool?.label ?? ''} maxlength={SITE_TOOL_LABEL_MAX_LENGTH} required />
         </div>
         <div class='field field-grow'>
-            <label for='tool-href'>URL (https)</label>
+            <label for='tool-href'>URL (https, about 은 mailto 가능)</label>
             <input
                 id='tool-href'
                 class='input input-block'
@@ -68,7 +94,7 @@ const ToolFields: FC<{ tool?: ToolRow }> = ({ tool }) => (
 )
 
 const ToolsPage: FC<{ user: AdminSessionUser; rows: ToolRow[]; flash?: PageFlash }> = ({ user, rows, flash }) => (
-    <AdminShell title='Tools' subtitle='블로그 푸터 TOOLS 관리' user={user} currentPath={TOOLS_PATH} flash={flash}>
+    <AdminShell title='Tools' subtitle='블로그 소개(about) · TOOLS 링크 관리' user={user} currentPath={TOOLS_PATH} flash={flash}>
         <div class='card'>
             <h3 class='card-title-sm'>새 툴</h3>
             <form method='post' action={TOOLS_PATH} class='form-inline'>
@@ -85,6 +111,7 @@ const ToolsPage: FC<{ user: AdminSessionUser; rows: ToolRow[]; flash?: PageFlash
             columns={
                 [
                     { key: 'id', header: 'ID', cell: (r) => r.id, className: 'num' },
+                    { key: 'section', header: 'Section', cell: (r) => <span class='mono'>{r.section}</span> },
                     { key: 'order', header: 'Order', cell: (r) => r.sortOrder, className: 'num' },
                     { key: 'slug', header: 'Slug', cell: (r) => <span class='mono'>{r.slug}</span> },
                     { key: 'label', header: 'Label', cell: (r) => r.label },
@@ -103,17 +130,22 @@ const ToolsPage: FC<{ user: AdminSessionUser; rows: ToolRow[]; flash?: PageFlash
                     {
                         key: 'actions',
                         header: '',
-                        cell: (r) => (
-                            <div class='row-actions'>
-                                {r.id !== rows[0]?.id && <RowAction action={`${TOOLS_PATH}/${r.id}/up`} label='up' />}
-                                {r.id !== rows[rows.length - 1]?.id && <RowAction action={`${TOOLS_PATH}/${r.id}/down`} label='down' />}
-                                <a class='btn sm outline' href={`${TOOLS_PATH}/${r.id}/edit`}>
-                                    edit
-                                </a>
-                                <RowAction action={`${TOOLS_PATH}/${r.id}/hide`} label={r.isHide ? 'show' : 'hide'} />
-                                <RowAction action={`${TOOLS_PATH}/${r.id}/delete`} label='delete' variant='destructive' />
-                            </div>
-                        ),
+                        cell: (r) => {
+                            const sectionRows = rows.filter((row) => row.section === r.section)
+                            return (
+                                <div class='row-actions'>
+                                    {r.id !== sectionRows[0]?.id && <RowAction action={`${TOOLS_PATH}/${r.id}/up`} label='up' />}
+                                    {r.id !== sectionRows[sectionRows.length - 1]?.id && (
+                                        <RowAction action={`${TOOLS_PATH}/${r.id}/down`} label='down' />
+                                    )}
+                                    <a class='btn sm outline' href={`${TOOLS_PATH}/${r.id}/edit`}>
+                                        edit
+                                    </a>
+                                    <RowAction action={`${TOOLS_PATH}/${r.id}/hide`} label={r.isHide ? 'show' : 'hide'} />
+                                    <RowAction action={`${TOOLS_PATH}/${r.id}/delete`} label='delete' variant='destructive' />
+                                </div>
+                            )
+                        },
                     },
                 ] as Column<ToolRow>[]
             }

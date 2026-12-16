@@ -9,8 +9,8 @@ describe('siteToolResponseSchema', () => {
         expect(siteToolResponseSchema.parse(VALID_TOOL)).toEqual(VALID_TOOL)
     })
 
-    test('허용 목록의 아이콘 20개를 모두 받는다', () => {
-        expect(SITE_TOOL_ICONS).toHaveLength(20)
+    test('허용 목록의 아이콘 22개를 모두 받는다', () => {
+        expect(SITE_TOOL_ICONS).toHaveLength(22)
         for (const icon of SITE_TOOL_ICONS) expect(siteToolResponseSchema.parse({ ...VALID_TOOL, icon }).icon).toBe(icon)
     })
 

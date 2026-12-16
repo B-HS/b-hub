@@ -1,6 +1,6 @@
 # blog 도메인
 
-> 기준: 2026-12-16 (feat/blog-redesign-api @ 블로그 재디자인 API — 발행 시각 · 예약 · 작업본 · TOOLS · 댓글/썸네일 공개 필터 반영, 이전 2026-09-07 4차 배치 `bab14e8`) 코드 검증. 다루는 코드: `route/blog/*`, `service/domain/blog/*`, `compose/blog.ts`, `dto/blog/*`, `lib/post-visibility.ts`, `lib/markdown-text.ts`, `lib/markdown-images.ts`, `lib/site-tool-icon.ts`, `scripts/backfill-post-published-at.ts`·`seed-site-tools.ts`·`widen-post-description.ts`, 어드민 `page/admin/pages/blog.tsx`·`tools.tsx`·`page/admin/db.ts`, 썸네일이 쓰는 `service/shared/image-generator.ts`·`font-loader.ts`·`service/shared/cache.ts`, (blog 미배선 공유) `service/shared/markdown.ts`·`image-processor.ts`, `db/schema.ts`, `route/index.ts`, `index.ts`
+> 기준: 2026-12-16 (feat/blog-redesign-api @ 블로그 재디자인 API — 발행 시각 · 예약 · 작업본 · TOOLS · 댓글/썸네일 공개 필터 반영, 이전 2026-09-07 4차 배치 `bab14e8`) 코드 검증. 다루는 코드: `route/blog/*`, `service/domain/blog/*`, `compose/blog.ts`, `dto/blog/*`, `lib/post-visibility.ts`, `lib/markdown-text.ts`, `lib/markdown-images.ts`, `lib/site-tool-icon.ts`, `lib/site-link-section.ts`, `scripts/backfill-post-published-at.ts`·`seed-site-tools.ts`·`widen-post-description.ts`, 어드민 `page/admin/pages/blog.tsx`·`tools.tsx`·`page/admin/db.ts`, 썸네일이 쓰는 `service/shared/image-generator.ts`·`font-loader.ts`·`service/shared/cache.ts`, (blog 미배선 공유) `service/shared/markdown.ts`·`image-processor.ts`, `db/schema.ts`, `route/index.ts`, `index.ts`
 
 ## 개요
 
@@ -18,7 +18,8 @@
 | `dto/blog/tag.ts` | 태그 생성/응답 스키마 |
 | `dto/blog/message.ts` | 메시지 목록 쿼리/생성/응답·사용자 프로필 응답 스키마 |
 | `dto/blog/image.ts` | 이미지 업로드 prepare/complete 요청·응답, 목록 응답 스키마 |
-| `dto/blog/tool.ts` | TOOLS 응답 스키마 `siteToolResponseSchema`(`href` 는 https URL, `icon` 은 `SITE_TOOL_ICONS` 20종 `z.enum`) |
+| `dto/blog/tool.ts` | TOOLS 응답 스키마 `siteToolResponseSchema`(`href` 는 https URL, `icon` 은 `SITE_TOOL_ICONS` 22종 `z.enum`) |
+| `dto/blog/site-link.ts` | 사이트 링크 공개 · 관리자 응답 스키마(`siteLinkResponseSchemas` · `adminSiteLinkResponseSchemas`, 구역별로 about 만 `mailto:` 허용)와 전체 저장 요청 `siteLinkReplaceSchema`(label trim 1 ~ 100자, href 500자, 구역마다 30개) |
 
 > `dto/blog/*` 의 응답 스키마(`postResponseSchema` · `categoryResponseSchema` · `commentResponseSchema` · `messageResponseSchema` 등)는 `describeRoute` 의 `resolver` 에 연결돼 있지 않아 OpenAPI(`/docs`)에 나오지 않는다. 응답 모양의 참조 정의이고, 런타임에서는 `siteToolResponseSchema`(TOOLS 행 검증)만 쓰이며 나머지는 운영 점검 스크립트 `docs/utils/check-blog-read-paths.ts` 가 응답을 검증할 때 쓴다.
 | `route/blog/post.ts` | 게시글 목록/피드/상세/생성/수정/임시저장/작업본 버리기/발행/발행 취소 라우트 (`createPostRoute`) |
@@ -28,16 +29,18 @@
 | `route/blog/tag.ts` | 태그 목록/생성 라우트 (`createTagRoute`) |
 | `route/blog/message.ts` | 메시지 피드/프로필/작성/삭제 라우트 (`createMessageRoute`) |
 | `route/blog/tool.ts` | TOOLS 공개 목록 라우트 (`createToolRoute`, 세션 안 읽음) |
+| `route/blog/site-link.ts` | 사이트 링크(소개 · TOOLS) 공개 목록 라우트 (`createSiteLinkRoute`, 세션 안 읽음). 관리자 조회 · 저장은 `route/blog/admin.ts` 의 `/site-links` |
 | `route/blog/image.ts` | 이미지 목록/prepare/삭제/complete 라우트 (`createImageRoute`) |
 | `route/blog/admin.ts` | 관리자 JSON 라우트: 사용자/게시글(목록·상태별 개수·편집 조회)/댓글 조회·삭제·숨김 (`createAdminRoute`) |
 | `service/domain/blog/post.ts` | 게시글 서비스: list/getById(공개 글만 views++)/getByIdWithoutView/listFeed/countByStatus/getEditorState + 쓰기(create/update/toggleFlag/saveDraft/discardDraft/publish/unpublish/delete). 의존성 `{ db, now, imagePublicBaseUrl }` (`createPostService`). 행 타입은 `db/schema` 의 `Post` · `PostDraft` 에서 `Pick`/`Omit` 으로 유도한다 |
 | `service/domain/blog/comment.ts` | 댓글 서비스: 글 공개 판정 + 비밀 댓글 마스킹 + 작성자 소유 검증 + admin 삭제/숨김. 의존성 `{ db, now }` (`createCommentService`) |
 | `service/domain/blog/message.ts` | 메시지 서비스: 피드/프로필/작성/소프트삭제 (`createMessageService`) |
 | `service/domain/blog/tool.ts` | TOOLS 서비스: 숨김 제외 행을 DTO 로 검증해 통과한 것만 반환 (`createToolService`) |
+| `service/domain/blog/site-link.ts` | 사이트 링크 서비스: 공개 목록 · 관리자 조회(`version` 해시) · 전체 저장(`replaceAll`, 잠금 쓰기) (`createSiteLinkService`, `createSiteLinkVersion`) |
 | `service/domain/blog/blog-image.ts` | 이미지 에셋 서비스: HMAC 업로드 토큰 발급/검증, prepare/complete/list/delete (`createBlogImageService`) |
-| `compose/blog.ts` | 위 서비스의 `*ServiceDb` 를 Drizzle 로 인라인 구현·주입(+ `toolService.db`) + `categoryDb`/`tagDb`/`adminDb` (`composeBlog`). 쓰기는 `runLockedPostWrite`(`posts` `FOR UPDATE` 트랜잭션) |
+| `compose/blog.ts` | 위 서비스의 `*ServiceDb` 를 Drizzle 로 인라인 구현·주입(+ `toolService.db`) + `categoryDb`/`tagDb`/`adminDb` (`composeBlog`). 쓰기는 `runLockedPostWrite`(`posts` `FOR UPDATE` 트랜잭션) · `runLockedSiteLinkWrite`(`site_tools` 전체 `FOR UPDATE` 트랜잭션) |
 | `lib/post-visibility.ts` | **공개 판정의 단일 구현** — 상태 파생 · 공개/상태별 SQL 조건 · `published_at` 결정 규칙 · 리비전 문자열. 상세 [../reference/lib-utilities.md](../reference/lib-utilities.md) |
-| `lib/markdown-text.ts`·`lib/markdown-images.ts`·`lib/site-tool-icon.ts` | 발췌/읽는 시간, 본문 이미지 URL → R2 키, TOOLS 아이콘 허용 목록 |
+| `lib/markdown-text.ts`·`lib/markdown-images.ts`·`lib/site-tool-icon.ts`·`lib/site-link-section.ts` | 발췌/읽는 시간, 본문 이미지 URL → R2 키, 사이트 링크 아이콘 허용 목록(22종), 사이트 링크 구역 `SITE_LINK_SECTIONS = ['about', 'tools']` |
 | `scripts/backfill-post-published-at.ts`·`seed-site-tools.ts`·`widen-post-description.ts` | 운영 반영 보조 스크립트(아래 [운영 반영 절차](#운영-반영-절차)) |
 | `page/admin/pages/blog.tsx`·`tools.tsx`, `page/admin/db.ts` | SSR 어드민(Posts 상태 필터 · 발행 토글, TOOLS 관리). 글 플래그 토글(발행 · 숨김 · 공지 · 댓글 허용)은 주입받은 `postService.toggleFlag` 를 부른다. [../admin-features.md](../admin-features.md) |
 | `compose/types.ts` | `ComposeBlogArgs`(= core + `storageService` + `imageProcessor`) |
@@ -56,7 +59,7 @@
 |------|------|------|
 | `posts` | `postId`(PK, auto), `categoryId`(FK, **NULL 허용**), `title`, `description`(**longtext**), `views`, `isPublished`/`isHide`/`isNotice`/`isComment`, `published_at`(datetime NULL, **공개 시각**), `revision`(int, 기본 0, **저장 충돌 검사용**), `created_at`/`updated_at`(datetime) | `categoryId`→`categories.categoryId` |
 | `post_drafts` | `post_id`(PK), `title`, `description`(longtext), `category_id`(NULL 허용), `tag_ids`(json `number[]`, NULL 허용), `is_notice`/`is_hide`/`is_comment`, `revision`(기본 1), `base_revision`, `saved_at`, `created_at` | `post_id`→`posts`(cascade), `category_id`→`categories`(set null) |
-| `site_tools` | `id`(PK), `slug`(unique), `label`, `href`, `icon`, `sort_order`, `is_hide`, `created_at`/`updated_at` | — |
+| `site_tools` | `id`(PK), `slug`(unique), `section`(`about` · `tools`, 기본 `tools`), `label`, `href`, `icon`, `sort_order`, `is_hide`, `created_at`/`updated_at` | — |
 | `categories` | `categoryId`(PK), `category`, `isHide` | — |
 | `tags` | `tagId`(PK), `tag` | — |
 | `post_tags` | `postId`, `tagId`, `unique(postId, tagId)` | `postId`→`posts`(cascade), `tagId`→`tags`(cascade) |
@@ -127,7 +130,8 @@
 
 | Method | Path | 인증 | 설명 |
 |--------|------|------|------|
-| GET | `/api/blog/tools` | 없음(세션 안 읽음) | 사이트 TOOLS 공개 목록 `{ tools: { id, slug, label, href, icon, sortOrder }[] }`. `is_hide = false` 만, `sort_order` · `id` 오름차순. 행마다 DTO(`href` https URL, `icon` 허용 목록 20종)를 통과한 것만 싣고, 통과 못 한 행은 빼서 응답 전체는 성공한다(없으면 `[]`). DB 오류 500, 서비스 배선이 없으면 503 `SERVICE_NOT_CONFIGURED` |
+| GET | `/api/blog/tools` | 없음(세션 안 읽음) | 사이트 TOOLS 공개 목록 `{ tools: { id, slug, label, href, icon, sortOrder }[] }`. `section = 'tools'` · `is_hide = false` 만, `sort_order` · `id` 오름차순. 행마다 DTO(`href` https URL, `icon` 허용 목록 22종)를 통과한 것만 싣고, 통과 못 한 행은 빼서 응답 전체는 성공한다(없으면 `[]`). DB 오류 500, 서비스 배선이 없으면 503 `SERVICE_NOT_CONFIGURED` |
+| GET | `/api/blog/site-links` | 없음(세션 안 읽음) | 사이트 링크 공개 목록 `{ about: SiteLink[]; tools: SiteLink[] }`(`route/blog/site-link.ts`). 숨김 제외, 구역마다 `sort_order` · `id` 오름차순, DTO 를 통과한 행만(about 은 `mailto:` 도). 관리자 조회 · 저장은 `/api/blog/admin/site-links` |
 
 ### 메시지 (소셜 피드) (`route/blog/message.ts` — `/blog/messages`)
 
@@ -161,6 +165,8 @@
 | GET | `/api/blog/admin/comments` | admin | 전체 댓글(게시글 제목 조인) |
 | DELETE | `/api/blog/admin/comments/:id` | admin | 댓글 삭제. 응답 `{ commentId, postId }` |
 | PATCH | `/api/blog/admin/comments/:id` | admin | 댓글 숨김 토글(`isHide`). 응답 `{ commentId, isHide, postId }` |
+| GET | `/api/blog/admin/site-links` | admin | 사이트 링크 편집용 `{ about, tools, version }`(숨김 포함, 항목마다 `isHide`) |
+| PUT | `/api/blog/admin/site-links` | admin | 두 구역 전체 저장 `{ version, about, tools }`(아래 [사이트 링크](#사이트-링크-소개--tools)). 응답은 GET 과 같은 모양 |
 
 > 이 JSON 라우트는 SSR 어드민 콘솔(`/admin/blog`, `page/admin/pages/blog.tsx`)과 별개다. SSR 어드민 UI는 [../admin-features.md](../admin-features.md) 참조.
 
@@ -220,7 +226,15 @@
 - **태그 목록의 공개 범위**: `tagDb.getTagList({ publicOnly })` — 라우트가 세션을 읽어 비admin 이면 `publicOnly: true` 로 부르고, compose 가 `EXISTS(post_tags ⨝ posts WHERE 공개 조건)` 를 걸어 공개 글이 붙은 태그만 고른다(글 수와 같은 `now`). 예약 · 초안에만 쓰인 새 태그 이름이 `postCount: 0` 으로 드러나던 것을 막는다. 카테고리는 미리 정한 이름이라 그대로 둔다(숨김 카테고리만 빠지고 글 수 0 인 카테고리는 나온다).
 
 ### TOOLS 공개 목록
-- `toolService.listPublic()` → `getVisibleSiteTools()`(`compose/blog.ts`, `site_tools` 에서 `is_hide = false`, `ORDER BY sort_order ASC, id ASC`, 컬럼 `id`·`slug`·`label`·`href`·`icon`·`sort_order`) → 행마다 `siteToolResponseSchema.safeParse` 를 통과한 것만 응답에 싣는다. `href` 가 https 가 아니거나 `icon` 이 허용 목록(`SITE_TOOL_ICONS` 20종) 밖인 행(DB 를 직접 고친 경우)은 에러 없이 빠진다. 응답은 세션을 읽지 않으므로 bblog ISR 이 그대로 캐시할 수 있다. 관리는 SSR 어드민 `/admin/blog/tools`([../admin-features.md](../admin-features.md) §6-6), 초기 7행은 `scripts/seed-site-tools.ts`.
+- `toolService.listPublic()` → `getVisibleSiteTools()`(`compose/blog.ts`, `site_tools` 에서 `is_hide = false AND section = 'tools'`, `ORDER BY sort_order ASC, id ASC`, 컬럼 `id`·`slug`·`label`·`href`·`icon`·`sort_order`) → 행마다 `siteToolResponseSchema.safeParse` 를 통과한 것만 응답에 싣는다. `href` 가 https 가 아니거나 `icon` 이 허용 목록(`SITE_TOOL_ICONS` 22종) 밖인 행(DB 를 직접 고친 경우)은 에러 없이 빠진다. 응답은 세션을 읽지 않으므로 bblog ISR 이 그대로 캐시할 수 있다. 관리는 SSR 어드민 `/admin/blog/tools`([../admin-features.md](../admin-features.md) §6-6)와 `PUT /admin/site-links`, 초기 7행 · 소개 4행은 `scripts/seed-site-tools.ts`.
+
+### 사이트 링크 (소개 · TOOLS)
+
+- 원본은 `site_tools` 한 테이블이고 `section`(`about` · `tools`)으로 나눈다. 계약: bblog 레포 `docs/memory/site-links/01-plan-and-contract.md` 3 · 4절.
+- `siteLinkService.listPublic()` → `getVisibleSiteLinks()`(`is_hide = false`, `ORDER BY sort_order ASC, id ASC`) → 구역별로 `siteLinkResponseSchemas[section].safeParse` 를 통과한 행만 `{ about, tools }` 로 싣는다. `mailto:` 는 about 에서만 통과한다.
+- `getAdmin()` → 전체 행(숨김 포함)과 `version`. `version` 은 모든 행의 `id · section · label · href · icon · sort_order · is_hide` 를 id 순으로 늘어놓은 sha256 hex 다(저장하지 않는 파생 값).
+- `replaceAll(input)`: ① 두 구역에 같은 id 가 두 번 나오면 잠그기 전에 400 `VALIDATION_ERROR` ② `runLockedSiteLinkWrite`(`compose/blog.ts`)가 한 트랜잭션에서 `site_tools` 전체를 `FOR UPDATE` 로 읽는다 ③ 해시가 `version` 과 다르거나 요청 id 가 DB 에 없으면 409 `BLOG_SITE_LINK_CONFLICT`(아무것도 쓰지 않음) ④ 요청에 없는 행 삭제 → 값이 바뀐 행만 `updated_at` 과 함께 수정 → `id: null` 행 생성(`slug = {section}-{무작위 8자}`, 기존 slug 는 유지) ⑤ 같은 트랜잭션에서 다시 읽어 GET 과 같은 모양으로 돌려준다. `sort_order = (배열 순서 + 1) * 10`. 서비스가 `SiteLinkWriteStore` 의 단위 쓰기를 조립하는 구조는 글 쓰기와 같은 계층 규칙 예외다.
+- DTO 를 통과하지 못한 행(DB 를 직접 고친 경우)은 관리자 응답에도 빠지므로 다음 저장에서 지워진다.
 
 ### 이미지 업로드 3단계 (b-hub ↔ upload-server)
 1. `POST /api/blog/images/prepare`(admin) → `blogImageService.prepare(userId)` 가 `assetId`(uuid)·`s3Key = <assetId>.webp` 를 만들고 `HMAC-SHA256(UPLOAD_SERVER_SECRET)` 로 `uploadToken` 서명(TTL 10분). `uploadUrl = UPLOAD_SERVER_URL` 반환. **`UPLOAD_SERVER_SECRET` 이 비어 있으면 `prepare`·`complete` 둘 다 `SERVICE_NOT_CONFIGURED`(503)** 로 실패한다(`requireTokenSecret`) — 빈 시크릿으로 서명·검증해 아무 토큰이나 통과하는 것을 막는다.
@@ -262,10 +276,11 @@
 | `FORBIDDEN` | — | admin 아님 / 이미지 삭제 시 허용되지 않은 `r2Key` / 댓글이 닫힌 공개 글에 댓글 작성 |
 | `NOT_FOUND` | — | 프로필/메시지/이미지 에셋 없음 |
 | `VALIDATION_ERROR` | — | complete 의 `s3Key` 불일치 / 쓰기 경로의 엄격 검증 실패(제목 · 본문 · 카테고리 필수) · 발행 시각 범위 밖 · 공개 글에 미래 시각 · 본문 검증 실패 |
-| `SERVICE_NOT_CONFIGURED` | — | `UPLOAD_SERVER_SECRET` 비어 있음 / `GET /blog/tools` 의 `toolService` 배선 없음(503) |
+| `SERVICE_NOT_CONFIGURED` | — | `UPLOAD_SERVER_SECRET` 비어 있음 / `GET /blog/tools` 의 `toolService` · `/blog/site-links` 의 `siteLinkService` 배선 없음(503) |
 | `BLOG_POST_NOT_FOUND` | 게시글을 찾을 수 없습니다 | 게시글 상세/수정/삭제/임시저장/발행/발행 취소/썸네일(비admin 이 비공개 글 요청 포함), 댓글 목록 · 작성(비admin 이 없는 글 · 공개 아닌 글), 숫자 아닌 id |
 | `BLOG_CATEGORY_NOT_FOUND` | 카테고리를 찾을 수 없습니다 | 글 쓰기 경로에서 null 이 아닌 `categoryId` 가 없는 카테고리 |
 | `BLOG_POST_CONFLICT` | 다른 곳에서 글이 바뀌었습니다 | 409. 임시저장 · 발행 · 발행 취소 · 레거시 PUT(`revision` 이 있을 때)에서 revision 문자열 불일치(`force` 아님), 또는 잠근 행의 조건부 UPDATE 가 0행 |
+| `BLOG_SITE_LINK_CONFLICT` | 다른 곳에서 사이트 링크가 바뀌었습니다 | 409. `PUT /admin/site-links` 의 `version` 이 잠근 전체 행의 해시와 다름, 또는 요청 id 가 DB 에 없음 |
 | `BLOG_COMMENT_NOT_FOUND` | 댓글을 찾을 수 없습니다 | 댓글 수정/삭제(비소유자 포함) |
 
 - `BLOG_IMAGE_TOO_LARGE`(413)·`BLOG_IMAGE_INVALID_TYPE`(422) 는 `lib/error-code.ts` 에 정의(+메시지/상태 매핑)돼 있으나 현재 blog 라우트/서비스 어디서도 throw 하지 않는다(정의만 존재, grep 확인). 이미지 검증/처리를 upload-server 에 위임하므로 이미지 관련 코드도 blog 런타임에서 발생하지 않는다.
@@ -276,9 +291,9 @@
 
 실행: `bun test <경로>` (전체: `bun test`).
 
-- DTO: `tests/dto/blog/post.test.ts`, `comment.test.ts`, `category.test.ts`, `tag.test.ts`, `message.test.ts`, `image.test.ts`, `tool.test.ts`
-- 라우트: `tests/route/blog/post.test.ts`, `comment.test.ts`, `category.test.ts`, `tag.test.ts`, `message.test.ts`, `image.test.ts`, `admin.test.ts`, `thumbnail.test.ts`(렌더 캐시 히트·폰트 실패 시 미캐시, 비공개 글 404), `tool.test.ts`
-- 서비스: `tests/service/domain/blog/post.test.ts`(공개 판정 누출 회귀 · 쓰기 전이 · 409 · 예약 글 임시저장의 엄격 검증 · 잠근 뒤의 `now` · 어드민 플래그 토글 `toggleFlag`), `comment.test.ts`(공개 필터 · 비밀 댓글 마스킹 · 비공개 글 댓글의 수정 · 삭제 404), `message.test.ts`, `blog-image.test.ts`, `tool.test.ts`
+- DTO: `tests/dto/blog/post.test.ts`, `comment.test.ts`, `category.test.ts`, `tag.test.ts`, `message.test.ts`, `image.test.ts`, `tool.test.ts`, `site-link.test.ts`(mailto 는 about 만, 구역마다 30개)
+- 라우트: `tests/route/blog/post.test.ts`, `comment.test.ts`, `category.test.ts`, `tag.test.ts`, `message.test.ts`, `image.test.ts`, `admin.test.ts`, `thumbnail.test.ts`(렌더 캐시 히트·폰트 실패 시 미캐시, 비공개 글 404), `tool.test.ts`, `site-link.test.ts`(공개 응답에 숨김 없음, `/tools` 에 소개 링크가 섞이지 않음), `admin.test.ts` 의 `/site-links`(401 · 403 · 409 · 400)
+- 서비스: `tests/service/domain/blog/post.test.ts`(공개 판정 누출 회귀 · 쓰기 전이 · 409 · 예약 글 임시저장의 엄격 검증 · 잠근 뒤의 `now` · 어드민 플래그 토글 `toggleFlag`), `comment.test.ts`(공개 필터 · 비밀 댓글 마스킹 · 비공개 글 댓글의 수정 · 삭제 404), `message.test.ts`, `blog-image.test.ts`, `tool.test.ts`, `site-link.test.ts`(추가 · 수정 · 삭제 · 순서 · 숨김 · 구역 이동 · version 불일치 409 · 없는 id 409 · 중복 id 400 · 바뀌지 않은 행 유지)
 - compose(쿼리 형태·병렬성): `tests/compose/blog.test.ts` — 목록/카운트 병렬, 목록 SQL 의 `published_at <=` 조건과 바인딩 시각, 검색 3갈래 `OR`, `tagMatch=all` 의 `COUNT(DISTINCT)`, 태그 상관 서브쿼리, 카테고리 · 태그 `postCount` 서브쿼리와 공개 범위 태그 `EXISTS`, 쓰기 트랜잭션(`FOR UPDATE`) · `post_tags` 차이 쓰기, 프로필에 `email` 미선택, 메시지 이미지 일괄 조회와 정렬, 카테고리·태그 생성 응답. 실제 MySQL 에서는 실행하지 않는다
 - 스크립트: `tests/scripts/backfill-post-published-at.test.ts`, `seed-site-tools.test.ts`, `widen-post-description.test.ts`
 - 공개 판정 lib: `tests/lib/post-visibility.test.ts`, `markdown-text.test.ts`, `markdown-images.test.ts`
@@ -318,7 +333,13 @@
     - 대상이 있으면 `--dry-run` 없이 실행한다(`published_at = created_at`, 멱등).
     - 곧바로 새 코드를 배포하고, **배포 직후 백필을 `--dry-run` 없이 한 번 더 실행한다**(멱등. 백필과 배포 사이에 옛 코드로 발행된 글을 잡는다). 이어서 `--dry-run` 으로 대상이 0건인지 확인한다. 그 사이 남은 행은 공개되지 않고 어드민에는 '예약' 으로 보인다.
     - 배포 뒤 무인증 스모크: `/api/health`, `/api/blog/posts`, `/api/blog/posts/feed`, `/api/blog/tools` 가 200 이고, 운영 중인 옛 bblog 의 목록 · 상세 · 사이트맵 · 에디터 · 댓글이 그대로 동작하는지 본다.
-3. **시드(`scripts/seed-site-tools.ts`)는 이미 7건을 넣었다.** 재실행해도 이미 있는 slug 는 건드리지 않는다(멱등). TOOLS 를 바꿀 때는 어드민 `/admin/blog/tools` 를 쓴다.
+3. **시드(`scripts/seed-site-tools.ts`)는 이미 7건을 넣었다.** 재실행해도 이미 있는 slug 는 건드리지 않는다(멱등). TOOLS 를 바꿀 때는 어드민 `/admin/blog/tools` 나 bblog `/settings` 를 쓴다.
+5. **사이트 링크(2026-12-17, `site_tools.section` 추가)는 이 순서로 반영한다: `db:push` → b-hub 배포 → 시드.**
+    - `bun --env-file=.env.production.local run db:push` 로 `section varchar(20) NOT NULL DEFAULT 'tools'` 하나만 추가되는지 미리 보기에서 확인하고 적용한다(기존 7행은 `tools` 가 된다). 그 밖의 변경이 실행 목록에 있으면 멈춘다.
+    - b-hub 를 배포한다. 새 코드는 `GET /tools` 에 `section = 'tools'` 만 준다.
+    - 그다음에 `bun --env-file=.env.production.local run scripts/seed-site-tools.ts --dry-run` 으로 추가 대상이 소개 4건(`github` · `resume` · `portfolio` · `email`)인지 보고 `--dry-run` 없이 실행한다(멱등). **배포 전에 시드하면 옛 코드가 section 을 보지 않아 소개 링크를 TOOLS 로 내보낸다.**
+    - 스모크: `/api/blog/tools` 에 소개 링크가 없고, `/api/blog/site-links` 가 `{ about: 4건, tools: 7건 }` 인지 본다.
+    - 되돌리기: 컬럼 추가뿐이라 코드만 되돌려도 되지만, 시드 뒤에 옛 코드로 되돌리면 소개 링크가 TOOLS 에 보인다. 그때는 어드민에서 소개 행을 숨긴다.
 4. **되돌리기**: 이번 스키마 변경은 추가형(새 컬럼 · 새 테이블 · NULL 허용 · 컬럼 확장)이라 코드만 이전 버전으로 되돌려도 된다. 옛 코드는 새 컬럼 · 테이블을 읽지 않는다. 되돌린 뒤에도 옛 코드는 `published_at` 을 채우지 않으므로 이후 발행한 글에는 2번의 백필이 다시 필요하다.
 
 ### 옛 bblog 와 함께 도는 동안의 주의

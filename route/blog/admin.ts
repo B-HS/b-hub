@@ -7,6 +7,8 @@ import { successResponse } from '../../lib/api-response'
 import { errorResponses } from '../../dto/error-response'
 import type { PostService } from '../../service/domain/blog/post'
 import type { CommentService } from '../../service/domain/blog/comment'
+import type { SiteLinkService } from '../../service/domain/blog/site-link'
+import { siteLinkReplaceSchema, type SiteLinkReplaceInput } from '../../dto/blog/site-link'
 import type { PostStatus } from '../../lib/post-visibility'
 import type { Post } from '../../db/schema'
 
@@ -41,6 +43,7 @@ type CommentWithPost = {
 type AdminRouteDeps = {
     postService: PostService
     commentService: CommentService
+    siteLinkService: SiteLinkService
     getSession: (c: { req: { raw: { headers: Headers } } }) => Promise<{ user: { id: string; role: string | null } } | null>
     db: {
         getAllUsers: () => Promise<AdminUser[]>
@@ -263,6 +266,42 @@ export const createAdminRoute = (deps: AdminRouteDeps) => {
             if (!result) throw createAppError('BLOG_COMMENT_NOT_FOUND')
 
             return c.json(successResponse(result))
+        }),
+    )
+
+    route.get(
+        '/site-links',
+        describeRoute({
+            tags: ['Blog Admin'],
+            summary: '사이트 링크 편집용 조회 (관리자)',
+            responses: {
+                200: { description: '소개 · TOOLS 전체(숨김 포함)와 version' },
+                ...errorResponses(['UNAUTHORIZED', 'FORBIDDEN']),
+            },
+        }),
+        withErrorHandling(async (c) => {
+            await requireAdmin(c)
+            const siteLinks = await deps.siteLinkService.getAdmin()
+            return c.json(successResponse(siteLinks))
+        }),
+    )
+
+    route.put(
+        '/site-links',
+        describeRoute({
+            tags: ['Blog Admin'],
+            summary: '사이트 링크 전체 저장 (관리자)',
+            responses: {
+                200: { description: '저장 뒤 소개 · TOOLS 전체와 새 version' },
+                ...errorResponses(['VALIDATION_ERROR', 'UNAUTHORIZED', 'FORBIDDEN', 'BLOG_SITE_LINK_CONFLICT']),
+            },
+        }),
+        validator('json', siteLinkReplaceSchema),
+        withErrorHandling(async (c) => {
+            await requireAdmin(c)
+            const input = c.req.valid('json' as never) as SiteLinkReplaceInput
+            const siteLinks = await deps.siteLinkService.replaceAll(input)
+            return c.json(successResponse(siteLinks))
         }),
     )
 

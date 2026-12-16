@@ -1,6 +1,30 @@
 import { describe, expect, test, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { createAdminRoute } from '../../../route/blog/admin'
+import { createSiteLinkService, createSiteLinkVersion } from '../../../service/domain/blog/site-link'
+
+const SITE_LINK_ROWS = [
+    { id: 1, slug: 'github', section: 'about', label: '깃허브', href: 'https://github.com/B-HS', icon: 'github', sortOrder: 10, isHide: false },
+    { id: 2, slug: 'storage', section: 'tools', label: '스토리지', href: 'https://storage.gumyo.net', icon: 'box', sortOrder: 10, isHide: true },
+]
+
+const createSiteLinkMockService = () =>
+    createSiteLinkService({
+        db: {
+            getVisibleSiteLinks: mock(async () => SITE_LINK_ROWS.filter((row) => !row.isHide)),
+            listSiteLinks: mock(async () => SITE_LINK_ROWS),
+            runLockedSiteLinkWrite: mock(async (write) =>
+                write(SITE_LINK_ROWS, {
+                    deleteSiteLinks: mock(async () => {}),
+                    updateSiteLink: mock(async () => {}),
+                    insertSiteLinks: mock(async () => {}),
+                    listSiteLinks: mock(async () => SITE_LINK_ROWS),
+                }),
+            ),
+        },
+        now: () => new Date('2026-12-17T00:00:00.000Z'),
+        createSlugSuffix: () => 'abcd1234',
+    })
 
 const mockEditorState = {
     post: {
@@ -49,6 +73,7 @@ const createMockDeps = () => ({
         adminDelete: mock((id: number) => Promise.resolve(id === 1 ? { commentId: 1 } : null)),
         adminUpdateHide: mock((id: number, isHide: boolean) => Promise.resolve(id === 1 ? { commentId: 1, isHide } : null)),
     },
+    siteLinkService: createSiteLinkMockService(),
     getSession: mock(() => Promise.resolve({ user: { id: 'admin-1', role: 'admin' } })),
     db: {
         getAllUsers: mock(() =>
@@ -312,5 +337,63 @@ describe('PATCH /blog/admin/comments/:id', () => {
             body: JSON.stringify({ isHide: true }),
         })
         expect(res.status).toBe(404)
+    })
+})
+
+describe('/blog/admin/site-links', () => {
+    const SITE_LINK_REQUEST = {
+        version: createSiteLinkVersion(SITE_LINK_ROWS),
+        about: [{ id: 1, label: '깃허브', href: 'https://github.com/B-HS', icon: 'github', isHide: false }],
+        tools: [{ id: 2, label: '스토리지', href: 'https://storage.gumyo.net', icon: 'box', isHide: true }],
+    }
+    const put = (app: Hono, body: unknown) =>
+        app.request('/blog/admin/site-links', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+    test('관리자 GET 은 숨김을 포함한 두 구역과 version 을 준다', async () => {
+        const { app } = createApp()
+
+        const res = await app.request('/blog/admin/site-links')
+
+        expect(res.status).toBe(200)
+        const body = await res.json()
+        expect(Object.keys(body.data)).toEqual(['about', 'tools', 'version'])
+        expect(body.data.tools[0]).toMatchObject({ id: 2, isHide: true })
+        expect(body.data.version).toBe(createSiteLinkVersion(SITE_LINK_ROWS))
+    })
+
+    test('관리자 PUT 은 GET 과 같은 모양을 준다', async () => {
+        const { app } = createApp()
+
+        const res = await put(app, SITE_LINK_REQUEST)
+
+        expect(res.status).toBe(200)
+        expect(Object.keys((await res.json()).data)).toEqual(['about', 'tools', 'version'])
+    })
+
+    test('비로그인은 401, 비admin 은 403 이고 서비스를 부르지 않는다', async () => {
+        const guest = createMockDeps()
+        guest.getSession = mock(() => Promise.resolve(null))
+        const user = createMockDeps()
+        user.getSession = mock(() => Promise.resolve({ user: { id: 'user-1', role: 'user' } }))
+
+        expect((await createApp(guest).app.request('/blog/admin/site-links')).status).toBe(401)
+        expect((await put(createApp(guest).app, SITE_LINK_REQUEST)).status).toBe(401)
+        expect((await createApp(user).app.request('/blog/admin/site-links')).status).toBe(403)
+        expect((await put(createApp(user).app, SITE_LINK_REQUEST)).status).toBe(403)
+    })
+
+    test('version 이 다르면 409 BLOG_SITE_LINK_CONFLICT', async () => {
+        const res = await put(createApp().app, { ...SITE_LINK_REQUEST, version: 'stale' })
+
+        expect(res.status).toBe(409)
+        expect((await res.json()).error.code).toBe('BLOG_SITE_LINK_CONFLICT')
+    })
+
+    test('tools 의 mailto · 중복 id 는 400 이다', async () => {
+        const { app } = createApp()
+        const mailtoTool = { ...SITE_LINK_REQUEST.tools[0], href: 'mailto:hs@gumyo.net' }
+
+        expect((await put(app, { ...SITE_LINK_REQUEST, tools: [mailtoTool] })).status).toBe(400)
+        expect((await put(app, { ...SITE_LINK_REQUEST, about: [...SITE_LINK_REQUEST.about, SITE_LINK_REQUEST.tools[0]] })).status).toBe(400)
     })
 })

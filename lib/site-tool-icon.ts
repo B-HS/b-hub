@@ -19,6 +19,8 @@ export const SITE_TOOL_ICONS = [
     'shield',
     'briefcase',
     'scroll-text',
+    'github',
+    'paperclip',
 ] as const
 
 export type SiteToolIcon = (typeof SITE_TOOL_ICONS)[number]

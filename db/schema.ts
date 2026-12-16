@@ -211,6 +211,7 @@ export const siteTools = mysqlTable(
     {
         id: int('id').autoincrement().primaryKey().notNull(),
         slug: varchar('slug', { length: 50 }).notNull(),
+        section: varchar('section', { length: 20 }).default('tools').notNull(),
         label: varchar('label', { length: 100 }).notNull(),
         href: varchar('href', { length: 500 }).notNull(),
         icon: varchar('icon', { length: 50 }).notNull(),

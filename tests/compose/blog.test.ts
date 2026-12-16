@@ -3,6 +3,7 @@ import { getTableName, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/mysql-proxy'
 import * as schema from '../../db/schema'
 import { composeBlog } from '../../compose/blog'
+import { createSiteLinkVersion } from '../../service/domain/blog/site-link'
 
 const IMAGE_UUID_A = '3f7d6f2c-1a2b-4c3d-8e9f-0a1b2c3d4e5f'
 const IMAGE_UUID_B = '9c1e0b74-55aa-4b1c-9d2e-7f6a5b4c3d2e'
@@ -1132,13 +1133,77 @@ describe('composeBlog toolService', () => {
 
         expect(queries).toHaveLength(1)
         expect(queries[0].sql).toBe(
-            'select `id`, `slug`, `label`, `href`, `icon`, `sort_order` from `site_tools` where `site_tools`.`is_hide` = ? order by `site_tools`.`sort_order` asc, `site_tools`.`id` asc',
+            'select `id`, `slug`, `label`, `href`, `icon`, `sort_order` from `site_tools` where (`site_tools`.`is_hide` = ? and `site_tools`.`section` = ?) order by `site_tools`.`sort_order` asc, `site_tools`.`id` asc',
         )
-        expect(queries[0].params).toEqual([false])
+        expect(queries[0].params).toEqual([false, 'tools'])
         expect(tools).toEqual([
             { id: 1, slug: 'storage', label: '스토리지', href: 'https://storage.gumyo.net', icon: 'box', sortOrder: 10 },
             { id: 2, slug: 'mail', label: '개인 메일함', href: 'https://mail.gumyo.net', icon: 'mail', sortOrder: 20 },
         ])
+    })
+})
+
+const SITE_LINK_COLUMNS_SQL = 'select `id`, `slug`, `section`, `label`, `href`, `icon`, `sort_order`, `is_hide` from `site_tools`'
+const SITE_LINK_ORDER_SQL = 'order by `site_tools`.`sort_order` asc, `site_tools`.`id` asc'
+
+describe('composeBlog siteLinkService', () => {
+    test('공개 조회는 숨기지 않은 행을 구역 구분 없이 sort_order · id 오름차순으로 읽는다', async () => {
+        const { composed, queries } = createRecordingCompose(() => [
+            [1, 'github', 'about', '깃허브', 'https://github.com/B-HS', 'github', 10],
+            [2, 'storage', 'tools', '스토리지', 'https://storage.gumyo.net', 'box', 10],
+        ])
+
+        const result = await composed.siteLinkService.listPublic()
+
+        expect(queries).toHaveLength(1)
+        expect(queries[0].sql).toBe(
+            'select `id`, `slug`, `section`, `label`, `href`, `icon`, `sort_order` from `site_tools` where `site_tools`.`is_hide` = ? ' +
+                SITE_LINK_ORDER_SQL,
+        )
+        expect(queries[0].params).toEqual([false])
+        expect(result.about.map((link) => link.slug)).toEqual(['github'])
+        expect(result.tools.map((link) => link.slug)).toEqual(['storage'])
+    })
+
+    test('관리자 조회는 숨김을 포함한 전체를 읽는다', async () => {
+        const { composed, queries } = createRecordingCompose(() => [[1, 'github', 'about', '깃허브', 'https://github.com/B-HS', 'github', 10, 1]])
+
+        const result = await composed.siteLinkService.getAdmin()
+
+        expect(queries[0].sql).toBe(`${SITE_LINK_COLUMNS_SQL} ${SITE_LINK_ORDER_SQL}`)
+        expect(result.about[0].isHide).toBe(true)
+    })
+
+    test('저장은 한 트랜잭션에서 전체 행을 FOR UPDATE 로 잠근 뒤 쓴다', async () => {
+        const lockedRow = {
+            id: 1,
+            slug: 'github',
+            section: 'about',
+            label: '깃허브',
+            href: 'https://github.com/B-HS',
+            icon: 'github',
+            sortOrder: 10,
+            isHide: false,
+        }
+        const { composed, queries, stats } = createRecordingCompose((sqlText) => {
+            if (sqlText.startsWith('select')) return [[1, 'github', 'about', '깃허브', 'https://github.com/B-HS', 'github', 10, 0]]
+            return [{ affectedRows: 1, insertId: 0 }]
+        })
+
+        await composed.siteLinkService.replaceAll({
+            version: createSiteLinkVersion([lockedRow]),
+            about: [{ id: 1, label: '깃허브', href: 'https://github.com/B-HS', icon: 'github', isHide: true }],
+            tools: [],
+        })
+
+        expect(stats().transactionCalls).toBe(1)
+        expect(queries[0].sql).toBe(`${SITE_LINK_COLUMNS_SQL} ${SITE_LINK_ORDER_SQL} for update`)
+        expect(queries[1].sql).toBe(
+            'update `site_tools` set `section` = ?, `label` = ?, `href` = ?, `icon` = ?, `sort_order` = ?, `is_hide` = ?, `updated_at` = ? where `site_tools`.`id` = ?',
+        )
+        expect(queries[1].params.at(-1)).toBe(1)
+        expect(queries[2].sql).toBe(`${SITE_LINK_COLUMNS_SQL} ${SITE_LINK_ORDER_SQL}`)
+        expect(queries).toHaveLength(3)
     })
 })
 

@@ -30,6 +30,7 @@ export const ERROR_MESSAGE: Record<ErrorCode, string> = {
     BLOG_IMAGE_TOO_LARGE: '이미지 크기가 제한을 초과했습니다',
     BLOG_IMAGE_INVALID_TYPE: '허용되지 않는 이미지 형식입니다',
     BLOG_POST_CONFLICT: '다른 곳에서 글이 바뀌었습니다',
+    BLOG_SITE_LINK_CONFLICT: '다른 곳에서 사이트 링크가 바뀌었습니다',
 
     WEATHER_KMA_API_ERROR: '기상청 API 호출에 실패했습니다',
     WEATHER_INVALID_GRID: '유효하지 않은 격자 좌표입니다',

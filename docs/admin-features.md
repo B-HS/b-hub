@@ -109,12 +109,12 @@ b-hub 통합 에러·이벤트 로그(서버 4xx·5xx 자동 캡처 + 디바이�
 - 레거시 `images` 테이블은 어드민에 미노출(`imageAssets` 만 조회).
 
 ### 6-6. Tools (`/admin/blog/tools`) — `site_tools`
-- 공개 API `GET /api/blog/tools` 의 원본 테이블을 관리한다. 파일은 `page/admin/pages/tools.tsx`(`createToolsRoute`), `page/admin/index.ts` 가 `/blog/tools` 에 마운트하고 `nav.ts` Blog 그룹에 `Tools` 항목이 있다.
-- **List**: Order(`sort_order`) / Slug / Label / URL / Icon / Hidden. 상단에 추가 폼.
-- **Actions**: `POST /admin/blog/tools`(추가, 새 행은 `sort_order = max + 10`), `GET /admin/blog/tools/:id/edit`(수정 폼), `POST /:id/update`, `POST /:id/hide`(숨김 토글), `POST /:id/delete`, `POST /:id/up` · `/down`(위 · 아래 이동, 맨 위 행엔 up, 맨 아래 행엔 down 버튼이 없다).
-- **검증**: `slug` `^[a-z0-9-]{1,50}$`, `label` trim 후 1 ~ 100자, `href` https 만(최대 500자. `javascript:` · `http` · 상대경로 거부), `icon` 은 `SITE_TOOL_ICONS` 20종 허용 목록. 실패는 `?flash=err&code=validation`(추가는 목록, 수정은 수정 화면), slug 중복은 `code=conflict`, 없는 id 는 `code=not_found`. 수정 화면에서 slug 도 바꿀 수 있다(자기 자신은 unique 검사에서 제외).
-- **이동**: `(sort_order, id)` 순서로 읽어 두 행을 맞바꾸고 전체를 10 단위(10, 20, 30 …)로 다시 매긴다. 모든 행의 `sort_order` 가 0 이어도 동작한다.
-- 공개 API 는 DTO(`siteToolResponseSchema`)를 통과하지 못한 행을 응답에서 빼므로, 어드민에서 허용 목록 밖 아이콘이나 https 가 아닌 주소가 들어간 행(DB 를 직접 고친 경우)은 공개 목록에 나오지 않는다.
+- 공개 API `GET /api/blog/tools` · `GET /api/blog/site-links` 의 원본 테이블을 관리한다(소개 `about` 와 TOOLS `tools` 두 section). bblog `/settings` 는 같은 테이블을 JSON API `PUT /api/blog/admin/site-links` 로 고친다. 파일은 `page/admin/pages/tools.tsx`(`createToolsRoute`), `page/admin/index.ts` 가 `/blog/tools` 에 마운트하고 `nav.ts` Blog 그룹에 `Tools` 항목이 있다.
+- **List**: Section / Order(`sort_order`) / Slug / Label / URL / Icon / Hidden. `section` · `sort_order` · `id` 순으로 정렬. 상단에 추가 폼(Section 선택 포함, 기본 `tools`).
+- **Actions**: `POST /admin/blog/tools`(추가, 새 행은 같은 section 의 `sort_order = max + 10`), `GET /admin/blog/tools/:id/edit`(수정 폼), `POST /:id/update`, `POST /:id/hide`(숨김 토글), `POST /:id/delete`, `POST /:id/up` · `/down`(위 · 아래 이동은 같은 section 안에서만. section 의 맨 위 행엔 up, 맨 아래 행엔 down 버튼이 없다).
+- **검증**: `slug` `^[a-z0-9-]{1,50}$`, `label` trim 후 1 ~ 100자, `section` 은 `about` · `tools`, `href` 는 https(about 만 `mailto:` + 이메일 주소도 허용, 최대 500자. `javascript:` · `http` · 상대경로 거부), `icon` 은 `SITE_TOOL_ICONS` 22종 허용 목록. 실패는 `?flash=err&code=validation`(추가는 목록, 수정은 수정 화면), slug 중복은 `code=conflict`, 없는 id 는 `code=not_found`. 수정 화면에서 slug 도 바꿀 수 있다(자기 자신은 unique 검사에서 제외).
+- **이동**: 전체를 `(sort_order, id)` 순서로 잠가 읽은 뒤 대상 행과 같은 section 의 행만 골라 두 행을 맞바꾸고 그 section 을 10 단위(10, 20, 30 …)로 다시 매긴다. 모든 행의 `sort_order` 가 0 이어도 동작한다.
+- 공개 API 는 DTO(`siteToolResponseSchema` · `siteLinkResponseSchemas`)를 통과하지 못한 행을 응답에서 빼므로, 어드민에서 허용 목록 밖 아이콘이나 https 가 아닌 주소가 들어간 행(DB 를 직접 고친 경우)은 공개 목록에 나오지 않는다.
 
 ---
 
@@ -350,7 +350,7 @@ GET  /admin                                → dashboard
 | `pages/logs.tsx` | Log Events list + resolve(severity 라벨/badge 헬퍼). |
 | `pages/metrics.tsx` | `createMetricsTokensRoute` — Metrics Tokens list + create(303 PRG + `hub_reveal` 쿠키로 평문 1회 노출)·revoke. `metricsTokenService?` 주입(미구성 시 안내). |
 | `pages/blog.tsx` | Posts(상태 필터 · 상태 열 · 작업본 배지 · 발행 토글)·Comments·Categories·Tags·Images 전체. |
-| `pages/tools.tsx` | Tools(`site_tools`) list·추가·수정·숨김·삭제·위아래 이동. `createToolsRoute`. |
+| `pages/tools.tsx` | Tools(`site_tools`, section `about` · `tools`) list·추가·수정·숨김·삭제·같은 section 안 위아래 이동. `createToolsRoute`. |
 | `pages/messages.tsx` | Messages list/detail + delete/restore, Follows list. |
 | `pages/weather.tsx` | Keys·Logs·Cache(+drop). |
 | `pages/mail.tsx` | Accounts(toggle/sync)·Sync Logs·Sync Sessions·Messages·Uploads. `TriggerMailSync` 타입. |

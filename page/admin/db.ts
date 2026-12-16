@@ -5,6 +5,7 @@ import { createHasDraftExpression, createPostStatusCondition, derivePostStatus, 
 import { captureException } from '../../lib/sentry'
 import { escapeLikePattern } from '../../lib/sql-utils'
 import type { SiteToolIcon } from '../../lib/site-tool-icon'
+import type { SiteLinkSection } from '../../lib/site-link-section'
 
 export const likeContains = (term: string) => `%${escapeLikePattern(term)}%`
 
@@ -15,7 +16,7 @@ export type AdminStorage = {
 
 export type AdminDb = ReturnType<typeof createAdminDb>
 
-export type SiteToolInput = { slug: string; label: string; href: string; icon: SiteToolIcon }
+export type SiteToolInput = { slug: string; section: SiteLinkSection; label: string; href: string; icon: SiteToolIcon }
 export type SiteToolMoveDirection = 'up' | 'down'
 
 const SITE_TOOL_SORT_STEP = 10
@@ -531,7 +532,7 @@ export const createAdminDb = (db: Database, storage?: AdminStorage, now: () => D
     },
 
     // ── Blog: Tools ───────────────────────────────────────────────────
-    listSiteTools: async () => db.select().from(s.siteTools).orderBy(asc(s.siteTools.sortOrder), asc(s.siteTools.id)),
+    listSiteTools: async () => db.select().from(s.siteTools).orderBy(asc(s.siteTools.section), asc(s.siteTools.sortOrder), asc(s.siteTools.id)),
 
     getSiteTool: async (id: number) => {
         const [tool] = await db.select().from(s.siteTools).where(eq(s.siteTools.id, id)).limit(1)
@@ -541,7 +542,10 @@ export const createAdminDb = (db: Database, storage?: AdminStorage, now: () => D
     insertSiteTool: async (input: SiteToolInput) => {
         const [duplicate] = await db.select({ id: s.siteTools.id }).from(s.siteTools).where(eq(s.siteTools.slug, input.slug)).limit(1)
         if (duplicate) return SITE_TOOL_CONFLICT
-        const [{ maxSortOrder }] = await db.select({ maxSortOrder: sql<number | null>`max(${s.siteTools.sortOrder})` }).from(s.siteTools)
+        const [{ maxSortOrder }] = await db
+            .select({ maxSortOrder: sql<number | null>`max(${s.siteTools.sortOrder})` })
+            .from(s.siteTools)
+            .where(eq(s.siteTools.section, input.section))
         const at = now()
         await db.insert(s.siteTools).values({ ...input, sortOrder: Number(maxSortOrder ?? 0) + SITE_TOOL_SORT_STEP, createdAt: at, updatedAt: at })
         return SITE_TOOL_SUCCESS
@@ -576,11 +580,13 @@ export const createAdminDb = (db: Database, storage?: AdminStorage, now: () => D
 
     moveSiteTool: async (id: number, direction: SiteToolMoveDirection) => {
         await db.transaction(async (tx) => {
-            const tools = await tx
-                .select({ id: s.siteTools.id, sortOrder: s.siteTools.sortOrder })
+            const lockedTools = await tx
+                .select({ id: s.siteTools.id, section: s.siteTools.section, sortOrder: s.siteTools.sortOrder })
                 .from(s.siteTools)
                 .orderBy(asc(s.siteTools.sortOrder), asc(s.siteTools.id))
                 .for('update')
+            const section = lockedTools.find((tool) => tool.id === id)?.section
+            const tools = lockedTools.filter((tool) => tool.section === section)
             const index = tools.findIndex((tool) => tool.id === id)
             const targetIndex = direction === 'up' ? index - 1 : index + 1
             if (index < 0 || targetIndex < 0 || targetIndex >= tools.length) return

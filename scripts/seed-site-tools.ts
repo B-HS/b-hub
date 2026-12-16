@@ -2,9 +2,19 @@ import { inArray } from 'drizzle-orm'
 import { closeDb, getDb, type Database } from '../db'
 import { siteTools } from '../db/schema'
 import type { SiteToolIcon } from '../lib/site-tool-icon'
+import type { SiteLinkSection } from '../lib/site-link-section'
 
 const LOG_PREFIX = '[seed-site-tools]'
 const SORT_ORDER_STEP = 10
+
+type SiteLinkSeed = { slug: string; label: string; href: string; icon: SiteToolIcon }
+
+const SITE_ABOUT_SEEDS = [
+    { slug: 'github', label: '깃허브', href: 'https://github.com/B-HS', icon: 'github' },
+    { slug: 'resume', label: '이력서', href: 'https://resume.gumyo.net', icon: 'scroll-text' },
+    { slug: 'portfolio', label: '포트폴리오', href: 'https://pf.hyns.dev', icon: 'paperclip' },
+    { slug: 'email', label: '이메일', href: 'mailto:hs@gumyo.net', icon: 'mail' },
+] as const satisfies readonly SiteLinkSeed[]
 
 const SITE_TOOL_SEEDS = [
     { slug: 'storage', label: '스토리지', href: 'https://storage.gumyo.net', icon: 'box' },
@@ -14,16 +24,19 @@ const SITE_TOOL_SEEDS = [
     { slug: 'luck', label: '로또 번호 확인기', href: 'https://luck.gumyo.net', icon: 'clover' },
     { slug: 'badge', label: '뱃지 생성기', href: 'https://badge.hyns.dev', icon: 'image' },
     { slug: 'rirekisyo', label: '일본어 이력서/경력기술서 생성기', href: 'https://rirekisyo.gumyo.net', icon: 'file-text' },
-] as const satisfies readonly { slug: string; label: string; href: string; icon: SiteToolIcon }[]
+] as const satisfies readonly SiteLinkSeed[]
 
-export const createSiteToolSeedRows = (now: Date) =>
-    SITE_TOOL_SEEDS.map((seed, index) => ({
+const toSeedRows = (section: SiteLinkSection, seeds: readonly SiteLinkSeed[], now: Date) =>
+    seeds.map((seed, index) => ({
         ...seed,
+        section,
         sortOrder: (index + 1) * SORT_ORDER_STEP,
         isHide: false,
         createdAt: now,
         updatedAt: now,
     }))
+
+export const createSiteToolSeedRows = (now: Date) => [...toSeedRows('tools', SITE_TOOL_SEEDS, now), ...toSeedRows('about', SITE_ABOUT_SEEDS, now)]
 
 export const seedSiteTools = async (db: Database, { isDryRun, now }: { isDryRun: boolean; now: Date }) => {
     const rows = createSiteToolSeedRows(now)
