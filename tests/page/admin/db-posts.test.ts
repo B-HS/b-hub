@@ -89,14 +89,14 @@ const createPublishDb = ({ post, draft, tags = [] }: { post?: Row; draft?: Row; 
 const postUpdateOf = (writes: Write[]) => writes.find((write) => write.kind === 'update' && write.table === s.posts)?.payload as Row
 
 describe('togglePostFlag(isPublished) 발행 토글', () => {
-    test('초안을 발행하면 published_at 을 now 로 채우고 revision 을 올린다', async () => {
+    test('초안을 발행하면 published_at 을 now 로 채우고 revision 을 올리며 내용을 쓰지 않으므로 updated_at 은 그대로다', async () => {
         const { adminDb, writes } = createPublishDb({ post: createPost() })
         const result = await adminDb.togglePostFlag(POST_ID, 'isPublished')
         expect(result).toEqual({ success: true })
         const set = postUpdateOf(writes)
         expect(set.isPublished).toBe(true)
         expect(set.publishedAt).toEqual(NOW)
-        expect(set.updatedAt).toEqual(NOW)
+        expect(Object.keys(set)).not.toContain('updatedAt')
         expect(renderSql(set.revision)).toBe('`posts`.`revision` + 1')
         expect(writes.some((write) => write.table === s.postDrafts)).toBe(false)
     })
@@ -107,14 +107,14 @@ describe('togglePostFlag(isPublished) 발행 토글', () => {
         expect(postUpdateOf(writes).publishedAt).toEqual(PAST)
     })
 
-    test('발행된 글을 취소하면 published_at 을 보존하고 초안으로 돌린다', async () => {
+    test('작업본이 없는 발행 글을 취소하면 published_at 을 보존하고 초안으로 돌리며 updated_at 은 그대로다', async () => {
         const { adminDb, writes } = createPublishDb({ post: createPost({ isPublished: true, publishedAt: PAST }) })
         const result = await adminDb.togglePostFlag(POST_ID, 'isPublished')
         expect(result).toEqual({ success: true })
         const set = postUpdateOf(writes)
         expect(set.isPublished).toBe(false)
         expect(set.publishedAt).toEqual(PAST)
-        expect(set.updatedAt).toEqual(NOW)
+        expect(Object.keys(set)).not.toContain('updatedAt')
         expect(renderSql(set.revision)).toBe('`posts`.`revision` + 1')
     })
 
@@ -126,7 +126,7 @@ describe('togglePostFlag(isPublished) 발행 토글', () => {
         expect(set.publishedAt).toBeNull()
     })
 
-    test('작업본이 있는 발행 글을 취소하면 작업본 내용을 본행에 합치고 작업본을 지운다', async () => {
+    test('작업본이 있는 발행 글을 취소하면 작업본 내용을 본행에 합치고(updated_at = now) 작업본을 지운다', async () => {
         const { adminDb, writes } = createPublishDb({
             post: createPost({ isPublished: true, publishedAt: PAST }),
             draft: createDraft(),
@@ -134,7 +134,7 @@ describe('togglePostFlag(isPublished) 발행 토글', () => {
         })
         await adminDb.togglePostFlag(POST_ID, 'isPublished')
         const set = postUpdateOf(writes)
-        expect(set).toMatchObject({ title: '작업본 제목', description: '작업본 본문', categoryId: 2, isPublished: false })
+        expect(set).toMatchObject({ title: '작업본 제목', description: '작업본 본문', categoryId: 2, isPublished: false, updatedAt: NOW })
         expect(Object.keys(set)).not.toContain('isHide')
         expect(Object.keys(set)).not.toContain('isNotice')
         expect(Object.keys(set)).not.toContain('isComment')

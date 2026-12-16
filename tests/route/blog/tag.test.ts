@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { createTagRoute } from '../../../route/blog/tag'
 
 const createMockDb = () => ({
-    getTagList: mock(() => Promise.resolve([{ tagId: 1, tag: 'TypeScript' }])),
+    getTagList: mock(() => Promise.resolve([{ tagId: 1, tag: 'TypeScript', postCount: 4 }])),
     createTag: mock((tag: string) => Promise.resolve({ tagId: 2, tag })),
 })
 
@@ -24,6 +24,17 @@ describe('GET /blog/tags', () => {
         expect(res.status).toBe(200)
         const body = await res.json()
         expect(body.data.tags).toHaveLength(1)
+    })
+
+    test('항목은 기존 키 뒤에 공개 글 수 postCount 를 붙이고 세션 없이도 같은 응답이다', async () => {
+        const { app, getSession } = createApp(createMockDb(), null)
+
+        const body = await (await app.request('/blog/tags')).json()
+
+        expect(Object.keys(body.data)).toEqual(['tags'])
+        expect(Object.keys(body.data.tags[0])).toEqual(['tagId', 'tag', 'postCount'])
+        expect(body.data.tags[0]).toEqual({ tagId: 1, tag: 'TypeScript', postCount: 4 })
+        expect(getSession).not.toHaveBeenCalled()
     })
 })
 

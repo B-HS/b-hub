@@ -15,6 +15,7 @@ import { createMessageRoute } from './blog/message'
 import { createImageRoute } from './blog/image'
 import { createAdminRoute } from './blog/admin'
 import { createThumbnailRoute } from './blog/thumbnail'
+import { createToolRoute } from './blog/tool'
 import { createMailAccountRoute } from './mail/account'
 import { createMailFolderRoute } from './mail/folder'
 import { createMailMessageRoute } from './mail/message'
@@ -166,6 +167,7 @@ export const createRouter = (deps: RouterDeps = {}) => {
             getSession: stubFn(deps.getSession) as never,
         }),
     )
+    router.route('/blog/tools', createToolRoute({ toolService: stub(deps.toolService) }))
     router.route(
         '/blog/images',
         createImageRoute({

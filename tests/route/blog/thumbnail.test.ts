@@ -1,6 +1,7 @@
 import { describe, expect, test, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { createThumbnailRoute } from '../../../route/blog/thumbnail'
+import { createPostService } from '../../../service/domain/blog/post'
 
 const mockPostDetail = {
     postId: 1,
@@ -101,7 +102,7 @@ describe('GET /blog/posts/:id/thumbnail', () => {
         const res = await app.request('/blog/posts/1/thumbnail')
 
         expect(res.status).toBe(200)
-        expect(deps.postService.getByIdWithoutView).toHaveBeenCalledWith(1)
+        expect(deps.postService.getByIdWithoutView).toHaveBeenCalledWith(1, { publicOnly: true })
         expect(deps.postService.getById).not.toHaveBeenCalled()
     })
 
@@ -130,5 +131,54 @@ describe('GET /blog/posts/:id/thumbnail', () => {
         const res = await app.request('/blog/posts/abc/thumbnail')
 
         expect(res.status).toBe(404)
+    })
+})
+
+describe('GET /blog/posts/:id/thumbnail 공개 필터 (예약 · 초안 · 숨김 누출 방지)', () => {
+    const NOW = new Date('2026-12-16T00:00:00.000Z')
+    const PAST = new Date('2026-12-01T00:00:00.000Z')
+    const FUTURE = new Date('2026-12-31T00:00:00.000Z')
+    const POST_ROWS = new Map([
+        [1, { ...mockPostDetail, publishedAt: PAST, revision: 0, commentCount: 0, hasDraft: false }],
+        [2, { ...mockPostDetail, postId: 2, title: '예약 글', publishedAt: FUTURE, revision: 0, commentCount: 0, hasDraft: false }],
+        [3, { ...mockPostDetail, postId: 3, title: '초안', isPublished: false, publishedAt: null, revision: 0, commentCount: 0, hasDraft: false }],
+        [4, { ...mockPostDetail, postId: 4, title: '숨긴 글', isHide: true, publishedAt: PAST, revision: 0, commentCount: 0, hasDraft: false }],
+    ])
+
+    const createPublicFilterApp = () => {
+        const deps = createMockDeps()
+        const postService = createPostService({
+            db: { getPostById: mock((id: number) => Promise.resolve(POST_ROWS.get(id) ?? null)) } as never,
+            now: () => NOW,
+            imagePublicBaseUrl: 'https://cdn.test',
+        })
+        const app = new Hono()
+        app.route('/blog/posts', createThumbnailRoute({ ...deps, postService } as never))
+        return { app, deps }
+    }
+
+    test.each([
+        [2, '예약'],
+        [3, '초안'],
+        [4, '숨김'],
+    ])('postId %d(%s) 는 쿠키와 무관하게 404 BLOG_POST_NOT_FOUND 이고 이미지를 그리지 않는다', async (postId) => {
+        const { app, deps } = createPublicFilterApp()
+
+        const res = await app.request(`/blog/posts/${postId}/thumbnail`, { headers: { Cookie: '__Secure-better-auth.session_token=admin' } })
+
+        expect(res.status).toBe(404)
+        const body = await res.json()
+        expect(body.error.code).toBe('BLOG_POST_NOT_FOUND')
+        expect(deps.imageGenerator.generate).not.toHaveBeenCalled()
+    })
+
+    test('공개 글은 그대로 PNG 를 반환한다', async () => {
+        const { app, deps } = createPublicFilterApp()
+
+        const res = await app.request('/blog/posts/1/thumbnail')
+
+        expect(res.status).toBe(200)
+        expect(res.headers.get('Content-Type')).toBe('image/png')
+        expect(deps.imageGenerator.generate).toHaveBeenCalledTimes(1)
     })
 })

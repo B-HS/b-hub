@@ -1,4 +1,5 @@
 import type { CommentCreateInput, CommentUpdateInput } from '../../../dto/blog/comment'
+import { isPublicPost } from '../../../lib/post-visibility'
 
 type CommentWithUser = {
     commentId: number
@@ -12,8 +13,17 @@ type CommentWithUser = {
     isHide: boolean
 }
 
+type CommentTargetPost = {
+    isComment: boolean
+    isPublished: boolean
+    isHide: boolean
+    publishedAt: Date | null
+}
+
+type CommentViewer = { userId: string; isAdmin: boolean }
+
 type CommentServiceDb = {
-    getPostCommentFlag: (postId: number) => Promise<{ isComment: boolean } | null>
+    getCommentTargetPost: (postId: number) => Promise<CommentTargetPost | null>
     getCommentsByPostId: (postId: number) => Promise<CommentWithUser[]>
     getCommentById: (commentId: number) => Promise<CommentWithUser | null>
     insertComment: (data: { postId: number; userId: string; comment: string; isHide: boolean }) => Promise<{ commentId: number }>
@@ -23,56 +33,74 @@ type CommentServiceDb = {
 
 type CommentServiceDeps = {
     db: CommentServiceDb
+    now: () => Date
 }
 
-export const createCommentService = (deps: CommentServiceDeps) => ({
-    listByPostId: async (postId: number) => {
-        return deps.db.getCommentsByPostId(postId)
-    },
+const HIDDEN_COMMENT_TEXT = ''
 
-    create: async (userId: string, input: CommentCreateInput) => {
-        const post = await deps.db.getPostCommentFlag(input.postId)
-        if (!post) return { success: false as const, reason: 'post_not_found' as const }
-        if (!post.isComment) return { success: false as const, reason: 'comment_disabled' as const }
+const canReadHiddenComment = (comment: CommentWithUser, viewer: CommentViewer | null) =>
+    viewer !== null && (viewer.isAdmin || viewer.userId === comment.userId)
 
-        const created = await deps.db.insertComment({
-            postId: input.postId,
-            userId,
-            comment: input.comment,
-            isHide: input.isHide,
-        })
-        return { success: true as const, commentId: created.commentId }
-    },
+const toVisibleComment = (comment: CommentWithUser, viewer: CommentViewer | null) =>
+    comment.isHide && !canReadHiddenComment(comment, viewer) ? { ...comment, comment: HIDDEN_COMMENT_TEXT } : comment
 
-    update: async (commentId: number, userId: string, input: CommentUpdateInput) => {
-        const existing = await deps.db.getCommentById(commentId)
-        if (!existing) return { success: false as const, reason: 'not_found' as const }
-        if (existing.userId !== userId) return { success: false as const, reason: 'not_owner' as const }
-        await deps.db.updateComment(commentId, input)
-        return { success: true as const }
-    },
+export const createCommentService = (deps: CommentServiceDeps) => {
+    const isPostOpenTo = (post: CommentTargetPost | null, viewer: CommentViewer | null): post is CommentTargetPost =>
+        post !== null && (viewer?.isAdmin === true || isPublicPost(post, deps.now()))
 
-    delete: async (commentId: number, userId: string) => {
-        const existing = await deps.db.getCommentById(commentId)
-        if (!existing) return { success: false as const, reason: 'not_found' as const }
-        if (existing.userId !== userId) return { success: false as const, reason: 'not_owner' as const }
-        await deps.db.deleteComment(commentId)
-        return { success: true as const }
-    },
+    return {
+        listByPostId: async (postId: number, viewer: CommentViewer | null) => {
+            const isListable = viewer?.isAdmin || isPostOpenTo(await deps.db.getCommentTargetPost(postId), viewer)
+            if (!isListable) return null
 
-    adminDelete: async (commentId: number) => {
-        const existing = await deps.db.getCommentById(commentId)
-        if (!existing) return null
-        await deps.db.deleteComment(commentId)
-        return { commentId }
-    },
+            const comments = await deps.db.getCommentsByPostId(postId)
+            return comments.map((comment) => toVisibleComment(comment, viewer))
+        },
 
-    adminUpdateHide: async (commentId: number, isHide: boolean) => {
-        const existing = await deps.db.getCommentById(commentId)
-        if (!existing) return null
-        await deps.db.updateComment(commentId, { isHide })
-        return { commentId, isHide }
-    },
-})
+        create: async (viewer: CommentViewer, input: CommentCreateInput) => {
+            const post = await deps.db.getCommentTargetPost(input.postId)
+            if (!isPostOpenTo(post, viewer)) return { success: false as const, reason: 'post_not_found' as const }
+            if (!post.isComment) return { success: false as const, reason: 'comment_disabled' as const }
+
+            const created = await deps.db.insertComment({
+                postId: input.postId,
+                userId: viewer.userId,
+                comment: input.comment,
+                isHide: input.isHide,
+            })
+            return { success: true as const, commentId: created.commentId }
+        },
+
+        update: async (commentId: number, userId: string, input: CommentUpdateInput) => {
+            const existing = await deps.db.getCommentById(commentId)
+            if (!existing) return { success: false as const, reason: 'not_found' as const }
+            if (existing.userId !== userId) return { success: false as const, reason: 'not_owner' as const }
+            await deps.db.updateComment(commentId, input)
+            return { success: true as const, postId: existing.postId }
+        },
+
+        delete: async (commentId: number, userId: string) => {
+            const existing = await deps.db.getCommentById(commentId)
+            if (!existing) return { success: false as const, reason: 'not_found' as const }
+            if (existing.userId !== userId) return { success: false as const, reason: 'not_owner' as const }
+            await deps.db.deleteComment(commentId)
+            return { success: true as const, postId: existing.postId }
+        },
+
+        adminDelete: async (commentId: number) => {
+            const existing = await deps.db.getCommentById(commentId)
+            if (!existing) return null
+            await deps.db.deleteComment(commentId)
+            return { commentId, postId: existing.postId }
+        },
+
+        adminUpdateHide: async (commentId: number, isHide: boolean) => {
+            const existing = await deps.db.getCommentById(commentId)
+            if (!existing) return null
+            await deps.db.updateComment(commentId, { isHide })
+            return { commentId, isHide, postId: existing.postId }
+        },
+    }
+}
 
 export type CommentService = ReturnType<typeof createCommentService>

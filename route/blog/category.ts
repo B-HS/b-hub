@@ -13,9 +13,11 @@ type Category = {
     isHide: boolean
 }
 
+type CategoryListItem = Category & { postCount: number }
+
 type CategoryRouteDeps = {
     db: {
-        getCategoryList: () => Promise<Category[]>
+        getCategoryList: () => Promise<CategoryListItem[]>
         createCategory: (category: string) => Promise<Category>
     }
     getSession: (c: { req: { raw: { headers: Headers } } }) => Promise<{ user: { id: string; role: string | null } } | null>
@@ -36,7 +38,7 @@ export const createCategoryRoute = (deps: CategoryRouteDeps) => {
         describeRoute({
             tags: ['Blog'],
             summary: '카테고리 목록 조회',
-            responses: { 200: { description: '카테고리 목록' } },
+            responses: { 200: { description: '카테고리 목록(postCount 는 공개 글 수)' } },
         }),
         withErrorHandling(async (c) => {
             const categories = await deps.db.getCategoryList()

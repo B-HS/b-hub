@@ -8,10 +8,14 @@ import { errorResponses } from '../../dto/error-response'
 import { commentListQuerySchema, commentCreateSchema, commentUpdateSchema } from '../../dto/blog/comment'
 import type { CommentService } from '../../service/domain/blog/comment'
 
+type SessionUser = { id: string; role: string | null }
+
 type CommentRouteDeps = {
     commentService: CommentService
-    getSession: (c: { req: { raw: { headers: Headers } } }) => Promise<{ user: { id: string; role: string | null } } | null>
+    getSession: (c: { req: { raw: { headers: Headers } } }) => Promise<{ user: SessionUser } | null>
 }
+
+const toCommentViewer = (user: SessionUser) => ({ userId: user.id, isAdmin: user.role === 'admin' })
 
 export const createCommentRoute = (deps: CommentRouteDeps) => {
     const route = new Hono()
@@ -21,12 +25,18 @@ export const createCommentRoute = (deps: CommentRouteDeps) => {
         describeRoute({
             tags: ['Blog'],
             summary: '댓글 목록 조회',
-            responses: { 200: { description: '댓글 목록' } },
+            responses: {
+                200: { description: '댓글 목록' },
+                ...errorResponses(['BLOG_POST_NOT_FOUND']),
+            },
         }),
         validator('query', commentListQuerySchema),
         withErrorHandling(async (c) => {
             const query = c.req.valid('query' as never) as z.infer<typeof commentListQuerySchema>
-            const comments = await deps.commentService.listByPostId(query.postId)
+            const session = await deps.getSession(c)
+            const comments = await deps.commentService.listByPostId(query.postId, session ? toCommentViewer(session.user) : null)
+            if (!comments) throw createAppError('BLOG_POST_NOT_FOUND')
+
             return c.json(successResponse({ comments }))
         }),
     )
@@ -47,7 +57,7 @@ export const createCommentRoute = (deps: CommentRouteDeps) => {
             if (!session) throw createAppError('UNAUTHORIZED')
 
             const input = c.req.valid('json' as never) as z.infer<typeof commentCreateSchema>
-            const result = await deps.commentService.create(session.user.id, input)
+            const result = await deps.commentService.create(toCommentViewer(session.user), input)
             if (!result.success) throw createAppError(result.reason === 'post_not_found' ? 'BLOG_POST_NOT_FOUND' : 'FORBIDDEN')
 
             return c.json(successResponse({ commentId: result.commentId }))
@@ -76,7 +86,7 @@ export const createCommentRoute = (deps: CommentRouteDeps) => {
             const result = await deps.commentService.update(id, session.user.id, input)
             if (!result.success) throw createAppError('BLOG_COMMENT_NOT_FOUND')
 
-            return c.json(successResponse({ success: true }))
+            return c.json(successResponse({ success: true, postId: result.postId }))
         }),
     )
 
@@ -100,7 +110,7 @@ export const createCommentRoute = (deps: CommentRouteDeps) => {
             const result = await deps.commentService.delete(id, session.user.id)
             if (!result.success) throw createAppError('BLOG_COMMENT_NOT_FOUND')
 
-            return c.json(successResponse({ success: true }))
+            return c.json(successResponse({ success: true, postId: result.postId }))
         }),
     )
 

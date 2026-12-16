@@ -470,7 +470,7 @@ export const createAdminDb = (db: Database, storage?: AdminStorage, now: () => D
         if (flag !== 'isPublished') {
             await db
                 .update(s.posts)
-                .set({ [flag]: not(s.posts[flag]), revision: sql`${s.posts.revision} + 1`, updatedAt: now() })
+                .set({ [flag]: not(s.posts[flag]), revision: sql`${s.posts.revision} + 1` })
                 .where(eq(s.posts.postId, postId))
             return POST_TOGGLE_SUCCESS
         }
@@ -482,7 +482,7 @@ export const createAdminDb = (db: Database, storage?: AdminStorage, now: () => D
 
             const [draft] = await tx.select().from(s.postDrafts).where(eq(s.postDrafts.postId, postId)).limit(1)
             const content = draft ?? post
-            const contentSet = draft ? { title: draft.title, description: draft.description, categoryId: draft.categoryId } : {}
+            const contentSet = draft ? { title: draft.title, description: draft.description, categoryId: draft.categoryId, updatedAt: at } : {}
 
             if (post.isPublished) {
                 await tx
@@ -492,7 +492,6 @@ export const createAdminDb = (db: Database, storage?: AdminStorage, now: () => D
                         isPublished: false,
                         publishedAt: resolvePublishedAtOnUnpublish({ current: post, now: at }),
                         revision: sql`${s.posts.revision} + 1`,
-                        updatedAt: at,
                     })
                     .where(eq(s.posts.postId, postId))
             } else {
@@ -506,7 +505,6 @@ export const createAdminDb = (db: Database, storage?: AdminStorage, now: () => D
                         isPublished: true,
                         publishedAt: resolved.publishedAt,
                         revision: sql`${s.posts.revision} + 1`,
-                        updatedAt: at,
                     })
                     .where(eq(s.posts.postId, postId))
             }
