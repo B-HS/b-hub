@@ -2,11 +2,41 @@ import { describe, expect, test, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { createAdminRoute } from '../../../route/blog/admin'
 
+const mockEditorState = {
+    post: {
+        postId: 1,
+        categoryId: null,
+        categoryName: null,
+        title: 'Draft',
+        description: 'Body',
+        updatedAt: new Date(),
+        createdAt: new Date(),
+        views: 0,
+        isPublished: false,
+        isHide: false,
+        isNotice: false,
+        isComment: true,
+        tags: [],
+        publishedAt: null,
+        status: 'draft' as const,
+        excerpt: 'Body',
+        readingMinutes: 1,
+        commentCount: 0,
+        hasDraft: false,
+        images: [],
+    },
+    draft: null,
+    revision: '2.0',
+}
+
 const createMockDeps = () => ({
     postService: {
         list: mock(() => Promise.resolve({ data: [], total: 0, page: 1, limit: 20 })),
         getById: mock(() => Promise.resolve(null)),
         getByIdWithoutView: mock(() => Promise.resolve(null)),
+        listFeed: mock(() => Promise.resolve([])),
+        countByStatus: mock(() => Promise.resolve({ published: 5, scheduled: 1, draft: 2, hidden: 3, revising: 1 })),
+        getEditorState: mock((id: number) => Promise.resolve(id === 1 ? mockEditorState : null)),
         create: mock(() => Promise.resolve({ postId: 1 })),
         update: mock((id: number) => Promise.resolve(id === 1 ? { postId: 1 } : null)),
         delete: mock((id: number) => Promise.resolve(id === 1 ? { postId: 1 } : null)),
@@ -45,6 +75,9 @@ const createMockDeps = () => ({
                     isPublished: true,
                     isHide: false,
                     createdAt: new Date(),
+                    publishedAt: new Date('2026-12-01T00:00:00Z'),
+                    hasDraft: true,
+                    status: 'published' as const,
                 },
             ]),
         ),
@@ -115,6 +148,79 @@ describe('GET /blog/admin/posts', () => {
         expect(res.status).toBe(200)
         const body = await res.json()
         expect(body.data.posts).toHaveLength(1)
+    })
+
+    test('기존 필드에 status · publishedAt · hasDraft 를 더해 돌려준다', async () => {
+        const { app } = createApp()
+        const res = await app.request('/blog/admin/posts')
+        const body = await res.json()
+        expect(body.data.posts[0]).toMatchObject({
+            postId: 1,
+            categoryId: 1,
+            categoryName: 'Tech',
+            title: 'Test',
+            isPublished: true,
+            isHide: false,
+            publishedAt: '2026-12-01T00:00:00.000Z',
+            hasDraft: true,
+            status: 'published',
+        })
+        expect(typeof body.data.posts[0].createdAt).toBe('string')
+    })
+})
+
+describe('GET /blog/admin/posts/counts', () => {
+    test('관리자가 상태별 개수를 조회하고 /posts/:id 보다 먼저 매칭된다', async () => {
+        const { app, deps } = createApp()
+        const res = await app.request('/blog/admin/posts/counts')
+        expect(res.status).toBe(200)
+        const body = await res.json()
+        expect(body.data).toEqual({ published: 5, scheduled: 1, draft: 2, hidden: 3, revising: 1 })
+        expect(deps.postService.getEditorState).not.toHaveBeenCalled()
+    })
+
+    test('인증 없으면 401, 관리자가 아니면 403 을 반환한다', async () => {
+        const guest = createMockDeps()
+        guest.getSession = mock(() => Promise.resolve(null))
+        const user = createMockDeps()
+        user.getSession = mock(() => Promise.resolve({ user: { id: 'user-1', role: 'user' } }))
+
+        expect((await createApp(guest).app.request('/blog/admin/posts/counts')).status).toBe(401)
+        expect((await createApp(user).app.request('/blog/admin/posts/counts')).status).toBe(403)
+        expect(guest.postService.countByStatus).not.toHaveBeenCalled()
+        expect(user.postService.countByStatus).not.toHaveBeenCalled()
+    })
+})
+
+describe('GET /blog/admin/posts/:id', () => {
+    test('관리자가 편집용 상태(post · draft · revision)를 조회한다', async () => {
+        const { app, deps } = createApp()
+        const res = await app.request('/blog/admin/posts/1')
+        expect(res.status).toBe(200)
+        const body = await res.json()
+        expect(body.data.post.postId).toBe(1)
+        expect(body.data.post.status).toBe('draft')
+        expect(body.data.draft).toBeNull()
+        expect(body.data.revision).toBe('2.0')
+        expect(deps.postService.getEditorState).toHaveBeenCalledWith(1)
+        expect(deps.postService.getById).not.toHaveBeenCalled()
+    })
+
+    test('없는 글 · 숫자가 아닌 id 는 404 를 반환한다', async () => {
+        const { app } = createApp()
+        expect((await app.request('/blog/admin/posts/999')).status).toBe(404)
+        expect((await app.request('/blog/admin/posts/abc')).status).toBe(404)
+    })
+
+    test('인증 없으면 401, 관리자가 아니면 403 을 반환한다', async () => {
+        const guest = createMockDeps()
+        guest.getSession = mock(() => Promise.resolve(null))
+        const user = createMockDeps()
+        user.getSession = mock(() => Promise.resolve({ user: { id: 'user-1', role: 'user' } }))
+
+        expect((await createApp(guest).app.request('/blog/admin/posts/1')).status).toBe(401)
+        expect((await createApp(user).app.request('/blog/admin/posts/1')).status).toBe(403)
+        expect(guest.postService.getEditorState).not.toHaveBeenCalled()
     })
 })
 

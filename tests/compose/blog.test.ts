@@ -215,17 +215,39 @@ const createRecordingCompose = (respond: (sqlText: string) => unknown[]) => {
     return { composed, queries, stats: () => ({ maxInFlight }) }
 }
 
-const POST_LIST_ROW = [1, 2, 'Tech', 'Test', 'Content', null, null, 0, 1, 0, 0, 1, [{ tagId: 1, tag: 'TypeScript' }]]
+const POST_LIST_ROW = [1, 2, 'Tech', 'Test', 'Content', null, null, '2026-12-01 09:00:00', 0, 1, 0, 0, 1, [{ tagId: 1, tag: 'TypeScript' }], 4, 0]
 
-const respondPostList = (sqlText: string) => (sqlText.includes('COUNT(*)') ? [[7]] : [POST_LIST_ROW])
+const LIST_QUERY = { page: 1, limit: 12, view: 'full', tagMatch: 'any' } as const
 
-const findListQuery = (queries: { sql: string; params: unknown[] }[]) => queries.find((query) => !query.sql.includes('COUNT(*)'))!
+const PUBLIC_CONDITION_SQL = '`posts`.`isPublished` = ? and `posts`.`isHide` = ? and `posts`.`published_at` <= ?'
+const DATETIME_PARAM_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/
+
+const isPostCountQuery = (sqlText: string) => sqlText.startsWith('select COUNT(*) from `posts`')
+
+const respondPostList = (sqlText: string) => (isPostCountQuery(sqlText) ? [[7]] : [POST_LIST_ROW])
+
+const findListQuery = (queries: { sql: string; params: unknown[] }[]) => queries.find((query) => !isPostCountQuery(query.sql))!
+
+const findCountQuery = (queries: { sql: string; params: unknown[] }[]) => queries.find((query) => isPostCountQuery(query.sql))!
+
+const toDriverDatetime = (date: Date) => date.toISOString().replace('T', ' ').replace('Z', '')
+
+const findBoundDatetimes = (params: unknown[]) =>
+    params.filter((param): param is string => typeof param === 'string' && DATETIME_PARAM_PATTERN.test(param))
+
+const expectBoundBetween = (params: unknown[], before: Date, after: Date) => {
+    const [bound] = findBoundDatetimes(params)
+    expect(bound).toBeDefined()
+    expect(bound >= toDriverDatetime(before)).toBe(true)
+    expect(bound <= toDriverDatetime(after)).toBe(true)
+    return bound
+}
 
 describe('composeBlog postDb.getPostList', () => {
     test('목록과 총 개수를 병렬로 조회한다', async () => {
         const { composed, queries, stats } = createRecordingCompose(respondPostList)
 
-        const result = await composed.postService.list({ page: 2, limit: 12 })
+        const result = await composed.postService.list({ ...LIST_QUERY, page: 2 }, { publicOnly: true })
 
         expect(queries).toHaveLength(2)
         expect(stats().maxInFlight).toBe(2)
@@ -234,10 +256,10 @@ describe('composeBlog postDb.getPostList', () => {
         expect(result.limit).toBe(12)
     })
 
-    test('응답 행의 필드 순서와 값이 그대로 유지된다', async () => {
+    test('기존 응답 필드의 순서와 값은 유지되고 새 필드는 뒤에 붙는다', async () => {
         const { composed } = createRecordingCompose(respondPostList)
 
-        const result = await composed.postService.list({ page: 1, limit: 12 })
+        const result = await composed.postService.list(LIST_QUERY, { publicOnly: true })
 
         expect(Object.keys(result.data[0])).toEqual([
             'postId',
@@ -253,6 +275,12 @@ describe('composeBlog postDb.getPostList', () => {
             'isNotice',
             'isComment',
             'tags',
+            'publishedAt',
+            'status',
+            'excerpt',
+            'readingMinutes',
+            'commentCount',
+            'hasDraft',
         ])
         expect(result.data[0]).toEqual({
             postId: 1,
@@ -268,13 +296,28 @@ describe('composeBlog postDb.getPostList', () => {
             isNotice: false,
             isComment: true,
             tags: [{ tagId: 1, tag: 'TypeScript' }],
+            publishedAt: new Date('2026-12-01T09:00:00Z'),
+            status: 'published',
+            excerpt: 'Content',
+            readingMinutes: 1,
+            commentCount: 4,
+            hasDraft: false,
         } as never)
+    })
+
+    test('view=summary 는 본문을 빼고 요약 · 읽는 시간을 준다', async () => {
+        const { composed } = createRecordingCompose(respondPostList)
+
+        const result = await composed.postService.list({ ...LIST_QUERY, view: 'summary' }, { publicOnly: true })
+
+        expect('description' in result.data[0]).toBe(false)
+        expect(result.data[0]).toMatchObject({ excerpt: 'Content', readingMinutes: 1, commentCount: 4 })
     })
 
     test('태그 집계가 전체 테이블 파생 테이블이 아니라 게시글 상관 서브쿼리다', async () => {
         const { composed, queries } = createRecordingCompose(respondPostList)
 
-        await composed.postService.list({ page: 1, limit: 12 })
+        await composed.postService.list(LIST_QUERY, { publicOnly: true })
         const listSql = findListQuery(queries).sql
 
         expect(listSql).not.toContain('post_tags_agg')
@@ -283,22 +326,29 @@ describe('composeBlog postDb.getPostList', () => {
         expect(listSql).toContain('COALESCE(')
     })
 
-    test('정렬·페이지네이션 파라미터가 그대로 전달된다', async () => {
+    test('댓글 수는 게시글 상관 서브쿼리로 센다', async () => {
         const { composed, queries } = createRecordingCompose(respondPostList)
 
-        await composed.postService.list({ page: 3, limit: 12 })
+        await composed.postService.list(LIST_QUERY, { publicOnly: true })
+
+        expect(findListQuery(queries).sql).toContain('(select COUNT(*) from `comments` where `comments`.`postId` = `posts`.`postId`)')
+    })
+
+    test('정렬은 발행 시각 · postId 내림차순이고 페이지네이션 파라미터가 그대로 전달된다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, page: 3 }, { publicOnly: true })
         const listQuery = findListQuery(queries)
 
-        expect(listQuery.sql).toContain('`posts`.`created_at` desc')
-        expect(listQuery.sql).toContain('`posts`.`postId` desc')
+        expect(listQuery.sql).toContain('order by `posts`.`published_at` desc, `posts`.`postId` desc')
         expect(listQuery.params.slice(-2)).toEqual([12, 24])
     })
 
     test('tagId 필터는 목록·카운트 양쪽에 동일하게 적용된다', async () => {
         const { composed, queries } = createRecordingCompose(respondPostList)
 
-        await composed.postService.list({ page: 1, limit: 12, tagId: 5 })
-        const countQuery = queries.find((query) => query.sql.includes('COUNT(*)'))!
+        await composed.postService.list({ ...LIST_QUERY, tagId: 5 }, { publicOnly: true })
+        const countQuery = findCountQuery(queries)
 
         expect(countQuery.sql).toContain('`post_tags`')
         expect(countQuery.params).toContain(5)
@@ -306,9 +356,402 @@ describe('composeBlog postDb.getPostList', () => {
     })
 })
 
+describe('composeBlog postDb.getPostList 공개 판정 (예약 · 초안 · 숨김 누출 방지)', () => {
+    test('비admin 목록과 COUNT 에 공개 조건과 요청 시각이 같은 값으로 바인딩된다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+        const before = new Date()
+
+        await composed.postService.list(LIST_QUERY, { publicOnly: true })
+        const after = new Date()
+        const listQuery = findListQuery(queries)
+        const countQuery = findCountQuery(queries)
+
+        expect(listQuery.sql).toContain(PUBLIC_CONDITION_SQL)
+        expect(countQuery.sql).toContain(PUBLIC_CONDITION_SQL)
+        expect(listQuery.params.slice(0, 2)).toEqual([true, false])
+        expect(countQuery.params.slice(0, 2)).toEqual([true, false])
+        const listBound = expectBoundBetween(listQuery.params, before, after)
+        expect(findBoundDatetimes(countQuery.params)).toEqual([listBound])
+    })
+
+    test('비admin 이 status · isPublished · isHide 를 보내도 공개 조건만 걸린다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, status: 'revising', isPublished: false, isHide: true }, { publicOnly: true })
+        const countQuery = findCountQuery(queries)
+
+        expect(countQuery.sql).toContain(PUBLIC_CONDITION_SQL)
+        expect(countQuery.sql).not.toContain('post_drafts')
+        expect(countQuery.params.slice(0, 2)).toEqual([true, false])
+        expect(findListQuery(queries).sql).not.toContain('`post_drafts`.`post_id` = `posts`.`postId`')
+    })
+
+    test('검색 · 태그 · 카테고리 · 공지 필터를 함께 걸어도 공개 조건이 빠지지 않는다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, keyword: 'next', categoryId: 2, tagIds: [3], isNotice: true }, { publicOnly: true })
+
+        expect(findListQuery(queries).sql).toContain(PUBLIC_CONDITION_SQL)
+        expect(findCountQuery(queries).sql).toContain(PUBLIC_CONDITION_SQL)
+    })
+
+    test('admin 이 필터 없이 조회하면 조건이 없어 예약 · 초안 · 숨김 글도 포함된다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list(LIST_QUERY, { publicOnly: false })
+
+        expect(findCountQuery(queries).sql).toBe('select COUNT(*) from `posts`')
+        expect(findListQuery(queries).sql).not.toContain('`posts`.`published_at` <=')
+    })
+
+    test('admin 레거시 불리언은 시각 조건 없이 그대로 걸린다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, isPublished: true, isHide: false }, { publicOnly: false })
+        const countQuery = findCountQuery(queries)
+
+        expect(countQuery.sql).toContain('`posts`.`isPublished` = ? and `posts`.`isHide` = ?')
+        expect(countQuery.sql).not.toContain('published_at')
+        expect(countQuery.params).toEqual([true, false])
+    })
+
+    test('admin 의 hasDraft 는 post_drafts 상관 서브쿼리이고 비admin 은 FALSE 상수다', async () => {
+        const admin = createRecordingCompose(respondPostList)
+        const visitor = createRecordingCompose(respondPostList)
+
+        await admin.composed.postService.list(LIST_QUERY, { publicOnly: false })
+        await visitor.composed.postService.list(LIST_QUERY, { publicOnly: true })
+
+        expect(findListQuery(admin.queries).sql).toContain(
+            'exists (select `post_id` from `post_drafts` where `post_drafts`.`post_id` = `posts`.`postId`) from `posts`',
+        )
+        expect(findListQuery(visitor.queries).sql).toContain('FALSE from `posts`')
+        expect(findListQuery(visitor.queries).sql).not.toContain('post_drafts')
+    })
+})
+
+describe('composeBlog postDb.getPostList 상태 필터 (admin)', () => {
+    const listByStatus = async (status: 'all' | 'published' | 'scheduled' | 'draft' | 'hidden' | 'revising') => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+        await composed.postService.list({ ...LIST_QUERY, status, isPublished: false }, { publicOnly: false })
+        return { listQuery: findListQuery(queries), countQuery: findCountQuery(queries) }
+    }
+
+    test('published 는 공개 조건과 같다', async () => {
+        const { countQuery } = await listByStatus('published')
+
+        expect(countQuery.sql).toContain(PUBLIC_CONDITION_SQL)
+        expect(countQuery.params.slice(0, 2)).toEqual([true, false])
+    })
+
+    test('scheduled 는 공개 대상이지만 발행 시각이 미래인 글이다', async () => {
+        const { countQuery } = await listByStatus('scheduled')
+
+        expect(countQuery.sql).toContain('`posts`.`isPublished` = ? and `posts`.`isHide` = ? and `posts`.`published_at` > ?')
+        expect(countQuery.params.slice(0, 2)).toEqual([true, false])
+        expect(findBoundDatetimes(countQuery.params)).toHaveLength(1)
+    })
+
+    test('draft 는 미발행 글이고 수정 시각 내림차순으로 정렬한다', async () => {
+        const { listQuery, countQuery } = await listByStatus('draft')
+
+        expect(countQuery.sql).toBe('select COUNT(*) from `posts` where `posts`.`isPublished` = ?')
+        expect(countQuery.params).toEqual([false])
+        expect(listQuery.sql).toContain('order by `posts`.`updated_at` desc, `posts`.`postId` desc')
+    })
+
+    test('hidden 은 시각과 무관하게 발행 + 숨김 글이다', async () => {
+        const { countQuery } = await listByStatus('hidden')
+
+        expect(countQuery.sql).toContain('(`posts`.`isPublished` = ? and `posts`.`isHide` = ?)')
+        expect(countQuery.sql).not.toContain('published_at')
+        expect(countQuery.params).toEqual([true, true])
+    })
+
+    test('revising 은 작업본이 있는 글이고 작업본 저장 시각 내림차순으로 정렬한다', async () => {
+        const { listQuery, countQuery } = await listByStatus('revising')
+
+        expect(countQuery.sql).toContain('exists (select `post_id` from `post_drafts` where `post_drafts`.`post_id` = `posts`.`postId`)')
+        expect(listQuery.sql).toContain(
+            'order by (select `saved_at` from `post_drafts` where `post_drafts`.`post_id` = `posts`.`postId`) desc, `posts`.`postId` desc',
+        )
+    })
+
+    test('all 은 상태 조건이 없고 레거시 불리언도 무시한다', async () => {
+        const { countQuery } = await listByStatus('all')
+
+        expect(countQuery.sql).toBe('select COUNT(*) from `posts`')
+    })
+})
+
+describe('composeBlog postDb.getPostList 다중 태그 · 검색', () => {
+    test('tagMatch=any 는 post_tags EXISTS 이고 목록 · COUNT 양쪽에 걸린다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, tagIds: [3, 7] }, { publicOnly: true })
+        const expected = 'exists (select `postId` from `post_tags` where (`post_tags`.`postId` = `posts`.`postId` and `post_tags`.`tagId` in (?, ?)))'
+
+        expect(findListQuery(queries).sql).toContain(expected)
+        expect(findCountQuery(queries).sql).toContain(expected)
+        expect(findCountQuery(queries).sql).not.toContain('left join')
+    })
+
+    test('tagMatch=all 은 COUNT(DISTINCT) 가 태그 수와 같은 글만 고른다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, tagIds: [3, 7], tagMatch: 'all' }, { publicOnly: true })
+        const expected =
+            '(select COUNT(DISTINCT `tagId`) from `post_tags` where (`post_tags`.`postId` = `posts`.`postId` and `post_tags`.`tagId` in (?, ?))) = ?'
+        const countQuery = findCountQuery(queries)
+
+        expect(findListQuery(queries).sql).toContain(expected)
+        expect(countQuery.sql).toContain(expected)
+        expect(countQuery.params.slice(-3)).toEqual([3, 7, 2])
+    })
+
+    test('레거시 tagId 는 tagIds 에 합쳐지고 중복은 한 번만 센다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, tagIds: [3, 7], tagId: 3, tagMatch: 'all' }, { publicOnly: true })
+
+        expect(findCountQuery(queries).params.slice(-3)).toEqual([3, 7, 2])
+    })
+
+    test('검색은 제목 · 본문 · 태그 이름 세 갈래 OR 이고 와일드카드를 이스케이프한다', async () => {
+        const { composed, queries } = createRecordingCompose(respondPostList)
+
+        await composed.postService.list({ ...LIST_QUERY, keyword: '50%_off' }, { publicOnly: true })
+        const expected =
+            '(`posts`.`title` like ? or `posts`.`description` like ? or exists (select `post_tags`.`postId` from `post_tags` inner join `tags` on `post_tags`.`tagId` = `tags`.`tagId` where (`post_tags`.`postId` = `posts`.`postId` and `tags`.`tag` like ?)))'
+        const countQuery = findCountQuery(queries)
+
+        expect(findListQuery(queries).sql).toContain(expected)
+        expect(countQuery.sql).toContain(expected)
+        expect(countQuery.params.filter((param) => param === '%50\\%\\_off%')).toHaveLength(3)
+    })
+})
+
+const PAST_PUBLISHED_AT = '2026-11-01 09:00:00'
+const FUTURE_PUBLISHED_AT = '2999-01-01 00:00:00'
+
+const createDetailRow = (overrides: { description?: string; publishedAt?: string | null; isPublished?: number; isHide?: number } = {}) => [
+    10,
+    2,
+    'Tech',
+    'Detail',
+    overrides.description ?? 'Body',
+    '2026-11-02 09:00:00',
+    '2026-10-30 09:00:00',
+    overrides.publishedAt === undefined ? PAST_PUBLISHED_AT : overrides.publishedAt,
+    5,
+    overrides.isPublished ?? 1,
+    overrides.isHide ?? 0,
+    0,
+    1,
+    [],
+    2,
+    0,
+    3,
+]
+
+const isDetailQuery = (sqlText: string) => sqlText.includes('`posts`.`revision`')
+const isPrevQuery = (sqlText: string) => sqlText.includes('`posts`.`published_at` < ?')
+const isNextQuery = (sqlText: string) => sqlText.includes('`posts`.`published_at` > ?')
+
+const createDetailResponder =
+    (detailRow: unknown[], options: { assets?: unknown[][]; draft?: unknown[] } = {}) =>
+    (sqlText: string) => {
+        if (sqlText.startsWith('update')) return [{ insertId: 0, affectedRows: 1 }]
+        if (isDetailQuery(sqlText)) return [detailRow]
+        if (isPrevQuery(sqlText)) return [[9, 'Older', 2, 'Tech', '2026-10-01 09:00:00']]
+        if (isNextQuery(sqlText)) return [[11, 'Newer', null, null, '2026-11-20 09:00:00']]
+        if (sqlText.includes('from `image_assets`')) return options.assets ?? []
+        if (sqlText.includes('from `post_drafts`')) return options.draft ? [options.draft] : []
+        return []
+    }
+
+describe('composeBlog postDb 상세 · 이웃 글', () => {
+    test('공개 글은 이웃 글 두 쿼리를 공개 조건 + (발행 시각, postId) 기준으로 조회하고 조회수를 올린다', async () => {
+        const { composed, queries } = createRecordingCompose(createDetailResponder(createDetailRow()))
+
+        const result = await composed.postService.getById(10, { publicOnly: true })
+        const prevQuery = queries.find((query) => isPrevQuery(query.sql))!
+        const nextQuery = queries.find((query) => isNextQuery(query.sql))!
+
+        expect(prevQuery.sql).toContain(PUBLIC_CONDITION_SQL)
+        expect(prevQuery.sql).toContain('(`posts`.`published_at` < ? or (`posts`.`published_at` = ? and `posts`.`postId` < ?))')
+        expect(prevQuery.sql).toContain('order by `posts`.`published_at` desc, `posts`.`postId` desc limit ?')
+        expect(nextQuery.sql).toContain(PUBLIC_CONDITION_SQL)
+        expect(nextQuery.sql).toContain('(`posts`.`published_at` > ? or (`posts`.`published_at` = ? and `posts`.`postId` > ?))')
+        expect(nextQuery.sql).toContain('order by `posts`.`published_at` asc, `posts`.`postId` asc limit ?')
+        expect(prevQuery.params).toContain('2026-11-01 09:00:00.000')
+        expect(prevQuery.params).toContain(10)
+        expect(queries.some((query) => query.sql.startsWith('update `posts` set `views`'))).toBe(true)
+        expect(result!.prev).toEqual({
+            postId: 9,
+            title: 'Older',
+            categoryId: 2,
+            categoryName: 'Tech',
+            publishedAt: new Date('2026-10-01T09:00:00Z'),
+        })
+        expect(result!.next).toEqual({
+            postId: 11,
+            title: 'Newer',
+            categoryId: null,
+            categoryName: null,
+            publishedAt: new Date('2026-11-20T09:00:00Z'),
+        })
+        expect(result!.post).toMatchObject({ postId: 10, status: 'published', commentCount: 2, hasDraft: false })
+        expect('revision' in result!.post).toBe(false)
+    })
+
+    test('비admin 에게 발행 시각이 미래인 글은 없는 글이고 이웃 · 조회수 쿼리를 보내지 않는다', async () => {
+        const { composed, queries } = createRecordingCompose(createDetailResponder(createDetailRow({ publishedAt: FUTURE_PUBLISHED_AT })))
+
+        const result = await composed.postService.getById(10, { publicOnly: true })
+
+        expect(result).toBeNull()
+        expect(queries).toHaveLength(1)
+    })
+
+    test('비admin 에게 초안 · 숨김 글은 없는 글이다', async () => {
+        const draft = createRecordingCompose(createDetailResponder(createDetailRow({ isPublished: 0, publishedAt: null })))
+        const hidden = createRecordingCompose(createDetailResponder(createDetailRow({ isHide: 1 })))
+
+        expect(await draft.composed.postService.getById(10, { publicOnly: true })).toBeNull()
+        expect(await hidden.composed.postService.getById(10, { publicOnly: true })).toBeNull()
+        expect(draft.queries).toHaveLength(1)
+        expect(hidden.queries).toHaveLength(1)
+    })
+
+    test('admin 은 예약 글을 보되 이웃은 비우고 조회수를 올리지 않는다', async () => {
+        const { composed, queries } = createRecordingCompose(createDetailResponder(createDetailRow({ publishedAt: FUTURE_PUBLISHED_AT })))
+
+        const result = await composed.postService.getById(10, { publicOnly: false })
+
+        expect(result!.post.status).toBe('scheduled')
+        expect(result!.prev).toBeNull()
+        expect(result!.next).toBeNull()
+        expect(queries).toHaveLength(1)
+        expect(queries[0].sql).toContain('exists (select `post_id` from `post_drafts`')
+    })
+
+    test('본문 이미지는 공개 접두를 뗀 키로 image_assets 를 한 번에 찾고 크기를 아는 것만 돌려준다', async () => {
+        const description = [
+            '![a](https://cdn.test/a.webp)',
+            '<img src="https://cdn.test/blog/b.webp">',
+            '![c](https://other.test/c.webp)',
+            '![d](https://cdn.test/d.webp)',
+        ].join('\n')
+        const assets = [
+            ['a.webp', 800, 600],
+            ['blog/b.webp', 1200, 900],
+            ['d.webp', null, null],
+        ]
+        const { composed, queries } = createRecordingCompose(createDetailResponder(createDetailRow({ description }), { assets }))
+
+        const result = await composed.postService.getById(10, { publicOnly: true })
+        const assetQueries = queries.filter((query) => query.sql.includes('from `image_assets`'))
+
+        expect(assetQueries).toHaveLength(1)
+        expect(assetQueries[0].sql).toContain('`image_assets`.`r2_key` in (?, ?, ?)')
+        expect(assetQueries[0].params).toEqual(['a.webp', 'blog/b.webp', 'd.webp'])
+        expect(result!.post.images).toEqual([
+            { url: 'https://cdn.test/a.webp', width: 800, height: 600 },
+            { url: 'https://cdn.test/blog/b.webp', width: 1200, height: 900 },
+        ])
+    })
+
+    test('본문에 공개 이미지가 없으면 image_assets 를 조회하지 않는다', async () => {
+        const { composed, queries } = createRecordingCompose(
+            createDetailResponder(createDetailRow({ description: '![x](https://other.test/x.png)' })),
+        )
+
+        const result = await composed.postService.getById(10, { publicOnly: true })
+
+        expect(result!.post.images).toEqual([])
+        expect(queries.some((query) => query.sql.includes('image_assets'))).toBe(false)
+    })
+})
+
+describe('composeBlog postDb 피드 · 상태별 개수 · 편집 조회', () => {
+    test('피드는 공개 조건 · 발행 시각 내림차순 · 본문 앞 4000자만 읽는다', async () => {
+        const { composed, queries } = createRecordingCompose(() => [
+            [5, 'Feed', 2, 'Tech', [{ tagId: 1, tag: 'TypeScript' }], '2026-11-02 09:00:00', '2026-11-01 09:00:00', '# Title\n\nBody text'],
+        ])
+        const before = new Date()
+
+        const posts = await composed.postService.listFeed({ limit: 50 })
+        const after = new Date()
+
+        expect(queries).toHaveLength(1)
+        expect(queries[0].sql).toContain('LEFT(`posts`.`description`, ?)')
+        expect(queries[0].sql).not.toContain('`posts`.`description` from')
+        expect(queries[0].sql).toContain(`where (${PUBLIC_CONDITION_SQL})`)
+        expect(queries[0].sql).toContain('order by `posts`.`published_at` desc, `posts`.`postId` desc limit ?')
+        expect(queries[0].params[0]).toBe(4000)
+        expect(queries[0].params.slice(1, 3)).toEqual([true, false])
+        expect(queries[0].params.at(-1)).toBe(50)
+        expectBoundBetween(queries[0].params, before, after)
+        expect(posts).toEqual([
+            {
+                postId: 5,
+                title: 'Feed',
+                excerpt: 'Title Body text',
+                categoryId: 2,
+                categoryName: 'Tech',
+                tags: [{ tagId: 1, tag: 'TypeScript' }],
+                updatedAt: new Date('2026-11-02T09:00:00Z'),
+                publishedAt: new Date('2026-11-01T09:00:00Z'),
+            },
+        ])
+    })
+
+    test('상태별 개수는 한 쿼리의 조건부 COUNT 다섯 개로 센다', async () => {
+        const { composed, queries } = createRecordingCompose(() => [[40, 2, 3, 1, 4]])
+        const before = new Date()
+
+        const counts = await composed.postService.countByStatus()
+        const after = new Date()
+
+        expect(queries).toHaveLength(1)
+        expect(queries[0].sql.match(/COUNT\(CASE WHEN/g)).toHaveLength(5)
+        expect(queries[0].sql).toContain('`posts`.`published_at` <= ?')
+        expect(queries[0].sql).toContain('`posts`.`published_at` > ?')
+        expect(queries[0].sql).toContain('exists (select `post_id` from `post_drafts`')
+        expect(new Set(findBoundDatetimes(queries[0].params)).size).toBe(1)
+        expectBoundBetween(queries[0].params, before, after)
+        expect(counts).toEqual({ published: 40, scheduled: 2, draft: 3, hidden: 1, revising: 4 })
+    })
+
+    test('편집 조회는 작업본을 함께 읽고 조회수를 올리지 않는다', async () => {
+        const draft = ['Draft title', 'Draft body', null, [3], 0, 0, 1, 4, 2, '2026-12-10 09:00:00']
+        const { composed, queries } = createRecordingCompose(createDetailResponder(createDetailRow(), { draft }))
+
+        const result = await composed.postService.getEditorState(10)
+
+        expect(queries.some((query) => query.sql.startsWith('update'))).toBe(false)
+        expect(queries.find((query) => query.sql.includes('from `post_drafts` where'))!.params).toContain(10)
+        expect(result!.revision).toBe('3.4')
+        expect(result!.draft).toEqual({
+            title: 'Draft title',
+            description: 'Draft body',
+            categoryId: null,
+            tagIds: [3],
+            isNotice: false,
+            isHide: false,
+            isComment: true,
+            savedAt: new Date('2026-12-10T09:00:00Z'),
+            revision: 4,
+            baseRevision: 2,
+            isStale: true,
+        })
+    })
+})
+
 describe('composeBlog postDb.getPostById / getPostIdById', () => {
     test('상세 조회도 상관 서브쿼리 한 번으로 태그를 집계한다', async () => {
-        const { composed, queries } = createRecordingCompose(() => [POST_LIST_ROW])
+        const { composed, queries } = createRecordingCompose(() => [[...POST_LIST_ROW, 0]])
 
         const post = await composed.postService.getByIdWithoutView(1)
 
@@ -338,6 +781,38 @@ describe('composeBlog postDb.getPostById / getPostIdById', () => {
         expect(result).toBeNull()
         expect(queries).toHaveLength(1)
         expect(queries[0].sql).not.toContain('JSON_ARRAYAGG')
+    })
+})
+
+describe('composeBlog adminDb.getAllPosts', () => {
+    test('발행 시각 · 작업본 여부를 읽고 상태를 파생해 기존 필드 뒤에 붙인다', async () => {
+        const { composed, queries } = createRecordingCompose(() => [
+            [1, 2, 'Tech', 'Public', 1, 0, '2026-10-01 09:00:00', '2026-10-01 09:00:00', 1],
+            [2, null, null, 'Draft', 0, 0, '2026-12-01 09:00:00', null, 0],
+            [3, 2, 'Tech', 'Scheduled', 1, 0, '2026-12-02 09:00:00', FUTURE_PUBLISHED_AT, 0],
+        ])
+
+        const posts = await composed.adminDb.getAllPosts()
+
+        expect(queries[0].sql).toContain('`posts`.`published_at`')
+        expect(queries[0].sql).toContain('exists (select `post_id` from `post_drafts`')
+        expect(Object.keys(posts[0])).toEqual([
+            'postId',
+            'categoryId',
+            'categoryName',
+            'title',
+            'isPublished',
+            'isHide',
+            'createdAt',
+            'publishedAt',
+            'hasDraft',
+            'status',
+        ])
+        expect(posts.map((post) => [post.status, post.hasDraft])).toEqual([
+            ['published', true],
+            ['draft', false],
+            ['scheduled', false],
+        ])
     })
 })
 

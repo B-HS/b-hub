@@ -8,13 +8,13 @@
 > 배경: bblog 재디자인에 필요한 임시저장(작업본) · 예약 발행 · TOOLS 의 DB 이전 등을 b-hub 에 넣는다. 구현 계획(단일 기준): `/Users/hyunseokbyun/development/bblog/docs/memory/redesign-v2/15-implementation-plan.md`. 브랜치 `feat/blog-redesign-api`(`origin/dev` 에서 분기).
 
 - [x] H1. 스키마 · 공개 판정 헬퍼 · 스크립트 — `db/schema.ts`(posts `published_at` · `revision` · `categoryId` NULL 허용 · `idx_posts_public_published`, `post_drafts`, `site_tools`), `lib/post-visibility.ts` · `markdown-text.ts` · `markdown-images.ts` · `site-tool-icon.ts`, `scripts/backfill-post-published-at.ts` · `seed-site-tools.ts`, 테스트. 검증 tsc 0 · `bun test` 3659 통과 0 실패(변경 전 3577) · 바뀐 코드 prettier 통과. DB 에 닿는 명령은 실행하지 않음
-- [ ] H2a. 글 읽기 경로 — 목록 · 상세 · 이웃 · 피드 공개 판정, admin 상태 필터 · 개수 · 편집 조회
+- [x] H2a. 글 읽기 경로 — 목록 · 상세 · 이웃 · 피드 공개 판정, admin 상태 필터 · 개수 · 편집 조회. 새 엔드포인트 `GET /posts/feed` · `GET /admin/posts/counts` · `GET /admin/posts/:id`. 검증 tsc 0 · `bun test tests/route/blog tests/service/domain/blog tests/compose/blog.test.ts tests/dto/blog` 301 통과(19 파일, 새 테스트 69) · `bun test` 전체 3782 통과 0 실패(H4 포함) · 바꾼 코드 · 테스트 prettier 통과
 - [ ] H2b. 글 쓰기 경로 — 임시저장 · 예약 · 발행 취소 · 충돌(`BLOG_POST_CONFLICT`)
 - [ ] H3. 주변 API — 댓글 공개 필터 · 마스킹, 카테고리 · 태그 글 수, 메시지 이미지 순서, 썸네일 공개 필터, TOOLS 공개 API
-- [ ] H4. SSR 어드민 — 글 상태 필터 · 발행 토글의 `published_at`, TOOLS 관리
+- [x] H4. SSR 어드민 — 글 상태 필터 · 발행 토글의 `published_at`, TOOLS 관리. 검증 `bun test tests/page/admin` 460 통과 0 실패(30 파일, 신규 tools · db-posts) · tsc 에서 H4 파일 오류 0(남은 2건은 진행 중인 H2a 의 `dto/blog/post.ts` · `route/blog/post.ts`) · 바꾼 파일 prettier 통과
 - [ ] H5. 문서 — api-endpoints · domains/blog · consumer-contracts · db-schema · lib-utilities · testing · admin-features · utils
 - [x] DB 반영(2026-12-16, 프로덕션, 사용자 지시로 메인 세션이 실행) — `bun --env-file=.env.production.local run db:push --verbose`: `post_drafts` · `site_tools` 생성, `posts.categoryId` NULL 허용, `posts.published_at` · `posts.revision` 추가, FK 2개, 인덱스 2개("Changes applied", 다시 돌려 "No changes detected"). 백필 `scripts/backfill-post-published-at.ts` 28건(`published_at = created_at`), 시드 `scripts/seed-site-tools.ts` 7건. 두 스크립트 모두 다시 돌려 대상 0건 확인
-    - `posts.description` 의 longtext 확장은 뺐다. drizzle-kit push 가 이 타입 변경을 `truncate table posts` 로 처리하려 했다(미리 보기에서 확인, 적용 전에 중단). 스키마는 `text` 로 되돌렸다. 넓히려면 push 가 아니라 `ALTER TABLE posts MODIFY description longtext NOT NULL` 을 직접 실행한 뒤 스키마를 맞춰야 한다(사용자 결정 대기)
+    - `posts.description` 의 longtext 확장: 사용자 결정(2026-12-16): 넓힌다. drizzle-kit push 는 이 타입 변경을 `truncate table posts` 로 처리하려 했으므로(미리 보기에서 확인, 적용 전에 중단) push 가 아니라 `scripts/widen-post-description.ts` 로 백업 뒤 직접 `ALTER TABLE posts MODIFY description longtext NOT NULL` 을 실행한다. 스키마는 longtext 로 맞췄다. 실행 결과는 메인 세션이 기록한다
     - 운영 중인 옛 코드는 새 글을 발행해도 `published_at` 을 채우지 않는다. 새 코드를 운영에 반영하기 직전에 백필을 한 번 더 돌린다
 - [ ] 커밋 · 푸시
 
