@@ -45,6 +45,19 @@ describe('stripMarkdown', () => {
         expect(stripMarkdown(markdown)).toBe('제목 인용 항목 하나 번호 항목 끝낸 일 굵게 취소 코드 칸 칸2')
     })
 
+    test('구분선 · 표 정렬 행 · 밑줄 제목 표시를 지우고 본문의 하이픈은 남긴다', () => {
+        const markdown = ['---', '발단', '제목', '-----', '| 칸 | 칸2 |', '| --- | :---: |', '| 가 | 나 |', '___', '***', 'a --- b', 'CI-CD'].join(
+            '\r\n',
+        )
+
+        expect(stripMarkdown(markdown)).toBe('발단 제목 칸 칸2 가 나 a --- b CI-CD')
+    })
+
+    test('폭 없는 공백을 지우고, 그 문자만 있는 앞머리가 빈칸으로 남지 않는다', () => {
+        expect(stripMarkdown('\u200b (앞 문장) \u200b \u200b\u200b 2022\u2060년\ufeff 12월')).toBe('(앞 문장) 2022년 12월')
+        expect(stripMarkdown('\u200b---\n본문')).toBe('본문')
+    })
+
     test('연속 공백을 하나로 줄이고 앞뒤 공백을 없앤다', () => {
         expect(stripMarkdown('  가\n\n\n나\t\t다  ')).toBe('가 나 다')
     })
