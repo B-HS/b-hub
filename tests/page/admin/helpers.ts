@@ -54,7 +54,6 @@ export const stubAdminDb = (overrides: Partial<AdminDb> = {}): AdminDb => {
         listLogEvents: () => emptyList(),
         resolveLogEvent: () => ok(),
         listPosts: () => emptyList(),
-        togglePostFlag: () => Promise.resolve({ success: true as const }),
         deletePost: () => ok(),
         listComments: () => emptyList(),
         toggleCommentHide: () => ok(),

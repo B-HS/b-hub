@@ -54,10 +54,7 @@ export const createPostRoute = (deps: PostRouteDeps) => {
         withErrorHandling(async (c) => {
             const query = c.req.valid('query' as never) as z.infer<typeof postListQuerySchema>
             const session = await deps.getSession(c)
-            const isAdmin = session?.user.role === 'admin'
-            const result = await deps.postService.list(isAdmin ? query : { ...query, isPublished: undefined, isHide: undefined, status: undefined }, {
-                publicOnly: !isAdmin,
-            })
+            const result = await deps.postService.list(query, { publicOnly: session?.user.role !== 'admin' })
             return c.json(
                 paginatedResponse(result.data, {
                     page: result.page,
@@ -94,9 +91,7 @@ export const createPostRoute = (deps: PostRouteDeps) => {
             },
         }),
         withErrorHandling(async (c) => {
-            const id = Number(c.req.param('id'))
-            if (isNaN(id)) throw createAppError('BLOG_POST_NOT_FOUND')
-
+            const id = parsePostId(c.req.param('id'))
             const session = await deps.getSession(c)
             const detail = await deps.postService.getById(id, { publicOnly: session?.user.role !== 'admin' })
             if (!detail) throw createAppError('BLOG_POST_NOT_FOUND')

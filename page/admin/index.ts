@@ -25,6 +25,7 @@ import { createDriveRoute } from './pages/drive'
 import { createAiProvidersRoute, createAiSessionsRoute, createAiPromptsRoute } from './pages/ai'
 import { createMetricsTokensRoute } from './pages/metrics'
 import type { MetricsTokenService } from '../../service/domain/metrics/token'
+import type { PostService } from '../../service/domain/blog/post'
 import type { Database } from '../../db'
 
 export type AdminRouteDeps = {
@@ -35,6 +36,7 @@ export type AdminRouteDeps = {
     triggerMailSync?: TriggerMailSync
     csrfSecret?: string
     metricsTokenService?: MetricsTokenService
+    postService?: Pick<PostService, 'toggleFlag'>
     storage?: AdminStorage
 }
 
@@ -70,7 +72,7 @@ export const createAdminRoute = (deps: AdminRouteDeps) => {
     app.route('/api/tokens', createApiTokensRoute(baseDeps))
     app.route('/api/logs', createApiLogsRoute(baseDeps))
     app.route('/logs', createLogEventsRoute(baseDeps))
-    app.route('/blog', createBlogRoute(baseDeps))
+    app.route('/blog', createBlogRoute({ ...baseDeps, postService: deps.postService }))
     app.route('/blog/tools', createToolsRoute(baseDeps))
     app.route('/messages', createMessagesRoute(baseDeps))
     app.route('/weather', createWeatherRoute(baseDeps))

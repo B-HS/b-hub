@@ -42,33 +42,6 @@ type ToggleCase = {
 
 const TOGGLES: ToggleCase[] = [
     {
-        name: 'togglePostFlag(isHide)',
-        field: 'isHide',
-        setKeys: ['isHide', 'revision'],
-        flipSql: 'not `posts`.`isHide`',
-        run: async (adminDb, id) => {
-            await adminDb.togglePostFlag(id, 'isHide')
-        },
-    },
-    {
-        name: 'togglePostFlag(isNotice)',
-        field: 'isNotice',
-        setKeys: ['isNotice', 'revision'],
-        flipSql: 'not `posts`.`isNotice`',
-        run: async (adminDb, id) => {
-            await adminDb.togglePostFlag(id, 'isNotice')
-        },
-    },
-    {
-        name: 'togglePostFlag(isComment)',
-        field: 'isComment',
-        setKeys: ['isComment', 'revision'],
-        flipSql: 'not `posts`.`isComment`',
-        run: async (adminDb, id) => {
-            await adminDb.togglePostFlag(id, 'isComment')
-        },
-    },
-    {
         name: 'toggleCommentHide',
         field: 'isHide',
         setKeys: ['isHide', 'updatedAt'],
@@ -133,19 +106,5 @@ describe('adminDb 토글 단일 UPDATE (P-22)', () => {
         const updatedAt = calls[0].set?.updatedAt
         expect(updatedAt).toBeInstanceOf(Date)
         expect((updatedAt as Date).getTime()).toBeGreaterThanOrEqual(before)
-    })
-
-    test('글의 공지 · 숨김 · 댓글 허용 토글은 수정일(updated_at)을 바꾸지 않는다', async () => {
-        for (const flag of ['isHide', 'isNotice', 'isComment'] as const) {
-            const calls: RecordedCall[] = []
-            await createAdminDb(createToggleDb(calls, 1)).togglePostFlag(EXISTING_ID, flag)
-            expect(Object.keys(calls[0].set ?? {})).not.toContain('updatedAt')
-        }
-    })
-
-    test('글 플래그 토글은 revision 을 1 올린다', async () => {
-        const calls: RecordedCall[] = []
-        await createAdminDb(createToggleDb(calls, 1)).togglePostFlag(EXISTING_ID, 'isNotice')
-        expect(renderSql(calls[0].set?.revision)).toBe('`posts`.`revision` + 1')
     })
 })

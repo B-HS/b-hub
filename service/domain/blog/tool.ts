@@ -1,13 +1,7 @@
+import type { SiteTool } from '../../../db/schema'
 import { siteToolResponseSchema } from '../../../dto/blog/tool'
 
-type SiteToolRow = {
-    id: number
-    slug: string
-    label: string
-    href: string
-    icon: string
-    sortOrder: number
-}
+type SiteToolRow = Pick<SiteTool, 'id' | 'slug' | 'label' | 'href' | 'icon' | 'sortOrder'>
 
 type ToolServiceDb = {
     getVisibleSiteTools: () => Promise<SiteToolRow[]>

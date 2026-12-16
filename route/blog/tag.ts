@@ -16,7 +16,7 @@ type TagListItem = Tag & { postCount: number }
 
 type TagRouteDeps = {
     db: {
-        getTagList: () => Promise<TagListItem[]>
+        getTagList: (options: { publicOnly: boolean }) => Promise<TagListItem[]>
         createTag: (tag: string) => Promise<Tag>
     }
     getSession: (c: { req: { raw: { headers: Headers } } }) => Promise<{ user: { id: string; role: string | null } } | null>
@@ -37,10 +37,11 @@ export const createTagRoute = (deps: TagRouteDeps) => {
         describeRoute({
             tags: ['Blog'],
             summary: '태그 목록 조회',
-            responses: { 200: { description: '태그 목록(postCount 는 공개 글 수)' } },
+            responses: { 200: { description: '태그 목록(postCount 는 공개 글 수. 비admin 은 공개 글이 붙은 태그만)' } },
         }),
         withErrorHandling(async (c) => {
-            const tags = await deps.db.getTagList()
+            const session = await deps.getSession(c)
+            const tags = await deps.db.getTagList({ publicOnly: session?.user.role !== 'admin' })
             return c.json(successResponse({ tags }))
         }),
     )

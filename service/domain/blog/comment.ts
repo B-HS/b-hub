@@ -48,6 +48,16 @@ export const createCommentService = (deps: CommentServiceDeps) => {
     const isPostOpenTo = (post: CommentTargetPost | null, viewer: CommentViewer | null): post is CommentTargetPost =>
         post !== null && (viewer?.isAdmin === true || isPublicPost(post, deps.now()))
 
+    const findOwnComment = async (commentId: number, viewer: CommentViewer) => {
+        const existing = await deps.db.getCommentById(commentId)
+        if (!existing) return { success: false as const, reason: 'not_found' as const }
+        if (existing.userId !== viewer.userId) return { success: false as const, reason: 'not_owner' as const }
+        if (!viewer.isAdmin && !isPostOpenTo(await deps.db.getCommentTargetPost(existing.postId), viewer)) {
+            return { success: false as const, reason: 'post_not_found' as const }
+        }
+        return { success: true as const, comment: existing }
+    }
+
     return {
         listByPostId: async (postId: number, viewer: CommentViewer | null) => {
             const isListable = viewer?.isAdmin || isPostOpenTo(await deps.db.getCommentTargetPost(postId), viewer)
@@ -71,20 +81,18 @@ export const createCommentService = (deps: CommentServiceDeps) => {
             return { success: true as const, commentId: created.commentId }
         },
 
-        update: async (commentId: number, userId: string, input: CommentUpdateInput) => {
-            const existing = await deps.db.getCommentById(commentId)
-            if (!existing) return { success: false as const, reason: 'not_found' as const }
-            if (existing.userId !== userId) return { success: false as const, reason: 'not_owner' as const }
+        update: async (commentId: number, viewer: CommentViewer, input: CommentUpdateInput) => {
+            const found = await findOwnComment(commentId, viewer)
+            if (!found.success) return found
             await deps.db.updateComment(commentId, input)
-            return { success: true as const, postId: existing.postId }
+            return { success: true as const, postId: found.comment.postId }
         },
 
-        delete: async (commentId: number, userId: string) => {
-            const existing = await deps.db.getCommentById(commentId)
-            if (!existing) return { success: false as const, reason: 'not_found' as const }
-            if (existing.userId !== userId) return { success: false as const, reason: 'not_owner' as const }
+        delete: async (commentId: number, viewer: CommentViewer) => {
+            const found = await findOwnComment(commentId, viewer)
+            if (!found.success) return found
             await deps.db.deleteComment(commentId)
-            return { success: true as const, postId: existing.postId }
+            return { success: true as const, postId: found.comment.postId }
         },
 
         adminDelete: async (commentId: number) => {

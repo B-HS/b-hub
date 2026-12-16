@@ -19,6 +19,8 @@
 | `dto/blog/message.ts` | 메시지 목록 쿼리/생성/응답·사용자 프로필 응답 스키마 |
 | `dto/blog/image.ts` | 이미지 업로드 prepare/complete 요청·응답, 목록 응답 스키마 |
 | `dto/blog/tool.ts` | TOOLS 응답 스키마 `siteToolResponseSchema`(`href` 는 https URL, `icon` 은 `SITE_TOOL_ICONS` 20종 `z.enum`) |
+
+> `dto/blog/*` 의 응답 스키마(`postResponseSchema` · `categoryResponseSchema` · `commentResponseSchema` · `messageResponseSchema` 등)는 `describeRoute` 의 `resolver` 에 연결돼 있지 않아 OpenAPI(`/docs`)에 나오지 않는다. 응답 모양의 참조 정의이고, 런타임에서는 `siteToolResponseSchema`(TOOLS 행 검증)만 쓰이며 나머지는 운영 점검 스크립트 `docs/utils/check-blog-read-paths.ts` 가 응답을 검증할 때 쓴다.
 | `route/blog/post.ts` | 게시글 목록/피드/상세/생성/수정/임시저장/작업본 버리기/발행/발행 취소 라우트 (`createPostRoute`) |
 | `route/blog/thumbnail.ts` | 게시글 OG PNG 썸네일 생성 라우트 (`createThumbnailRoute`) |
 | `route/blog/comment.ts` | 댓글 목록/작성/수정/삭제 라우트 (`createCommentRoute`) |
@@ -28,7 +30,7 @@
 | `route/blog/tool.ts` | TOOLS 공개 목록 라우트 (`createToolRoute`, 세션 안 읽음) |
 | `route/blog/image.ts` | 이미지 목록/prepare/삭제/complete 라우트 (`createImageRoute`) |
 | `route/blog/admin.ts` | 관리자 JSON 라우트: 사용자/게시글(목록·상태별 개수·편집 조회)/댓글 조회·삭제·숨김 (`createAdminRoute`) |
-| `service/domain/blog/post.ts` | 게시글 서비스: list/getById(공개 글만 views++)/getByIdWithoutView/listFeed/countByStatus/getEditorState + 쓰기(create/update/saveDraft/discardDraft/publish/unpublish/delete). 의존성 `{ db, now, imagePublicBaseUrl }` (`createPostService`) |
+| `service/domain/blog/post.ts` | 게시글 서비스: list/getById(공개 글만 views++)/getByIdWithoutView/listFeed/countByStatus/getEditorState + 쓰기(create/update/toggleFlag/saveDraft/discardDraft/publish/unpublish/delete). 의존성 `{ db, now, imagePublicBaseUrl }` (`createPostService`). 행 타입은 `db/schema` 의 `Post` · `PostDraft` 에서 `Pick`/`Omit` 으로 유도한다 |
 | `service/domain/blog/comment.ts` | 댓글 서비스: 글 공개 판정 + 비밀 댓글 마스킹 + 작성자 소유 검증 + admin 삭제/숨김. 의존성 `{ db, now }` (`createCommentService`) |
 | `service/domain/blog/message.ts` | 메시지 서비스: 피드/프로필/작성/소프트삭제 (`createMessageService`) |
 | `service/domain/blog/tool.ts` | TOOLS 서비스: 숨김 제외 행을 DTO 로 검증해 통과한 것만 반환 (`createToolService`) |
@@ -37,7 +39,7 @@
 | `lib/post-visibility.ts` | **공개 판정의 단일 구현** — 상태 파생 · 공개/상태별 SQL 조건 · `published_at` 결정 규칙 · 리비전 문자열. 상세 [../reference/lib-utilities.md](../reference/lib-utilities.md) |
 | `lib/markdown-text.ts`·`lib/markdown-images.ts`·`lib/site-tool-icon.ts` | 발췌/읽는 시간, 본문 이미지 URL → R2 키, TOOLS 아이콘 허용 목록 |
 | `scripts/backfill-post-published-at.ts`·`seed-site-tools.ts`·`widen-post-description.ts` | 운영 반영 보조 스크립트(아래 [운영 반영 절차](#운영-반영-절차)) |
-| `page/admin/pages/blog.tsx`·`tools.tsx`, `page/admin/db.ts` | SSR 어드민(Posts 상태 필터 · 발행 토글, TOOLS 관리). [../admin-features.md](../admin-features.md) |
+| `page/admin/pages/blog.tsx`·`tools.tsx`, `page/admin/db.ts` | SSR 어드민(Posts 상태 필터 · 발행 토글, TOOLS 관리). 글 플래그 토글(발행 · 숨김 · 공지 · 댓글 허용)은 주입받은 `postService.toggleFlag` 를 부른다. [../admin-features.md](../admin-features.md) |
 | `compose/types.ts` | `ComposeBlogArgs`(= core + `storageService` + `imageProcessor`) |
 | `service/shared/image-generator.ts` | satori→resvg(WASM)로 PNG 생성(공유). **썸네일 라우트가 사용**(`route/index.ts` 가 `imageGenerator` 주입). 상세 [../reference/shared-services.md](../reference/shared-services.md) |
 | `service/shared/font-loader.ts` | 폰트 로드(공유). 썸네일이 `Noto Sans KR` 400/700 로드에 사용. 상세 [../reference/shared-services.md](../reference/shared-services.md) |
@@ -72,7 +74,7 @@
 | 상태 | 조건 | 비admin 에게 |
 |------|------|--------------|
 | `draft` 초안 | `isPublished = 0` | 안 보임 |
-| `scheduled` 예약 | `isPublished = 1` 이고 `published_at > now`(또는 `published_at` 이 NULL — fail-closed) | 안 보임 |
+| `scheduled` 예약 | `isPublished = 1` 이고 `published_at > now`(또는 `published_at` 이 NULL — fail-closed. 상태 필터 · 개수의 `scheduled` 도 NULL 을 포함해 표시와 같다) | 안 보임 |
 | `published` 공개 | `isPublished = 1` 이고 `published_at <= now`(경계 포함) | `isHide = 0` 일 때만 보임 |
 | 숨김 | 상태가 아니라 플래그. `isPublished = 1 AND isHide = 1` | 안 보임 |
 
@@ -92,13 +94,13 @@
 
 | Method | Path | 인증 | 설명 |
 |--------|------|------|------|
-| GET | `/api/blog/posts` | 없음(admin 세션이면 필터 해제) | 게시글 목록. `paginatedResponse`. 쿼리: `page`/`limit`(≤100)/`view`(`full`·`summary`, 기본 `full`)/`keyword`(trim 뒤 ≤100자)/`categoryId`/`tagId`/`tagIds`(콤마 문자열 또는 반복 파라미터, ≤10개)/`tagMatch`(`any`·`all`)/`isNotice`/`status`/`isPublished`/`isHide`. **비admin 은 서버가 공개 글만으로 좁히고 `status`·`isPublished`·`isHide` 를 무시**한다. 잘못된 `status` 값은 400 |
+| GET | `/api/blog/posts` | 없음(admin 세션이면 필터 해제) | 게시글 목록. `paginatedResponse`. 쿼리: `page`/`limit`(≤100)/`view`(`full`·`summary`, 기본 `full`)/`keyword`(trim 뒤 ≤100자)/`categoryId`/`tagId`/`tagIds`(콤마 문자열 또는 반복 파라미터, ≤10개)/`tagMatch`(`any`·`all`)/`isNotice`/`status`/`isPublished`/`isHide`. **비admin 은 서버가 공개 글만으로 좁히고 `status`·`isPublished`·`isHide` 를 무시**한다(서비스가 `publicOnly` 로 판정, 라우트는 쿼리를 그대로 넘긴다). 잘못된 `status` 값은 400 |
 | GET | `/api/blog/posts/feed` | 없음(세션 안 읽음) | 공개 글 경량 피드 `{ posts }`(사이트맵 · RSS 용, `limit` 1 ~ 5000 기본 5000). `/:id` 보다 먼저 등록 |
 | GET | `/api/blog/posts/:id` | 없음(admin 세션이면 비공개도 조회) | 게시글 상세 `{ post, prev, next }`. **비admin 이 공개가 아닌 글(초안 · 예약 · 숨김)을 요청하면 `BLOG_POST_NOT_FOUND`(404)**. 조회수는 공개 글일 때만 +1 |
-| GET | `/api/blog/posts/:id/thumbnail` | 없음 | 1200×630 OG PNG 생성(satori+resvg, Noto Sans KR). **공개 글만**(쿠키를 보지 않으므로 admin 도 같다): 초안 · 예약 · 숨김 · 없는 글 · 숫자 아닌 id 는 렌더하지 않고 404 JSON. `Cache-Control: public, max-age=2592000, immutable`. 조회수를 올리지 않는다. 렌더 결과는 프로세스 내 LRU 캐시(20건·1시간)에 담긴다(아래 [썸네일](#썸네일-og-이미지)) |
+| GET | `/api/blog/posts/:id/thumbnail` | 없음 | 1200×630 OG PNG 생성(satori+resvg, Noto Sans KR). **공개 글만**(쿠키를 보지 않으므로 admin 도 같다): 초안 · 예약 · 숨김 · 없는 글 · 숫자 아닌 id 는 렌더하지 않고 404 JSON. `Cache-Control: public, max-age=3600`(발행 취소 · 숨김 뒤 받아 간 쪽에 오래 남지 않게 1시간, 예전 30일 `immutable`). 조회수를 올리지 않는다. 렌더 결과는 프로세스 내 LRU 캐시(20건·1시간)에 담긴다(아래 [썸네일](#썸네일-og-이미지)) |
 | POST | `/api/blog/posts` | admin | 게시글 생성. 기본 초안, `isPublished:true` 면 발행(`publishedAt` 이 미래면 예약). 응답 `{ postId, status, publishedAt, revision }` |
-| PUT | `/api/blog/posts/:id` | admin | **레거시 수정 · 플래그 변경**. 본행에 직접 쓴다(`tagIds` 전달 시 재설정). `revision` 이 있을 때만 충돌 검사(`force` 없음). 응답 `{ postId, status, publishedAt, revision }` |
-| PUT | `/api/blog/posts/:id/draft` | admin | 임시저장. 요청 `PostContentInput & { revision, force? }`. 초안 · 예약 글이면 본행을 제자리 저장(`target: 'post'`), 공개 글이면 작업본에만 저장(`target: 'draft'`). 응답 `{ postId, target, revision, savedAt }` |
+| PUT | `/api/blog/posts/:id` | admin | **레거시 수정 · 플래그 변경**. 본행에 직접 쓴다(`tagIds` 전달 시 재설정, 최대 50개). `revision` 이 있을 때만 충돌 검사(`force` 없음). 응답 `{ postId, status, publishedAt, revision }` |
+| PUT | `/api/blog/posts/:id/draft` | admin | 임시저장. 요청 `PostContentInput & { revision, force? }`. 초안 · 예약 글이면 본행을 제자리 저장(`target: 'post'`), 공개 글이면 작업본에만 저장(`target: 'draft'`). **예약 글은 엄격 검증**(제목 · 본문 · 카테고리 중 하나라도 비면 400, 아무것도 쓰지 않음). 응답 `{ postId, target, revision, savedAt }` |
 | DELETE | `/api/blog/posts/:id/draft` | admin | 작업본 버리기(본문 없음, 멱등). 응답 `{ postId, discarded, revision }` |
 | POST | `/api/blog/posts/:id/publish` | admin | 발행 · 예약 · 예약 시각 변경 · 지금 발행 · 변경 발행. 요청 `{ content, publishedAt?, revision, force? }`. 응답 `{ postId, status, publishedAt, revision }` |
 | POST | `/api/blog/posts/:id/unpublish` | admin | 발행 취소 · 예약 취소. 요청 `{ content, revision, force? }`. 응답 `{ postId, status: 'draft', revision }` |
@@ -109,8 +111,8 @@
 |--------|------|------|------|
 | GET | `/api/blog/comments?postId=` | 없음(세션을 읽음) | 게시글별 댓글 목록 `{ comments }`. **비admin(손님 포함)은 글이 없거나 공개가 아니면 404 `BLOG_POST_NOT_FOUND`**(전에는 없는 글에 200 `[]`). admin 은 글 상태를 보지 않고 항상 200. 비밀 댓글(`isHide`)의 `comment` 는 작성자 본인과 admin 에게만 원문, 그 밖은 `''` |
 | POST | `/api/blog/comments` | 로그인 | 댓글 작성(role 무관, 로그인만). 검사 순서: 세션 없음 401 → 글이 없거나 (비admin 이면) 공개가 아님 404 `BLOG_POST_NOT_FOUND` → `posts.isComment=false` 403 `FORBIDDEN`. 공개가 아닌 글은 댓글이 닫혀 있어도 비admin 에게 403 이 아니라 404(존재를 알리지 않음). admin 은 공개가 아닌 글에도 쓸 수 있다 |
-| PATCH | `/api/blog/comments/:id` | 로그인 + 작성자 | 댓글 수정(소유자 아니면 `BLOG_COMMENT_NOT_FOUND`). 응답 `{ success: true, postId }` |
-| DELETE | `/api/blog/comments/:id` | 로그인 + 작성자 | 댓글 삭제. 응답 `{ success: true, postId }` |
+| PATCH | `/api/blog/comments/:id` | 로그인 + 작성자 | 댓글 수정(소유자가 아니거나, 비admin 인데 글이 공개가 아니면 `BLOG_COMMENT_NOT_FOUND`). 응답 `{ success: true, postId }` |
+| DELETE | `/api/blog/comments/:id` | 로그인 + 작성자 | 댓글 삭제(수정과 같은 404 조건). 응답 `{ success: true, postId }` |
 
 ### 카테고리 / 태그 (`route/blog/category.ts`·`tag.ts`)
 
@@ -118,7 +120,7 @@
 |--------|------|------|------|
 | GET | `/api/blog/categories` | 없음 | 노출 카테고리 목록(`isHide = false` 만) `{ categories: { categoryId, category, isHide, postCount }[] }`. `postCount` = **공개 글 수**(글 수 0 인 카테고리도 나온다) |
 | POST | `/api/blog/categories` | admin | 카테고리 생성. 응답 `{ categoryId, category, isHide }`(`postCount` 없음) |
-| GET | `/api/blog/tags` | 없음 | 태그 목록 `{ tags: { tagId, tag, postCount }[] }`. `postCount` = 공개 글 수(0 포함, 모든 태그 노출) |
+| GET | `/api/blog/tags` | 없음(세션을 읽음) | 태그 목록 `{ tags: { tagId, tag, postCount }[] }`. `postCount` = 공개 글 수. **비admin(손님 포함)은 공개 글이 하나 이상 붙은 태그만**(예약 · 초안에만 쓰인 태그 이름을 숨김), admin 은 `postCount` 0 인 태그까지 전부(에디터 태그 선택용). 응답이 쿠키에 따라 다르므로 bblog 의 공개 렌더는 쿠키 없이, 에디터는 admin 쿠키를 실어 부른다 |
 | POST | `/api/blog/tags` | admin | 태그 생성. 응답 `{ tagId, tag }` |
 
 ### TOOLS (`route/blog/tool.ts` — `/blog/tools`)
@@ -132,7 +134,7 @@
 | Method | Path | 인증 | 설명 |
 |--------|------|------|------|
 | GET | `/api/blog/messages/user/:userId` | 없음 | 사용자별 메시지 피드(`page`/`size`, 소프트삭제 제외, 이미지 포함). 이미지는 **작성 순서**(`POST /messages` 의 `imageIds` 순서) |
-| GET | `/api/blog/messages/user/:userId/profile` | 없음 | 사용자 프로필 `{ id, name, image, followersCount, followingCount }`(**`email` 제거** — 2026-12-16, 새 bblog 는 이 엔드포인트를 쓰지 않는다). 없으면 `NOT_FOUND` |
+| GET | `/api/blog/messages/user/:userId/profile` | 없음 | 사용자 프로필 `{ id, name, image, followersCount, followingCount }`(**`email` 제거** — 2026-12-16, compose 가 SELECT 하지 않고 서비스 타입에도 없다. 새 bblog 는 이 엔드포인트를 쓰지 않는다). 없으면 `NOT_FOUND` |
 | POST | `/api/blog/messages` | admin | 메시지 작성(`imageIds` 순서대로 연결). `imageIds` 는 **UUID 형식만** 허용(`z.uuid()`) |
 | DELETE | `/api/blog/messages/:id` | admin + 작성자 | 메시지 소프트 삭제(`deleted_at` 설정) |
 
@@ -165,7 +167,7 @@
 ## 핵심 흐름
 
 ### 게시글 목록/상세(읽기 경로)
-- `createPostRoute` → 먼저 `deps.getSession(c)` 로 admin 여부를 판정한다. 비admin 이면 `isPublished`·`isHide`·`status` 를 지우고 `publicOnly: true` 로 `postService.list()` 를 호출한다. 서비스가 요청당 `now` 를 한 번 만들어 `getPostList` 에 넘기고, `compose/blog.ts` 가 `categories` 를 left join 해 동적 조건을 만든다.
+- `createPostRoute` → 먼저 `deps.getSession(c)` 로 admin 여부를 판정하고, 쿼리는 그대로 두고 `publicOnly: !isAdmin` 으로 `postService.list()` 를 호출한다. 비admin 의 `isPublished`·`isHide`·`status` 를 무시하는 정책은 서비스 한 곳(`resolveListVisibility`)에 있다. 서비스가 요청당 `now` 를 한 번 만들어 `getPostList` 에 넘기고, `compose/blog.ts` 가 `categories` 를 left join 해 동적 조건을 만든다.
     - **가시성 조건**: 비admin = `createPublicPostCondition(now)`. admin 은 `status` 가 있으면 `createPostStatusCondition(status, now)`, 없으면 레거시 불리언(아래).
     - **레거시 불리언(admin, `status` 없음)**: `isPublished=true` 는 `isPublished = 1 AND published_at <= now`(**admin 에게도 발행 시각이 지난 글만**. 예약 글과 `published_at` 이 NULL 인 행이 빠진다), `isPublished=false` 는 `isPublished = 0`(초안만), `isHide` 는 그대로 `eq`. `status` 가 있으면 레거시 불리언은 무시한다. 옛 bblog 가 admin 쿠키로 `isPublished=true&isHide=false` 목록을 불러도 예약 글이 섞이지 않게 하려는 결정이다(계획 4.3 의 "컬럼 비교만" 에서 바꿈).
     - **정렬**: 기본 `published_at DESC, postId DESC`(예전 `created_at DESC`). admin 의 `status=draft` 는 `updated_at DESC, postId DESC`, `status=revising` 은 작업본 `saved_at DESC, postId DESC`.
@@ -174,19 +176,20 @@
     - 응답 항목에는 기존 키 뒤에 `publishedAt`·`status`(`derivePostStatus`)·`excerpt`(200자)·`readingMinutes`·`commentCount`·`hasDraft`(admin 만 실제 값, 비admin 은 항상 false)가 붙는다. `view=summary` 는 `description` 을 뺀다. `categoryId`·`categoryName` 은 초안에서 null 일 수 있다.
 - **태그는 상관 서브쿼리로 뽑는다**: `createPostTagsJsonExpression()`(`compose/blog.ts` 상단)이 select 목록 안에서 `(SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('tagId', …, 'tag', …)), JSON_ARRAY()) FROM post_tags LEFT JOIN tags … WHERE post_tags.postId = posts.postId)` 를 만든다. 목록·상세가 같은 표현식을 쓰므로 `tags` 필드 모양(빈 배열 포함)은 같다. `commentCount`(댓글 수 서브쿼리)와 `hasDraft`(`EXISTS`)도 같은 방식이다.
 - **목록과 total 은 병렬 실행**한다: 정렬·페이지네이션이 붙은 목록 쿼리와 `COUNT(*)` 쿼리를 `Promise.all` 로 함께 던진다(같은 조건 배열을 공유).
-- 상세: `postService.getById(id, { publicOnly: session?.user.role !== 'admin' })`. 서비스는 행을 읽고 `isPublicPost(row, now)` 로 판정해 `publicOnly` 인데 공개가 아니면 `null`(→ 라우트가 `BLOG_POST_NOT_FOUND` throw)을 돌려준다. **조회수는 공개 글일 때만 +1** 한다(admin 이 초안 · 예약 글을 미리 봐도 오르지 않는다. 전에는 admin 이 열면 항상 올랐다). 이웃(`prev`/`next`, 공개 글 중 `published_at` 기준 앞뒤 1건)도 현재 글이 공개일 때만 찾는다. 응답 `post` 는 목록 항목 + `images: { url, width, height }[]`(본문에서 뽑은 이미지 URL 을 `image_assets.r2_key` 와 대조, 크기를 모르는 이미지는 뺀다)다.
-- 조회수 없는 읽기: `postService.getByIdWithoutView(id, { publicOnly? })` 는 `getPostById` 만 호출한다(옵션이 없으면 예전과 같고, `publicOnly` 면 `isPublicPost` 가 아닐 때 `null`). 썸네일 라우트가 `publicOnly: true` 로 쓴다.
+- 상세: `postService.getById(id, { publicOnly: session?.user.role !== 'admin' })`(id 는 다른 경로와 같은 `parsePostId` 로 파싱). `publicOnly` 는 **필수 인자**다 — 빠뜨리면 타입 오류이고, 비공개 글을 주는 호출은 `publicOnly: false` 를 명시해야 한다(fail-closed). 서비스는 행을 읽고 `isPublicPost(row, now)` 로 판정해 `publicOnly` 인데 공개가 아니면 `null`(→ 라우트가 `BLOG_POST_NOT_FOUND` throw)을 돌려준다. **조회수는 공개 글일 때만 +1** 한다(admin 이 초안 · 예약 글을 미리 봐도 오르지 않는다. 전에는 admin 이 열면 항상 올랐다). 이웃(`prev`/`next`, 공개 글 중 `published_at` 기준 앞뒤 1건)도 현재 글이 공개일 때만 찾는다. 응답 `post` 는 목록 항목 + `images: { url, width, height }[]`(본문에서 뽑은 이미지 URL 을 `image_assets.r2_key` 와 대조, 크기를 모르는 이미지는 뺀다)다.
+- 조회수 없는 읽기: `postService.getByIdWithoutView(id, { publicOnly })` 는 `getPostById` 만 호출한다(`publicOnly` 필수, 참이면 `isPublicPost` 가 아닐 때 `null`). 썸네일 라우트가 `publicOnly: true` 로 쓴다.
+- `getById` 의 `shouldCountView`(기본 true)는 운영 DB 읽기 전용 점검 스크립트(`docs/utils/check-blog-read-paths.ts`)가 조회수 UPDATE 없이 상세 경로를 확인하려고 `false` 로 넘기는 용도다. 라우트는 쓰지 않는다.
 - 피드: `postService.listFeed({ limit })` — 공개 글만, `description` 앞 4000자(`FEED_DESCRIPTION_HEAD_LENGTH`)에서 만든 `excerpt`. 4000자 경계에서 코드 펜스가 닫히지 않으면 펜스 내용이 요약에 섞일 수 있다(테스트 부채).
 - 편집 조회: `postService.getEditorState(id)` → `{ post, draft, revision }`, 조회수를 올리지 않는다.
 
 ### 게시글 쓰기 경로(admin 전용)
-- 모든 쓰기는 `compose` 의 `runLockedPostWrite` — 한 트랜잭션에서 `posts` 행을 `FOR UPDATE` 로 잠그고 `post_drafts` 를 읽은 뒤(작업본 읽기는 잠그지 않는다 — 다른 글 두 개에 동시에 첫 작업본을 만들 때의 gap lock 교착을 피하려는 선택) 서비스의 쓰기 로직을 실행한다. 순서: 잠금 → revision 비교(409) → 엄격 검증(400) → 발행 시각(400) → 카테고리 존재(404) → 쓰기. 서비스는 요청당 `now` 를 한 번만 만들고 초 단위로 내려 쓴다.
-- **검증 두 모드**: _느슨함_(초안 생성 · 임시저장 · 발행 취소) — `title` 0~255자, `description` 0~300,000자, `categoryId` 양의 정수 또는 null, `tagIds` 양의 정수 배열 최대 50개. _엄격함_(발행 · 예약, `isPublished:true` 생성, 결과가 발행 상태인 `PUT /posts/:id`) — 위에 더해 trim 뒤 제목 · 본문 1자 이상, `categoryId` 필수. 어기면 400 `VALIDATION_ERROR`. 두 모드 공통으로 null 이 아닌 `categoryId` 가 없는 카테고리면 404 `BLOG_CATEGORY_NOT_FOUND`, 없는 태그 id 와 중복 id 는 조용히 뺀다(본행 태그와 작업본 `tag_ids` 모두).
+- 모든 쓰기는 `compose` 의 `runLockedPostWrite` — 한 트랜잭션에서 `posts` 행을 `FOR UPDATE` 로 잠그고 `post_drafts` 를 읽은 뒤(작업본 읽기는 잠그지 않는다 — 다른 글 두 개에 동시에 첫 작업본을 만들 때의 gap lock 교착을 피하려는 선택) 서비스의 쓰기 로직을 실행한다. 순서: 잠금 → revision 비교(409) → 엄격 검증(400) → 발행 시각(400) → 카테고리 존재(404) → 쓰기. 서비스는 **잠금을 잡은 뒤(콜백 안에서)** `now` 를 한 번 만들고 초 단위로 내려, 상태 판정 · "아직 공개 전" 가드 · `published_at` · `updated_at` 을 모두 그 값으로 정한다(잠금을 기다리는 사이 예약 시각이 지나도 공개본을 제자리에서 덮지 않는다). 서비스가 `PostWriteStore` 의 단위 쓰기를 직접 조립하는 이 구조는 계층 규칙의 예외로 합의돼 있다([../acknowledge/2026-12-16-blog-locked-post-write.md](../acknowledge/2026-12-16-blog-locked-post-write.md)).
+- **검증 두 모드**: _느슨함_(초안 생성 · 초안과 공개 글의 임시저장 · 발행 취소) — `title` 0~255자, `description` 0~300,000자, `categoryId` 양의 정수 또는 null, `tagIds` 양의 정수 배열 최대 50개. _엄격함_(발행 · 예약, `isPublished:true` 생성, 결과가 발행 상태인 `PUT /posts/:id`, **예약 글의 임시저장**) — 위에 더해 trim 뒤 제목 · 본문 1자 이상, `categoryId` 필수. 예약 글은 시각이 되면 그대로 공개되므로 제자리 저장도 발행과 같은 규칙을 쓴다(빈 글이 자동 공개되는 것을 막음). 어기면 400 `VALIDATION_ERROR`. 두 모드 공통으로 null 이 아닌 `categoryId` 가 없는 카테고리면 404 `BLOG_CATEGORY_NOT_FOUND`, 없는 태그 id 와 중복 id 는 조용히 뺀다(본행 태그와 작업본 `tag_ids` 모두).
 #### 쓰기 전이 요약
 
 | 요청 | 대상 상태 | 동작 |
 |------|-----------|------|
-| `PUT /:id/draft` | 초안 · 예약 | 본행을 제자리에서 고침(내용 + 플래그, `post_tags` 재설정, `updated_at = now`, `posts.revision` +1). `published_at` · `isPublished` 는 그대로 |
+| `PUT /:id/draft` | 초안 · 예약 | 본행을 제자리에서 고침(내용 + 플래그, `post_tags` 재설정, `updated_at = now`, `posts.revision` +1). `published_at` · `isPublished` 는 그대로. 예약 글은 엄격 검증(어기면 400, 쓰지 않음) |
 | `PUT /:id/draft` | 공개(숨김 포함) | 작업본에만 씀(처음이면 `base_revision = posts.revision`, `revision` 1, 다음부터 +1, `saved_at = now`). 공개본 · `updated_at` 그대로 |
 | `DELETE /:id/draft` | 작업본 있음 | 작업본 삭제 + `posts.revision` +1(버린 뒤 새 작업본이 옛 revision 문자열과 같아지는 ABA 방지). `updated_at` · `published_at` 그대로. 작업본이 없으면 `discarded:false`, 변경 없음 |
 | `POST /:id/publish` | 초안 | 입력 `publishedAt`, 없으면 예전에 공개된 적이 있어 `published_at <= now` 면 그 값 보존, 아니면 `now`. 미래 시각이면 예약 |
@@ -197,21 +200,24 @@
 발행 · 발행 취소는 언제나 `content` 를 본행에 쓰고(플래그 포함) 태그를 다시 걸고 작업본을 지우며 `updated_at = now`, `posts.revision` +1 이다.
 
 - **`POST /posts`**: `isPublished` 가 false 면 느슨하게 검증해 초안으로 만들고 `publishedAt` 은 무시(NULL). true 면 엄격 검증, `publishedAt` 이 없으면 `now`. 옛 요청 본문 `{ title, description, categoryId, tagIds, isPublished }` 도 그대로 유효하다. 응답은 `{ postId, status, publishedAt, revision: '0.0' }`(옛 클라이언트는 `postId` 만 읽는다).
-- **`PUT /posts/:id`(레거시)**: 요청 필드는 모두 선택(`title` 1~255, `description` 1~300,000, `categoryId` 양의 정수(null 불가), `tagIds` 개수 상한 없음, 플래그, `publishedAt`, `revision`). 언제나 본행에 쓴다. `isPublished` 전이는 위 표의 발행 · 발행 취소 시각 규칙을 따르고, **공개 → 초안**(옛 에디터의 "임시저장")이면 작업본이 있을 때 요청에 없는 내용(제목 · 본문 · 카테고리 · 태그. 플래그 제외)을 작업본에서 합친 뒤 작업본을 지운다. 결과가 발행 상태이면서 내용이 바뀌거나 새로 발행하는 경우에만 결과 행 전체를 엄격 검증한다(이미 공개된 글의 플래그만 바꿀 때는 검증하지 않아, 오래된 행 때문에 숨김 토글이 막히지 않는다).
-- **`updated_at` 규칙**: 내용 필드를 본행에 쓸 때만 `now` 로 바뀐다. `PUT /posts/:id` 가 플래그(`isHide`·`isNotice`·`isComment`)나 `isPublished` 만 보내면(내용 없이) `updated_at`·`published_at` 이 그대로이고 `posts.revision` +1 만 일어난다(**예전에는 항상 `updated_at` 을 바꿨다**). 옛 bblog 는 전체 내용을 보내므로 영향이 없다. SSR 어드민의 공지 · 숨김 · 댓글 허용 토글과 내용이 바뀌지 않는 발행 토글도 같은 규칙이다([../admin-features.md](../admin-features.md) §6-1). `updated_at` 이 사이트맵의 `lastModified` 가 되므로 토글이 수정일을 올리지 않게 한 것이다.
+- **`PUT /posts/:id`(레거시)**: 요청 필드는 모두 선택(`title` 1~255, `description` 1~300,000, `categoryId` 양의 정수(null 불가), `tagIds` 최대 50개(다른 쓰기 DTO 와 같음, 예전엔 상한 없음), 플래그, `publishedAt`, `revision`). 언제나 본행에 쓴다. `isPublished` 전이는 위 표의 발행 · 발행 취소 시각 규칙을 따르고, **공개 → 초안**(옛 에디터의 "임시저장")이면 작업본이 있을 때 요청에 없는 내용(제목 · 본문 · 카테고리 · 태그. 플래그 제외)을 작업본에서 합친 뒤 작업본을 지운다. 결과가 발행 상태이면서 내용이 바뀌거나 새로 발행하는 경우에만 결과 행 전체를 엄격 검증한다(이미 공개된 글의 플래그만 바꿀 때는 검증하지 않아, 오래된 행 때문에 숨김 토글이 막히지 않는다).
+- **`updated_at` 규칙**: 내용 필드를 본행에 쓸 때만 `now` 로 바뀐다. `PUT /posts/:id` 가 플래그(`isHide`·`isNotice`·`isComment`)나 `isPublished` 만 보내면(내용 없이) `updated_at`·`published_at` 이 그대로이고 `posts.revision` +1 만 일어난다(**예전에는 항상 `updated_at` 을 바꿨다**). 옛 bblog 는 전체 내용을 보내므로 영향이 없다. SSR 어드민의 발행 · 공지 · 숨김 · 댓글 허용 토글은 `postService.toggleFlag(postId, flag)` 로 같은 함수(잠금 안에서 현재 값을 뒤집은 `PUT /posts/:id` 와 같은 처리)를 거치므로 규칙이 같다([../admin-features.md](../admin-features.md) §6-1). 발행 토글은 엄격 검증 · `published_at` 결정 · 공개 → 초안 때 작업본 합치기까지 레거시 PUT 과 같고, 내용을 함께 쓰는 `POST /:id/publish` · `unpublish` 와 달리 내용이 바뀌지 않으면 `updated_at` 을 올리지 않는다. `updated_at` 이 사이트맵의 `lastModified` 가 되므로 토글이 수정일을 올리지 않게 한 것이다.
 - **리비전 규칙 요약**: 열린 에디터는 다른 곳(어드민 SSR 토글 포함)이 `posts.revision` 을 올리면 다음 저장에서 409 를 받는다. `force:true` 는 비교를 건너뛰고 지금 상태 기준으로 쓴다. 작업본은 `baseRevision !== posts.revision` 이면 `isStale` 이다.
 - **존재 확인은 경량 쿼리로 한다**: `postService.delete` 의 선행 검사가 `getPostIdById`(`posts.postId` 1열, `LIMIT 1`)를 호출한다. 없으면 `null` → 라우트가 `BLOG_POST_NOT_FOUND`.
 - `deletePost`(`compose/blog.ts`)는 `db.transaction` 이다. `comments` 를 `postId` 로 먼저 지운 뒤 `posts` 를 지운다(`comments.postId` 는 cascade 가 아님). `post_tags` · `post_drafts` 는 `ON DELETE CASCADE`.
+
+- **`post_tags` 재설정은 차이만 쓴다**: `replacePostTags`(`compose/blog.ts`)는 잠근 트랜잭션 안에서 지금 태그를 읽어 빠진 쌍만 지우고(`postId` + `tagId IN`) 새 쌍만 넣는다. 태그가 그대로인 저장(자동 저장 대부분)은 읽기 한 번으로 끝나, `DELETE … WHERE postId` 가 잡던 gap lock 과 다른 글 저장의 INSERT 가 엇갈릴 여지를 줄인다.
 
 ### 댓글 공개 판정 · 마스킹
 - `commentService.listByPostId(postId, viewer)`: `viewer` 는 `{ userId, isAdmin }` 또는 null(손님). admin 이 아니면 `getCommentTargetPost(postId)`(`isComment`·`isPublished`·`isHide`·`publishedAt` 만 조회)로 글을 확인해 없거나 `isPublicPost` 가 아니면 `null` → 라우트가 `BLOG_POST_NOT_FOUND`. admin 은 이 확인을 건너뛴다(없는 글이면 빈 배열). 정렬은 `created_at DESC, commentId DESC`.
 - **비밀 댓글 마스킹은 서비스가 한다**(예전에는 compose 가 보는 사람과 무관하게 항상 `''` 로 바꿨다): `isHide` 댓글의 `comment` 는 `session.user.id === userId`(작성자 본인)이거나 admin 이면 원문, 그 밖이면 `''`. `isHide` 값은 그대로 내려간다. 그래서 이 엔드포인트의 응답은 보는 사람마다 다르다 — bblog 의 공개 렌더(ISR)는 쿠키 없이 불러야 하고, 쿠키를 싣는 클라이언트 fetch 만 작성자 본인 원문을 받는다.
 - `commentService.create(viewer, input)`: 글 확인(없거나 비admin 이고 공개 아님 → `{ success:false, reason:'post_not_found' }`) → `isComment=false` 면 `reason:'comment_disabled'` → insert. 라우트가 각각 `BLOG_POST_NOT_FOUND`(404)·`FORBIDDEN`(403)으로 변환한다. 성공 응답은 종전과 같은 `{ commentId }`.
-- `update`/`delete` 는 `getCommentById` 로 존재 확인 후 `existing.userId !== userId` 면 `reason: 'not_owner'` → 라우트가 `BLOG_COMMENT_NOT_FOUND` 로 변환. 성공 결과는 **서버가 그 댓글 행에서 읽은 `postId` 를 포함**한다(`update`/`delete` 응답 `{ success:true, postId }`, `adminDelete` → `{ commentId, postId }`, `adminUpdateHide` → `{ commentId, isHide, postId }`). bblog 는 무효화 태그 `comments:{postId}` · `post:{postId}` 를 이 값으로 만든다.
+- `update(commentId, viewer, input)`/`delete(commentId, viewer)` 는 `getCommentById` 로 존재 확인 후 `existing.userId !== viewer.userId` 면 `reason: 'not_owner'`, 비admin 이고 글이 공개가 아니면(`getCommentTargetPost` + `isPublicPost`) `reason: 'post_not_found'` → 라우트가 모두 `BLOG_COMMENT_NOT_FOUND` 로 변환한다. 글을 내린 뒤 작성자가 수정 · 삭제 응답으로 "삭제가 아니라 비공개" 임을 구별하거나 비공개 글의 댓글을 계속 고치지 못하게 한 것이다. admin 은 글 상태를 보지 않는다. 성공 결과는 **서버가 그 댓글 행에서 읽은 `postId` 를 포함**한다(`update`/`delete` 응답 `{ success:true, postId }`, `adminDelete` → `{ commentId, postId }`, `adminUpdateHide` → `{ commentId, isHide, postId }`). bblog 는 무효화 태그 `comments:{postId}` · `post:{postId}` 를 이 값으로 만든다.
 
 ### 카테고리·태그
 - `createCategory`/`createTag`(`compose/blog.ts`)는 INSERT 후 방금 넣은 행을 다시 SELECT 하지 않고, `$returningId()` 로 받은 PK 와 입력값으로 응답 객체를 조립한다(`{ categoryId, category, isHide: false }` · `{ tagId, tag }`). 응답에 `postCount` 는 없다.
 - **`postCount`**: 목록 조회의 상관 서브쿼리(`createCategoryPostCountExpression`·`createTagPostCountExpression`)가 `createPublicPostCondition(now)` 로 공개 글만 센다(숨김 · 초안 · 예약 글은 세지 않음). 글이 없는 카테고리도 0 으로 나온다.
+- **태그 목록의 공개 범위**: `tagDb.getTagList({ publicOnly })` — 라우트가 세션을 읽어 비admin 이면 `publicOnly: true` 로 부르고, compose 가 `EXISTS(post_tags ⨝ posts WHERE 공개 조건)` 를 걸어 공개 글이 붙은 태그만 고른다(글 수와 같은 `now`). 예약 · 초안에만 쓰인 새 태그 이름이 `postCount: 0` 으로 드러나던 것을 막는다. 카테고리는 미리 정한 이름이라 그대로 둔다(숨김 카테고리만 빠지고 글 수 0 인 카테고리는 나온다).
 
 ### TOOLS 공개 목록
 - `toolService.listPublic()` → `getVisibleSiteTools()`(`compose/blog.ts`, `site_tools` 에서 `is_hide = false`, `ORDER BY sort_order ASC, id ASC`, 컬럼 `id`·`slug`·`label`·`href`·`icon`·`sort_order`) → 행마다 `siteToolResponseSchema.safeParse` 를 통과한 것만 응답에 싣는다. `href` 가 https 가 아니거나 `icon` 이 허용 목록(`SITE_TOOL_ICONS` 20종) 밖인 행(DB 를 직접 고친 경우)은 에러 없이 빠진다. 응답은 세션을 읽지 않으므로 bblog ISR 이 그대로 캐시할 수 있다. 관리는 SSR 어드민 `/admin/blog/tools`([../admin-features.md](../admin-features.md) §6-6), 초기 7행은 `scripts/seed-site-tools.ts`.
@@ -225,7 +231,7 @@
 
 ### 썸네일 OG 이미지
 - `createThumbnailRoute` → `postService.getByIdWithoutView(id, { publicOnly: true })`(`route/blog/thumbnail.ts`)로 **공개 글만** 조회해 제목/카테고리/첫 태그를 얻어(초안 · 예약 · 숨김 · 없는 글 · 숫자 아닌 id 는 렌더 전에 404 `BLOG_POST_NOT_FOUND` JSON — 쿠키를 보지 않으므로 admin 도 같다) 정적 그리드 배경 위에 satori(JSX→SVG) + resvg(SVG→PNG)로 1200×630 PNG 생성. 폰트는 `fontLoader.load('Noto Sans KR', 400/700)`. **조회수는 올리지 않는다.**
-- **렌더 결과 캐시**: 라우트 팩토리가 `createCache<Buffer>({ maxSize: 20, defaultTtlMs: 1시간 })`(`service/shared/cache.ts`)를 1개 만들어 렌더된 PNG 를 담는다. 캐시 키는 **제목·카테고리·첫 태그**를 JSON 직렬화한 뒤 SHA-256 해시의 앞 16자다(게시글 id 가 아니다). 히트면 satori/resvg 를 돌리지 않고 같은 헤더(`Content-Type: image/png` + `Cache-Control: public, max-age=2592000, immutable`)로 바로 응답한다. 저장은 **폰트가 1개 이상 로드된 렌더에만** 한다(전량 실패한 폴백 렌더는 캐시하지 않는다).
+- **렌더 결과 캐시**: 라우트 팩토리가 `createCache<Buffer>({ maxSize: 20, defaultTtlMs: 1시간 })`(`service/shared/cache.ts`)를 1개 만들어 렌더된 PNG 를 담는다. 캐시 키는 **제목·카테고리·첫 태그**를 JSON 직렬화한 뒤 SHA-256 해시의 앞 16자다(게시글 id 가 아니다). 히트면 satori/resvg 를 돌리지 않고 같은 헤더(`Content-Type: image/png` + `Cache-Control: public, max-age=3600`)로 바로 응답한다. 저장은 **폰트가 1개 이상 로드된 렌더에만** 한다(전량 실패한 폴백 렌더는 캐시하지 않는다).
 - 그리드 배경(`GRID_ELEMENT`)과 캔버스 크기·`Cache-Control` 문자열은 모듈 상수로 끌어올려 요청마다 다시 만들지 않는다. 산출 PNG 는 동일하다.
 - 공개 필터는 `isPublicPost(row, now)`(발행 시각 포함)다. 예약 글은 시각이 지난 뒤에야 이미지가 나온다. 조회 단계의 404 가 렌더 캐시 조회보다 앞서므로, 비공개인 글의 이미지는 캐시에 같은 제목 · 카테고리 · 첫 태그의 다른 글 결과가 있어도 나가지 않는다.
 
@@ -272,17 +278,17 @@
 
 - DTO: `tests/dto/blog/post.test.ts`, `comment.test.ts`, `category.test.ts`, `tag.test.ts`, `message.test.ts`, `image.test.ts`, `tool.test.ts`
 - 라우트: `tests/route/blog/post.test.ts`, `comment.test.ts`, `category.test.ts`, `tag.test.ts`, `message.test.ts`, `image.test.ts`, `admin.test.ts`, `thumbnail.test.ts`(렌더 캐시 히트·폰트 실패 시 미캐시, 비공개 글 404), `tool.test.ts`
-- 서비스: `tests/service/domain/blog/post.test.ts`(공개 판정 누출 회귀 · 쓰기 전이 · 409), `comment.test.ts`(공개 필터 · 비밀 댓글 마스킹), `message.test.ts`, `blog-image.test.ts`, `tool.test.ts`
-- compose(쿼리 형태·병렬성): `tests/compose/blog.test.ts` — 목록/카운트 병렬, 목록 SQL 의 `published_at <=` 조건과 바인딩 시각, 검색 3갈래 `OR`, `tagMatch=all` 의 `COUNT(DISTINCT)`, 태그 상관 서브쿼리, 카테고리 · 태그 `postCount` 서브쿼리, 쓰기 트랜잭션(`FOR UPDATE`), 메시지 이미지 일괄 조회와 정렬, 카테고리·태그 생성 응답. 실제 MySQL 에서는 실행하지 않는다
+- 서비스: `tests/service/domain/blog/post.test.ts`(공개 판정 누출 회귀 · 쓰기 전이 · 409 · 예약 글 임시저장의 엄격 검증 · 잠근 뒤의 `now` · 어드민 플래그 토글 `toggleFlag`), `comment.test.ts`(공개 필터 · 비밀 댓글 마스킹 · 비공개 글 댓글의 수정 · 삭제 404), `message.test.ts`, `blog-image.test.ts`, `tool.test.ts`
+- compose(쿼리 형태·병렬성): `tests/compose/blog.test.ts` — 목록/카운트 병렬, 목록 SQL 의 `published_at <=` 조건과 바인딩 시각, 검색 3갈래 `OR`, `tagMatch=all` 의 `COUNT(DISTINCT)`, 태그 상관 서브쿼리, 카테고리 · 태그 `postCount` 서브쿼리와 공개 범위 태그 `EXISTS`, 쓰기 트랜잭션(`FOR UPDATE`) · `post_tags` 차이 쓰기, 프로필에 `email` 미선택, 메시지 이미지 일괄 조회와 정렬, 카테고리·태그 생성 응답. 실제 MySQL 에서는 실행하지 않는다
 - 스크립트: `tests/scripts/backfill-post-published-at.test.ts`, `seed-site-tools.test.ts`, `widen-post-description.test.ts`
 - 공개 판정 lib: `tests/lib/post-visibility.test.ts`, `markdown-text.test.ts`, `markdown-images.test.ts`
 - 공유(참고): `tests/service/shared/markdown.test.ts`, `image-processor.test.ts`, `image-generator.test.ts`, `font-loader.test.ts`
-- SSR 어드민(참고): `tests/page/admin/blog.test.ts`, `tools.test.ts`, `db-posts.test.ts`(발행 토글 트랜잭션 · 상태 필터 SQL · TOOLS 이동), `db-toggle.test.ts`
+- SSR 어드민(참고): `tests/page/admin/blog.test.ts`, `tools.test.ts`, `db-posts.test.ts`(상태 열 · 작업본 여부가 lib 의 revising 조건 · 상태 필터 SQL · TOOLS 이동), `db-toggle.test.ts`. 글 플래그 토글의 규칙은 서비스 테스트(`toggleFlag`)에 있다
 
 ## 주의사항 / 함정
 
 - **공개 가시성은 서버가 강제한다**: 목록·상세·이웃·피드·댓글·썸네일·카테고리/태그 글 수 모두 공개 조건(`isPublished=1 AND isHide=0 AND published_at <= now`)으로 좁혀진다(위 [핵심 흐름](#게시글-목록상세읽기-경로)). 클라이언트가 `?isPublished=false`·`?status=draft` 를 보내도 비admin 이면 무시되고, 비공개 글의 id 로 상세를 요청하면 404 다. admin 판정은 세션 쿠키 기반이라 admin 쿠키가 전달되는 경로(예: 옛 bblog 의 서버 fetch)는 비공개 글도 본다. **썸네일은 쿠키를 보지 않으므로 admin 도 공개 글만** 받는다.
-- **`published_at` 이 NULL 인 발행 행은 안 보인다**: `isPublished=1` 인데 `published_at` 이 NULL 이면 JS 판정(`derivePostStatus`)으로는 `scheduled` 이고 SQL 공개 조건(`published_at <= now`)에도 걸리지 않아 어디에서도 공개되지 않는다(fail-closed). 상태 필터 `published`·`scheduled` 의 SQL 은 이 행을 세지 않는다(JS 와 SQL 의 알려진 불일치). 백필 이후 새로 생기지 않지만 옛 코드가 운영 중인 동안 발행한 글이 이렇게 남을 수 있으므로 새 코드를 올리기 직전에 백필을 다시 돌린다([운영 반영 절차](#운영-반영-절차)).
+- **`published_at` 이 NULL 인 발행 행은 안 보인다**: `isPublished=1` 인데 `published_at` 이 NULL 이면 JS 판정(`derivePostStatus`)으로 `scheduled` 이고 SQL 공개 조건(`published_at <= now`)에도 걸리지 않아 어디에서도 공개되지 않는다(fail-closed). 상태 필터 · 개수의 `scheduled` SQL 도 `published_at IS NULL OR published_at > now` 로 이 행을 넣어 표시와 같게 맞췄다(admin 개수 `published + scheduled + draft + hidden` = 전체 글 수, SSR 어드민의 '예약' 필터에도 나온다). 백필 이후 새로 생기지 않지만 옛 코드가 운영 중인 동안 발행한 글이 이렇게 남을 수 있으므로 배포 직전과 직후에 백필을 돌린다([운영 반영 절차](#운영-반영-절차)).
 - **제자리 저장은 "아직 공개 전" 조건을 UPDATE 에 함께 건다**: 초안 · 예약 글을 본행에 저장할 때(`notPublishedAt`) `WHERE` 에 `isPublished = 0 OR published_at IS NULL OR published_at > now` 를 더해, 잠금을 잡고 읽은 뒤 예약 시각이 도래한 경우를 걸러낸다. 0행이면 409 로 끝난다. 이 조건은 `lib/post-visibility.ts` 의 `createNotPublishedCondition(now)`(공개 판정의 부정형)이다.
 - **예약 글은 크론 없이 시각으로 공개된다**: 시각이 도래해도 별도 작업이 `isPublished` 를 바꾸지 않는다. 읽기 경로가 요청마다 `published_at <= now` 로 판정한다. bblog 는 읽기 경로를 `revalidate = 300` 으로 두어 시각 도래를 반영한다(계획 2.2, 최대 약 5분 지연).
 - **조회수 증가 부작용**: `getById` 는 **공개 글**일 때만 호출마다 `views` 를 +1 한다(초안 · 예약 · 숨김 글을 admin 이 열어도 오르지 않는다). 중복 방지 로직은 없다. 썸네일 라우트는 `getByIdWithoutView` 로 분리돼 조회수에 영향을 주지 않는다.
@@ -299,6 +305,8 @@
 - **`imageIds` 는 UUID 로 검증**: `messageCreateSchema.imageIds` 가 `z.array(z.uuid())` 다(`dto/blog/message.ts`). 임의 문자열이 `message_images.image_id` 로 들어가는 것을 DTO 경계에서 막는다.
 - **메시지 이미지 URL 하드코딩**: `compose/blog.ts` 의 메시지 이미지 URL은 `storageService.getUrl` 대신 `https://blogimg.gumyo.net/${r2Key}` 를 직접 문자열로 조립한다(이미지 에셋 목록은 `getUrl` 사용). CDN 도메인을 바꾸면 두 경로가 어긋날 수 있다.
 - **thumbnail 라우트도 `/blog/posts` 에 마운트**: `createPostRoute` 와 `createThumbnailRoute` 가 같은 접두사에 붙는다(경로가 `/:id` vs `/:id/thumbnail` 로 달라 충돌 없음).
+- **작업본의 플래그가 그 뒤의 토글을 되돌릴 수 있다(남은 위험)**: 작업본에는 내용과 함께 `isNotice`·`isHide`·`isComment` 가 저장되고, 발행(`POST /:id/publish`)은 요청 `content` 의 플래그로 본행을 덮는다. 작업본을 둔 채 SSR 어드민이나 숨김 토글로 글을 내리면(`posts.revision` +1) 에디터는 다음 저장에서 409 를 받고 작업본은 `isStale` 이 되지만, 그 작업본(옛 `isHide=false`)을 불러 그대로 발행하면 내렸던 글이 다시 공개된다. 서버는 경고(`isStale`)만 하고 막지 않는다. 플래그를 작업본에서 빼거나 stale 작업본의 플래그를 본행 기준으로 바꾸는 안은 사용자 결정 대기다.
+- **공개 경로에 레이트 리밋이 없다(남은 위험)**: `GET /blog/posts?keyword=`(제목 · 본문 · 태그 `LIKE '%x%'`, 목록과 개수 두 번), `GET /blog/posts/feed`(기본 `limit` 5000, 행마다 `LEFT(description, 4000)` · 태그 JSON 서브쿼리 · 요약), `GET /blog/posts?limit=100&view=full`(본문 전체 요약 · 읽는 시간 계산)은 인증 없이 반복할 수 있다. `route/index.ts` 의 `publicRateLimiter` 는 IP 기준이라 bblog 서버(같은 Vercel IP 대역)의 ISR 요청까지 막을 수 있어 걸지 않았다. 공개 글이 수백 건인 지금 규모에서는 장애 가능성이 낮다. 늘면 CDN 캐시(`s-maxage`), 피드 기본값 축소, FULLTEXT 인덱스를 검토한다.
 
 ## 운영 반영 절차
 
@@ -308,7 +316,7 @@
 2. **새 코드를 운영에 올리기 직전에 발행 시각 백필을 다시 돌린다.** 운영 중인 옛 코드는 글을 발행해도 `published_at` 을 채우지 않는다. 새 코드의 공개 판정은 `published_at IS NULL` 인 발행 글을 예약(비공개)으로 취급하므로, 백필 없이 올리면 그 사이 옛 코드로 발행한 글이 목록 · 상세 · 피드 · 썸네일에서 사라진다. 순서:
     - `bun --env-file=.env.production.local run scripts/backfill-post-published-at.ts --dry-run` 으로 대상 건수를 본다(2026-12-16 첫 실행은 28건이었다).
     - 대상이 있으면 `--dry-run` 없이 실행한다(`published_at = created_at`, 멱등).
-    - 곧바로 새 코드를 배포하고, 배포 직후 `--dry-run` 을 한 번 더 돌려 대상이 0건인지 확인한다(백필과 배포 사이에 옛 코드로 발행된 글을 잡는다).
+    - 곧바로 새 코드를 배포하고, **배포 직후 백필을 `--dry-run` 없이 한 번 더 실행한다**(멱등. 백필과 배포 사이에 옛 코드로 발행된 글을 잡는다). 이어서 `--dry-run` 으로 대상이 0건인지 확인한다. 그 사이 남은 행은 공개되지 않고 어드민에는 '예약' 으로 보인다.
     - 배포 뒤 무인증 스모크: `/api/health`, `/api/blog/posts`, `/api/blog/posts/feed`, `/api/blog/tools` 가 200 이고, 운영 중인 옛 bblog 의 목록 · 상세 · 사이트맵 · 에디터 · 댓글이 그대로 동작하는지 본다.
 3. **시드(`scripts/seed-site-tools.ts`)는 이미 7건을 넣었다.** 재실행해도 이미 있는 slug 는 건드리지 않는다(멱등). TOOLS 를 바꿀 때는 어드민 `/admin/blog/tools` 를 쓴다.
 4. **되돌리기**: 이번 스키마 변경은 추가형(새 컬럼 · 새 테이블 · NULL 허용 · 컬럼 확장)이라 코드만 이전 버전으로 되돌려도 된다. 옛 코드는 새 컬럼 · 테이블을 읽지 않는다. 되돌린 뒤에도 옛 코드는 `published_at` 을 채우지 않으므로 이후 발행한 글에는 2번의 백필이 다시 필요하다.
@@ -320,7 +328,7 @@
 - **옛 에디터의 "임시저장"**: 옛 에디터는 `PUT /posts/:id` 에 `isPublished:false` + 전체 내용을 보낸다. 공개 글이면 **글이 비공개 초안으로 내려간다**(첫 공개 시각 `published_at` 은 보존). 새 에디터에서 만든 작업본이 있으면 요청에 없는 내용(제목 · 본문 · 카테고리 · 태그 중 요청에 없는 것)을 작업본에서 합친 뒤 작업본을 지운다. 옛 에디터를 쓰는 동안은 공개 글을 "임시저장" 하지 않는다.
 - **옛 에디터로 공개 글 수정**: 공개본을 바로 고친다(옛 동작). 이때 작업본이 있으면 남고 `isStale` 이 된다.
 - **예약 글은 옛 bblog 가 도는 동안 만들지 않는 편이 안전하다**: 옛 bblog 의 목록 요청은 admin 쿠키가 실려도 `isPublished=true&isHide=false` 레거시 불리언이 시각 조건(`published_at <= now`)으로 걸러지므로 예약 글이 목록 · 사이트맵에 섞이지 않는다(2026-12-16 변경). 그러나 admin 쿠키로 옛 bblog 의 해당 글 상세를 열면 상세는 admin 에게 보이고, 옛 bblog 의 상세 ISR 캐시에 남을 수 있다.
-- **응답 변화(옛 소비자가 읽는 키는 그대로)**: 목록 정렬이 `published_at DESC` 로(백필이 `published_at = created_at` 이라 기존 글 순서는 같다), 검색이 제목 · 본문 · 태그로 넓어지고 `keyword` 가 100자로 제한되며, 조회수는 공개 글에서만 오른다. 댓글 목록은 없는 글이나 비공개 글에 비admin 이 요청하면 404 다(옛 bblog 는 존재하는 공개 글에서만 부른다). 프로필 응답에서 `email` 이 빠졌다(옛 bblog 의 해당 화면은 어떤 라우트에도 렌더되지 않는다).
+- **응답 변화(옛 소비자가 읽는 키는 그대로)**: 목록 정렬이 `published_at DESC` 로(백필이 `published_at = created_at` 이라 기존 글 순서는 같다), 검색이 제목 · 본문 · 태그로 넓어지고 `keyword` 가 100자로 제한되며, 조회수는 공개 글에서만 오른다. 댓글 목록은 없는 글이나 비공개 글에 비admin 이 요청하면 404 다(옛 bblog 는 존재하는 공개 글에서만 부른다). 프로필 응답에서 `email` 이 빠졌다(옛 bblog 의 해당 화면은 어떤 라우트에도 렌더되지 않는다). 태그 목록은 비admin 에게 공개 글이 붙은 태그만 준다(옛 bblog 의 에디터 태그 선택은 `credentials: 'include'` 클라이언트 fetch 라 admin 으로 전체를 받는다). `PUT /posts/:id` 의 `tagIds` 는 50개까지다.
 - **`GET /api/blog/tools`**: 옛 bblog 는 부르지 않는다. 새 bblog(`getSiteTools()`)가 올라간 뒤부터 쓰인다. 새 bblog 는 이 엔드포인트와 `/posts/feed` · `/admin/*` · 새 응답 필드가 없으면 동작하지 않으므로 반영 순서는 스키마 → b-hub → bblog 다.
 
 ## 관련 문서

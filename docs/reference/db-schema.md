@@ -76,8 +76,8 @@
 | `site_tools` | 신규 테이블(TOOLS). unique `uq_site_tools_slug`(`slug`), 인덱스 `idx_site_tools_hide_sort`(`is_hide`,`sort_order`) | `db:push` | 반영 완료. 7행 시드는 `scripts/seed-site-tools.ts`(멱등) |
 | `posts` | `description` text → **longtext** | `scripts/widen-post-description.ts`(백업 뒤 `ALTER TABLE posts MODIFY description longtext NOT NULL`) — **`db:push` 로 하지 않았다** | 반영 완료. drizzle-kit push 가 text → longtext 변경을 `truncate table posts` 로 처리하려 했다(적용 전 미리 보기에서 발견하고 중단). 기록: [../bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md](../bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md). 백업 파일은 `drizzle/` 아래(gitignore) |
 
-- **값 백필**: `scripts/backfill-post-published-at.ts` 가 `isPublished = 1 AND published_at IS NULL` 인 글의 `published_at` 을 `created_at` 으로 채운다(2026-12-16 28건 실행, 재실행 대상 0건 확인). 옛 코드는 새 글을 발행해도 `published_at` 을 채우지 않으므로 새 코드를 올리기 직전에 한 번 더 돌린다.
-- **`published_at` NULL 의미**: 발행됐는데(`isPublished = 1`) NULL 이면 공개 판정에서 예약(미공개)으로 취급된다(`lib/post-visibility.ts` fail-closed). 백필이 끝나면 이런 행이 없다.
+- **값 백필**: `scripts/backfill-post-published-at.ts` 가 `isPublished = 1 AND published_at IS NULL` 인 글의 `published_at` 을 `created_at` 으로 채운다(2026-12-16 28건 실행, 재실행 대상 0건 확인). 옛 코드는 새 글을 발행해도 `published_at` 을 채우지 않으므로 새 코드를 올리기 직전과 **직후**에 한 번씩 더 돌린다(직후 실행이 백필과 배포 사이에 옛 코드로 발행된 글을 잡는다).
+- **`published_at` NULL 의미**: 발행됐는데(`isPublished = 1`) NULL 이면 공개 판정에서 예약(미공개)으로 취급된다(`lib/post-visibility.ts` fail-closed). 상태 필터 · 개수의 `scheduled` 도 이 행을 넣어 표시와 같다. 백필이 끝나면 이런 행이 없다.
 - **`post_drafts` 불변**: 작업본은 공개본(`isPublished = 1`)이 있는 글에만 존재한다. 초안 · 예약 글의 임시저장은 본행을 제자리에서 고친다.
 
 ### 2026-12-13 프로덕션 반영 이력 (메일 계정 순서)

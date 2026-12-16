@@ -41,6 +41,8 @@ const GUEST = null
 const AUTHOR = { userId: 'author-1', isAdmin: false }
 const OTHER_USER = { userId: 'user-9', isAdmin: false }
 const ADMIN = { userId: 'admin-1', isAdmin: true }
+const COMMENT_OWNER = { userId: 'user-1', isAdmin: false }
+const NON_OWNER = { userId: 'other-user', isAdmin: false }
 
 const createMockDb = () => ({
     getCommentTargetPost: mock((postId: number) => Promise.resolve(TARGET_POSTS.get(postId) ?? null)),
@@ -104,7 +106,7 @@ describe('createCommentService', () => {
     test('update는 자신의 댓글을 수정한다', async () => {
         const { db, service } = createService()
 
-        const result = await service.update(1, 'user-1', { comment: 'Updated' })
+        const result = await service.update(1, COMMENT_OWNER, { comment: 'Updated' })
         expect(result.success).toBe(true)
         expect(db.updateComment).toHaveBeenCalledWith(1, { comment: 'Updated' })
     })
@@ -112,7 +114,7 @@ describe('createCommentService', () => {
     test('update는 존재하지 않는 댓글에 not_found를 반환한다', async () => {
         const { service } = createService()
 
-        const result = await service.update(999, 'user-1', { comment: 'Updated' })
+        const result = await service.update(999, COMMENT_OWNER, { comment: 'Updated' })
         expect(result.success).toBe(false)
         expect(!result.success && result.reason).toBe('not_found')
     })
@@ -120,7 +122,7 @@ describe('createCommentService', () => {
     test('update는 다른 사용자의 댓글에 not_owner를 반환한다', async () => {
         const { service } = createService()
 
-        const result = await service.update(1, 'other-user', { comment: 'Hack' })
+        const result = await service.update(1, NON_OWNER, { comment: 'Hack' })
         expect(result.success).toBe(false)
         expect(!result.success && result.reason).toBe('not_owner')
     })
@@ -128,7 +130,7 @@ describe('createCommentService', () => {
     test('delete는 자신의 댓글을 삭제한다', async () => {
         const { db, service } = createService()
 
-        const result = await service.delete(1, 'user-1')
+        const result = await service.delete(1, COMMENT_OWNER)
         expect(result.success).toBe(true)
         expect(db.deleteComment).toHaveBeenCalledWith(1)
     })
@@ -136,7 +138,7 @@ describe('createCommentService', () => {
     test('delete는 존재하지 않는 댓글에 not_found를 반환한다', async () => {
         const { service } = createService()
 
-        const result = await service.delete(999, 'user-1')
+        const result = await service.delete(999, COMMENT_OWNER)
         expect(result.success).toBe(false)
         expect(!result.success && result.reason).toBe('not_found')
     })
@@ -144,7 +146,7 @@ describe('createCommentService', () => {
     test('delete는 다른 사용자의 댓글에 not_owner를 반환한다', async () => {
         const { service } = createService()
 
-        const result = await service.delete(1, 'other-user')
+        const result = await service.delete(1, NON_OWNER)
         expect(result.success).toBe(false)
         expect(!result.success && result.reason).toBe('not_owner')
     })
@@ -310,12 +312,46 @@ describe('createCommentService 공개가 아닌 글의 댓글 (누출 방지)', 
     })
 })
 
+describe('createCommentService 공개가 아닌 글에 달린 자기 댓글의 수정 · 삭제', () => {
+    const createServiceWithCommentOn = (postId: number) => {
+        const db = createMockDb()
+        db.getCommentById = mock((id: number) => Promise.resolve(id === 1 ? { ...mockComment, postId } : null))
+        return { db, ...createService(db) }
+    }
+
+    test.each(NON_PUBLIC_POST_IDS)('예약 · 초안 · 숨김 글(postId %d)의 자기 댓글은 수정 · 삭제가 post_not_found 이고 쓰지 않는다', async (postId) => {
+        const { db, service } = createServiceWithCommentOn(postId)
+
+        expect(await service.update(1, COMMENT_OWNER, { comment: 'edit' })).toEqual({ success: false, reason: 'post_not_found' })
+        expect(await service.delete(1, COMMENT_OWNER)).toEqual({ success: false, reason: 'post_not_found' })
+        expect(db.updateComment).not.toHaveBeenCalled()
+        expect(db.deleteComment).not.toHaveBeenCalled()
+    })
+
+    test('admin 은 공개가 아닌 글의 자기 댓글도 글 상태 조회 없이 고치고 지운다', async () => {
+        const db = createMockDb()
+        db.getCommentById = mock((id: number) => Promise.resolve(id === 1 ? { ...mockComment, userId: 'admin-1', postId: DRAFT_POST_ID } : null))
+        const { service } = createService(db)
+
+        expect(await service.update(1, ADMIN, { comment: 'memo' })).toEqual({ success: true, postId: DRAFT_POST_ID })
+        expect(await service.delete(1, ADMIN)).toEqual({ success: true, postId: DRAFT_POST_ID })
+        expect(db.getCommentTargetPost).not.toHaveBeenCalled()
+    })
+
+    test('남의 댓글이면 글 상태를 조회하지 않고 not_owner 다', async () => {
+        const { db, service } = createServiceWithCommentOn(DRAFT_POST_ID)
+
+        expect(await service.update(1, NON_OWNER, { comment: 'x' })).toEqual({ success: false, reason: 'not_owner' })
+        expect(db.getCommentTargetPost).not.toHaveBeenCalled()
+    })
+})
+
 describe('createCommentService 쓰기 응답의 postId', () => {
     test('수정 · 삭제 결과에 댓글이 달린 글의 postId 가 붙는다', async () => {
         const { service } = createService()
 
-        expect(await service.update(1, 'user-1', { comment: 'Updated' })).toEqual({ success: true, postId: 1 })
-        expect(await service.delete(1, 'user-1')).toEqual({ success: true, postId: 1 })
+        expect(await service.update(1, COMMENT_OWNER, { comment: 'Updated' })).toEqual({ success: true, postId: 1 })
+        expect(await service.delete(1, COMMENT_OWNER)).toEqual({ success: true, postId: 1 })
     })
 
     test('admin 삭제 · 숨김 결과는 기존 키 뒤에 postId 가 붙는다', async () => {

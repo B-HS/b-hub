@@ -466,10 +466,12 @@ describe('composeBlog postDb.getPostList 상태 필터 (admin)', () => {
         expect(countQuery.params.slice(0, 2)).toEqual([true, false])
     })
 
-    test('scheduled 는 공개 대상이지만 발행 시각이 미래인 글이다', async () => {
+    test('scheduled 는 공개 대상이지만 발행 시각이 미래이거나 비어 있는 글이다(표시 상태와 같은 판정)', async () => {
         const { countQuery } = await listByStatus('scheduled')
 
-        expect(countQuery.sql).toContain('`posts`.`isPublished` = ? and `posts`.`isHide` = ? and `posts`.`published_at` > ?')
+        expect(countQuery.sql).toContain(
+            '`posts`.`isPublished` = ? and `posts`.`isHide` = ? and (`posts`.`published_at` is null or `posts`.`published_at` > ?)',
+        )
         expect(countQuery.params.slice(0, 2)).toEqual([true, false])
         expect(findBoundDatetimes(countQuery.params)).toHaveLength(1)
     })
@@ -775,7 +777,7 @@ describe('composeBlog postDb.getPostById / getPostIdById', () => {
     test('상세 조회도 상관 서브쿼리 한 번으로 태그를 집계한다', async () => {
         const { composed, queries } = createRecordingCompose(() => [[...POST_LIST_ROW, 0]])
 
-        const post = await composed.postService.getByIdWithoutView(1)
+        const post = await composed.postService.getByIdWithoutView(1, { publicOnly: false })
 
         expect(queries).toHaveLength(1)
         expect(queries[0].sql).not.toContain('post_tags_agg')
@@ -933,6 +935,17 @@ describe('composeBlog categoryDb / tagDb 생성', () => {
     })
 })
 
+describe('composeBlog messageDb.getUserProfile', () => {
+    test('공개 프로필 조회는 email 을 SELECT 하지 않고 서비스 결과에도 없다', async () => {
+        const { composed, queries } = createRecordingCompose(() => [['user-1', 'Name', null, 2, 3]])
+
+        const profile = await composed.messageService.getUserProfile('user-1')
+
+        expect(queries[0].sql).not.toContain('email')
+        expect(profile).toEqual({ id: 'user-1', name: 'Name', image: null, followersCount: 2, followingCount: 3 })
+    })
+})
+
 describe('composeBlog categoryDb / tagDb 공개 글 수', () => {
     const PUBLIC_COUNT_CONDITION_SQL = '(`posts`.`isPublished` = ? and `posts`.`isHide` = ? and `posts`.`published_at` <= ?)'
 
@@ -964,7 +977,7 @@ describe('composeBlog categoryDb / tagDb 공개 글 수', () => {
         const { composed, queries } = createRecordingCompose(() => [[1, 'TypeScript', 4]])
         const before = new Date()
 
-        const result = await composed.tagDb.getTagList()
+        const result = await composed.tagDb.getTagList({ publicOnly: false })
         const after = new Date()
 
         expect(queries).toHaveLength(1)
@@ -975,6 +988,19 @@ describe('composeBlog categoryDb / tagDb 공개 글 수', () => {
         expectBoundBetween(queries[0].params, before, after)
         expect(Object.keys(result[0])).toEqual(['tagId', 'tag', 'postCount'])
         expect(result).toEqual([{ tagId: 1, tag: 'TypeScript', postCount: 4 }])
+    })
+
+    test('공개 범위 태그 목록은 공개 글이 하나 이상 붙은 태그만 고르고 글 수와 같은 요청 시각을 쓴다', async () => {
+        const { composed, queries } = createRecordingCompose(() => [[1, 'TypeScript', 4]])
+
+        await composed.tagDb.getTagList({ publicOnly: true })
+
+        const tagSubqueryCondition = `(\`post_tags\`.\`tagId\` = \`tags\`.\`tagId\` and ${PUBLIC_COUNT_CONDITION_SQL})`
+        expect(queries[0].sql).toEndWith(
+            `from \`tags\` where exists (select \`post_tags\`.\`postId\` from \`post_tags\` inner join \`posts\` on \`post_tags\`.\`postId\` = \`posts\`.\`postId\` where ${tagSubqueryCondition})`,
+        )
+        const [countBound, existsBound] = findBoundDatetimes(queries[0].params)
+        expect(existsBound).toBe(countBound)
     })
 })
 
@@ -1133,10 +1159,10 @@ describe('composeBlog postService.getByIdWithoutView 공개 조회(썸네일)', 
         expect(await lookup(rows.hidden)).toBeNull()
     })
 
-    test('publicOnly 가 없으면 상태와 무관하게 행을 주고 조회수를 올리지 않는다', async () => {
+    test('publicOnly: false 를 명시해야 상태와 무관하게 행을 주고 조회수를 올리지 않는다', async () => {
         const { composed, queries } = createRecordingCompose(createDetailResponder(createDetailRow({ publishedAt: FUTURE_PUBLISHED_AT })))
 
-        const post = await composed.postService.getByIdWithoutView(10)
+        const post = await composed.postService.getByIdWithoutView(10, { publicOnly: false })
 
         expect(post!.postId).toBe(10)
         expect(queries).toHaveLength(1)
@@ -1151,10 +1177,21 @@ const WRITE_CONTENT = { title: '새 제목', description: '새 본문', category
 const IN_PLACE_GUARD_SQL = '(`posts`.`isPublished` = ? or `posts`.`published_at` is null or `posts`.`published_at` > ?)'
 
 const respondLockedWrite =
-    ({ post, draft = null, affectedRows = 1 }: { post: unknown[] | null; draft?: unknown[] | null; affectedRows?: number }) =>
+    ({
+        post,
+        draft = null,
+        affectedRows = 1,
+        currentTagIds = [],
+    }: {
+        post: unknown[] | null
+        draft?: unknown[] | null
+        affectedRows?: number
+        currentTagIds?: number[]
+    }) =>
     (sqlText: string) => {
         if (sqlText.includes('for update')) return post ? [post] : []
         if (sqlText.startsWith('select') && sqlText.includes('from `post_drafts`')) return draft ? [draft] : []
+        if (sqlText.startsWith('select') && sqlText.includes('from `post_tags`')) return currentTagIds.map((tagId) => [tagId])
         if (sqlText.startsWith('select') && sqlText.includes('from `categories`')) return [[2]]
         if (sqlText.startsWith('select') && sqlText.includes('from `tags`')) return [[3], [7]]
         return [{ affectedRows, insertId: 42 }]
@@ -1247,8 +1284,10 @@ describe('composeBlog postDb 쓰기 경로 (잠금 · 조건부 갱신)', () => 
         expect(queries.some((query) => query.sql.includes('`post_tags`') || query.sql.startsWith('delete from `post_drafts`'))).toBe(false)
     })
 
-    test('변경 발행은 본행을 쓰고 작업본을 지우며 존재하는 태그만 다시 건다', async () => {
-        const { composed, queries } = createRecordingCompose(respondLockedWrite({ post: LOCKED_PUBLISHED_POST_ROW, draft: LOCKED_DRAFT_ROW }))
+    test('변경 발행은 본행을 쓰고 작업본을 지우며 존재하는 태그만 다시 건다(빠진 태그만 지우고 새 태그만 넣는다)', async () => {
+        const { composed, queries } = createRecordingCompose(
+            respondLockedWrite({ post: LOCKED_PUBLISHED_POST_ROW, draft: LOCKED_DRAFT_ROW, currentTagIds: [3, 9] }),
+        )
 
         const result = await composed.postService.publish(7, { content: WRITE_CONTENT, revision: '3.4', force: false })
 
@@ -1260,8 +1299,19 @@ describe('composeBlog postDb 쓰기 경로 (잠금 · 조건부 갱신)', () => 
         expect(update.sql).not.toContain(IN_PLACE_GUARD_SQL)
         expect(update.params).toContain('2000-01-01 00:00:00.000')
         expect(findQuery(queries, 'delete from `post_drafts`')!.params).toEqual([7])
-        expect(findQuery(queries, 'delete from `post_tags`')!.params).toEqual([7])
-        expect(findQuery(queries, 'insert into `post_tags`')!.params).toEqual([7, 3, 7, 7])
+        const tagDelete = findQuery(queries, 'delete from `post_tags`')!
+        expect(tagDelete.sql).toBe('delete from `post_tags` where (`post_tags`.`postId` = ? and `post_tags`.`tagId` in (?))')
+        expect(tagDelete.params).toEqual([7, 9])
+        expect(findQuery(queries, 'insert into `post_tags`')!.params).toEqual([7, 7])
+    })
+
+    test('태그가 그대로인 저장은 post_tags 를 읽기만 하고 지우거나 넣지 않는다(자동 저장의 잠금 경합 축소)', async () => {
+        const { composed, queries } = createRecordingCompose(respondLockedWrite({ post: LOCKED_DRAFT_POST_ROW, currentTagIds: [3, 7] }))
+
+        await composed.postService.saveDraft(7, { ...WRITE_CONTENT, revision: '3.0', force: false })
+
+        const tagQueries = queries.filter((query) => query.sql.includes('`post_tags`'))
+        expect(tagQueries.map((query) => query.sql)).toEqual(['select `tagId` from `post_tags` where `post_tags`.`postId` = ?'])
     })
 
     test('예약 취소는 published_at 을 NULL 로 쓴다', async () => {

@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { createTagRoute } from '../../../route/blog/tag'
 
 const createMockDb = () => ({
-    getTagList: mock(() => Promise.resolve([{ tagId: 1, tag: 'TypeScript', postCount: 4 }])),
+    getTagList: mock((_options: { publicOnly: boolean }) => Promise.resolve([{ tagId: 1, tag: 'TypeScript', postCount: 4 }])),
     createTag: mock((tag: string) => Promise.resolve({ tagId: 2, tag })),
 })
 
@@ -26,15 +26,32 @@ describe('GET /blog/tags', () => {
         expect(body.data.tags).toHaveLength(1)
     })
 
-    test('항목은 기존 키 뒤에 공개 글 수 postCount 를 붙이고 세션 없이도 같은 응답이다', async () => {
-        const { app, getSession } = createApp(createMockDb(), null)
+    test('항목은 기존 키 뒤에 공개 글 수 postCount 를 붙인다', async () => {
+        const { app } = createApp(createMockDb(), null)
 
         const body = await (await app.request('/blog/tags')).json()
 
         expect(Object.keys(body.data)).toEqual(['tags'])
         expect(Object.keys(body.data.tags[0])).toEqual(['tagId', 'tag', 'postCount'])
         expect(body.data.tags[0]).toEqual({ tagId: 1, tag: 'TypeScript', postCount: 4 })
-        expect(getSession).not.toHaveBeenCalled()
+    })
+
+    test('손님 · 일반 사용자는 공개 글이 붙은 태그만 받는다(비공개 글에만 쓰인 태그 이름을 숨김)', async () => {
+        for (const session of [null, userSession]) {
+            const { app, db } = createApp(createMockDb(), session)
+
+            await app.request('/blog/tags')
+
+            expect(db.getTagList).toHaveBeenCalledWith({ publicOnly: true })
+        }
+    })
+
+    test('admin 은 공개 글이 없는 태그까지 전부 받는다(에디터 태그 선택용)', async () => {
+        const { app, db } = createApp()
+
+        await app.request('/blog/tags')
+
+        expect(db.getTagList).toHaveBeenCalledWith({ publicOnly: false })
     })
 })
 

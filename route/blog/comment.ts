@@ -83,7 +83,7 @@ export const createCommentRoute = (deps: CommentRouteDeps) => {
             if (isNaN(id)) throw createAppError('BLOG_COMMENT_NOT_FOUND')
 
             const input = c.req.valid('json' as never) as z.infer<typeof commentUpdateSchema>
-            const result = await deps.commentService.update(id, session.user.id, input)
+            const result = await deps.commentService.update(id, toCommentViewer(session.user), input)
             if (!result.success) throw createAppError('BLOG_COMMENT_NOT_FOUND')
 
             return c.json(successResponse({ success: true, postId: result.postId }))
@@ -107,7 +107,7 @@ export const createCommentRoute = (deps: CommentRouteDeps) => {
             const id = Number(c.req.param('id'))
             if (isNaN(id)) throw createAppError('BLOG_COMMENT_NOT_FOUND')
 
-            const result = await deps.commentService.delete(id, session.user.id)
+            const result = await deps.commentService.delete(id, toCommentViewer(session.user))
             if (!result.success) throw createAppError('BLOG_COMMENT_NOT_FOUND')
 
             return c.json(successResponse({ success: true, postId: result.postId }))

@@ -226,26 +226,25 @@ describe('GET /blog/posts/:id 추가 케이스', () => {
 })
 
 describe('공개 가시성 강제 (A-5 · 예약 발행)', () => {
-    test('비로그인 목록 요청은 isPublished · isHide · status 를 지우고 publicOnly 로 조회한다', async () => {
+    test('비로그인 목록 요청은 쿼리를 그대로 넘기고 publicOnly 로 조회한다(공개 범위 강제는 서비스 한 곳)', async () => {
         const deps = createMockDeps()
         deps.getSession = mock(() => Promise.resolve(null))
         const { app } = createApp(deps)
 
         const res = await app.request('/blog/posts?isPublished=false&isHide=true&status=draft')
         expect(res.status).toBe(200)
-        expect(deps.postService.list).toHaveBeenCalledWith(
-            expect.objectContaining({ isPublished: undefined, isHide: undefined, status: undefined }),
-            { publicOnly: true },
-        )
+        expect(deps.postService.list).toHaveBeenCalledWith(expect.objectContaining({ isPublished: false, isHide: true, status: 'draft' }), {
+            publicOnly: true,
+        })
     })
 
-    test('일반 사용자 목록 요청도 공개 범위로만 조회한다', async () => {
+    test('일반 사용자 목록 요청도 publicOnly 로 조회한다', async () => {
         const deps = createMockDeps()
         deps.getSession = mock(() => Promise.resolve({ user: { id: 'user-1', role: 'user' } }))
         const { app } = createApp(deps)
 
         await app.request('/blog/posts?isPublished=false&status=scheduled')
-        expect(deps.postService.list).toHaveBeenCalledWith(expect.objectContaining({ isPublished: undefined, status: undefined }), {
+        expect(deps.postService.list).toHaveBeenCalledWith(expect.objectContaining({ isPublished: false, status: 'scheduled' }), {
             publicOnly: true,
         })
     })

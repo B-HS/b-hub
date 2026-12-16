@@ -8,6 +8,10 @@ import type { AdminContext, AdminGetSession } from '../guard'
 import { requireAdminPage } from '../guard'
 import type { AdminDb } from '../db'
 import { POST_LIST_STATUSES, formatRevision, type PostListStatus, type PostStatus } from '../../../lib/post-visibility'
+import { isAppError } from '../../../lib/error'
+import type { PostFlag, PostService } from '../../../service/domain/blog/post'
+
+type AdminPostService = Pick<PostService, 'toggleFlag'>
 
 type PostRow = Awaited<ReturnType<AdminDb['listPosts']>>['rows'][number]
 type CommentRow = Awaited<ReturnType<AdminDb['listComments']>>['rows'][number]
@@ -402,7 +406,17 @@ const ImagesPage: FC<{
     </AdminShell>
 )
 
-export const createBlogRoute = (deps: { getSession: AdminGetSession; adminDb: AdminDb }) => {
+const togglePostFlag = async (postService: AdminPostService | undefined, postId: number, flag: PostFlag) => {
+    if (!postService) return 'not_configured'
+    try {
+        return (await postService.toggleFlag(postId, flag)) ? null : 'not_found'
+    } catch (error) {
+        if (isAppError(error) && error.code === 'VALIDATION_ERROR') return 'validation'
+        throw error
+    }
+}
+
+export const createBlogRoute = (deps: { getSession: AdminGetSession; adminDb: AdminDb; postService?: AdminPostService }) => {
     const app = new Hono<AdminContext>()
     app.use('*', requireAdminPage(deps.getSession))
 
@@ -444,12 +458,12 @@ export const createBlogRoute = (deps: { getSession: AdminGetSession; adminDb: Ad
         )
     })
 
-    const togglePost = (flag: 'isPublished' | 'isHide' | 'isNotice' | 'isComment') => async (c: Context<AdminContext>) => {
+    const togglePost = (flag: PostFlag) => async (c: Context<AdminContext>) => {
         const id = parseIntOr(c.req.param('id'), 0)
         const body = await c.req.parseBody<{ returnTo?: string }>()
         const returnTo = sanitizeReturn(body.returnTo, '/admin/blog/posts')
-        const result = id > 0 ? await deps.adminDb.togglePostFlag(id, flag) : null
-        if (result && !result.success) return c.redirect(flashPath(returnTo, 'err', result.reason), 303)
+        const failure = id > 0 ? await togglePostFlag(deps.postService, id, flag) : null
+        if (failure) return c.redirect(flashPath(returnTo, 'err', failure), 303)
         return c.redirect(flashPath(returnTo), 303)
     }
     app.post('/posts/:id/publish', togglePost('isPublished'))

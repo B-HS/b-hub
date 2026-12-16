@@ -40,6 +40,7 @@ app.route(
             triggerMailSync,
             csrfSecret: getEnv().BETTER_AUTH_SECRET,
             metricsTokenService: composed.metricsTokenService,
+            postService: composed.postService,
             storage: {
                 deleteObject: (key: string) => composed.storageService.del(key),
                 deleteGdriveObject: async (fileId: string) => {
