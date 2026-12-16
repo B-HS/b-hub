@@ -12,6 +12,7 @@ const sampleTools = [
     {
         id: 1,
         slug: 'storage',
+        section: 'tools',
         label: 'Storage',
         href: 'https://storage.example.com',
         icon: 'box',
@@ -23,6 +24,7 @@ const sampleTools = [
     {
         id: 2,
         slug: 'mail',
+        section: 'tools',
         label: 'Mail',
         href: 'https://mail.example.com',
         icon: 'mail',
@@ -34,6 +36,7 @@ const sampleTools = [
     {
         id: 3,
         slug: 'cal',
+        section: 'tools',
         label: 'Calendar',
         href: 'https://cal.example.com',
         icon: 'calendar',
@@ -56,7 +59,7 @@ const createApp = (overrides: Parameters<typeof stubAdminDb>[0] = {}, user: type
 const post = (app: Hono, path: string, body: Record<string, string> = {}) =>
     app.request(`/admin/blog/tools${path}`, { method: 'POST', body: new URLSearchParams(body) })
 
-const VALID_FORM = { slug: 'drive', label: 'Drive', href: 'https://drive.example.com', icon: 'cloud' }
+const VALID_FORM = { slug: 'drive', section: 'tools', label: 'Drive', href: 'https://drive.example.com', icon: 'cloud' }
 
 describe('GET /admin/blog/tools', () => {
     test('목록과 추가 폼, 허용 아이콘 전부를 렌더링한다', async () => {
@@ -145,6 +148,36 @@ describe('POST /admin/blog/tools (추가)', () => {
         const res = await post(createApp({ insertSiteTool }), '', VALID_FORM)
         expect(res.status).toBe(303)
         expect(res.headers.get('location')).toBe('/admin/blog/tools?flash=err&code=conflict')
+    })
+})
+
+describe('Tools section(about · tools)', () => {
+    const aboutRow = { ...sampleTools[0], id: 9, slug: 'github', section: 'about', label: 'GitHub', href: 'https://github.com/B-HS', icon: 'github' }
+
+    test('section 선택과 열을 그리고, up · down 은 같은 section 안에서만 보인다', async () => {
+        const html = await (await createApp({ listSiteTools: () => Promise.resolve([aboutRow, ...sampleTools]) }).request('/admin/blog/tools')).text()
+        expect(html).toContain('name="section"')
+        expect(html).toContain('value="about"')
+        expect(html).not.toContain('/admin/blog/tools/9/up')
+        expect(html).not.toContain('/admin/blog/tools/9/down')
+        expect(html).not.toContain('/admin/blog/tools/1/up')
+    })
+
+    test('mailto 는 about 에서만 받는다', async () => {
+        const insertSiteTool = mock(() => Promise.resolve({ success: true as const }))
+        const app = createApp({ insertSiteTool })
+        const email = { ...VALID_FORM, slug: 'email', href: 'mailto:hs@gumyo.net', icon: 'mail' }
+        expect((await post(app, '', { ...email, section: 'tools' })).headers.get('location')).toContain('code=validation')
+        expect((await post(app, '', { ...email, section: 'about', href: 'mailto:' })).headers.get('location')).toContain('code=validation')
+        expect((await post(app, '', { ...email, section: 'about' })).headers.get('location')).toBe('/admin/blog/tools?flash=ok')
+        expect(insertSiteTool.mock.calls).toEqual([[{ ...email, section: 'about' }]])
+    })
+
+    test('허용 목록 밖 section 은 거부한다', async () => {
+        const insertSiteTool = mock(() => Promise.resolve({ success: true as const }))
+        const res = await post(createApp({ insertSiteTool }), '', { ...VALID_FORM, section: 'footer' })
+        expect(res.headers.get('location')).toContain('code=validation')
+        expect(insertSiteTool).not.toHaveBeenCalled()
     })
 })
 

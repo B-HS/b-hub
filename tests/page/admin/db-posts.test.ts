@@ -120,7 +120,7 @@ describe('listPosts status 필터', () => {
     })
 })
 
-type SiteToolRow = { id: number; sortOrder: number }
+type SiteToolRow = { id: number; section?: string; sortOrder: number }
 
 const createToolDb = ({
     tools = [],
@@ -166,7 +166,7 @@ const createToolDb = ({
     return { writes, adminDb: createAdminDb(executor as unknown as Database, undefined, () => NOW) }
 }
 
-const TOOL_INPUT = { slug: 'drive', label: 'Drive', href: 'https://drive.example.com', icon: 'cloud' } as const
+const TOOL_INPUT = { slug: 'drive', section: 'tools', label: 'Drive', href: 'https://drive.example.com', icon: 'cloud' } as const
 
 describe('site_tools 관리 메서드', () => {
     test('insertSiteTool 은 맨 뒤 sort_order 로 넣는다', async () => {
@@ -213,6 +213,24 @@ describe('site_tools 관리 메서드', () => {
         await adminDb.moveSiteTool(2, 'down')
         await adminDb.moveSiteTool(99, 'down')
         expect(writes).toEqual([])
+    })
+
+    test('moveSiteTool 은 같은 section 안에서만 자리를 바꾼다', async () => {
+        const { adminDb, writes } = createToolDb({
+            tools: [
+                { id: 1, section: 'about', sortOrder: 10 },
+                { id: 2, section: 'tools', sortOrder: 10 },
+                { id: 3, section: 'about', sortOrder: 20 },
+                { id: 4, section: 'tools', sortOrder: 20 },
+            ],
+        })
+        await adminDb.moveSiteTool(2, 'up')
+        expect(writes).toEqual([])
+        await adminDb.moveSiteTool(3, 'up')
+        expect(writes.map((write) => [(write.payload as Row).where, (write.payload as Row).sortOrder])).toEqual([
+            [[3], 10],
+            [[1], 20],
+        ])
     })
 
     test('moveSiteTool 아래로는 이미 정렬된 값 중 바뀌는 두 행만 갱신한다', async () => {

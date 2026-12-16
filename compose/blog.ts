@@ -17,12 +17,16 @@ import { createCommentService } from '../service/domain/blog/comment'
 import { createMessageService } from '../service/domain/blog/message'
 import { createBlogImageService } from '../service/domain/blog/blog-image'
 import { createToolService } from '../service/domain/blog/tool'
+import { createSiteLinkService, type SiteLinkWriteStore } from '../service/domain/blog/site-link'
+import type { SiteLinkSection } from '../lib/site-link-section'
 import type { ComposeBlogArgs, Db } from './types'
 
 type DbTransaction = Parameters<Parameters<Db['transaction']>[0]>[0]
 
 const FEED_DESCRIPTION_HEAD_LENGTH = 4000
 const ADJACENT_POST_LIMIT = 1
+const SITE_TOOLS_SECTION = 'tools' satisfies SiteLinkSection
+const SITE_LINK_SLUG_SUFFIX_LENGTH = 8
 
 const createPostTagsJsonExpression = () =>
     sql<
@@ -149,6 +153,43 @@ const createTagHasPublicPostCondition = (now: Date) => {
 const createMessageImageOrder = () => {
     const { messageImages } = schema
     return [messageImages.messageId, sql`${messageImages.order} IS NULL`, messageImages.order, messageImages.imageId]
+}
+
+const selectSiteLinks = (executor: Pick<Db, 'select'>) => {
+    const { siteTools } = schema
+    return executor
+        .select({
+            id: siteTools.id,
+            slug: siteTools.slug,
+            section: siteTools.section,
+            label: siteTools.label,
+            href: siteTools.href,
+            icon: siteTools.icon,
+            sortOrder: siteTools.sortOrder,
+            isHide: siteTools.isHide,
+        })
+        .from(siteTools)
+        .orderBy(asc(siteTools.sortOrder), asc(siteTools.id))
+}
+
+const createSiteLinkWriteStore = (tx: DbTransaction) => {
+    const { siteTools } = schema
+
+    return {
+        deleteSiteLinks: async (ids) => {
+            await tx.delete(siteTools).where(inArray(siteTools.id, ids))
+        },
+
+        updateSiteLink: async (id, values) => {
+            await tx.update(siteTools).set(values).where(eq(siteTools.id, id))
+        },
+
+        insertSiteLinks: async (values) => {
+            await tx.insert(siteTools).values(values)
+        },
+
+        listSiteLinks: async () => selectSiteLinks(tx),
+    } satisfies SiteLinkWriteStore
 }
 
 const createPostWriteStore = (tx: DbTransaction) => {
@@ -831,10 +872,39 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
                         sortOrder: siteTools.sortOrder,
                     })
                     .from(siteTools)
-                    .where(eq(siteTools.isHide, false))
+                    .where(and(eq(siteTools.isHide, false), eq(siteTools.section, SITE_TOOLS_SECTION)))
                     .orderBy(asc(siteTools.sortOrder), asc(siteTools.id))
             },
         },
+    })
+
+    const siteLinkService = createSiteLinkService({
+        db: {
+            getVisibleSiteLinks: async () => {
+                const { siteTools } = schema
+                return db
+                    .select({
+                        id: siteTools.id,
+                        slug: siteTools.slug,
+                        section: siteTools.section,
+                        label: siteTools.label,
+                        href: siteTools.href,
+                        icon: siteTools.icon,
+                        sortOrder: siteTools.sortOrder,
+                    })
+                    .from(siteTools)
+                    .where(eq(siteTools.isHide, false))
+                    .orderBy(asc(siteTools.sortOrder), asc(siteTools.id))
+            },
+            listSiteLinks: async () => selectSiteLinks(db),
+            runLockedSiteLinkWrite: async (write) =>
+                db.transaction(async (tx) => {
+                    const rows = await selectSiteLinks(tx).for('update')
+                    return write(rows, createSiteLinkWriteStore(tx))
+                }),
+        },
+        now,
+        createSlugSuffix: () => crypto.randomUUID().replaceAll('-', '').slice(0, SITE_LINK_SLUG_SUFFIX_LENGTH),
     })
 
     const adminDb = {
@@ -909,6 +979,7 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
         messageService,
         blogImageService,
         toolService,
+        siteLinkService,
         categoryDb,
         tagDb,
         adminDb,
