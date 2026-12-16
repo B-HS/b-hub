@@ -1,96 +1,269 @@
-import { and, desc, eq, inArray, isNull, like, notInArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, gt, inArray, isNull, like, lt, notInArray, or, sql } from 'drizzle-orm'
+import { QueryBuilder } from 'drizzle-orm/mysql-core'
 import * as schema from '../db/schema'
 import { escapeLikePattern } from '../lib/sql-utils'
-import { createPostService } from '../service/domain/blog/post'
+import { createPostStatusCondition, createPublicPostCondition, derivePostStatus, type PostListStatus } from '../lib/post-visibility'
+import type { PostListQuery } from '../dto/blog/post'
+import { createPostService, type PostListSort, type PostListVisibility } from '../service/domain/blog/post'
 import { createCommentService } from '../service/domain/blog/comment'
 import { createMessageService } from '../service/domain/blog/message'
 import { createBlogImageService } from '../service/domain/blog/blog-image'
 import type { ComposeBlogArgs } from './types'
+
+const FEED_DESCRIPTION_HEAD_LENGTH = 4000
+const ADJACENT_POST_LIMIT = 1
 
 const createPostTagsJsonExpression = () =>
     sql<
         { tagId: number; tag: string }[]
     >`(SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('tagId', ${schema.tags.tagId}, 'tag', ${schema.tags.tag})), JSON_ARRAY()) FROM ${schema.postTags} LEFT JOIN ${schema.tags} ON ${schema.postTags.tagId} = ${schema.tags.tagId} WHERE ${schema.postTags.postId} = ${schema.posts.postId})`
 
+const toBooleanFlag = (value: number | string | boolean) => Number(value) === 1
+
+const createCommentCountExpression = () =>
+    sql<number>`${new QueryBuilder()
+        .select({ count: sql`COUNT(*)` })
+        .from(schema.comments)
+        .where(eq(schema.comments.postId, schema.posts.postId))}`.mapWith(Number)
+
+const createHasDraftExpression = (isIncluded: boolean) =>
+    isIncluded
+        ? exists(
+              new QueryBuilder()
+                  .select({ postId: schema.postDrafts.postId })
+                  .from(schema.postDrafts)
+                  .where(eq(schema.postDrafts.postId, schema.posts.postId)),
+          ).mapWith(toBooleanFlag)
+        : sql`FALSE`.mapWith(toBooleanFlag)
+
+const createDraftSavedAtExpression = () =>
+    sql`${new QueryBuilder().select({ savedAt: schema.postDrafts.savedAt }).from(schema.postDrafts).where(eq(schema.postDrafts.postId, schema.posts.postId))}`
+
+const createPostListSelection = (includeDraftFlag: boolean) => {
+    const { posts, categories } = schema
+    return {
+        postId: posts.postId,
+        categoryId: posts.categoryId,
+        categoryName: categories.category,
+        title: posts.title,
+        description: posts.description,
+        updatedAt: posts.updatedAt,
+        createdAt: posts.createdAt,
+        publishedAt: posts.publishedAt,
+        views: posts.views,
+        isPublished: posts.isPublished,
+        isHide: posts.isHide,
+        isNotice: posts.isNotice,
+        isComment: posts.isComment,
+        tags: createPostTagsJsonExpression(),
+        commentCount: createCommentCountExpression(),
+        hasDraft: createHasDraftExpression(includeDraftFlag),
+    }
+}
+
+const createListVisibilityCondition = (visibility: PostListVisibility, now: Date) => {
+    const { posts } = schema
+    if (visibility.scope === 'public') return createPublicPostCondition(now)
+    if (visibility.scope === 'status') return createPostStatusCondition(visibility.status, now)
+
+    return and(
+        visibility.isPublished !== undefined ? eq(posts.isPublished, visibility.isPublished) : undefined,
+        visibility.isHide !== undefined ? eq(posts.isHide, visibility.isHide) : undefined,
+    )
+}
+
+const createKeywordCondition = (keyword: string) => {
+    const { posts, postTags, tags } = schema
+    const pattern = `%${escapeLikePattern(keyword)}%`
+    const tagNameMatch = new QueryBuilder()
+        .select({ postId: postTags.postId })
+        .from(postTags)
+        .innerJoin(tags, eq(postTags.tagId, tags.tagId))
+        .where(and(eq(postTags.postId, posts.postId), like(tags.tag, pattern)))
+
+    return or(like(posts.title, pattern), like(posts.description, pattern), exists(tagNameMatch))
+}
+
+const createTagCondition = (tagIds: number[], tagMatch: PostListQuery['tagMatch']) => {
+    const { posts, postTags } = schema
+    const postTagMatch = and(eq(postTags.postId, posts.postId), inArray(postTags.tagId, tagIds))
+    if (tagMatch === 'all') {
+        const matchedTagCount = new QueryBuilder()
+            .select({ count: sql`COUNT(DISTINCT ${postTags.tagId})` })
+            .from(postTags)
+            .where(postTagMatch)
+        return sql`${matchedTagCount} = ${tagIds.length}`
+    }
+
+    return exists(new QueryBuilder().select({ postId: postTags.postId }).from(postTags).where(postTagMatch))
+}
+
+const createListOrder = (sort: PostListSort) => {
+    const { posts } = schema
+    if (sort === 'updatedAt') return [desc(posts.updatedAt), desc(posts.postId)]
+    if (sort === 'draftSavedAt') return [desc(createDraftSavedAtExpression()), desc(posts.postId)]
+
+    return [desc(posts.publishedAt), desc(posts.postId)]
+}
+
+const createStatusCountExpression = (status: PostListStatus, now: Date) => {
+    const condition = createPostStatusCondition(status, now)
+    if (!condition) return sql<number>`COUNT(*)`.mapWith(Number)
+
+    return sql<number>`COUNT(CASE WHEN ${condition} THEN 1 END)`.mapWith(Number)
+}
+
 export const composeBlog = ({ db, env, storageService, imageProcessor }: ComposeBlogArgs) => {
+    const now = () => new Date()
+
     const postService = createPostService({
+        now,
+        imagePublicBaseUrl: storageService.getUrl(''),
         db: {
             getPostList: async (params) => {
-                const { posts, categories, postTags } = schema
+                const { posts, categories } = schema
+                const where = and(
+                    createListVisibilityCondition(params.visibility, params.now),
+                    params.keyword ? createKeywordCondition(params.keyword) : undefined,
+                    params.categoryId ? eq(posts.categoryId, params.categoryId) : undefined,
+                    params.tagIds.length > 0 ? createTagCondition(params.tagIds, params.tagMatch) : undefined,
+                    params.isNotice !== undefined ? eq(posts.isNotice, params.isNotice) : undefined,
+                )
 
-                let query = db
-                    .select({
-                        postId: posts.postId,
-                        categoryId: posts.categoryId,
-                        categoryName: categories.category,
-                        title: posts.title,
-                        description: posts.description,
-                        updatedAt: posts.updatedAt,
-                        createdAt: posts.createdAt,
-                        views: posts.views,
-                        isPublished: posts.isPublished,
-                        isHide: posts.isHide,
-                        isNotice: posts.isNotice,
-                        isComment: posts.isComment,
-                        tags: createPostTagsJsonExpression(),
-                    })
+                const listQuery = db
+                    .select(createPostListSelection(params.includeDraftFlag))
                     .from(posts)
                     .leftJoin(categories, eq(posts.categoryId, categories.categoryId))
-                    .$dynamic()
+                    .where(where)
+                    .orderBy(...createListOrder(params.sort))
+                    .limit(params.limit)
+                    .offset(params.offset)
 
-                const conditions = []
-
-                if (params.keyword) conditions.push(like(posts.title, `%${escapeLikePattern(params.keyword)}%`))
-                if (params.categoryId) conditions.push(eq(posts.categoryId, params.categoryId))
-                if (params.tagId) {
-                    query = query.leftJoin(postTags, eq(posts.postId, postTags.postId))
-                    conditions.push(eq(postTags.tagId, params.tagId))
-                }
-                if (params.isPublished !== undefined) conditions.push(eq(posts.isPublished, params.isPublished))
-                if (params.isHide !== undefined) conditions.push(eq(posts.isHide, params.isHide))
-                if (params.isNotice !== undefined) conditions.push(eq(posts.isNotice, params.isNotice))
-
-                if (conditions.length > 0) query = query.where(and(...conditions))
-
-                const listQuery = query.orderBy(desc(posts.createdAt), desc(posts.postId)).limit(params.limit).offset(params.offset)
-
-                let countQuery = db
+                const countQuery = db
                     .select({ count: sql<number>`COUNT(*)` })
                     .from(posts)
-                    .$dynamic()
-                if (params.tagId) countQuery = countQuery.leftJoin(postTags, eq(posts.postId, postTags.postId))
-                if (conditions.length > 0) countQuery = countQuery.where(and(...conditions))
+                    .where(where)
 
                 const [data, [{ count }]] = await Promise.all([listQuery, countQuery])
 
                 return { data, total: count }
             },
 
-            getPostById: async (id) => {
+            getPostById: async (id, options) => {
                 const { posts, categories } = schema
 
                 const [post] = await db
-                    .select({
-                        postId: posts.postId,
-                        categoryId: posts.categoryId,
-                        categoryName: categories.category,
-                        title: posts.title,
-                        description: posts.description,
-                        updatedAt: posts.updatedAt,
-                        createdAt: posts.createdAt,
-                        views: posts.views,
-                        isPublished: posts.isPublished,
-                        isHide: posts.isHide,
-                        isNotice: posts.isNotice,
-                        isComment: posts.isComment,
-                        tags: createPostTagsJsonExpression(),
-                    })
+                    .select({ ...createPostListSelection(options.includeDraftFlag), revision: posts.revision })
                     .from(posts)
                     .leftJoin(categories, eq(posts.categoryId, categories.categoryId))
                     .where(eq(posts.postId, id))
                     .limit(1)
 
                 return post ?? null
+            },
+
+            getAdjacentPosts: async ({ postId, publishedAt, now: requestedAt }) => {
+                const { posts, categories } = schema
+                const selection = {
+                    postId: posts.postId,
+                    title: posts.title,
+                    categoryId: posts.categoryId,
+                    categoryName: categories.category,
+                    publishedAt: posts.publishedAt,
+                }
+                const publicCondition = createPublicPostCondition(requestedAt)
+
+                const prevQuery = db
+                    .select(selection)
+                    .from(posts)
+                    .leftJoin(categories, eq(posts.categoryId, categories.categoryId))
+                    .where(
+                        and(
+                            publicCondition,
+                            or(lt(posts.publishedAt, publishedAt), and(eq(posts.publishedAt, publishedAt), lt(posts.postId, postId))),
+                        ),
+                    )
+                    .orderBy(desc(posts.publishedAt), desc(posts.postId))
+                    .limit(ADJACENT_POST_LIMIT)
+
+                const nextQuery = db
+                    .select(selection)
+                    .from(posts)
+                    .leftJoin(categories, eq(posts.categoryId, categories.categoryId))
+                    .where(
+                        and(
+                            publicCondition,
+                            or(gt(posts.publishedAt, publishedAt), and(eq(posts.publishedAt, publishedAt), gt(posts.postId, postId))),
+                        ),
+                    )
+                    .orderBy(asc(posts.publishedAt), asc(posts.postId))
+                    .limit(ADJACENT_POST_LIMIT)
+
+                const [[prev], [next]] = await Promise.all([prevQuery, nextQuery])
+
+                return { prev: prev ?? null, next: next ?? null }
+            },
+
+            getFeedPosts: async ({ limit, now: requestedAt }) => {
+                const { posts, categories } = schema
+                return db
+                    .select({
+                        postId: posts.postId,
+                        title: posts.title,
+                        categoryId: posts.categoryId,
+                        categoryName: categories.category,
+                        tags: createPostTagsJsonExpression(),
+                        updatedAt: posts.updatedAt,
+                        publishedAt: posts.publishedAt,
+                        descriptionHead: sql<string>`LEFT(${posts.description}, ${FEED_DESCRIPTION_HEAD_LENGTH})`,
+                    })
+                    .from(posts)
+                    .leftJoin(categories, eq(posts.categoryId, categories.categoryId))
+                    .where(createPublicPostCondition(requestedAt))
+                    .orderBy(desc(posts.publishedAt), desc(posts.postId))
+                    .limit(limit)
+            },
+
+            getPostDraft: async (postId) => {
+                const { postDrafts } = schema
+                const [draft] = await db
+                    .select({
+                        title: postDrafts.title,
+                        description: postDrafts.description,
+                        categoryId: postDrafts.categoryId,
+                        tagIds: postDrafts.tagIds,
+                        isNotice: postDrafts.isNotice,
+                        isHide: postDrafts.isHide,
+                        isComment: postDrafts.isComment,
+                        revision: postDrafts.revision,
+                        baseRevision: postDrafts.baseRevision,
+                        savedAt: postDrafts.savedAt,
+                    })
+                    .from(postDrafts)
+                    .where(eq(postDrafts.postId, postId))
+                    .limit(1)
+                return draft ?? null
+            },
+
+            getImageAssetDimensions: async (r2Keys) => {
+                const { imageAssets } = schema
+                return db
+                    .select({ r2Key: imageAssets.r2Key, width: imageAssets.width, height: imageAssets.height })
+                    .from(imageAssets)
+                    .where(inArray(imageAssets.r2Key, r2Keys))
+            },
+
+            countPostsByStatus: async (requestedAt) => {
+                const [counts] = await db
+                    .select({
+                        published: createStatusCountExpression('published', requestedAt),
+                        scheduled: createStatusCountExpression('scheduled', requestedAt),
+                        draft: createStatusCountExpression('draft', requestedAt),
+                        hidden: createStatusCountExpression('hidden', requestedAt),
+                        revising: createStatusCountExpression('revising', requestedAt),
+                    })
+                    .from(schema.posts)
+                return counts
             },
 
             getPostIdById: async (id) => {
@@ -550,7 +723,8 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
         },
         getAllPosts: async () => {
             const { posts, categories } = schema
-            return db
+            const requestedAt = now()
+            const rows = await db
                 .select({
                     postId: posts.postId,
                     categoryId: posts.categoryId,
@@ -559,10 +733,13 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
                     isPublished: posts.isPublished,
                     isHide: posts.isHide,
                     createdAt: posts.createdAt,
+                    publishedAt: posts.publishedAt,
+                    hasDraft: createHasDraftExpression(true),
                 })
                 .from(posts)
                 .leftJoin(categories, eq(posts.categoryId, categories.categoryId))
                 .orderBy(desc(posts.createdAt))
+            return rows.map((row) => ({ ...row, status: derivePostStatus(row, requestedAt) }))
         },
         getAllComments: async () => {
             const { comments, posts, user } = schema

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { postListQuerySchema, postCreateSchema, postUpdateSchema, postIdParamSchema } from '../../../dto/blog/post'
+import { postListQuerySchema, postFeedQuerySchema, postCreateSchema, postUpdateSchema, postIdParamSchema } from '../../../dto/blog/post'
 
 describe('postListQuerySchema', () => {
     test('기본값을 적용한다', () => {
@@ -44,6 +44,67 @@ describe('postListQuerySchema', () => {
 
     test('page는 양수여야 한다', () => {
         expect(() => postListQuerySchema.parse({ page: '0' })).toThrow()
+    })
+
+    test('view · tagMatch 기본값은 full · any 이고 status 는 없다', () => {
+        const result = postListQuerySchema.parse({})
+        expect(result.view).toBe('full')
+        expect(result.tagMatch).toBe('any')
+        expect(result.status).toBeUndefined()
+        expect(result.tagIds).toBeUndefined()
+    })
+
+    test('view · tagMatch 는 정해진 값만 받는다', () => {
+        expect(postListQuerySchema.parse({ view: 'summary', tagMatch: 'all' })).toMatchObject({ view: 'summary', tagMatch: 'all' })
+        expect(() => postListQuerySchema.parse({ view: 'compact' })).toThrow()
+        expect(() => postListQuerySchema.parse({ tagMatch: 'none' })).toThrow()
+    })
+
+    test('tagIds 는 콤마 구분 문자열을 양의 정수 배열로 바꾼다', () => {
+        expect(postListQuerySchema.parse({ tagIds: '3,7' }).tagIds).toEqual([3, 7])
+        expect(postListQuerySchema.parse({ tagIds: ' 3 , 7 ,' }).tagIds).toEqual([3, 7])
+        expect(postListQuerySchema.parse({ tagIds: ['3', '7,9'] }).tagIds).toEqual([3, 7, 9])
+        expect(postListQuerySchema.parse({ tagIds: '' }).tagIds).toEqual([])
+    })
+
+    test('tagIds 는 정수가 아니거나 0 이하이거나 10개를 넘으면 실패한다', () => {
+        expect(() => postListQuerySchema.parse({ tagIds: '3,a' })).toThrow()
+        expect(() => postListQuerySchema.parse({ tagIds: '0' })).toThrow()
+        expect(() => postListQuerySchema.parse({ tagIds: '1.5' })).toThrow()
+        expect(() => postListQuerySchema.parse({ tagIds: Array.from({ length: 11 }, (_, index) => index + 1).join(',') })).toThrow()
+        expect(postListQuerySchema.parse({ tagIds: Array.from({ length: 10 }, (_, index) => index + 1).join(',') }).tagIds).toHaveLength(10)
+    })
+
+    test('status 는 admin 상태 필터 값만 받는다', () => {
+        for (const status of ['all', 'published', 'scheduled', 'draft', 'hidden', 'revising']) {
+            expect(postListQuerySchema.parse({ status }).status).toBe(status as never)
+        }
+        expect(() => postListQuerySchema.parse({ status: 'public' })).toThrow()
+    })
+
+    test('keyword 는 앞뒤 공백을 자르고 100자까지 받는다', () => {
+        expect(postListQuerySchema.parse({ keyword: '  next  ' }).keyword).toBe('next')
+        expect(postListQuerySchema.parse({ keyword: '   ' }).keyword).toBe('')
+        expect(postListQuerySchema.parse({ keyword: 'a'.repeat(100) }).keyword).toHaveLength(100)
+        expect(() => postListQuerySchema.parse({ keyword: 'a'.repeat(101) })).toThrow()
+    })
+
+    test('옛 bblog 의 쿼리(page · limit · isPublished · isHide · isNotice · tagId)는 그대로 유효하다', () => {
+        const result = postListQuerySchema.parse({ page: '1', limit: '100', isPublished: 'true', isHide: 'false', isNotice: 'true', tagId: '4' })
+        expect(result).toMatchObject({ page: 1, limit: 100, isPublished: true, isHide: false, isNotice: true, tagId: 4, view: 'full' })
+    })
+})
+
+describe('postFeedQuerySchema', () => {
+    test('limit 기본값은 5000 이다', () => {
+        expect(postFeedQuerySchema.parse({}).limit).toBe(5000)
+    })
+
+    test('limit 은 1 ~ 5000 이다', () => {
+        expect(postFeedQuerySchema.parse({ limit: '1' }).limit).toBe(1)
+        expect(postFeedQuerySchema.parse({ limit: '5000' }).limit).toBe(5000)
+        expect(() => postFeedQuerySchema.parse({ limit: '0' })).toThrow()
+        expect(() => postFeedQuerySchema.parse({ limit: '5001' })).toThrow()
     })
 })
 

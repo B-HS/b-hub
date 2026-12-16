@@ -7,6 +7,7 @@ import { successResponse } from '../../lib/api-response'
 import { errorResponses } from '../../dto/error-response'
 import type { PostService } from '../../service/domain/blog/post'
 import type { CommentService } from '../../service/domain/blog/comment'
+import type { PostStatus } from '../../lib/post-visibility'
 
 type AdminUser = {
     id: string
@@ -27,6 +28,9 @@ type PostWithCategory = {
     isPublished: boolean
     isHide: boolean
     createdAt: Date
+    publishedAt: Date | null
+    hasDraft: boolean
+    status: PostStatus
 }
 
 type CommentWithPost = {
@@ -115,6 +119,45 @@ export const createAdminRoute = (deps: AdminRouteDeps) => {
             await requireAdmin(c)
             const posts = await deps.db.getAllPosts()
             return c.json(successResponse({ posts }))
+        }),
+    )
+
+    route.get(
+        '/posts/counts',
+        describeRoute({
+            tags: ['Blog Admin'],
+            summary: '상태별 게시글 수 (관리자)',
+            responses: {
+                200: { description: '공개 · 예약 · 초안 · 숨김 · 작업본 개수' },
+                ...errorResponses(['UNAUTHORIZED', 'FORBIDDEN']),
+            },
+        }),
+        withErrorHandling(async (c) => {
+            await requireAdmin(c)
+            const counts = await deps.postService.countByStatus()
+            return c.json(successResponse(counts))
+        }),
+    )
+
+    route.get(
+        '/posts/:id',
+        describeRoute({
+            tags: ['Blog Admin'],
+            summary: '편집용 게시글 조회 (관리자)',
+            responses: {
+                200: { description: '게시글 · 작업본 · revision' },
+                ...errorResponses(['UNAUTHORIZED', 'FORBIDDEN', 'BLOG_POST_NOT_FOUND']),
+            },
+        }),
+        withErrorHandling(async (c) => {
+            await requireAdmin(c)
+            const id = Number(c.req.param('id'))
+            if (isNaN(id)) throw createAppError('BLOG_POST_NOT_FOUND')
+
+            const editorState = await deps.postService.getEditorState(id)
+            if (!editorState) throw createAppError('BLOG_POST_NOT_FOUND')
+
+            return c.json(successResponse(editorState))
         }),
     )
 

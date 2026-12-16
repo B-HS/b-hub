@@ -5,7 +5,7 @@ import { withErrorHandling } from '../../lib/with-error-handling'
 import { createAppError } from '../../lib/error'
 import { successResponse, paginatedResponse } from '../../lib/api-response'
 import { errorResponses } from '../../dto/error-response'
-import { postListQuerySchema, postCreateSchema, postUpdateSchema } from '../../dto/blog/post'
+import { postListQuerySchema, postFeedQuerySchema, postCreateSchema, postUpdateSchema } from '../../dto/blog/post'
 import type { PostService } from '../../service/domain/blog/post'
 
 type PostRouteDeps = {
@@ -28,7 +28,9 @@ export const createPostRoute = (deps: PostRouteDeps) => {
             const query = c.req.valid('query' as never) as z.infer<typeof postListQuerySchema>
             const session = await deps.getSession(c)
             const isAdmin = session?.user.role === 'admin'
-            const result = await deps.postService.list(isAdmin ? query : { ...query, isPublished: true, isHide: false })
+            const result = await deps.postService.list(isAdmin ? query : { ...query, isPublished: undefined, isHide: undefined, status: undefined }, {
+                publicOnly: !isAdmin,
+            })
             return c.json(
                 paginatedResponse(result.data, {
                     page: result.page,
@@ -36,6 +38,21 @@ export const createPostRoute = (deps: PostRouteDeps) => {
                     total: result.total,
                 }),
             )
+        }),
+    )
+
+    route.get(
+        '/feed',
+        describeRoute({
+            tags: ['Blog'],
+            summary: '공개 게시글 피드 조회 (사이트맵 · RSS 용)',
+            responses: { 200: { description: '공개 게시글 경량 목록' } },
+        }),
+        validator('query', postFeedQuerySchema),
+        withErrorHandling(async (c) => {
+            const query = c.req.valid('query' as never) as z.infer<typeof postFeedQuerySchema>
+            const posts = await deps.postService.listFeed(query)
+            return c.json(successResponse({ posts }))
         }),
     )
 
@@ -54,10 +71,10 @@ export const createPostRoute = (deps: PostRouteDeps) => {
             if (isNaN(id)) throw createAppError('BLOG_POST_NOT_FOUND')
 
             const session = await deps.getSession(c)
-            const post = await deps.postService.getById(id, { publicOnly: session?.user.role !== 'admin' })
-            if (!post) throw createAppError('BLOG_POST_NOT_FOUND')
+            const detail = await deps.postService.getById(id, { publicOnly: session?.user.role !== 'admin' })
+            if (!detail) throw createAppError('BLOG_POST_NOT_FOUND')
 
-            return c.json(successResponse({ post }))
+            return c.json(successResponse(detail))
         }),
     )
 
