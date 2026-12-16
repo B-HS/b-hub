@@ -53,6 +53,25 @@ describe('withErrorHandling', () => {
         expect(captured).toBe(`${ERROR_MESSAGE.WEATHER_KMA_API_ERROR} (HTTP 403)`)
     })
 
+    test('처리되지 않은 DB 오류의 errorDetail 에는 원인과 SQL 만 남기고 바인딩 값은 남기지 않는다', async () => {
+        const app = new Hono()
+        let captured: unknown = null
+        app.use('*', async (c, next) => {
+            await next()
+            captured = c.get('errorDetail' as never)
+        })
+        app.get(
+            '/test',
+            withErrorHandling(async () => {
+                throw new Error('Failed query: update `posts` set `description` = ?\nparams: 비공개 원고', { cause: new Error('Deadlock found') })
+            }),
+        )
+
+        const res = await app.request('/test')
+        expect(res.status).toBe(500)
+        expect(captured).toBe('Deadlock found: Failed query: update `posts` set `description` = ?')
+    })
+
     test('AppError의 details를 포함한다', async () => {
         const app = new Hono()
         app.get(

@@ -142,21 +142,33 @@ export const createAppError = (code: ErrorCode, details?: Record<string, unknown
 export const isAppError = (error: unknown): error is AppError =>
     typeof error === 'object' && error !== null && 'code' in error && 'message' in error && 'statusCode' in error
 
+const QUERY_PARAMS_MARKER = '\nparams: '
+
+/**
+ * Removes the bound values that a DrizzleQueryError appends after "params:", keeping the failed SQL
+ * so logs and error reports do not copy row contents such as unpublished post bodies.
+ */
+export const stripQueryParams = (message: string) => {
+    const markerIndex = message.indexOf(QUERY_PARAMS_MARKER)
+    return markerIndex === -1 ? message : message.slice(0, markerIndex)
+}
+
 /**
  * Builds the log description for an AppError: the user-facing message plus the
  * diagnostic reason carried in details.detail or details.message, when present.
  */
 export const describeAppError = (error: AppError) => {
     const reason = error.details?.detail ?? error.details?.message
-    return typeof reason === 'string' && reason.length > 0 ? `${error.message} (${reason})` : error.message
+    return typeof reason === 'string' && reason.length > 0 ? `${error.message} (${stripQueryParams(reason)})` : error.message
 }
 
 /**
  * Describes a thrown value for logs, leading with the underlying cause when the error wraps one
  * (for example a driver error inside a DrizzleQueryError) so the reason survives truncation.
+ * Bound query parameters are removed.
  */
 export const describeThrownError = (error: unknown) => {
     if (!(error instanceof Error)) return 'Unknown error'
     const cause = error.cause instanceof Error && error.cause.message ? `${error.cause.message}: ` : ''
-    return `${cause}${error.message}`
+    return stripQueryParams(`${cause}${error.message}`)
 }

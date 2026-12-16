@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createAppError, describeAppError, describeThrownError, isAppError, getStatusCode } from '../../lib/error'
+import { createAppError, describeAppError, describeThrownError, isAppError, getStatusCode, stripQueryParams } from '../../lib/error'
 import { ERROR_CODE } from '../../lib/error-code'
 import { ERROR_MESSAGE } from '../../lib/error-message'
 
@@ -31,6 +31,25 @@ describe('describeThrownError', () => {
     test('cause 가 없으면 메시지만 돌려주고, Error 가 아니면 Unknown error 다', () => {
         expect(describeThrownError(new Error('plain'))).toBe('plain')
         expect(describeThrownError('text')).toBe('Unknown error')
+    })
+
+    test('DrizzleQueryError 의 바인딩 값(params)은 빼고 실패한 SQL 과 원인만 남긴다', () => {
+        const wrapped = new Error('Failed query: update `post_drafts` set `title` = ?\nparams: 비공개 제목,비공개 본문', {
+            cause: new Error('Lock wait timeout exceeded'),
+        })
+        expect(describeThrownError(wrapped)).toBe('Lock wait timeout exceeded: Failed query: update `post_drafts` set `title` = ?')
+    })
+})
+
+describe('stripQueryParams', () => {
+    test('"\\nparams: " 뒤를 지우고 없으면 그대로 둔다', () => {
+        expect(stripQueryParams('Failed query: select 1\nparams: secret')).toBe('Failed query: select 1')
+        expect(stripQueryParams('Failed query: select 1')).toBe('Failed query: select 1')
+    })
+
+    test('AppError 의 사유에 실린 params 도 로그 설명에서 뺀다', () => {
+        const error = createAppError('MAIL_PROVIDER_ERROR', { message: 'Failed query: insert\nparams: secret' })
+        expect(describeAppError(error)).toBe(`${ERROR_MESSAGE.MAIL_PROVIDER_ERROR} (Failed query: insert)`)
     })
 })
 
