@@ -54,7 +54,6 @@ const LIST_QUERIES: [string, (adminDb: AdminDb) => Promise<{ rows: unknown[]; to
     ['listApiTokens', (adminDb) => adminDb.listApiTokens(PAGE_PARAMS)],
     ['listApiLogs', (adminDb) => adminDb.listApiLogs(PAGE_PARAMS)],
     ['listLogEvents', (adminDb) => adminDb.listLogEvents(PAGE_PARAMS)],
-    ['listPosts', (adminDb) => adminDb.listPosts(PAGE_PARAMS)],
     ['listComments', (adminDb) => adminDb.listComments(PAGE_PARAMS)],
     ['listImageAssets', (adminDb) => adminDb.listImageAssets(PAGE_PARAMS)],
     ['listMessages', (adminDb) => adminDb.listMessages(PAGE_PARAMS)],

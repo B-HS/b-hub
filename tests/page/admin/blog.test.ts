@@ -11,6 +11,11 @@ const samplePost = {
     createdAt: new Date('2026-05-01'),
     updatedAt: new Date('2026-05-01'),
     views: 100,
+    publishedAt: new Date('2026-05-01'),
+    revision: 1,
+    draftRevision: null,
+    status: 'published' as const,
+    hasDraft: false,
     isPublished: true,
     isHide: false,
     isNotice: false,
@@ -77,21 +82,115 @@ describe('GET /admin/blog/posts', () => {
         expect(html).toContain('Hello World')
         expect(html).toContain('일상')
     })
+
+    test('상태 필터 옵션 5종과 현재 선택값을 렌더링한다', async () => {
+        const html = await (await createApp().request('/admin/blog/posts?status=scheduled')).text()
+        for (const label of ['초안', '예약', '공개', '숨김', '작업본']) expect(html).toContain(label)
+        expect(html).toMatch(/<option value="scheduled"[^>]*selected/)
+    })
+
+    test('status 쿼리는 허용된 값만 listPosts 에 넘기고 all 과 알 수 없는 값은 무시한다', async () => {
+        const listPosts = mock(() => Promise.resolve({ rows: [], total: 0 }))
+        const app = createApp({ listPosts })
+        for (const status of ['draft', 'scheduled', 'published', 'hidden', 'revising']) await app.request(`/admin/blog/posts?status=${status}`)
+        await app.request('/admin/blog/posts?status=all')
+        await app.request('/admin/blog/posts?status=bogus')
+        await app.request('/admin/blog/posts')
+        expect(listPosts.mock.calls.map(([params]) => (params as { status?: string }).status)).toEqual([
+            'draft',
+            'scheduled',
+            'published',
+            'hidden',
+            'revising',
+            undefined,
+            undefined,
+            undefined,
+        ])
+    })
+
+    test('상태 열에 초안 · 예약 · 공개 배지와 작업본 배지를 보여 준다', async () => {
+        const rows = [
+            { ...samplePost, postId: 1, title: 'draft-post', isPublished: false, publishedAt: null, status: 'draft' as const },
+            { ...samplePost, postId: 2, title: 'scheduled-post', publishedAt: new Date('2026-12-25T00:00:00Z'), status: 'scheduled' as const },
+            { ...samplePost, postId: 3, title: 'revising-post', draftRevision: 2, revision: 3, hasDraft: true },
+        ]
+        const html = await (await createApp({ listPosts: () => Promise.resolve({ rows, total: 3 }) }).request('/admin/blog/posts')).text()
+        expect(html).toContain('badge muted')
+        expect(html).toContain('>draft<')
+        expect(html).toContain('>scheduled<')
+        expect(html).toContain('2026-12-25 00:00:00')
+        expect(html).toContain('<span class="badge outline">작업본</span>')
+        expect(html).toContain('3.2')
+        expect(html).toContain('1.0')
+    })
+
+    test('작업본이 없는 글에는 작업본 배지가 없다', async () => {
+        const html = await (await createApp().request('/admin/blog/posts')).text()
+        expect(html).not.toContain('<span class="badge outline">작업본</span>')
+    })
+
+    test('발행 버튼 라벨이 상태를 따른다', async () => {
+        const html = await (
+            await createApp({
+                listPosts: () =>
+                    Promise.resolve({
+                        rows: [
+                            { ...samplePost, postId: 1, isPublished: false, status: 'draft' as const },
+                            { ...samplePost, postId: 2, status: 'scheduled' as const },
+                            { ...samplePost, postId: 3 },
+                        ],
+                        total: 3,
+                    }),
+            }).request('/admin/blog/posts')
+        ).text()
+        expect(html).toContain('>publish<')
+        expect(html).toContain('>cancel schedule<')
+        expect(html).toContain('>unpublish<')
+    })
+
+    test('작업본이 있는 발행 글의 발행 취소 폼에는 합침 확인 문구가 붙는다', async () => {
+        const html = await (
+            await createApp({ listPosts: () => Promise.resolve({ rows: [{ ...samplePost, hasDraft: true, draftRevision: 1 }], total: 1 }) }).request(
+                '/admin/blog/posts',
+            )
+        ).text()
+        expect(html).toContain('작업본이 글에 합쳐진 뒤 초안으로 바뀝니다')
+    })
 })
 
 describe('POST /admin/blog/posts/:id/publish', () => {
     test('togglePostFlag가 호출되고 리다이렉트한다', async () => {
-        const togglePostFlag = mock(() => Promise.resolve())
+        const togglePostFlag = mock(() => Promise.resolve({ success: true as const }))
         const app = createApp({ togglePostFlag })
         const res = await app.request('/admin/blog/posts/1/publish', { method: 'POST', body: new URLSearchParams() })
         expect(res.status).toBe(303)
+        expect(res.headers.get('location')).toContain('flash=ok')
         expect(togglePostFlag).toHaveBeenCalledWith(1, 'isPublished')
+    })
+
+    test('발행할 수 없는 글이면 validation 오류 flash 로 돌려보낸다', async () => {
+        const togglePostFlag = mock(() => Promise.resolve({ success: false as const, reason: 'validation' as const }))
+        const res = await createApp({ togglePostFlag }).request('/admin/blog/posts/1/publish', { method: 'POST', body: new URLSearchParams() })
+        expect(res.status).toBe(303)
+        expect(res.headers.get('location')).toContain('flash=err&code=validation')
+    })
+
+    test('없는 글이면 not_found 오류 flash 로 돌려보낸다', async () => {
+        const togglePostFlag = mock(() => Promise.resolve({ success: false as const, reason: 'not_found' as const }))
+        const res = await createApp({ togglePostFlag }).request('/admin/blog/posts/1/publish', { method: 'POST', body: new URLSearchParams() })
+        expect(res.headers.get('location')).toContain('flash=err&code=not_found')
+    })
+
+    test('id 가 0 이면 호출하지 않는다', async () => {
+        const togglePostFlag = mock(() => Promise.resolve({ success: true as const }))
+        await createApp({ togglePostFlag }).request('/admin/blog/posts/0/publish', { method: 'POST', body: new URLSearchParams() })
+        expect(togglePostFlag).not.toHaveBeenCalled()
     })
 })
 
 describe('POST /admin/blog/posts/:id/hide', () => {
     test('togglePostFlag가 hide 플래그로 호출된다', async () => {
-        const togglePostFlag = mock(() => Promise.resolve())
+        const togglePostFlag = mock(() => Promise.resolve({ success: true as const }))
         const app = createApp({ togglePostFlag })
         await app.request('/admin/blog/posts/5/hide', { method: 'POST', body: new URLSearchParams() })
         expect(togglePostFlag).toHaveBeenCalledWith(5, 'isHide')

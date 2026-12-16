@@ -14,6 +14,7 @@ import { createSessionsRoute } from './pages/sessions'
 import { createApiLogsRoute, createApiTokensRoute } from './pages/api'
 import { createLogEventsRoute } from './pages/logs'
 import { createBlogRoute } from './pages/blog'
+import { createToolsRoute } from './pages/tools'
 import { createMessagesRoute } from './pages/messages'
 import { createWeatherRoute } from './pages/weather'
 import { createMailRoute, type TriggerMailSync } from './pages/mail'
@@ -70,6 +71,7 @@ export const createAdminRoute = (deps: AdminRouteDeps) => {
     app.route('/api/logs', createApiLogsRoute(baseDeps))
     app.route('/logs', createLogEventsRoute(baseDeps))
     app.route('/blog', createBlogRoute(baseDeps))
+    app.route('/blog/tools', createToolsRoute(baseDeps))
     app.route('/messages', createMessagesRoute(baseDeps))
     app.route('/weather', createWeatherRoute(baseDeps))
     app.route('/mail', createMailRoute({ ...baseDeps, triggerMailSync: deps.triggerMailSync }))

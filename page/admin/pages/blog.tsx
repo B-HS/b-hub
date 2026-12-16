@@ -7,6 +7,7 @@ import { formatBytes, formatDate, parseIntOr, readPage, truncate } from '../form
 import type { AdminContext, AdminGetSession } from '../guard'
 import { requireAdminPage } from '../guard'
 import type { AdminDb } from '../db'
+import { POST_LIST_STATUSES, formatRevision, type PostListStatus, type PostStatus } from '../../../lib/post-visibility'
 
 type PostRow = Awaited<ReturnType<AdminDb['listPosts']>>['rows'][number]
 type CommentRow = Awaited<ReturnType<AdminDb['listComments']>>['rows'][number]
@@ -19,6 +20,36 @@ const sanitizeReturn = (raw: unknown, fallback: string): string => {
     return v.startsWith('/admin') ? v : fallback
 }
 
+const POST_STATUS_LABEL = {
+    draft: 'draft',
+    scheduled: 'scheduled',
+    published: 'published',
+} as const satisfies Record<PostStatus, string>
+
+const POST_STATUS_BADGE_KIND = {
+    draft: 'muted',
+    scheduled: 'default',
+    published: 'success',
+} as const satisfies Record<PostStatus, 'muted' | 'default' | 'success'>
+
+const POST_STATUS_FILTER_LABEL = {
+    all: '전체',
+    draft: '초안',
+    scheduled: '예약',
+    published: '공개',
+    hidden: '숨김',
+    revising: '작업본',
+} as const satisfies Record<PostListStatus, string>
+
+const DRAFT_MERGE_CONFIRM = '작업본이 글에 합쳐진 뒤 초안으로 바뀝니다. 계속할까요?'
+
+const parsePostStatus = (raw: string | undefined) => POST_LIST_STATUSES.find((status) => status !== 'all' && status === raw)
+
+const resolvePublishLabel = (row: Pick<PostRow, 'status'>) => {
+    if (row.status === 'draft') return 'publish'
+    return row.status === 'scheduled' ? 'cancel schedule' : 'unpublish'
+}
+
 const PostsPage: FC<{
     user: import('../guard').AdminSessionUser
     rows: PostRow[]
@@ -28,11 +59,11 @@ const PostsPage: FC<{
     q?: string
     categoryId?: string
     tagId?: string
-    published?: string
+    status?: string
     hidden?: string
     notice?: string
     flash?: { kind: 'ok' | 'err'; message: string } | null
-}> = ({ user, rows, total, page, size, q, categoryId, tagId, published, hidden, notice, flash }) => (
+}> = ({ user, rows, total, page, size, q, categoryId, tagId, status, hidden, notice, flash }) => (
     <AdminShell title='Posts' subtitle='블로그 글 관리' user={user} currentPath='/admin/blog/posts' flash={flash}>
         <FilterBar
             action='/admin/blog/posts'
@@ -42,14 +73,10 @@ const PostsPage: FC<{
                 { kind: 'number', name: 'tagId', label: 'Tag ID', value: tagId },
                 {
                     kind: 'select',
-                    name: 'published',
-                    label: 'Published',
-                    value: published,
-                    options: [
-                        { value: '', label: '전체' },
-                        { value: 'y', label: 'published' },
-                        { value: 'n', label: 'draft' },
-                    ],
+                    name: 'status',
+                    label: 'Status',
+                    value: status,
+                    options: POST_LIST_STATUSES.map((value) => ({ value: value === 'all' ? '' : value, label: POST_STATUS_FILTER_LABEL[value] })),
                 },
                 {
                     kind: 'select',
@@ -86,11 +113,23 @@ const PostsPage: FC<{
                     { key: 'category', header: 'Category', cell: (r) => <Badge kind='secondary'>{r.categoryName ?? `#${r.categoryId}`}</Badge> },
                     { key: 'views', header: 'Views', cell: (r) => r.views, className: 'num' },
                     {
+                        key: 'status',
+                        header: 'Status',
+                        cell: (r) => (
+                            <div class='hstack-sm wrap'>
+                                <Badge kind={POST_STATUS_BADGE_KIND[r.status]}>{POST_STATUS_LABEL[r.status]}</Badge>
+                                {r.hasDraft && <Badge kind='outline'>작업본</Badge>}
+                            </div>
+                        ),
+                        className: 'nowrap',
+                    },
+                    { key: 'publishedAt', header: 'Published', cell: (r) => formatDate(r.publishedAt), className: 'nowrap' },
+                    { key: 'revision', header: 'Rev', cell: (r) => formatRevision(r.revision, r.draftRevision), className: 'num' },
+                    {
                         key: 'flags',
                         header: 'Flags',
                         cell: (r) => (
                             <div class='hstack-sm wrap'>
-                                {r.isPublished ? <Badge kind='success'>published</Badge> : <Badge kind='muted'>draft</Badge>}
                                 {r.isHide && <Badge kind='destructive'>hidden</Badge>}
                                 {r.isNotice && <Badge kind='outline'>notice</Badge>}
                                 {!r.isComment && <Badge kind='muted'>no-comment</Badge>}
@@ -107,7 +146,8 @@ const PostsPage: FC<{
                                 <div class='row-actions'>
                                     <RowAction
                                         action={`/admin/blog/posts/${r.postId}/publish`}
-                                        label={r.isPublished ? 'unpublish' : 'publish'}
+                                        label={resolvePublishLabel(r)}
+                                        confirm={r.isPublished && r.hasDraft ? DRAFT_MERGE_CONFIRM : undefined}
                                         returnTo={back}
                                     />
                                     <RowAction action={`/admin/blog/posts/${r.postId}/hide`} label={r.isHide ? 'show' : 'hide'} returnTo={back} />
@@ -129,7 +169,7 @@ const PostsPage: FC<{
             page={page}
             pageSize={size}
             total={total}
-            baseQuery={{ q, categoryId, tagId, published, hidden, notice, size }}
+            baseQuery={{ q, categoryId, tagId, status, hidden, notice, size }}
             basePath='/admin/blog/posts'
         />
     </AdminShell>
@@ -373,7 +413,7 @@ export const createBlogRoute = (deps: { getSession: AdminGetSession; adminDb: Ad
         const q = c.req.query('q')
         const categoryId = c.req.query('categoryId')
         const tagId = c.req.query('tagId')
-        const published = c.req.query('published')
+        const status = c.req.query('status')
         const hidden = c.req.query('hidden')
         const notice = c.req.query('notice')
         const { rows, total } = await deps.adminDb.listPosts({
@@ -382,7 +422,7 @@ export const createBlogRoute = (deps: { getSession: AdminGetSession; adminDb: Ad
             q,
             categoryId: categoryId ? parseIntOr(categoryId, 0) || undefined : undefined,
             tagId: tagId ? parseIntOr(tagId, 0) || undefined : undefined,
-            published: published as 'y' | 'n' | undefined,
+            status: parsePostStatus(status),
             hidden: hidden as 'y' | 'n' | undefined,
             notice: notice as 'y' | 'n' | undefined,
         })
@@ -396,7 +436,7 @@ export const createBlogRoute = (deps: { getSession: AdminGetSession; adminDb: Ad
                 q={q}
                 categoryId={categoryId}
                 tagId={tagId}
-                published={published}
+                status={status}
                 hidden={hidden}
                 notice={notice}
                 flash={parseFlash(c)}
@@ -407,8 +447,10 @@ export const createBlogRoute = (deps: { getSession: AdminGetSession; adminDb: Ad
     const togglePost = (flag: 'isPublished' | 'isHide' | 'isNotice' | 'isComment') => async (c: Context<AdminContext>) => {
         const id = parseIntOr(c.req.param('id'), 0)
         const body = await c.req.parseBody<{ returnTo?: string }>()
-        if (id > 0) await deps.adminDb.togglePostFlag(id, flag)
-        return c.redirect(flashPath(sanitizeReturn(body.returnTo, '/admin/blog/posts')), 303)
+        const returnTo = sanitizeReturn(body.returnTo, '/admin/blog/posts')
+        const result = id > 0 ? await deps.adminDb.togglePostFlag(id, flag) : null
+        if (result && !result.success) return c.redirect(flashPath(returnTo, 'err', result.reason), 303)
+        return c.redirect(flashPath(returnTo), 303)
     }
     app.post('/posts/:id/publish', togglePost('isPublished'))
     app.post('/posts/:id/hide', togglePost('isHide'))

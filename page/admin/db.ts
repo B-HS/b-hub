@@ -1,8 +1,16 @@
-import { and, desc, eq, gte, isNotNull, isNull, like, lte, not, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lte, ne, not, or, sql } from 'drizzle-orm'
 import type { Database } from '../../db'
 import * as s from '../../db/schema'
+import {
+    createPostStatusCondition,
+    derivePostStatus,
+    resolvePublishedAtOnPublish,
+    resolvePublishedAtOnUnpublish,
+    type PostListStatus,
+} from '../../lib/post-visibility'
 import { captureException } from '../../lib/sentry'
 import { escapeLikePattern } from '../../lib/sql-utils'
+import type { SiteToolIcon } from '../../lib/site-tool-icon'
 
 export const likeContains = (term: string) => `%${escapeLikePattern(term)}%`
 
@@ -12,6 +20,24 @@ export type AdminStorage = {
 }
 
 export type AdminDb = ReturnType<typeof createAdminDb>
+
+export type SiteToolInput = { slug: string; label: string; href: string; icon: SiteToolIcon }
+export type SiteToolMoveDirection = 'up' | 'down'
+
+const POST_TITLE_MAX_LENGTH = 255
+const SITE_TOOL_SORT_STEP = 10
+const POST_TOGGLE_SUCCESS = { success: true } as const
+const POST_TOGGLE_NOT_FOUND = { success: false, reason: 'not_found' } as const
+const POST_TOGGLE_INVALID = { success: false, reason: 'validation' } as const
+const SITE_TOOL_SUCCESS = { success: true } as const
+const SITE_TOOL_NOT_FOUND = { success: false, reason: 'not_found' } as const
+const SITE_TOOL_CONFLICT = { success: false, reason: 'conflict' } as const
+
+const isPublishableContent = (content: { title: string; description: string; categoryId: number | null }) =>
+    content.title.trim().length > 0 &&
+    content.title.trim().length <= POST_TITLE_MAX_LENGTH &&
+    content.description.trim().length > 0 &&
+    content.categoryId !== null
 
 const removeStorageObject = async (storage: AdminStorage | undefined, key: string | null) => {
     if (!storage || !key) return
@@ -33,7 +59,7 @@ const removeGdriveObject = async (storage: AdminStorage | undefined, fileId: str
 
 const parseStorageTiers = (storageTiers: string | null) => new Set((storageTiers ?? '').split(',').filter(Boolean))
 
-export const createAdminDb = (db: Database, storage?: AdminStorage) => ({
+export const createAdminDb = (db: Database, storage?: AdminStorage, now: () => Date = () => new Date()) => ({
     // ── Dashboard counters ────────────────────────────────────────────
     counts: async () => {
         const [
@@ -385,11 +411,12 @@ export const createAdminDb = (db: Database, storage?: AdminStorage) => ({
         q?: string
         categoryId?: number
         tagId?: number
-        published?: 'y' | 'n'
+        status?: PostListStatus
         hidden?: 'y' | 'n'
         notice?: 'y' | 'n'
     }) => {
         const offset = (params.page - 1) * params.size
+        const at = now()
         const conds = []
         if (params.q) conds.push(or(like(s.posts.title, likeContains(params.q)), like(s.posts.description, likeContains(params.q))))
         if (params.categoryId) conds.push(eq(s.posts.categoryId, params.categoryId))
@@ -397,8 +424,7 @@ export const createAdminDb = (db: Database, storage?: AdminStorage) => ({
             conds.push(
                 sql`exists (select 1 from ${s.postTags} where ${s.postTags.postId} = ${s.posts.postId} and ${s.postTags.tagId} = ${params.tagId})`,
             )
-        if (params.published === 'y') conds.push(eq(s.posts.isPublished, true))
-        if (params.published === 'n') conds.push(eq(s.posts.isPublished, false))
+        if (params.status) conds.push(createPostStatusCondition(params.status, at))
         if (params.hidden === 'y') conds.push(eq(s.posts.isHide, true))
         if (params.hidden === 'n') conds.push(eq(s.posts.isHide, false))
         if (params.notice === 'y') conds.push(eq(s.posts.isNotice, true))
@@ -417,6 +443,9 @@ export const createAdminDb = (db: Database, storage?: AdminStorage) => ({
                     categoryName: s.categories.category,
                     createdAt: s.posts.createdAt,
                     updatedAt: s.posts.updatedAt,
+                    publishedAt: s.posts.publishedAt,
+                    revision: s.posts.revision,
+                    draftRevision: s.postDrafts.revision,
                     views: s.posts.views,
                     isPublished: s.posts.isPublished,
                     isHide: s.posts.isHide,
@@ -425,19 +454,75 @@ export const createAdminDb = (db: Database, storage?: AdminStorage) => ({
                 })
                 .from(s.posts)
                 .leftJoin(s.categories, eq(s.categories.categoryId, s.posts.categoryId))
+                .leftJoin(s.postDrafts, eq(s.postDrafts.postId, s.posts.postId))
                 .where(where)
                 .orderBy(desc(s.posts.createdAt))
                 .limit(params.size)
                 .offset(offset),
         ])
-        return { rows, total: Number(c ?? 0) }
+        return {
+            rows: rows.map((row) => ({ ...row, status: derivePostStatus(row, at), hasDraft: row.draftRevision !== null })),
+            total: Number(c ?? 0),
+        }
     },
 
     togglePostFlag: async (postId: number, flag: 'isPublished' | 'isHide' | 'isNotice' | 'isComment') => {
-        await db
-            .update(s.posts)
-            .set({ [flag]: not(s.posts[flag]), updatedAt: new Date() })
-            .where(eq(s.posts.postId, postId))
+        if (flag !== 'isPublished') {
+            await db
+                .update(s.posts)
+                .set({ [flag]: not(s.posts[flag]), revision: sql`${s.posts.revision} + 1`, updatedAt: now() })
+                .where(eq(s.posts.postId, postId))
+            return POST_TOGGLE_SUCCESS
+        }
+
+        return db.transaction(async (tx) => {
+            const at = now()
+            const [post] = await tx.select().from(s.posts).where(eq(s.posts.postId, postId)).limit(1).for('update')
+            if (!post) return POST_TOGGLE_NOT_FOUND
+
+            const [draft] = await tx.select().from(s.postDrafts).where(eq(s.postDrafts.postId, postId)).limit(1)
+            const content = draft ?? post
+            const contentSet = draft ? { title: draft.title, description: draft.description, categoryId: draft.categoryId } : {}
+
+            if (post.isPublished) {
+                await tx
+                    .update(s.posts)
+                    .set({
+                        ...contentSet,
+                        isPublished: false,
+                        publishedAt: resolvePublishedAtOnUnpublish({ current: post, now: at }),
+                        revision: sql`${s.posts.revision} + 1`,
+                        updatedAt: at,
+                    })
+                    .where(eq(s.posts.postId, postId))
+            } else {
+                if (!isPublishableContent(content)) return POST_TOGGLE_INVALID
+                const resolved = resolvePublishedAtOnPublish({ current: post, now: at })
+                if (!resolved.success) return POST_TOGGLE_INVALID
+                await tx
+                    .update(s.posts)
+                    .set({
+                        ...contentSet,
+                        isPublished: true,
+                        publishedAt: resolved.publishedAt,
+                        revision: sql`${s.posts.revision} + 1`,
+                        updatedAt: at,
+                    })
+                    .where(eq(s.posts.postId, postId))
+            }
+
+            if (draft) {
+                if (draft.tagIds) {
+                    const existingTags = draft.tagIds.length
+                        ? await tx.select({ tagId: s.tags.tagId }).from(s.tags).where(inArray(s.tags.tagId, draft.tagIds))
+                        : []
+                    await tx.delete(s.postTags).where(eq(s.postTags.postId, postId))
+                    if (existingTags.length) await tx.insert(s.postTags).values(existingTags.map(({ tagId }) => ({ postId, tagId })))
+                }
+                await tx.delete(s.postDrafts).where(eq(s.postDrafts.postId, postId))
+            }
+            return POST_TOGGLE_SUCCESS
+        })
     },
 
     deletePost: async (postId: number) => {
@@ -517,6 +602,73 @@ export const createAdminDb = (db: Database, storage?: AdminStorage) => ({
     deleteTag: async (id: number) => {
         await db.delete(s.postTags).where(eq(s.postTags.tagId, id))
         await db.delete(s.tags).where(eq(s.tags.tagId, id))
+    },
+
+    // ── Blog: Tools ───────────────────────────────────────────────────
+    listSiteTools: async () => db.select().from(s.siteTools).orderBy(asc(s.siteTools.sortOrder), asc(s.siteTools.id)),
+
+    getSiteTool: async (id: number) => {
+        const [tool] = await db.select().from(s.siteTools).where(eq(s.siteTools.id, id)).limit(1)
+        return tool ?? null
+    },
+
+    insertSiteTool: async (input: SiteToolInput) => {
+        const [duplicate] = await db.select({ id: s.siteTools.id }).from(s.siteTools).where(eq(s.siteTools.slug, input.slug)).limit(1)
+        if (duplicate) return SITE_TOOL_CONFLICT
+        const [{ maxSortOrder }] = await db.select({ maxSortOrder: sql<number | null>`max(${s.siteTools.sortOrder})` }).from(s.siteTools)
+        const at = now()
+        await db.insert(s.siteTools).values({ ...input, sortOrder: Number(maxSortOrder ?? 0) + SITE_TOOL_SORT_STEP, createdAt: at, updatedAt: at })
+        return SITE_TOOL_SUCCESS
+    },
+
+    updateSiteTool: async (id: number, input: SiteToolInput) => {
+        const [current] = await db.select({ id: s.siteTools.id }).from(s.siteTools).where(eq(s.siteTools.id, id)).limit(1)
+        if (!current) return SITE_TOOL_NOT_FOUND
+        const [duplicate] = await db
+            .select({ id: s.siteTools.id })
+            .from(s.siteTools)
+            .where(and(eq(s.siteTools.slug, input.slug), ne(s.siteTools.id, id)))
+            .limit(1)
+        if (duplicate) return SITE_TOOL_CONFLICT
+        await db
+            .update(s.siteTools)
+            .set({ ...input, updatedAt: now() })
+            .where(eq(s.siteTools.id, id))
+        return SITE_TOOL_SUCCESS
+    },
+
+    toggleSiteToolHide: async (id: number) => {
+        await db
+            .update(s.siteTools)
+            .set({ isHide: not(s.siteTools.isHide), updatedAt: now() })
+            .where(eq(s.siteTools.id, id))
+    },
+
+    deleteSiteTool: async (id: number) => {
+        await db.delete(s.siteTools).where(eq(s.siteTools.id, id))
+    },
+
+    moveSiteTool: async (id: number, direction: SiteToolMoveDirection) => {
+        await db.transaction(async (tx) => {
+            const tools = await tx
+                .select({ id: s.siteTools.id, sortOrder: s.siteTools.sortOrder })
+                .from(s.siteTools)
+                .orderBy(asc(s.siteTools.sortOrder), asc(s.siteTools.id))
+                .for('update')
+            const index = tools.findIndex((tool) => tool.id === id)
+            const targetIndex = direction === 'up' ? index - 1 : index + 1
+            if (index < 0 || targetIndex < 0 || targetIndex >= tools.length) return
+
+            const reordered = tools.map(({ id: toolId }) => toolId)
+            ;[reordered[index], reordered[targetIndex]] = [reordered[targetIndex], reordered[index]]
+            const at = now()
+            for (const [position, toolId] of reordered.entries()) {
+                const sortOrder = (position + 1) * SITE_TOOL_SORT_STEP
+                const current = tools.find((tool) => tool.id === toolId)
+                if (current?.sortOrder === sortOrder) continue
+                await tx.update(s.siteTools).set({ sortOrder, updatedAt: at }).where(eq(s.siteTools.id, toolId))
+            }
+        })
     },
 
     // ── Blog: Images ──────────────────────────────────────────────────

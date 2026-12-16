@@ -23,6 +23,7 @@ export const NAV: readonly NavGroup[] = [
             { href: '/admin/blog/categories', label: 'Categories' },
             { href: '/admin/blog/tags', label: 'Tags' },
             { href: '/admin/blog/images', label: 'Images' },
+            { href: '/admin/blog/tools', label: 'Tools' },
         ],
     },
     {

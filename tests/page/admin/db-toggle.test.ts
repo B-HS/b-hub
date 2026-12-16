@@ -42,32 +42,31 @@ type ToggleCase = {
 
 const TOGGLES: ToggleCase[] = [
     {
-        name: 'togglePostFlag(isPublished)',
-        field: 'isPublished',
-        setKeys: ['isPublished', 'updatedAt'],
-        flipSql: 'not `posts`.`isPublished`',
-        run: (adminDb, id) => adminDb.togglePostFlag(id, 'isPublished'),
-    },
-    {
         name: 'togglePostFlag(isHide)',
         field: 'isHide',
-        setKeys: ['isHide', 'updatedAt'],
+        setKeys: ['isHide', 'revision', 'updatedAt'],
         flipSql: 'not `posts`.`isHide`',
-        run: (adminDb, id) => adminDb.togglePostFlag(id, 'isHide'),
+        run: async (adminDb, id) => {
+            await adminDb.togglePostFlag(id, 'isHide')
+        },
     },
     {
         name: 'togglePostFlag(isNotice)',
         field: 'isNotice',
-        setKeys: ['isNotice', 'updatedAt'],
+        setKeys: ['isNotice', 'revision', 'updatedAt'],
         flipSql: 'not `posts`.`isNotice`',
-        run: (adminDb, id) => adminDb.togglePostFlag(id, 'isNotice'),
+        run: async (adminDb, id) => {
+            await adminDb.togglePostFlag(id, 'isNotice')
+        },
     },
     {
         name: 'togglePostFlag(isComment)',
         field: 'isComment',
-        setKeys: ['isComment', 'updatedAt'],
+        setKeys: ['isComment', 'revision', 'updatedAt'],
         flipSql: 'not `posts`.`isComment`',
-        run: (adminDb, id) => adminDb.togglePostFlag(id, 'isComment'),
+        run: async (adminDb, id) => {
+            await adminDb.togglePostFlag(id, 'isComment')
+        },
     },
     {
         name: 'toggleCommentHide',
@@ -130,9 +129,15 @@ describe('adminDb 토글 단일 UPDATE (P-22)', () => {
     test('updatedAt 을 갱신하는 토글은 Date 를 직접 넣는다', async () => {
         const calls: RecordedCall[] = []
         const before = Date.now()
-        await createAdminDb(createToggleDb(calls, 1)).togglePostFlag(EXISTING_ID, 'isPublished')
+        await createAdminDb(createToggleDb(calls, 1)).togglePostFlag(EXISTING_ID, 'isHide')
         const updatedAt = calls[0].set?.updatedAt
         expect(updatedAt).toBeInstanceOf(Date)
         expect((updatedAt as Date).getTime()).toBeGreaterThanOrEqual(before)
+    })
+
+    test('글 플래그 토글은 revision 을 1 올린다', async () => {
+        const calls: RecordedCall[] = []
+        await createAdminDb(createToggleDb(calls, 1)).togglePostFlag(EXISTING_ID, 'isNotice')
+        expect(renderSql(calls[0].set?.revision)).toBe('`posts`.`revision` + 1')
     })
 })
