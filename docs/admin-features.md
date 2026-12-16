@@ -1,8 +1,8 @@
 # Admin Features — 어드민 페이지 기능 맵
 
-> 기준: 2026-09-07 (fix/audit-batch4-performance @ 4차 배치 커밋분) 코드 검증. 다루는 코드: `page/admin/**`, `page/manage/**`(공통 `readPage`·`resolveAdminSession`·`setRevealValue`/`takeRevealValue` 소비), `page/index.ts`, `index.ts`(루트 배선), `lib/sql-utils.ts`, `db/schema.ts`, `service/shared/api-token.ts`·`service/domain/metrics/token.ts`(Last used 표시 정밀도)
+> 기준: 2026-12-16 (feat/blog-redesign-api @ 글 상태 필터 · 발행 토글 규칙 · TOOLS 관리 반영, 이전 2026-09-07 4차 배치) 코드 검증. 다루는 코드: `page/admin/**`, `page/manage/**`(공통 `readPage`·`resolveAdminSession`·`setRevealValue`/`takeRevealValue` 소비), `page/index.ts`, `index.ts`(루트 배선), `lib/sql-utils.ts`, `db/schema.ts`, `service/shared/api-token.ts`·`service/domain/metrics/token.ts`(Last used 표시 정밀도)
 
-`db/schema.ts` 테이블 50개를 도메인별로 묶어 `page/admin/` 어드민 페이지로 매핑한다. 모든 페이지는 **SSR(Hono JSX) + 폼 POST → 303 리다이렉트** 패턴이다(CSR 없음). 어드민은 대체로 `service/`·`route/` 계층을 거치지 않고 전용 `page/admin/db.ts`(`AdminDb`) 어댑터로 Drizzle 을 직접 조회·변경한다. **예외: Metrics Tokens(§5.5)** 는 `AdminDb` 가 아니라 주입된 `metricsTokenService` 를 통해 조회·발급·폐기한다(로그·디바이스가 MongoDB 라 Drizzle 어댑터 밖).
+`db/schema.ts` 테이블 52개를 도메인별로 묶어 `page/admin/` 어드민 페이지로 매핑한다. 모든 페이지는 **SSR(Hono JSX) + 폼 POST → 303 리다이렉트** 패턴이다(CSR 없음). 어드민은 대체로 `service/`·`route/` 계층을 거치지 않고 전용 `page/admin/db.ts`(`AdminDb`) 어댑터로 Drizzle 을 직접 조회·변경한다. **예외: Metrics Tokens(§5.5)** 는 `AdminDb` 가 아니라 주입된 `metricsTokenService` 를 통해 조회·발급·폐기한다(로그·디바이스가 MongoDB 라 Drizzle 어댑터 밖).
 
 - 스키마 전수: [reference/db-schema.md](./reference/db-schema.md) · API 엔드포인트 전수: [reference/api-endpoints.md](./reference/api-endpoints.md) (중복 서술하지 않고 이 문서는 어드민 UI 만 다룬다).
 - 참고 수치(2026-07-02): `service/domain/` 서비스 팩토리 32개 + KMA mock 1개(10개 도메인), `route/` 라우트 팩토리 42개 / 라우트 파일 44개.
@@ -78,10 +78,15 @@ b-hub 통합 에러·이벤트 로그(서버 4xx·5xx 자동 캡처 + 디바이�
 
 ## 6. Blog
 
-### 6-1. Posts (`/admin/blog/posts`) — `posts`, `categories`, `postTags`
-- **List**: ID / Title / Category(badge, `categoryName`) / Views / Flags(published·draft / hidden / notice / no-comment) / Created.
-- **Filter**: `q`(title·body), `categoryId`, `tagId`, `published`(y/n), `hidden`(y/n), `notice`(y/n), `size`.
-- **Actions** (각 row): `/posts/:id/publish` · `/hide` · `/notice` · `/comments`(토글 `isPublished`/`isHide`/`isNotice`/`isComment`) · `/posts/:id/delete`.
+### 6-1. Posts (`/admin/blog/posts`) — `posts`, `post_drafts`(left join), `categories`, `postTags`
+- **List**: ID / Title / Category(badge, `categoryName`) / Views / Status(draft · scheduled · published 배지 + 작업본이 있으면 `작업본` 배지) / Flags(hidden / notice / no-comment) / Published(`published_at`) / Rev(`formatRevision`, 예 `3.2`) / Created. 상태는 저장값이 아니라 `derivePostStatus(row, now)` 로 계산하고, `hasDraft` 는 `post_drafts` 행 유무(`draftRevision !== null`)다.
+- **Filter**: `q`(title·body), `categoryId`, `tagId`, `status`(`draft`·`scheduled`·`published`·`hidden`·`revising`; 라벨 초안 · 예약 · 공개 · 숨김 · 작업본. `all` · 빈 값 · 알 수 없는 값은 무시), `hidden`(y/n), `notice`(y/n), `size`. 예전 `published`(y/n) 쿼리는 `status` 로 대체돼 사라졌다. 상태 조건은 `lib/post-visibility.ts` 의 `createPostStatusCondition(status, now)` 한 곳에서 만든다.
+- **Actions** (각 row): `/posts/:id/publish` · `/hide` · `/notice` · `/comments`(토글 `isPublished`/`isHide`/`isNotice`/`isComment`) · `/posts/:id/delete`. 발행 버튼 라벨은 draft 면 `publish`, scheduled 면 `cancel schedule`, published 면 `unpublish` 이고, 작업본이 있는 공개 글의 발행 취소에는 확인 문구가 붙는다. 토글이 실패하면 `?flash=err&code=validation`(발행 조건 미충족) 또는 `code=not_found` 로 돌아온다.
+- **발행 토글 규칙**(`togglePostFlag('isPublished')`, `FOR UPDATE` 트랜잭션, `posts.revision` +1):
+    - 초안 → 발행: 제목(trim 후 1 ~ 255자) · 본문(trim 후 1자 이상) · 카테고리가 비어 있으면 거부(`validation`). `published_at` 은 `resolvePublishedAtOnPublish` 를 입력 시각 없이 호출해 기존 값이 `now` 이하면 그대로(예전에 공개된 적 있는 글), 아니면 `now`.
+    - 공개 · 예약 → 발행 취소: `resolvePublishedAtOnUnpublish` — 미래 값(예약)이면 NULL, 아니면 첫 공개 시각 보존.
+    - 작업본이 있으면 그 내용(제목 · 본문 · 카테고리 · 태그)을 본행에 합친 뒤 작업본을 지운다. 플래그(`isHide` · `isNotice` · `isComment`)는 합치지 않고 `posts` 값을 유지하며, 작업본 `tagIds` 가 NULL 이면 태그를 건드리지 않고, 없는 태그 id 는 뺀다.
+- **`updated_at` 규칙**: 공지 · 숨김 · 댓글 허용 토글과 내용이 바뀌지 않는 발행 토글은 `updated_at` 을 바꾸지 않는다(`posts.revision` +1 만). 작업본 내용을 본행에 합칠 때처럼 내용이 본행에 쓰일 때만 `updated_at` 이 갱신된다. `updated_at` 은 API 목록의 `updatedAt`(사이트맵 `lastModified`)이 되므로 플래그 토글이 수정일을 올리지 않게 한 것이다. 토글이 `revision` 을 올리므로 열려 있던 에디터는 다음 저장에서 409 를 받고 작업본은 `isStale` 이 된다.
 
 ### 6-2. Comments (`/admin/blog/comments`) — `comments`
 - **List**: ID / Post(title 또는 `#postId`) / User(email 또는 id) / Comment / State(hidden/visible) / Created.
@@ -101,6 +106,14 @@ b-hub 통합 에러·이벤트 로그(서버 4xx·5xx 자동 캡처 + 디바이�
 - **Filter**: `q`(r2Key), `size`.
 - **Action**: `/admin/blog/images/:id/delete` — DB 행 삭제 전에 R2 오브젝트(`imageAssets.r2Key`)도 지운다(§14 스토리지 삭제).
 - 레거시 `images` 테이블은 어드민에 미노출(`imageAssets` 만 조회).
+
+### 6-6. Tools (`/admin/blog/tools`) — `site_tools`
+- 공개 API `GET /api/blog/tools` 의 원본 테이블을 관리한다. 파일은 `page/admin/pages/tools.tsx`(`createToolsRoute`), `page/admin/index.ts` 가 `/blog/tools` 에 마운트하고 `nav.ts` Blog 그룹에 `Tools` 항목이 있다.
+- **List**: Order(`sort_order`) / Slug / Label / URL / Icon / Hidden. 상단에 추가 폼.
+- **Actions**: `POST /admin/blog/tools`(추가, 새 행은 `sort_order = max + 10`), `GET /admin/blog/tools/:id/edit`(수정 폼), `POST /:id/update`, `POST /:id/hide`(숨김 토글), `POST /:id/delete`, `POST /:id/up` · `/down`(위 · 아래 이동, 맨 위 행엔 up, 맨 아래 행엔 down 버튼이 없다).
+- **검증**: `slug` `^[a-z0-9-]{1,50}$`, `label` trim 후 1 ~ 100자, `href` https 만(최대 500자. `javascript:` · `http` · 상대경로 거부), `icon` 은 `SITE_TOOL_ICONS` 20종 허용 목록. 실패는 `?flash=err&code=validation`(추가는 목록, 수정은 수정 화면), slug 중복은 `code=conflict`, 없는 id 는 `code=not_found`. 수정 화면에서 slug 도 바꿀 수 있다(자기 자신은 unique 검사에서 제외).
+- **이동**: `(sort_order, id)` 순서로 읽어 두 행을 맞바꾸고 전체를 10 단위(10, 20, 30 …)로 다시 매긴다. 모든 행의 `sort_order` 가 0 이어도 동작한다.
+- 공개 API 는 DTO(`siteToolResponseSchema`)를 통과하지 못한 행을 응답에서 빼므로, 어드민에서 허용 목록 밖 아이콘이나 https 가 아닌 주소가 들어간 행(DB 를 직접 고친 경우)은 공개 목록에 나오지 않는다.
 
 ---
 
@@ -248,11 +261,12 @@ GET  /admin                                → dashboard
      /admin/api/logs                       → list
      /admin/logs                           → list ( /:id/resolve POST )
      /admin/metrics/tokens                 → list + create(POST /) + /:id/revoke POST
-     /admin/blog/posts                     → list ( /:id/publish|hide|notice|comments|delete POST )
+     /admin/blog/posts                     → list ?status= ( /:id/publish|hide|notice|comments|delete POST )
      /admin/blog/comments                  → list ( /:id/hide|delete POST )
      /admin/blog/categories                → list + create(POST /) + /:id/hide POST
      /admin/blog/tags                       → list + create(POST /) + /:id/delete POST
      /admin/blog/images                    → list ( /:id/delete POST )
+     /admin/blog/tools                     → list + create(POST /) ( /:id/edit GET, /:id/update|hide|delete|up|down POST )
      /admin/messages                       → list ( /:id/delete|restore POST )
        /:id                                → detail
      /admin/messages/follows               → list
@@ -291,7 +305,7 @@ GET  /admin                                → dashboard
 
 - 어드민 전용 어댑터 `page/admin/db.ts`(`AdminDb = ReturnType<typeof createAdminDb>`). `getDb()` Drizzle 인스턴스로 `select`/`update`/`delete` 직접 실행, **사용자 범위 필터 없음**(전 사용자 데이터 조회). 계층상 `service/`·`route/` 를 우회하는 유일한 예외.
 - **목록은 count 와 행 select 를 병렬로 실행한다**(감사 P-01). 총건수를 함께 내는 목록 함수는 전부 `const [[{ c }], rows] = await Promise.all([...])` 형태이고(페이지네이션이 없는 `listTags` 등은 종전대로 단일 select), 대시보드 `counts()` 도 마찬가지다(§0). 두 쿼리가 같은 스냅샷이 아니라 조회 중 삽입·삭제가 겹치면 `total`(페이지네이션)과 페이지 행이 미세하게 어긋날 수 있는데, 이는 직렬 실행 때도 있던 성질이다. 렌더 결과·정렬·필터는 불변이다.
-- **토글 액션은 단일 UPDATE 다**(감사 P-22). `togglePostFlag`(`isPublished`/`isHide`/`isNotice`/`isComment`)·`toggleCommentHide`·`toggleCategoryHide`·`toggleMailAccount`·`toggleSpotifyWidgetToken`·`toggleResumeVisibility` 6곳이 "SELECT 로 현재 값을 읽고 → 반전값을 UPDATE" 대신 `set({ flag: not(column) })` 한 문장으로 뒤집는다. 읽고-쓰기 사이의 경합이 사라지고, 대상 행이 없으면 이전의 early return 대신 **0행 UPDATE** 로 끝난다(화면 결과는 종전과 같다 — 어느 쪽이든 변화 없이 303). `updated_at` 갱신 여부는 테이블별로 종전과 동일하다.
+- **토글 액션은 단일 UPDATE 다**(감사 P-22). `togglePostFlag` 의 `isHide`/`isNotice`/`isComment`(여기에 `posts.revision` +1 이 같은 문장에 들어가고 `updated_at` 은 건드리지 않는다. §6-1)·`toggleCommentHide`·`toggleCategoryHide`·`toggleMailAccount`·`toggleSpotifyWidgetToken`·`toggleResumeVisibility` 6곳이 "SELECT 로 현재 값을 읽고 → 반전값을 UPDATE" 대신 `set({ flag: not(column) })` 한 문장으로 뒤집는다. 읽고-쓰기 사이의 경합이 사라지고, 대상 행이 없으면 이전의 early return 대신 **0행 UPDATE** 로 끝난다(화면 결과는 종전과 같다 — 어느 쪽이든 변화 없이 303). `updated_at` 갱신 여부는 테이블별로 종전과 동일하다. 예외 둘: `posts` 의 `isHide`/`isNotice`/`isComment` 토글은 2026-12 재디자인에서 `updated_at` 을 바꾸지 않게 됐고, `posts` 의 `isPublished` 토글은 단일 UPDATE 가 아니라 `FOR UPDATE` 트랜잭션(작업본 합치기 · `published_at` 계산)이다(§6-1).
 - **`getMessageLikes` 에는 LIMIT 을 붙이지 않았다**: 메시지 상세의 좋아요·북마크 목록은 전건을 그대로 렌더한다(상한을 두면 화면에 보이는 목록이 잘리므로 4차 감사에서 제외).
 - **`Last used` 열은 5분 정밀도다**: API Tokens(§3)·Metrics Tokens(§5.5)의 `last_used_at` 은 직전 갱신에서 5분이 지났을 때만 UPDATE 된다(감사 P-07, `service/shared/api-token.ts`·`service/domain/metrics/token.ts`). 캘린더 구독의 `Last access`(§12)도 같은 규칙이다. Weather 키(§8-1)의 `Last used` 는 매 요청 갱신으로 종전과 같다.
 - **검색어 `q` 는 LIKE 이스케이프를 거친다.** `page/admin/db.ts` 의 `likeContains(term) = '%' + escapeLikePattern(term) + '%'`(`lib/sql-utils.ts`)를 22곳의 `q` 조건이 모두 사용한다. `%`·`_` 를 그대로 넣던 이전 방식에서는 `%` 한 글자로 전체 스캔을 유발하거나 의도와 다른 행이 매칭됐다. 파라미터 바인딩은 종전과 같아 SQL injection 위험은 없었다.
@@ -334,7 +348,8 @@ GET  /admin                                → dashboard
 | `pages/api.tsx` | `createApiTokensRoute`(tokens list + revoke) · `createApiLogsRoute`(request logs). |
 | `pages/logs.tsx` | Log Events list + resolve(severity 라벨/badge 헬퍼). |
 | `pages/metrics.tsx` | `createMetricsTokensRoute` — Metrics Tokens list + create(303 PRG + `hub_reveal` 쿠키로 평문 1회 노출)·revoke. `metricsTokenService?` 주입(미구성 시 안내). |
-| `pages/blog.tsx` | Posts·Comments·Categories·Tags·Images 전체. |
+| `pages/blog.tsx` | Posts(상태 필터 · 상태 열 · 작업본 배지 · 발행 토글)·Comments·Categories·Tags·Images 전체. |
+| `pages/tools.tsx` | Tools(`site_tools`) list·추가·수정·숨김·삭제·위아래 이동. `createToolsRoute`. |
 | `pages/messages.tsx` | Messages list/detail + delete/restore, Follows list. |
 | `pages/weather.tsx` | Keys·Logs·Cache(+drop). |
 | `pages/mail.tsx` | Accounts(toggle/sync)·Sync Logs·Sync Sessions·Messages·Uploads. `TriggerMailSync` 타입. |
@@ -345,4 +360,4 @@ GET  /admin                                → dashboard
 | `pages/ai.tsx` | AI Providers(status 토글·delete)·Sessions·Prompts. `createAiProvidersRoute`/`createAiSessionsRoute`/`createAiPromptsRoute`. |
 
 ### 어드민 페이지가 없는 테이블
-`verification`(better-auth), `postTags`(`tagId` 필터 조인만), `images`(레거시), `mailFolders`(`folderId` 필터만), `mailAttachments`(`hasAttachments` 플래그만), `deviceKey`(API `/api/logs/device-keys` 로 관리), `aiModels`·`aiMessages`·`aiAttachments`(AI 자식 테이블 — provider/session 뷰에만 간접 노출, 전용 뷰 없음) — 전용 뷰 없음.
+`verification`(better-auth), `postTags`(`tagId` 필터 조인만), `post_drafts`(Posts 목록의 `작업본` 배지 · Rev 열에만 간접 노출), `images`(레거시), `mailFolders`(`folderId` 필터만), `mailAttachments`(`hasAttachments` 플래그만), `deviceKey`(API `/api/logs/device-keys` 로 관리), `aiModels`·`aiMessages`·`aiAttachments`(AI 자식 테이블 — provider/session 뷰에만 간접 노출, 전용 뷰 없음) — 전용 뷰 없음.

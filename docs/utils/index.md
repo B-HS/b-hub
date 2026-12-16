@@ -7,8 +7,11 @@
 | 스크립트 | 용도 | 실행 |
 |----------|------|------|
 | `scripts/backfill-thread-id.ts` | IMAP 메일의 `thread_id` 백필 — 계정별 전체 메시지를 스캔해 `computeThreadIds`(`lib/mail-thread.ts`)로 References 기반 threadId 를 계산, `thread_id` 가 NULL 인 행만 갱신 | `bun run scripts/backfill-thread-id.ts` (`--dry-run` 지원) |
+| `scripts/backfill-post-published-at.ts` | 발행 글의 `published_at` 백필 — `isPublished = 1 AND published_at IS NULL` 인 행에 `published_at = created_at` 을 채운다(멱등, 대상 0건이면 UPDATE 생략). 옛 코드는 새 글을 발행해도 `published_at` 을 채우지 않으므로 **새 코드를 운영에 올리기 직전에 다시 실행**한다 | `bun run scripts/backfill-post-published-at.ts` (`--dry-run` 지원, 운영은 `bun --env-file=.env.production.local run scripts/backfill-post-published-at.ts`) |
+| `scripts/seed-site-tools.ts` | `site_tools` 기본 7행(storage · mail · deal · calendar · luck · badge · rirekisyo, `sort_order` 10 ~ 70) 시드 — 이미 있는 slug 는 건드리지 않고 없는 것만 insert(멱등) | `bun run scripts/seed-site-tools.ts` (`--dry-run` 지원) |
+| `scripts/widen-post-description.ts` | `posts.description` text → longtext 직접 변경 — `--backup-file <경로>` 로 전체 행을 JSON 으로 백업(이미 있는 파일은 덮어쓰지 않음)한 뒤 `ALTER TABLE posts MODIFY description longtext NOT NULL` 실행, 컬럼 타입 · 글 수 · 본문 문자/바이트 합 · 행별 SHA-256 을 변경 전과 대조(불일치면 종료 코드 1). 이미 longtext 면 아무것도 안 함(멱등). `db:push` 가 이 변경을 `truncate` 로 처리하려 해서 만든 스크립트([bug](../bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md)) | `bun run scripts/widen-post-description.ts --dry-run`, 실제 실행은 `--backup-file drizzle/backup-posts-<날짜>.json` (백업 파일은 gitignore 대상 `drizzle/` 아래). 2026-12-16 프로덕션 실행 완료 |
 
-배경: [bug/mail-imap-thread-id.md](../bug/mail-imap-thread-id.md)
+배경: [bug/mail-imap-thread-id.md](../bug/mail-imap-thread-id.md) · 블로그 재디자인 스크립트 3종은 [domains/blog.md](../domains/blog.md) "운영 반영 절차" · [bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md](../bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md)
 
 ## 문서 폴더 내 진단 스크립트 (`docs/utils/`, 읽기 전용)
 
@@ -19,6 +22,7 @@
 | `docs/utils/check-audit-duplicates.ts` | unique 추가 전 중복 행 검사 — `mail_messages`(account_id, folder_id, remote_message_id) 그룹, `calendar_subscription` user_id 그룹 | `bun --env-file=.env.production.local run docs/utils/check-audit-duplicates.ts` |
 | `docs/utils/check-audit-indexes.ts` | 감사 대상 11개 테이블의 실제 인덱스(이름·unique 여부·컬럼) 조회 — push 부분 적용 진단용 | `bun --env-file=.env.production.local run docs/utils/check-audit-indexes.ts` |
 | `docs/utils/check-audit-recent-errors.ts` | 최근 6시간 `log_events`·최신 `mail_sync_logs`(error_message 포함)·`mail_accounts` 동기화 상태·최신 `weather_api_log` 조회 — 배포 후 장애 진단용 | `bun --env-file=.env.production.local run docs/utils/check-audit-recent-errors.ts` |
+| `docs/utils/check-blog-read-paths.ts` | 블로그 읽기 경로를 운영 MySQL 에서 실제로 돌려 응답 모양 · 공개 판정을 확인(SELECT 만, 세션 READ ONLY, 쓰기 메서드 차단). 2026-12-16 실행: 33 통과, `explain` 1건은 스크립트의 EXPLAIN 결과 읽기 결함으로 실패(조회 문제 아님) | `bun --env-file=.env.production.local run docs/utils/check-blog-read-paths.ts [--post-id N] [--user-id ID] [--keyword W]` |
 
 배경: [bug/2026-09-07-mail-sync-account-remote-index.md](../bug/2026-09-07-mail-sync-account-remote-index.md), [quality-assurance/2026-09-07-audit-deploy-verification.md](../quality-assurance/2026-09-07-audit-deploy-verification.md)
 

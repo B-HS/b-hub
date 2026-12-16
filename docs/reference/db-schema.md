@@ -1,10 +1,10 @@
 # DB 스키마 전수 레퍼런스
 
-> 기준: 2026-12-13 (feat/mail-account-order @ `mail_accounts.sort_order` 추가) 코드 검증. 다루는 코드: `db/schema.ts`, `db/index.ts`, `drizzle.config.ts`, `compose/*`, `service/shared/api-token.ts`, `service/domain/weather/weather-api-key.ts`, `service/domain/logs/device-key.ts`, `middleware/request-logger.ts`, `service/shared/auth-provider.ts`, `page/admin/db.ts`, `.gitignore`
+> 기준: 2026-12-16 (feat/blog-redesign-api @ `posts` 발행 시각 · 리비전 · `description` longtext, `post_drafts` · `site_tools` 추가. 이전 2026-12-13 `mail_accounts.sort_order`) 코드 검증. 다루는 코드: `db/schema.ts`, `db/index.ts`, `drizzle.config.ts`, `compose/*`, `service/shared/api-token.ts`, `service/domain/weather/weather-api-key.ts`, `service/domain/logs/device-key.ts`, `middleware/request-logger.ts`, `service/shared/auth-provider.ts`, `page/admin/db.ts`, `.gitignore`
 
 ## 개요
 
-- 스키마는 단일 파일 `db/schema.ts`(`drizzle-orm/mysql-core`)에 정의된다. 물리 테이블 **총 50개**. (그 외 metrics 도메인은 MySQL 밖 **MongoDB 컬렉션 2개**를 별도로 쓴다 — 아래 [metrics](#metrics-1) 섹션 하단 참조)
+- 스키마는 단일 파일 `db/schema.ts`(`drizzle-orm/mysql-core`)에 정의된다. 물리 테이블 **총 52개**. (그 외 metrics 도메인은 MySQL 밖 **MongoDB 컬렉션 2개**를 별도로 쓴다 — 아래 [metrics](#metrics-1) 섹션 하단 참조)
 - 클라이언트는 `db/index.ts` 의 `getDb()` 싱글톤 — `mysql2` 풀(`connectionLimit: 20`, `queueLimit: 0`, `uri: DATABASE_URL`) 위에 `drizzle(pool, { schema, mode: 'default' })`. `Database = ReturnType<typeof getDb>`, `closeDb()` 로 풀 종료.
 - Drizzle 쿼리는 계층 규칙상 `compose/*`(ServiceDb 인라인 구현)에 둔다. 예외적으로 직접 접근하는 파일: `service/shared/api-token.ts`, `service/domain/weather/weather-api-key.ts`, `service/domain/logs/device-key.ts`, `middleware/request-logger.ts`, 그리고 어드민 읽기 계층 `page/admin/db.ts`. `user`/`session`/`account`/`verification` 은 better-auth(`service/shared/auth-provider.ts` 의 `drizzleAdapter` + `admin` 플러그인)가 관리한다.
 - 이 문서는 테이블 인벤토리(물리명·export·컬럼수·인덱스·관계·사용처)만 다룬다. 도메인 로직/엔드포인트는 [../domains/](../domains/), 아키텍처·명령은 [../architecture.md](../architecture.md), 불변 규칙은 [../memory/stack-and-invariants.md](../memory/stack-and-invariants.md) 참조.
@@ -25,7 +25,7 @@
 
 - **시각 컬럼**: 대부분 `timestamp(col, { fsp: 3 })` + `.defaultNow().notNull()`, `updatedAt` 은 추가로 `.$onUpdate(() => new Date())`. 레거시 블로그 계열과 `calendar_event.dtstart/dtend/dtstamp`·`calendar_subscription.last_accessed_at` 은 `datetime`(기본값 없음 — 앱이 값 설정). `weather_current`/`weather_ultra`/`weather_short`/`weather_api_log` 는 `timestamp`(fsp 없음), `log_events.occurred_at/resolved_at` 과 `metrics_token.expires_at` 은 `datetime({ fsp: 3 })`.
 - **PK 타입**: better-auth 4테이블·`image_assets`·`messages`·calendar 4테이블·`drive_folders`·`ai_sessions` 는 `varchar(36)`(UUID). 대부분의 도메인 테이블은 `int().autoincrement()`. `log_events`·`ai_messages` 는 `bigint({ mode: 'number' }).autoincrement()`. 순수 조인 테이블(`post_tags`, `message_images`, `message_likes`, `message_bookmarks`, `follows`)은 PK 없이 조합 unique 만 둔다.
-- **특수 타입**: `json().$type<...>()`(mail 주소 4컬럼, `calendar_event.rrule/exdate/categories`, `log_events.details`, `ai_models.metadata`, `ai_sessions.prompt_ids`), 타입 미지정 plain `json()`(`resumes.data`), `mysqlEnum`(`calendar_event.status`/`transp`), `longtext`(`mail_messages.body_html/body_text`, `ai_messages.content`), `customType` 정의 `mediumblob`(`cloud_assets.thumbnail_blob`), `bigint({ mode: 'number' })`(`user.storage_quota_bytes`, `cloud_assets.size_bytes`, `log_events.id`, `ai_messages.id`, `ai_attachments.message_id`), `tinyint`(`calendar_event.priority`/`sequence`), `smallint`(`log_events.severity`/`retry_count`).
+- **특수 타입**: `json().$type<...>()`(mail 주소 4컬럼, `calendar_event.rrule/exdate/categories`, `log_events.details`, `ai_models.metadata`, `ai_sessions.prompt_ids`), 타입 미지정 plain `json()`(`resumes.data`), `mysqlEnum`(`calendar_event.status`/`transp`), `longtext`(`mail_messages.body_html/body_text`, `ai_messages.content`, `posts.description`, `post_drafts.description`), `customType` 정의 `mediumblob`(`cloud_assets.thumbnail_blob`), `bigint({ mode: 'number' })`(`user.storage_quota_bytes`, `cloud_assets.size_bytes`, `log_events.id`, `ai_messages.id`, `ai_attachments.message_id`), `tinyint`(`calendar_event.priority`/`sequence`), `smallint`(`log_events.severity`/`retry_count`).
 
 ### 관계(FK) 관례
 
@@ -65,6 +65,21 @@
 | `calendar_event` | — | `idx_calendar_event_uid`(`uid` 단일 unique 와 중복) |
 | `calendar_subscription` | — | `idx_subscription_token`·`idx_subscription_ics_token`(각 컬럼 unique 와 중복). `idx_subscription_user` 는 `uq_calendar_subscription_user` 와 동일 컬럼이지만 FK 인덱스라 유지 |
 
+### 2026-12-16 프로덕션 반영 이력 (블로그 재디자인: 발행 시각 · 작업본 · TOOLS)
+
+계획: bblog 레포 `docs/memory/redesign-v2/15-implementation-plan.md` §3. 스키마는 **2026-12-16 에 프로덕션에 이미 반영됐다**(`db:push` 재실행 시 "No changes detected"). 새 코드를 올릴 때 스키마 작업은 없고, 올리기 직전에 발행 시각 백필을 한 번 더 돌린다([../domains/blog.md](../domains/blog.md) "운영 반영 절차").
+
+| 테이블 | 변경 | 반영 방식 | 상태·주의 |
+|--------|------|-----------|-----------|
+| `posts` | 컬럼 `published_at`(datetime NULL) · `revision`(int not null default 0) 추가, `categoryId` NULL 허용, 인덱스 `idx_posts_public_published`(`isPublished`,`isHide`,`published_at`) 추가 | `db:push` | 반영 완료. 기존 `idx_posts_published_hide_created` 는 유지. `categoryId` 는 임시저장한 초안이 카테고리 없이 존재할 수 있게 NULL 을 허용한다(공개·예약으로 만들 때는 카테고리가 필수) |
+| `post_drafts` | 신규 테이블(작업본). PK = `post_id` → `posts.postId`(cascade), `category_id` → `categories`(set null) | `db:push` | 반영 완료 |
+| `site_tools` | 신규 테이블(TOOLS). unique `uq_site_tools_slug`(`slug`), 인덱스 `idx_site_tools_hide_sort`(`is_hide`,`sort_order`) | `db:push` | 반영 완료. 7행 시드는 `scripts/seed-site-tools.ts`(멱등) |
+| `posts` | `description` text → **longtext** | `scripts/widen-post-description.ts`(백업 뒤 `ALTER TABLE posts MODIFY description longtext NOT NULL`) — **`db:push` 로 하지 않았다** | 반영 완료. drizzle-kit push 가 text → longtext 변경을 `truncate table posts` 로 처리하려 했다(적용 전 미리 보기에서 발견하고 중단). 기록: [../bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md](../bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md). 백업 파일은 `drizzle/` 아래(gitignore) |
+
+- **값 백필**: `scripts/backfill-post-published-at.ts` 가 `isPublished = 1 AND published_at IS NULL` 인 글의 `published_at` 을 `created_at` 으로 채운다(2026-12-16 28건 실행, 재실행 대상 0건 확인). 옛 코드는 새 글을 발행해도 `published_at` 을 채우지 않으므로 새 코드를 올리기 직전에 한 번 더 돌린다.
+- **`published_at` NULL 의미**: 발행됐는데(`isPublished = 1`) NULL 이면 공개 판정에서 예약(미공개)으로 취급된다(`lib/post-visibility.ts` fail-closed). 백필이 끝나면 이런 행이 없다.
+- **`post_drafts` 불변**: 작업본은 공개본(`isPublished = 1`)이 있는 글에만 존재한다. 초안 · 예약 글의 임시저장은 본행을 제자리에서 고친다.
+
 ### 2026-12-13 프로덕션 반영 이력 (메일 계정 순서)
 
 | 테이블 | 변경 | 도입 작업 | 상태·주의 |
@@ -76,7 +91,7 @@
 | 그룹 | 테이블 수 | 물리 테이블 |
 |------|:---:|------|
 | [auth·공통](#auth공통-6) | 6 | `user`, `session`, `account`, `verification`, `api_token`, `api_request_log` |
-| [블로그·마이크로블로그](#블로그마이크로블로그-12) | 12 | `posts`, `comments`, `tags`, `categories`, `post_tags`, `images`, `image_assets`, `messages`, `message_images`, `message_likes`, `message_bookmarks`, `follows` |
+| [블로그·마이크로블로그](#블로그마이크로블로그-14) | 14 | `posts`, `post_drafts`, `site_tools`, `comments`, `tags`, `categories`, `post_tags`, `images`, `image_assets`, `messages`, `message_images`, `message_likes`, `message_bookmarks`, `follows` |
 | [weather](#weather-5) | 5 | `weather_current`, `weather_ultra`, `weather_short`, `weather_api_key`, `weather_api_log` |
 | [mail](#mail-7) | 7 | `mail_accounts`, `mail_folders`, `mail_messages`, `mail_attachments`, `mail_sync_logs`, `mail_sync_sessions`, `mail_uploads` |
 | [spotify](#spotify-3) | 3 | `spotify_accounts`, `spotify_api_keys`, `spotify_widget_tokens` |
@@ -86,7 +101,7 @@
 | [logs](#logs-2) | 2 | `log_events`, `device_key` |
 | [ai](#ai-6) | 6 | `ai_providers`, `ai_models`, `ai_prompts`, `ai_sessions`, `ai_messages`, `ai_attachments` |
 | [metrics](#metrics-1) | 1 | `metrics_token` (+ MongoDB `metrics_logs`·`metrics_devices` 비-Drizzle) |
-| **합계** | **50** | |
+| **합계** | **52** | |
 
 각 인벤토리 표의 컬럼: 물리 테이블 / TS export / 핵심 컬럼(총 컬럼 수) / 인덱스·유니크 / FK·관계(onDelete) / Drizzle 소유·사용 파일.
 
@@ -101,13 +116,15 @@
 | `api_token` | `apiToken` | `id`(PK int), `user_id`, `token`(64), `name`, `expires_at`, `last_used_at` (7) | `token` unique; `idx_api_token_user`(user_id) | `user_id → user.id` (cascade) | `service/shared/api-token.ts` |
 | `api_request_log` | `apiRequestLog` | `id`(PK int), `method`, `path`, `status_code`, `user_id`(제약 없음), `ip`, `duration_ms`, `error_code` (10) | `idx_request_log_user`(user_id), `idx_request_log_created`(created_at) | `user_id` 컬럼만(FK 없음) | write: `middleware/request-logger.ts`; read: `page/admin/db.ts` |
 
-## 블로그·마이크로블로그 (12)
+## 블로그·마이크로블로그 (14)
 
 > 이 클러스터의 물리 컬럼명은 대체로 camelCase(위 [공통 규칙](#물리명--ts-필드-네이밍)). `image_assets` 만 snake_case.
 
 | 물리 테이블 | TS export | 핵심 컬럼 (총) | 인덱스·유니크 | FK·관계 | Drizzle 소유·사용 |
 |------|------|------|------|------|------|
-| `posts` | `posts` | `postId`(PK int), `categoryId`, `title`, `description`, `views`, `isPublished`/`isHide`/`isNotice`/`isComment` (11) | `idx_posts_published_hide_created`(isPublished,isHide,created_at) — 4차 추가, 2026-09-07 반영 | `categoryId → categories.categoryId` (onDelete 미지정) | `compose/blog.ts` |
+| `posts` | `posts` | `postId`(PK int), `categoryId`(**NULL 허용**), `title`, `description`(**longtext**), `published_at`(datetime NULL), `revision`(int, 기본 0), `views`, `isPublished`/`isHide`/`isNotice`/`isComment`, `created_at`/`updated_at` (13) | `idx_posts_published_hide_created`(isPublished,isHide,created_at) — 4차 추가, 2026-09-07 반영; `idx_posts_public_published`(isPublished,isHide,published_at) — 2026-12-16 반영 | `categoryId → categories.categoryId` (onDelete 미지정) | `compose/blog.ts`, `page/admin/db.ts` |
+| `post_drafts` | `postDrafts` | `post_id`(PK int), `title`, `description`(longtext), `category_id`(NULL 허용), `tag_ids`(json `number[]`, NULL 허용), `is_notice`/`is_hide`/`is_comment`, `revision`(기본 1), `base_revision`, `saved_at`, `created_at` (12) | — (PK 가 `post_id`) | `post_id → posts.postId` (cascade), `category_id → categories.categoryId` (set null) | `compose/blog.ts`(쓰기 트랜잭션 · 편집 조회), `page/admin/db.ts`(목록 left join · 발행 토글 합치기) |
+| `site_tools` | `siteTools` | `id`(PK int), `slug`(50), `label`(100), `href`(500), `icon`(50), `sort_order`(기본 0), `is_hide`(기본 false), `created_at`, `updated_at` (9) | unique `uq_site_tools_slug`(`slug`); `idx_site_tools_hide_sort`(`is_hide`,`sort_order`) | — | `compose/blog.ts`(공개 조회), `page/admin/db.ts`(관리) |
 | `comments` | `comments` | `commentId`(PK), `postId`, `userId`, `comment`, `isHide` (7) | `idx_comments_post_created`(postId,created_at) — 4차 추가, 2026-09-07 반영 | `postId → posts.postId`; `userId → user.id` (cascade) | `compose/blog.ts` |
 | `tags` | `tags` | `tagId`(PK), `tag` (2) | — | — | `compose/blog.ts` |
 | `categories` | `categories` | `categoryId`(PK), `category`, `isHide` (3) | — | — | `compose/blog.ts` |
