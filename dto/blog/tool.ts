@@ -11,5 +11,3 @@ export const siteToolResponseSchema = z.object({
     icon: z.enum(SITE_TOOL_ICONS),
     sortOrder: z.number().int(),
 })
-
-export type SiteToolResponse = z.infer<typeof siteToolResponseSchema>

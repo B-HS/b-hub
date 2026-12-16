@@ -100,23 +100,23 @@
 
 | Method | 전체 Path | 인증 | 설명 | 핸들러 파일 |
 |--------|-----------|------|------|-------------|
-| GET | `/api/blog/posts` | 없음(admin 세션이면 필터 해제) | 게시글 목록(페이지네이션). 정렬 `published_at DESC, postId DESC`. 비admin 은 공개 글(`isPublished=1`·`isHide=0`·`published_at <= 요청 시각`)만, `status`·`isPublished`·`isHide` 는 무시. admin 은 `status`(`all`·`published`·`scheduled`·`draft`·`hidden`·`revising`) 또는 레거시 불리언으로 거른다 | `route/blog/post.ts` |
+| GET | `/api/blog/posts` | 없음(admin 세션이면 필터 해제) | 게시글 목록(페이지네이션). 정렬 `published_at DESC, postId DESC`. 비admin 은 공개 글(`isPublished=1`·`isHide=0`·`published_at <= 요청 시각`)만, `status`·`isPublished`·`isHide` 는 무시. admin 은 `status`(`all`·`published`·`scheduled`·`draft`·`hidden`·`revising`) 또는 레거시 불리언으로 거른다. `scheduled` 는 `published_at` 이 NULL 인 발행 글도 포함한다(상태 표시와 같은 판정). 공개 범위 강제는 서비스 한 곳에서 한다(라우트는 쿼리를 그대로 넘김) | `route/blog/post.ts` |
 | GET | `/api/blog/posts/feed` | 없음 | 공개 글 경량 피드(사이트맵 · RSS 용, 세션을 읽지 않음). `/:id` 보다 먼저 등록 | `route/blog/post.ts` |
 | GET | `/api/blog/posts/:id` | 없음(admin 세션이면 비공개도 조회) | 게시글 상세 `{ post, prev, next }`. 비admin 이 공개가 아닌 글(초안 · 예약 · 숨김)을 요청하면 404. 조회수는 공개 글일 때만 +1 | `route/blog/post.ts` |
 | POST | `/api/blog/posts` | 어드민 | 게시글 생성(기본 초안, `isPublished` 면 발행 · 예약). 응답 `{ postId, status, publishedAt, revision }` | `route/blog/post.ts` |
-| PUT | `/api/blog/posts/:id` | 어드민 | 레거시 수정 · 플래그 변경(본행에 직접 씀, `revision` 이 있을 때만 충돌 검사) | `route/blog/post.ts` |
-| PUT | `/api/blog/posts/:id/draft` | 어드민 | 임시저장. 초안 · 예약 글은 본행을 제자리에서, 공개 글은 `post_drafts` 작업본에만 쓴다. 충돌 시 409 `BLOG_POST_CONFLICT` | `route/blog/post.ts` |
+| PUT | `/api/blog/posts/:id` | 어드민 | 레거시 수정 · 플래그 변경(본행에 직접 씀, `revision` 이 있을 때만 충돌 검사). `tagIds` 는 최대 50개(넘으면 400) | `route/blog/post.ts` |
+| PUT | `/api/blog/posts/:id/draft` | 어드민 | 임시저장. 초안 · 예약 글은 본행을 제자리에서, 공개 글은 `post_drafts` 작업본에만 쓴다. **예약 글은 발행과 같은 엄격 검증**(제목 · 본문 · 카테고리가 비면 400 `VALIDATION_ERROR`, 아무것도 쓰지 않음). 충돌 시 409 `BLOG_POST_CONFLICT` | `route/blog/post.ts` |
 | DELETE | `/api/blog/posts/:id/draft` | 어드민 | 작업본 버리기(멱등) | `route/blog/post.ts` |
 | POST | `/api/blog/posts/:id/publish` | 어드민 | 발행 · 예약 · 예약 시각 변경 · 지금 발행 · 변경 발행(작업본 반영) | `route/blog/post.ts` |
 | POST | `/api/blog/posts/:id/unpublish` | 어드민 | 발행 취소 · 예약 취소 | `route/blog/post.ts` |
-| GET | `/api/blog/posts/:id/thumbnail` | 없음 | 게시글 OG 썸네일 PNG 생성(조회수 미증가). **공개 글만**: 초안 · 예약 · 숨김 · 없는 글 · 숫자 아닌 id 는 쿠키와 무관하게 404 JSON | `route/blog/thumbnail.ts` |
+| GET | `/api/blog/posts/:id/thumbnail` | 없음 | 게시글 OG 썸네일 PNG 생성(조회수 미증가). **공개 글만**: 초안 · 예약 · 숨김 · 없는 글 · 숫자 아닌 id 는 쿠키와 무관하게 404 JSON. `Cache-Control: public, max-age=3600`(발행 취소 · 숨김 뒤 오래 남지 않게 1시간) | `route/blog/thumbnail.ts` |
 | GET | `/api/blog/comments` | 없음(세션을 읽음) | 댓글 목록(postId 쿼리). 비admin 은 글이 없거나 공개가 아니면 404 `BLOG_POST_NOT_FOUND`. 비밀 댓글 원문은 작성자 본인과 admin 에게만 | `route/blog/comment.ts` |
 | POST | `/api/blog/comments` | 세션 | 댓글 작성. 검사 순서: 글이 없거나(비admin 이면) 공개가 아님 404 `BLOG_POST_NOT_FOUND` → `is_comment=false` 403 `FORBIDDEN` | `route/blog/comment.ts` |
-| PATCH | `/api/blog/comments/:id` | 세션 | 댓글 수정(작성자 본인). 응답 `{ success, postId }` | `route/blog/comment.ts` |
-| DELETE | `/api/blog/comments/:id` | 세션 | 댓글 삭제(작성자 본인). 응답 `{ success, postId }` | `route/blog/comment.ts` |
+| PATCH | `/api/blog/comments/:id` | 세션 | 댓글 수정(작성자 본인). 응답 `{ success, postId }`. 비admin 은 글이 공개가 아니면 404 `BLOG_COMMENT_NOT_FOUND` | `route/blog/comment.ts` |
+| DELETE | `/api/blog/comments/:id` | 세션 | 댓글 삭제(작성자 본인). 응답 `{ success, postId }`. 비admin 은 글이 공개가 아니면 404 `BLOG_COMMENT_NOT_FOUND` | `route/blog/comment.ts` |
 | GET | `/api/blog/categories` | 없음 | 카테고리 목록(숨김 제외, 항목마다 공개 글 수 `postCount`) | `route/blog/category.ts` |
 | POST | `/api/blog/categories` | 어드민 | 카테고리 생성 | `route/blog/category.ts` |
-| GET | `/api/blog/tags` | 없음 | 태그 목록(항목마다 공개 글 수 `postCount`) | `route/blog/tag.ts` |
+| GET | `/api/blog/tags` | 없음(admin 세션이면 전체) | 태그 목록(항목마다 공개 글 수 `postCount`). 비admin 은 공개 글이 하나 이상 붙은 태그만, admin 은 `postCount` 0 인 태그까지 전부 | `route/blog/tag.ts` |
 | POST | `/api/blog/tags` | 어드민 | 태그 생성 | `route/blog/tag.ts` |
 | GET | `/api/blog/tools` | 없음 | 사이트 TOOLS 공개 목록(`site_tools`, 숨김 제외, `sort_order`·`id` 오름차순, 세션을 읽지 않음) | `route/blog/tool.ts` |
 | GET | `/api/blog/messages/user/:userId` | 없음 | 사용자별 메시지(소셜 피드) 조회. 이미지는 작성 순서 | `route/blog/message.ts` |
@@ -130,7 +130,7 @@
 | GET | `/api/blog/admin/users` | 어드민 | 전체 사용자 조회 | `route/blog/admin.ts` |
 | DELETE | `/api/blog/admin/users/:id` | 어드민 | 사용자 삭제 | `route/blog/admin.ts` |
 | GET | `/api/blog/admin/posts` | 어드민 | 전체 게시글 조회(행마다 `publishedAt`·`status`·`hasDraft`) | `route/blog/admin.ts` |
-| GET | `/api/blog/admin/posts/counts` | 어드민 | 상태별 글 수 `{ published, scheduled, draft, hidden, revising }`. `/posts/:id` 보다 먼저 등록 | `route/blog/admin.ts` |
+| GET | `/api/blog/admin/posts/counts` | 어드민 | 상태별 글 수 `{ published, scheduled, draft, hidden, revising }`(`scheduled` 는 `published_at` NULL 인 발행 글 포함, 앞 네 값의 합 = 전체 글 수). `/posts/:id` 보다 먼저 등록 | `route/blog/admin.ts` |
 | GET | `/api/blog/admin/posts/:id` | 어드민 | 편집 화면용 조회 `{ post, draft, revision }`(조회수 미증가) | `route/blog/admin.ts` |
 | DELETE | `/api/blog/admin/posts/:id` | 어드민 | 게시글 삭제(작업본은 FK cascade) | `route/blog/admin.ts` |
 | PATCH | `/api/blog/admin/posts/:id` | 어드민 | 게시글 숨김 토글(`PUT /posts/:id` 와 같은 서비스 · 규칙) | `route/blog/admin.ts` |

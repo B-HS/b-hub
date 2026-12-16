@@ -31,7 +31,7 @@
 | `lib/api-response.ts` | `successResponse`, `paginatedResponse`, `errorResponse` + 동명 `*Schema` | 응답 봉투 3종 + OpenAPI용 Zod 스키마 | 거의 모든 `route/*` + `middleware/error-handler.ts` | `api-response.test.ts` |
 | `lib/error-code.ts` | `ERROR_CODE`, `ErrorCode` | 에러 코드 상수 110종 + union 타입 | `dto/error-response.ts`, `middleware/log-capture.ts`, `route/weather/*` | `error-code.test.ts` |
 | `lib/error-message.ts` | `ERROR_MESSAGE` | 코드→한국어 메시지 `Record<ErrorCode,string>` | `dto/error-response.ts`, `middleware/{error-handler,log-capture}.ts` | (전용 없음; error-code·error 테스트가 커버) |
-| `lib/error.ts` | `createAppError`, `isAppError`, `getStatusCode`, `AppError` | 코드→상태 매핑 + 에러 팩토리·가드 | 광범위: `route/*`, `service/domain/*`, `service/shared/*`, `middleware/*` | `error.test.ts` |
+| `lib/error.ts` | `createAppError`, `isAppError`, `getStatusCode`, `AppError`, `describeAppError`, `describeThrownError`, `stripQueryParams` | 코드→상태 매핑 + 에러 팩토리·가드 + 로그 설명(쿼리 바인딩 값 제거) | 광범위: `route/*`, `service/domain/*`, `service/shared/*`, `middleware/*` | `error.test.ts` |
 | `lib/with-error-handling.ts` | `withErrorHandling` | 핸들러 try/catch → AppError/500 변환 HOF | 사실상 모든 `route/*` 핸들러 | `with-error-handling.test.ts` |
 | `lib/with-auth.ts` | `withAuth`, `withAdmin`, `withApiToken` | 세션/관리자/API토큰 인증 HOF | `route/{ai,auth,logs,mail,spotify,weather}/*` | `with-auth.test.ts` |
 | `lib/with-rate-limit.ts` | `withRateLimit` | 사용자 id 기준 레이트리밋 HOF (auth 뒤에 합성, `pathKey?` 로 버킷 고정, 동기·비동기 `checkLimit` 모두 수용) | `route/mail/{message,sync}.ts`, `route/ai/{chat,attachment}.ts` | `with-rate-limit.test.ts` |
@@ -39,7 +39,7 @@
 | `lib/cron-auth.ts` | `isSecretMatch`, `verifyCronAuth` | 시크릿 상수 시간 비교(sha256 다이제스트 + `timingSafeEqual`, 빈 값·길이 불일치는 즉시 false) + `Authorization: Bearer`/`x-cron-secret` 검증(실패 시 `UNAUTHORIZED`) | `route/drive/lifecycle.ts`, `route/drive/asset.ts`, `route/metrics/archive.ts`, **`route/logs/purge.ts`**(주입 시크릿 없으면 `getEnv().UPLOAD_SERVER_SECRET` 폴백), `service/domain/drive/drive-asset.ts` | `cron-auth.test.ts` |
 | `lib/hono-types.ts` | `HonoVariables`, `AuthContext` | Hono `c.set/get` 변수 계약(user·errorCode·errorDetail) | `index.ts`, `middleware/index.ts`, 다수 `route/*` | (타입 전용) |
 | `lib/env.ts` | `getEnv`, `resetEnvCache`, `Env` | Zod `safeParse` 캐시 env 접근자 | `compose/index.ts`, `compose/types.ts` | `env.test.ts` |
-| `lib/sentry.ts` | `initSentry`, `captureException` | `@sentry/bun` 지연 초기화·예외 캡처(가드) | `middleware/*`, `compose/{logs,ai}.ts`, 도메인 키 서비스 | `sentry.test.ts` |
+| `lib/sentry.ts` | `initSentry`, `captureException`, `scrubSentryEvent` | `@sentry/bun` 지연 초기화·예외 캡처(가드), 전송 전 쿼리 바인딩 값 제거 | `middleware/*`, `compose/{logs,ai}.ts`, 도메인 키 서비스 | `sentry.test.ts` |
 | `lib/discord.ts` | `sendDiscordAlert`, `resetDiscordAlertBudget` | 에러 알림 Discord 웹훅 POST(분당 20건 전역 예산·3초 timeout·`allowed_mentions` 차단·비2xx throw) | `compose/logs.ts` | `discord.test.ts` |
 | `lib/log-service-name.ts` | `serviceNameFromPath`, `severityFromStatus`, `errorCodeFromStatus` | 요청 경로/상태 → 로그 서비스명·심각도·코드 | `middleware/log-capture.ts` | `log-service-name.test.ts` |
 | `lib/mask-sensitive-path.ts` | `maskSensitivePath` | 로그 캡처용 URL 토큰 세그먼트 마스킹(`/caldav/`·`/api/spotify/playing/`·`/api/calendar/` 토큰 경로 → `[REDACTED]`, calendar 비-토큰 세그먼트 events/groups/subscription 은 보존) | `middleware/log-capture.ts` | `mask-sensitive-path.test.ts` |
@@ -50,7 +50,7 @@
 | `lib/url-validator.ts` | `isPrivateAddress`, `isPublicUrl`, `isPublicUrlResolved`, `isAllowedRedirect`, `AddressLookup` | SSRF 가드(https·사설/예약 IP 차단 + DNS 해석 검증) + 오픈리다이렉트 가드 | `route/{mail,spotify}/account.ts`, `service/*-oauth-connect.ts`, `service/shared/icon-loader.ts` | `url-validator.test.ts` |
 | `lib/rate-limit.ts` | `createRateLimiter`, `RateLimitStore`(타입) | 고정 윈도우 리미터. 인메모리 Map 기본 + 선택적 공유 스토어 주입, cleanup 타이머 `unref` | `compose/{ai,mail}.ts`, `route/index.ts`(공개 경로) | `rate-limit.test.ts` |
 | `lib/sql-utils.ts` | `escapeLikePattern` | `LIKE` 와일드카드(`% _ \`) 이스케이프 | `compose/blog.ts`, `compose/mail.ts`, `page/admin/db.ts`(`likeContains`, 22곳) | `sql-utils.test.ts` |
-| `lib/post-visibility.ts` | `POST_LIST_STATUSES`, `PostListStatus`, `createPublicPostCondition`, `createPostStatusCondition`, `createLegacyPublishedCondition`, `createNotPublishedCondition`, `derivePostStatus`, `PostStatus`, `isPublicPost`, `resolvePublishedAtOnPublish`, `resolvePublishedAtOnUnpublish`, `formatRevision` | 글 공개 판정 단일 구현 — SQL 조건(`createPublicPostCondition`·`createPostStatusCondition`)과 JS 판정(`derivePostStatus`·`isPublicPost`), 발행 · 발행 취소 시 `published_at` 결정 규칙, 리비전 문자열(`"{posts.revision}.{draft.revision ?? 0}"`) | `service/domain/blog/{post,comment}.ts`, `compose/blog.ts`, `page/admin/db.ts`, `page/admin/pages/blog.tsx`, `dto/blog/post.ts` | `post-visibility.test.ts` |
+| `lib/post-visibility.ts` | `POST_LIST_STATUSES`, `PostListStatus`, `POST_STATUSES`, `PostStatus`, `createPublicPostCondition`, `createPostStatusCondition`, `createLegacyPublishedCondition`, `createNotPublishedCondition`, `createRevisingCondition`, `createHasDraftExpression`, `derivePostStatus`, `isPublicPost`, `resolvePublishedAtOnPublish`, `resolvePublishedAtOnUnpublish`, `formatRevision` | 글 공개 판정 단일 구현 — SQL 조건(`createPublicPostCondition`·`createPostStatusCondition`)과 JS 판정(`derivePostStatus`·`isPublicPost`), 발행 · 발행 취소 시 `published_at` 결정 규칙, 리비전 문자열(`"{posts.revision}.{draft.revision ?? 0}"`) | `service/domain/blog/{post,comment}.ts`, `compose/blog.ts`, `page/admin/db.ts`, `page/admin/pages/blog.tsx`, `dto/blog/post.ts` | `post-visibility.test.ts` |
 | `lib/markdown-text.ts` | `stripMarkdown`, `createExcerpt`, `countReadingMinutes`, `EXCERPT_MAX_LENGTH`(200), `READING_CHARS_PER_MINUTE`(500) | 마크다운 → 평문 · 발췌(200자 + `…`) · 읽는 시간(분, 최소 1) | `service/domain/blog/post.ts`(목록 · 상세 · 피드의 `excerpt` · `readingMinutes`) | `markdown-text.test.ts`(+ `markdown-text.fixture.ts`) |
 | `lib/markdown-images.ts` | `extractMarkdownImageUrls`, `toR2Key` | 본문에서 이미지 URL 추출(`![]()`, `<img src>`, 코드 펜스 안 제외, 문서 순서 · 중복 제거) + 공개 URL → R2 키 변환(다른 호스트 · 상대경로는 null) | `service/domain/blog/post.ts`(상세 `images[]` 의 크기 조회) | `markdown-images.test.ts` |
 | `lib/site-tool-icon.ts` | `SITE_TOOL_ICONS`(20종), `SiteToolIcon` | TOOLS 아이콘 허용 목록(`z.enum` 의 원천) | `dto/blog/tool.ts`, `page/admin/pages/tools.tsx`, `scripts/seed-site-tools.ts` | (DTO · 어드민 테스트가 간접 커버) |
@@ -78,6 +78,7 @@
   - `createAppError(code, details?)` = `{ code, message: ERROR_MESSAGE[code], statusCode: getStatusCode(code), details }`.
   - `isAppError` = `code`·`message`·`statusCode` 프로퍼티 유무로 판별(덕 타이핑).
   - `getStatusCode(code) = STATUS_MAP[code] ?? 500`.
+  - `stripQueryParams(message)` 는 DrizzleQueryError 메시지(`Failed query: <SQL>\nparams: <값>`)에서 `\nparams: ` 뒤를 지운다. `describeThrownError`(원인 메시지 + 메시지)와 `describeAppError`(사유)가 이를 거쳐, `withErrorHandling` · `errorHandler` 가 남기는 `errorDetail`(→ `log_events`)에 비공개 원고 같은 바인딩 값이 복제되지 않는다(2026-12-16). 처리되지 않은 오류의 `errorDetail` 은 이제 `describeThrownError` 라 원인(예: `Lock wait timeout exceeded: `)이 앞에 붙는다.
 
 ### 도메인별 에러코드 prefix 규칙
 
@@ -194,7 +195,7 @@
 - 주의: 스키마에 `R2_CUSTOM_DOMAIN` 과 오타형 `R2_CUSTOME_DOMAIN` 이 **둘 다** 정의돼 있다. 변수 전수 목록·의미는 [env.md](./env.md) 소유. 테스트: `env.test.ts`.
 
 **`lib/sentry.ts`**
-- `initSentry(dsn)`(모듈 플래그로 1회, `@sentry/bun` 지연 `require`, `tracesSampleRate: 0.1`), `captureException(error)`. 둘 다 try/catch 로 감싸 Sentry 미설치/미초기화여도 무해. **`initSentry` 는 `index.ts` 부트스트랩 최상단에서 `getEnv().SENTRY_DSN` 으로 1회 호출**된다(이전에는 호출 지점이 없어 `captureException` 이 항상 no-op 이었다). 사용처: `middleware/{error-handler,log-capture,request-logger}.ts`, `compose/{logs,ai,drive,mail}.ts`, `service/shared/{storage,font-loader,redis-cache,redis-client}.ts`, 도메인 키·삭제 경로. 테스트: `sentry.test.ts`.
+- `initSentry(dsn)`(모듈 플래그로 1회, `@sentry/bun` 지연 `require`, `tracesSampleRate: 0.1`, `beforeSend: scrubSentryEvent` — 예외 값에서 `stripQueryParams` 로 쿼리 바인딩 값을 지운 뒤 보낸다), `captureException(error)`. 둘 다 try/catch 로 감싸 Sentry 미설치/미초기화여도 무해. **`initSentry` 는 `index.ts` 부트스트랩 최상단에서 `getEnv().SENTRY_DSN` 으로 1회 호출**된다(이전에는 호출 지점이 없어 `captureException` 이 항상 no-op 이었다). 사용처: `middleware/{error-handler,log-capture,request-logger}.ts`, `compose/{logs,ai,drive,mail}.ts`, `service/shared/{storage,font-loader,redis-cache,redis-client}.ts`, 도메인 키·삭제 경로. 테스트: `sentry.test.ts`.
 
 **`lib/discord.ts`**
 - `sendDiscordAlert(webhookUrl, payload)`: 서비스·에러코드·severity(·device·설명)를 조합해 웹훅 POST(`content` 1900자 slice). 반환값은 전송 여부(`boolean`).
@@ -221,9 +222,12 @@
 
 ### 블로그 공개 판정 · 마크다운 (2026-12-16 추가)
 
-**`lib/post-visibility.ts`** — 글이 공개인지 판정하는 규칙의 **유일한 구현**이다. 다른 곳(compose · 어드민 · 서비스)에 같은 조건을 복제하지 않고 여기서 가져다 쓴다.
+**`lib/post-visibility.ts`** — 글이 공개인지 판정하는 규칙의 **유일한 구현**이다. 다른 곳(compose · 어드민 · 서비스 · DTO)에 같은 조건이나 상태 목록을 복제하지 않고 여기서 가져다 쓴다.
+- **순수 판정과 SQL 조건을 한 파일에 둔다(의도)**: 같은 상태 표를 JS 판정(`derivePostStatus` · `isPublicPost`)과 SQL 조건(`POST_STATUS_CONDITIONS`)으로 두 번 표현하므로, 한 파일에 있어야 한쪽만 고치는 일을 막기 쉽다. 그 대가로 이 파일을 import 하는 DTO(`dto/blog/post.ts`) · 서비스(`service/domain/blog/{post,comment}.ts`)의 모듈 그래프에 `drizzle-orm` · `db/schema` 가 함께 로드된다. 서비스는 SQL 조건을 호출하지 않으므로 계층 위반은 아니다(Drizzle 쿼리 실행은 여전히 compose · 어드민 db 에서만). 나누게 되면 순수 판정(`post-visibility.ts`)과 SQL 조건(`post-visibility-sql.ts`)이 같은 상태 목록을 import 하게 한다.
+- 상태 목록: `POST_LIST_STATUSES`(필터 · 개수용, `all` · `hidden` · `revising` 포함)와 `POST_STATUSES`(`draft` · `scheduled` · `published`, 응답 `status` 값). `PostStatus` 는 `POST_STATUSES` 에서 유도하고 `derivePostStatus` 의 반환이 이 목록 밖으로 나가면 타입 오류다(`satisfies`). DTO 의 `postResponseSchema.status` 도 이 상수를 쓴다.
 - 상태 정의: `draft` = `!isPublished`, `published` = `isPublished` 이고 `published_at` 이 있고 `published_at <= now`(경계 포함), 그 밖은 `scheduled`(발행됐지만 `published_at` 이 NULL 인 행 포함 — fail-closed). 공개 = `published` 이고 `!isHide`. 숨김은 상태가 아니라 플래그다.
-- `createPublicPostCondition(now)` = `isPublished = 1 AND isHide = 0 AND published_at <= now`(별칭 없는 `posts` 테이블 기준). `createPostStatusCondition(status, now)` 는 `all`(조건 없음) · `published` · `scheduled`(공개 상태지만 시각 전, 숨김 제외) · `draft` · `hidden`(발행 + 숨김) · `revising`(`post_drafts` 에 행이 있음, `EXISTS`).
+- `createPublicPostCondition(now)` = `isPublished = 1 AND isHide = 0 AND published_at <= now`(별칭 없는 `posts` 테이블 기준). `createPostStatusCondition(status, now)` 는 `all`(조건 없음) · `published` · `scheduled`(숨기지 않은 발행 글 중 `published_at IS NULL OR published_at > now` — `derivePostStatus` 와 같은 판정이라 개수의 합이 전체와 맞는다) · `draft` · `hidden`(발행 + 숨김) · `revising`(`createRevisingCondition()` = `post_drafts` 에 행이 있음, `EXISTS`).
+- `createHasDraftExpression()` 은 `createRevisingCondition()` 을 select 식으로 쓰도록 `1`/`"1"` → `true` 로 읽게 한 것이다. API 목록 · 상세의 `hasDraft`, `adminDb.getAllPosts`, SSR 어드민 Posts 의 작업본 배지가 모두 이 식이라 "작업본 있음" 의 정의가 한 곳이다.
 - `createLegacyPublishedCondition(isPublished, now)` 는 admin 의 레거시 `isPublished` 불리언 필터(`true` → `isPublished = 1 AND published_at <= now`, `false` → `isPublished = 0`)이고, `createNotPublishedCondition(now)` 는 "아직 공개 전"(`isPublished = 0 OR published_at IS NULL OR published_at > now`)으로 초안 · 예약 글의 제자리 저장 UPDATE 가드에 쓴다.
 - `derivePostStatus(row, now)` · `isPublicPost(row, now)` 는 JS 판정이다. `publishedAt <= now` 만 쓰면 JS 의 `null <= date` 가 true 라 NULL 이 공개로 새므로 반드시 이 함수를 쓴다.
 - `resolvePublishedAtOnPublish({ current, requested, now })`: 입력 시각이 있으면 2000-01-01Z 이상 `now + 366일` 이하만 허용(밖이면 `out_of_range`), 이미 공개된 글에 미래 시각이면 `future_on_published`. 입력이 없으면 기존 `published_at` 이 `now` 이하일 때 보존(예전에 공개된 적 있는 초안 포함), 아니면 `now`. 새로 정하는 값은 초 단위로 내린다(`datetime` 이 fsp 없이 반올림하기 때문). 실패는 서비스가 `VALIDATION_ERROR` 로 바꾼다.

@@ -1,6 +1,7 @@
 import { describe, expect, test, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { createBlogRoute } from '../../../page/admin/pages/blog'
+import { createAppError } from '../../../lib/error'
 import { mockAdmin, sessionOf, stubAdminDb } from './helpers'
 
 const samplePost = {
@@ -22,12 +23,15 @@ const samplePost = {
     isComment: true,
 }
 
-const createApp = (overrides: Parameters<typeof stubAdminDb>[0] = {}) => {
+type AdminPostService = NonNullable<Parameters<typeof createBlogRoute>[0]['postService']>
+
+const createApp = (overrides: Parameters<typeof stubAdminDb>[0] = {}, postService?: AdminPostService) => {
     const app = new Hono()
     app.route(
         '/admin/blog',
         createBlogRoute({
             getSession: sessionOf(mockAdmin),
+            postService,
             adminDb: stubAdminDb({
                 listPosts: () => Promise.resolve({ rows: [samplePost], total: 1 }),
                 listComments: () =>
@@ -158,42 +162,58 @@ describe('GET /admin/blog/posts', () => {
     })
 })
 
+const TOGGLE_RESULT = { postId: 1, status: 'published' as const, publishedAt: new Date('2026-05-01'), revision: '2.0' }
+
+const createToggleFlag = (implementation: () => Promise<typeof TOGGLE_RESULT | null>) => mock(implementation)
+
+const postToggle = (path: string, postService?: AdminPostService) =>
+    createApp({}, postService).request(path, { method: 'POST', body: new URLSearchParams() })
+
 describe('POST /admin/blog/posts/:id/publish', () => {
-    test('togglePostFlag가 호출되고 리다이렉트한다', async () => {
-        const togglePostFlag = mock(() => Promise.resolve({ success: true as const }))
-        const app = createApp({ togglePostFlag })
-        const res = await app.request('/admin/blog/posts/1/publish', { method: 'POST', body: new URLSearchParams() })
+    test('글 서비스의 toggleFlag 를 isPublished 로 호출하고 리다이렉트한다', async () => {
+        const toggleFlag = createToggleFlag(() => Promise.resolve(TOGGLE_RESULT))
+        const res = await postToggle('/admin/blog/posts/1/publish', { toggleFlag })
         expect(res.status).toBe(303)
         expect(res.headers.get('location')).toContain('flash=ok')
-        expect(togglePostFlag).toHaveBeenCalledWith(1, 'isPublished')
+        expect(toggleFlag).toHaveBeenCalledWith(1, 'isPublished')
     })
 
-    test('발행할 수 없는 글이면 validation 오류 flash 로 돌려보낸다', async () => {
-        const togglePostFlag = mock(() => Promise.resolve({ success: false as const, reason: 'validation' as const }))
-        const res = await createApp({ togglePostFlag }).request('/admin/blog/posts/1/publish', { method: 'POST', body: new URLSearchParams() })
+    test('서비스가 VALIDATION_ERROR 를 던지면(발행할 수 없는 글) validation 오류 flash 로 돌려보낸다', async () => {
+        const toggleFlag = createToggleFlag(() => Promise.reject(createAppError('VALIDATION_ERROR')))
+        const res = await postToggle('/admin/blog/posts/1/publish', { toggleFlag })
         expect(res.status).toBe(303)
         expect(res.headers.get('location')).toContain('flash=err&code=validation')
     })
 
-    test('없는 글이면 not_found 오류 flash 로 돌려보낸다', async () => {
-        const togglePostFlag = mock(() => Promise.resolve({ success: false as const, reason: 'not_found' as const }))
-        const res = await createApp({ togglePostFlag }).request('/admin/blog/posts/1/publish', { method: 'POST', body: new URLSearchParams() })
+    test('서비스가 null 이면(없는 글) not_found 오류 flash 로 돌려보낸다', async () => {
+        const toggleFlag = createToggleFlag(() => Promise.resolve(null))
+        const res = await postToggle('/admin/blog/posts/1/publish', { toggleFlag })
         expect(res.headers.get('location')).toContain('flash=err&code=not_found')
     })
 
+    test('글 서비스가 배선되지 않았으면 not_configured 오류 flash 로 돌려보낸다', async () => {
+        const res = await postToggle('/admin/blog/posts/1/publish')
+        expect(res.headers.get('location')).toContain('flash=err&code=not_configured')
+    })
+
     test('id 가 0 이면 호출하지 않는다', async () => {
-        const togglePostFlag = mock(() => Promise.resolve({ success: true as const }))
-        await createApp({ togglePostFlag }).request('/admin/blog/posts/0/publish', { method: 'POST', body: new URLSearchParams() })
-        expect(togglePostFlag).not.toHaveBeenCalled()
+        const toggleFlag = createToggleFlag(() => Promise.resolve(TOGGLE_RESULT))
+        await postToggle('/admin/blog/posts/0/publish', { toggleFlag })
+        expect(toggleFlag).not.toHaveBeenCalled()
     })
 })
 
-describe('POST /admin/blog/posts/:id/hide', () => {
-    test('togglePostFlag가 hide 플래그로 호출된다', async () => {
-        const togglePostFlag = mock(() => Promise.resolve({ success: true as const }))
-        const app = createApp({ togglePostFlag })
-        await app.request('/admin/blog/posts/5/hide', { method: 'POST', body: new URLSearchParams() })
-        expect(togglePostFlag).toHaveBeenCalledWith(5, 'isHide')
+describe('POST /admin/blog/posts/:id/hide · notice · comments', () => {
+    test('숨김 · 공지 · 댓글 허용 토글도 같은 서비스 메서드를 각 플래그로 호출한다', async () => {
+        const toggleFlag = createToggleFlag(() => Promise.resolve(TOGGLE_RESULT))
+        await postToggle('/admin/blog/posts/5/hide', { toggleFlag })
+        await postToggle('/admin/blog/posts/5/notice', { toggleFlag })
+        await postToggle('/admin/blog/posts/5/comments', { toggleFlag })
+        expect(toggleFlag.mock.calls).toEqual([
+            [5, 'isHide'],
+            [5, 'isNotice'],
+            [5, 'isComment'],
+        ])
     })
 })
 

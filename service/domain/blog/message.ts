@@ -30,7 +30,6 @@ type MessageWithImages = {
 type UserProfile = {
     id: string
     name: string
-    email: string
     image: string | null
     followersCount: number
     followingCount: number

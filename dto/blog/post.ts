@@ -1,13 +1,12 @@
 import { z } from 'zod'
-import { POST_LIST_STATUSES } from '../../lib/post-visibility'
+import { POST_LIST_STATUSES, POST_STATUSES } from '../../lib/post-visibility'
 
-export const POST_LIST_VIEWS = ['full', 'summary'] as const
-export const POST_TAG_MATCHES = ['any', 'all'] as const
+const POST_LIST_VIEWS = ['full', 'summary'] as const
+const POST_TAG_MATCHES = ['any', 'all'] as const
 export const POST_TITLE_MAX_LENGTH = 255
 export const POST_DESCRIPTION_MAX_LENGTH = 300_000
 export const POST_TAG_IDS_MAX_COUNT = 50
 
-const POST_STATUSES = ['draft', 'scheduled', 'published'] as const
 const KEYWORD_MAX_LENGTH = 100
 const TAG_IDS_MAX_COUNT = 10
 const TAG_IDS_SEPARATOR = ','
@@ -94,7 +93,7 @@ export const postUpdateSchema = z.object({
     title: postTitleSchema.min(1).optional(),
     description: postDescriptionSchema.min(1).optional(),
     categoryId: postCategoryIdSchema.optional(),
-    tagIds: z.array(postTagIdSchema).optional(),
+    tagIds: postTagIdsSchema.optional(),
     isPublished: z.boolean().optional(),
     isHide: z.boolean().optional(),
     isNotice: z.boolean().optional(),

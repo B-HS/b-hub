@@ -47,8 +47,7 @@ export const createMessageRoute = (deps: MessageRouteDeps) => {
             const profile = await deps.messageService.getUserProfile(userId)
             if (!profile) throw createAppError('NOT_FOUND')
 
-            const { email: _email, ...publicProfile } = profile
-            return c.json(successResponse(publicProfile))
+            return c.json(successResponse(profile))
         }),
     )
 

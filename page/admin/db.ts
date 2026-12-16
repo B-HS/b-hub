@@ -1,13 +1,7 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lte, ne, not, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNotNull, isNull, like, lte, ne, not, or, sql } from 'drizzle-orm'
 import type { Database } from '../../db'
 import * as s from '../../db/schema'
-import {
-    createPostStatusCondition,
-    derivePostStatus,
-    resolvePublishedAtOnPublish,
-    resolvePublishedAtOnUnpublish,
-    type PostListStatus,
-} from '../../lib/post-visibility'
+import { createHasDraftExpression, createPostStatusCondition, derivePostStatus, type PostListStatus } from '../../lib/post-visibility'
 import { captureException } from '../../lib/sentry'
 import { escapeLikePattern } from '../../lib/sql-utils'
 import type { SiteToolIcon } from '../../lib/site-tool-icon'
@@ -24,20 +18,10 @@ export type AdminDb = ReturnType<typeof createAdminDb>
 export type SiteToolInput = { slug: string; label: string; href: string; icon: SiteToolIcon }
 export type SiteToolMoveDirection = 'up' | 'down'
 
-const POST_TITLE_MAX_LENGTH = 255
 const SITE_TOOL_SORT_STEP = 10
-const POST_TOGGLE_SUCCESS = { success: true } as const
-const POST_TOGGLE_NOT_FOUND = { success: false, reason: 'not_found' } as const
-const POST_TOGGLE_INVALID = { success: false, reason: 'validation' } as const
 const SITE_TOOL_SUCCESS = { success: true } as const
 const SITE_TOOL_NOT_FOUND = { success: false, reason: 'not_found' } as const
 const SITE_TOOL_CONFLICT = { success: false, reason: 'conflict' } as const
-
-const isPublishableContent = (content: { title: string; description: string; categoryId: number | null }) =>
-    content.title.trim().length > 0 &&
-    content.title.trim().length <= POST_TITLE_MAX_LENGTH &&
-    content.description.trim().length > 0 &&
-    content.categoryId !== null
 
 const removeStorageObject = async (storage: AdminStorage | undefined, key: string | null) => {
     if (!storage || !key) return
@@ -446,6 +430,7 @@ export const createAdminDb = (db: Database, storage?: AdminStorage, now: () => D
                     publishedAt: s.posts.publishedAt,
                     revision: s.posts.revision,
                     draftRevision: s.postDrafts.revision,
+                    hasDraft: createHasDraftExpression(),
                     views: s.posts.views,
                     isPublished: s.posts.isPublished,
                     isHide: s.posts.isHide,
@@ -461,66 +446,9 @@ export const createAdminDb = (db: Database, storage?: AdminStorage, now: () => D
                 .offset(offset),
         ])
         return {
-            rows: rows.map((row) => ({ ...row, status: derivePostStatus(row, at), hasDraft: row.draftRevision !== null })),
+            rows: rows.map((row) => ({ ...row, status: derivePostStatus(row, at) })),
             total: Number(c ?? 0),
         }
-    },
-
-    togglePostFlag: async (postId: number, flag: 'isPublished' | 'isHide' | 'isNotice' | 'isComment') => {
-        if (flag !== 'isPublished') {
-            await db
-                .update(s.posts)
-                .set({ [flag]: not(s.posts[flag]), revision: sql`${s.posts.revision} + 1` })
-                .where(eq(s.posts.postId, postId))
-            return POST_TOGGLE_SUCCESS
-        }
-
-        return db.transaction(async (tx) => {
-            const at = now()
-            const [post] = await tx.select().from(s.posts).where(eq(s.posts.postId, postId)).limit(1).for('update')
-            if (!post) return POST_TOGGLE_NOT_FOUND
-
-            const [draft] = await tx.select().from(s.postDrafts).where(eq(s.postDrafts.postId, postId)).limit(1)
-            const content = draft ?? post
-            const contentSet = draft ? { title: draft.title, description: draft.description, categoryId: draft.categoryId, updatedAt: at } : {}
-
-            if (post.isPublished) {
-                await tx
-                    .update(s.posts)
-                    .set({
-                        ...contentSet,
-                        isPublished: false,
-                        publishedAt: resolvePublishedAtOnUnpublish({ current: post, now: at }),
-                        revision: sql`${s.posts.revision} + 1`,
-                    })
-                    .where(eq(s.posts.postId, postId))
-            } else {
-                if (!isPublishableContent(content)) return POST_TOGGLE_INVALID
-                const resolved = resolvePublishedAtOnPublish({ current: post, now: at })
-                if (!resolved.success) return POST_TOGGLE_INVALID
-                await tx
-                    .update(s.posts)
-                    .set({
-                        ...contentSet,
-                        isPublished: true,
-                        publishedAt: resolved.publishedAt,
-                        revision: sql`${s.posts.revision} + 1`,
-                    })
-                    .where(eq(s.posts.postId, postId))
-            }
-
-            if (draft) {
-                if (draft.tagIds) {
-                    const existingTags = draft.tagIds.length
-                        ? await tx.select({ tagId: s.tags.tagId }).from(s.tags).where(inArray(s.tags.tagId, draft.tagIds))
-                        : []
-                    await tx.delete(s.postTags).where(eq(s.postTags.postId, postId))
-                    if (existingTags.length) await tx.insert(s.postTags).values(existingTags.map(({ tagId }) => ({ postId, tagId })))
-                }
-                await tx.delete(s.postDrafts).where(eq(s.postDrafts.postId, postId))
-            }
-            return POST_TOGGLE_SUCCESS
-        })
     },
 
     deletePost: async (postId: number) => {

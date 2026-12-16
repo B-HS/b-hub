@@ -80,6 +80,7 @@ db/index.ts (Drizzle + mysql2 pool) → MySQL
 | page | `page/` | 홈·policy·well-known·어드민 SSR JSX | O | 조회만 |
 
 - "없음"은 Service 가 `null` 로 반환하고, `throw` 변환(`createAppError`)은 Route 가 담당한다.
+- 다중 쓰기의 원자성은 ServiceDb 메서드 하나(compose 의 `db.transaction`)가 맡고 Service 는 트랜잭션을 모르는 것이 기본이다. **예외**: 블로그 글 쓰기는 compose 가 잠근 트랜잭션과 단위 쓰기 store(`runLockedPostWrite` · `PostWriteStore`)를 서비스 콜백에 넘기고 서비스가 409 판정 · 검증 · 쓰기 순서를 정한다(범위와 이유: [acknowledge/2026-12-16-blog-locked-post-write.md](./acknowledge/2026-12-16-blog-locked-post-write.md)).
 - 계층 규약 상세는 백엔드 컨벤션 및 [guidelines/](./guidelines/) 참조.
 
 ---
@@ -172,7 +173,7 @@ withErrorHandling (라우트) 또는 errorHandler (전역 미들웨어) 가 catc
         │
    isAppError(error)?
    ├─ 예:  c.set('errorCode', code)  → errorResponse(code, message, details) @ statusCode
-   └─ 아니오: c.set('errorDetail', safeMessage) → captureException(Sentry) → errorResponse('INTERNAL_ERROR') @ 500
+   └─ 아니오: c.set('errorDetail', describeThrownError(error)) → captureException(Sentry) → errorResponse('INTERNAL_ERROR') @ 500
         │
         ▼
 logCapture 미들웨어: status ≥ 400 이면 c.get('errorCode')/('errorDetail') 를 읽어

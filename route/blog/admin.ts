@@ -8,6 +8,7 @@ import { errorResponses } from '../../dto/error-response'
 import type { PostService } from '../../service/domain/blog/post'
 import type { CommentService } from '../../service/domain/blog/comment'
 import type { PostStatus } from '../../lib/post-visibility'
+import type { Post } from '../../db/schema'
 
 type AdminUser = {
     id: string
@@ -20,15 +21,8 @@ type AdminUser = {
     commentsCount: number
 }
 
-type PostWithCategory = {
-    postId: number
-    categoryId: number | null
+type PostWithCategory = Pick<Post, 'postId' | 'categoryId' | 'title' | 'isPublished' | 'isHide' | 'createdAt' | 'publishedAt'> & {
     categoryName: string | null
-    title: string
-    isPublished: boolean
-    isHide: boolean
-    createdAt: Date
-    publishedAt: Date | null
     hasDraft: boolean
     status: PostStatus
 }

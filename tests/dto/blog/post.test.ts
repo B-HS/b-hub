@@ -212,6 +212,13 @@ describe('postCreateSchema', () => {
 })
 
 describe('postUpdateSchema', () => {
+    test('레거시 수정의 tagIds 도 다른 쓰기 DTO 와 같이 50개까지다', () => {
+        const tagIds = Array.from({ length: POST_TAG_IDS_MAX_COUNT + 1 }, (_, index) => index + 1)
+
+        expect(postUpdateSchema.parse({ tagIds: tagIds.slice(1) }).tagIds).toHaveLength(POST_TAG_IDS_MAX_COUNT)
+        expect(() => postUpdateSchema.parse({ tagIds })).toThrow()
+    })
+
     test('부분 업데이트를 파싱한다', () => {
         const result = postUpdateSchema.parse({ title: 'Updated' })
         expect(result.title).toBe('Updated')

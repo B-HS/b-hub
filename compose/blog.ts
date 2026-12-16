@@ -7,6 +7,7 @@ import {
     createNotPublishedCondition,
     createPostStatusCondition,
     createPublicPostCondition,
+    createHasDraftExpression,
     derivePostStatus,
     type PostListStatus,
 } from '../lib/post-visibility'
@@ -36,15 +37,7 @@ const createCommentCountExpression = () =>
         .from(schema.comments)
         .where(eq(schema.comments.postId, schema.posts.postId))}`.mapWith(Number)
 
-const createHasDraftExpression = (isIncluded: boolean) =>
-    isIncluded
-        ? exists(
-              new QueryBuilder()
-                  .select({ postId: schema.postDrafts.postId })
-                  .from(schema.postDrafts)
-                  .where(eq(schema.postDrafts.postId, schema.posts.postId)),
-          ).mapWith(toBooleanFlag)
-        : sql`FALSE`.mapWith(toBooleanFlag)
+const createHasDraftSelection = (isIncluded: boolean) => (isIncluded ? createHasDraftExpression() : sql`FALSE`.mapWith(toBooleanFlag))
 
 const createDraftSavedAtExpression = () =>
     sql`${new QueryBuilder().select({ savedAt: schema.postDrafts.savedAt }).from(schema.postDrafts).where(eq(schema.postDrafts.postId, schema.posts.postId))}`
@@ -67,7 +60,7 @@ const createPostListSelection = (includeDraftFlag: boolean) => {
         isComment: posts.isComment,
         tags: createPostTagsJsonExpression(),
         commentCount: createCommentCountExpression(),
-        hasDraft: createHasDraftExpression(includeDraftFlag),
+        hasDraft: createHasDraftSelection(includeDraftFlag),
     }
 }
 
@@ -131,13 +124,26 @@ const createCategoryPostCountExpression = (now: Date) => {
         .where(and(eq(posts.categoryId, categories.categoryId), createPublicPostCondition(now)))}`.mapWith(Number)
 }
 
+const createTagPublicPostCondition = (now: Date) => and(eq(schema.postTags.tagId, schema.tags.tagId), createPublicPostCondition(now))
+
 const createTagPostCountExpression = (now: Date) => {
-    const { posts, postTags, tags } = schema
+    const { posts, postTags } = schema
     return sql<number>`${new QueryBuilder()
         .select({ count: sql`COUNT(*)` })
         .from(postTags)
         .innerJoin(posts, eq(postTags.postId, posts.postId))
-        .where(and(eq(postTags.tagId, tags.tagId), createPublicPostCondition(now)))}`.mapWith(Number)
+        .where(createTagPublicPostCondition(now))}`.mapWith(Number)
+}
+
+const createTagHasPublicPostCondition = (now: Date) => {
+    const { posts, postTags } = schema
+    return exists(
+        new QueryBuilder()
+            .select({ postId: postTags.postId })
+            .from(postTags)
+            .innerJoin(posts, eq(postTags.postId, posts.postId))
+            .where(createTagPublicPostCondition(now)),
+    )
 }
 
 const createMessageImageOrder = () => {
@@ -185,8 +191,13 @@ const createPostWriteStore = (tx: DbTransaction) => {
         },
 
         replacePostTags: async (postId, tagIds) => {
-            await tx.delete(postTags).where(eq(postTags.postId, postId))
-            if (tagIds.length > 0) await tx.insert(postTags).values(tagIds.map((tagId) => ({ postId, tagId })))
+            const currentRows = await tx.select({ tagId: postTags.tagId }).from(postTags).where(eq(postTags.postId, postId))
+            const currentTagIds = new Set(currentRows.map((row) => row.tagId))
+            const nextTagIds = new Set(tagIds)
+            const removedTagIds = [...currentTagIds].filter((tagId) => !nextTagIds.has(tagId))
+            const addedTagIds = [...nextTagIds].filter((tagId) => !currentTagIds.has(tagId))
+            if (removedTagIds.length > 0) await tx.delete(postTags).where(and(eq(postTags.postId, postId), inArray(postTags.tagId, removedTagIds)))
+            if (addedTagIds.length > 0) await tx.insert(postTags).values(addedTagIds.map((tagId) => ({ postId, tagId })))
         },
 
         insertPostDraft: async (values) => {
@@ -519,7 +530,6 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
                     .select({
                         id: user.id,
                         name: user.name,
-                        email: user.email,
                         image: user.image,
                         followersCount: sql<number>`(SELECT COUNT(*) FROM ${follows} WHERE ${follows.followingId} = ${user.id})`,
                         followingCount: sql<number>`(SELECT COUNT(*) FROM ${follows} WHERE ${follows.followerId} = ${user.id})`,
@@ -793,9 +803,13 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
     }
 
     const tagDb = {
-        getTagList: async () => {
+        getTagList: async ({ publicOnly }: { publicOnly: boolean }) => {
             const { tags } = schema
-            return db.select({ tagId: tags.tagId, tag: tags.tag, postCount: createTagPostCountExpression(now()) }).from(tags)
+            const requestedAt = now()
+            return db
+                .select({ tagId: tags.tagId, tag: tags.tag, postCount: createTagPostCountExpression(requestedAt) })
+                .from(tags)
+                .where(publicOnly ? createTagHasPublicPostCondition(requestedAt) : undefined)
         },
         createTag: async (tag: string) => {
             const [result] = await db.insert(schema.tags).values({ tag }).$returningId()
@@ -853,7 +867,7 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
                     isHide: posts.isHide,
                     createdAt: posts.createdAt,
                     publishedAt: posts.publishedAt,
-                    hasDraft: createHasDraftExpression(true),
+                    hasDraft: createHasDraftExpression(),
                 })
                 .from(posts)
                 .leftJoin(categories, eq(posts.categoryId, categories.categoryId))

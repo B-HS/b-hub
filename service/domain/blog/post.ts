@@ -8,6 +8,7 @@ import type {
     PostUnpublishInput,
     PostUpdateInput,
 } from '../../../dto/blog/post'
+import type { Post, PostDraft } from '../../../db/schema'
 import { createAppError } from '../../../lib/error'
 import { countReadingMinutes, createExcerpt } from '../../../lib/markdown-text'
 import { extractMarkdownImageUrls, toR2Key } from '../../../lib/markdown-images'
@@ -22,71 +23,50 @@ import {
 
 type PostTag = { tagId: number; tag: string }
 
-type PostListRow = {
-    postId: number
-    categoryId: number | null
+type PostListRow = Pick<
+    Post,
+    | 'postId'
+    | 'categoryId'
+    | 'title'
+    | 'description'
+    | 'updatedAt'
+    | 'createdAt'
+    | 'publishedAt'
+    | 'views'
+    | 'isPublished'
+    | 'isHide'
+    | 'isNotice'
+    | 'isComment'
+> & {
     categoryName: string | null
-    title: string
-    description: string
-    updatedAt: Date
-    createdAt: Date
-    publishedAt: Date | null
-    views: number
-    isPublished: boolean
-    isHide: boolean
-    isNotice: boolean
-    isComment: boolean
     tags: PostTag[]
     commentCount: number
     hasDraft: boolean
 }
 
-type PostDetailRow = PostListRow & { revision: number }
+type PostDetailRow = PostListRow & Pick<Post, 'revision'>
 
-type AdjacentPostRow = {
-    postId: number
-    title: string
-    categoryId: number | null
-    categoryName: string | null
-    publishedAt: Date | null
-}
+type AdjacentPostRow = Pick<Post, 'postId' | 'title' | 'categoryId' | 'publishedAt'> & { categoryName: string | null }
 
 type FeedPostRow = Pick<PostListRow, 'postId' | 'title' | 'categoryId' | 'categoryName' | 'tags' | 'updatedAt' | 'publishedAt'> & {
     descriptionHead: string
 }
 
-type PostDraftRow = {
-    title: string
-    description: string
-    categoryId: number | null
-    tagIds: number[] | null
-    isNotice: boolean
-    isHide: boolean
-    isComment: boolean
-    revision: number
-    baseRevision: number
-    savedAt: Date
-}
+type PostDraftRow = Omit<PostDraft, 'postId' | 'createdAt'>
 
 type ImageAssetDimensionRow = { r2Key: string; width: number | null; height: number | null }
 
-type LockedPostRow = {
-    postId: number
-    title: string
-    description: string
-    categoryId: number | null
-    isPublished: boolean
-    isHide: boolean
-    isNotice: boolean
-    isComment: boolean
-    publishedAt: Date | null
-    revision: number
-}
+type LockedPostRow = Pick<
+    Post,
+    'postId' | 'title' | 'description' | 'categoryId' | 'isPublished' | 'isHide' | 'isNotice' | 'isComment' | 'publishedAt' | 'revision'
+>
 
 type LockedPost = {
     post: LockedPostRow
-    draft: Pick<PostDraftRow, 'title' | 'description' | 'categoryId' | 'tagIds' | 'revision'> | null
+    draft: Pick<PostDraft, 'title' | 'description' | 'categoryId' | 'tagIds' | 'revision'> | null
 }
+
+export type PostFlag = keyof Pick<Post, 'isPublished' | 'isHide' | 'isNotice' | 'isComment'>
 
 type PostContentValues = Omit<PostContentInput, 'tagIds'>
 
@@ -135,7 +115,7 @@ type PostServiceDb = {
     getFeedPosts: (params: { limit: number; now: Date }) => Promise<FeedPostRow[]>
     getPostDraft: (postId: number) => Promise<PostDraftRow | null>
     getImageAssetDimensions: (r2Keys: string[]) => Promise<ImageAssetDimensionRow[]>
-    countPostsByStatus: (now: Date) => Promise<{ published: number; scheduled: number; draft: number; hidden: number; revising: number }>
+    countPostsByStatus: (now: Date) => Promise<Record<Exclude<PostListStatus, 'all'>, number>>
     getPostIdById: (id: number) => Promise<{ postId: number } | null>
     runPostInsert: <T>(write: (store: PostWriteStore) => Promise<T>) => Promise<T>
     runLockedPostWrite: <T>(postId: number, write: (locked: LockedPost, store: PostWriteStore) => Promise<T>) => Promise<T | null>
@@ -324,6 +304,53 @@ const writePostDraft = async (store: PostWriteStore, { post, draft }: LockedPost
     return formatRevision(post.revision, draft.revision + 1)
 }
 
+const writeLegacyUpdate = async (store: PostWriteStore, locked: LockedPost, input: PostUpdateInput, now: Date) => {
+    assertRevisionMatches(locked, input)
+    const { post } = locked
+    const isPublishedAfter = input.isPublished ?? post.isPublished
+    const mergedDraft = post.isPublished && !isPublishedAfter ? locked.draft : null
+    const content = toLegacyContentChanges(input, mergedDraft)
+    const isContentWritten = Object.values(content).some((value) => value !== undefined)
+    if (isPublishedAfter && (isContentWritten || !post.isPublished)) {
+        assertPublishable({
+            title: content.title ?? post.title,
+            description: content.description ?? post.description,
+            categoryId: content.categoryId === undefined ? post.categoryId : content.categoryId,
+        })
+    }
+    const publishedAt = resolveLegacyPublishedAt(post, input, now)
+    const isPublishedAtChanged = publishedAt?.getTime() !== post.publishedAt?.getTime()
+    await assertCategoryExists(store, content.categoryId)
+    const tagIds = content.tagIds && (await findExistingTagIds(store, content.tagIds))
+
+    assertRowWritten(
+        await store.updatePost({
+            postId: post.postId,
+            revision: post.revision,
+            changes: {
+                title: content.title,
+                description: content.description,
+                categoryId: content.categoryId,
+                isNotice: input.isNotice,
+                isHide: input.isHide,
+                isComment: input.isComment,
+                isPublished: isPublishedAfter === post.isPublished ? undefined : isPublishedAfter,
+                publishedAt: isPublishedAtChanged ? publishedAt : undefined,
+                updatedAt: isContentWritten ? now : undefined,
+            },
+        }),
+    )
+    if (tagIds) await store.replacePostTags(post.postId, tagIds)
+    if (mergedDraft) await store.deletePostDraft(post.postId)
+
+    return {
+        postId: post.postId,
+        status: derivePostStatus({ isPublished: isPublishedAfter, publishedAt }, now),
+        publishedAt,
+        revision: formatRevision(post.revision + 1, mergedDraft ? null : (locked.draft?.revision ?? null)),
+    }
+}
+
 export const createPostService = (deps: PostServiceDeps) => {
     const findBodyImages = async (description: string) => {
         const imageRefs = extractMarkdownImageUrls(description).flatMap((url) => {
@@ -374,30 +401,29 @@ export const createPostService = (deps: PostServiceDeps) => {
             }
         },
 
-        getById: async (id: number, options?: { publicOnly?: boolean; shouldCountView?: boolean }) => {
+        getById: async (id: number, options: { publicOnly: boolean; shouldCountView?: boolean }) => {
             const now = deps.now()
-            const isPublicOnly = options?.publicOnly ?? false
-            const row = await deps.db.getPostById(id, { includeDraftFlag: !isPublicOnly })
+            const row = await deps.db.getPostById(id, { includeDraftFlag: !options.publicOnly })
             if (!row) return null
 
             const isPublic = isPublicPost(row, now)
-            if (isPublicOnly && !isPublic) return null
+            if (options.publicOnly && !isPublic) return null
 
             const [post, adjacent] = await Promise.all([
                 toPostDetail(row, now),
                 isPublic && row.publishedAt
                     ? deps.db.getAdjacentPosts({ postId: row.postId, publishedAt: row.publishedAt, now })
                     : EMPTY_ADJACENT_POSTS,
-                isPublic && (options?.shouldCountView ?? true) ? deps.db.incrementViews(id) : undefined,
+                isPublic && (options.shouldCountView ?? true) ? deps.db.incrementViews(id) : undefined,
             ])
 
             return { post, prev: toAdjacentPost(adjacent.prev), next: toAdjacentPost(adjacent.next) }
         },
 
-        getByIdWithoutView: async (id: number, options?: { publicOnly?: boolean }) => {
+        getByIdWithoutView: async (id: number, options: { publicOnly: boolean }) => {
             const row = await deps.db.getPostById(id, { includeDraftFlag: false })
             if (!row) return null
-            if (options?.publicOnly && !isPublicPost(row, deps.now())) return null
+            if (options.publicOnly && !isPublicPost(row, deps.now())) return null
 
             return row
         },
@@ -439,65 +465,24 @@ export const createPostService = (deps: PostServiceDeps) => {
             })
         },
 
-        update: async (postId: number, input: PostUpdateInput) => {
-            const now = truncateToSecond(deps.now())
+        update: async (postId: number, input: PostUpdateInput) =>
+            deps.db.runLockedPostWrite(postId, async (locked, store) => writeLegacyUpdate(store, locked, input, truncateToSecond(deps.now()))),
 
-            return deps.db.runLockedPostWrite(postId, async (locked, store) => {
-                assertRevisionMatches(locked, input)
-                const { post } = locked
-                const isPublishedAfter = input.isPublished ?? post.isPublished
-                const mergedDraft = post.isPublished && !isPublishedAfter ? locked.draft : null
-                const content = toLegacyContentChanges(input, mergedDraft)
-                const isContentWritten = Object.values(content).some((value) => value !== undefined)
-                if (isPublishedAfter && (isContentWritten || !post.isPublished)) {
-                    assertPublishable({
-                        title: content.title ?? post.title,
-                        description: content.description ?? post.description,
-                        categoryId: content.categoryId === undefined ? post.categoryId : content.categoryId,
-                    })
-                }
-                const publishedAt = resolveLegacyPublishedAt(post, input, now)
-                const isPublishedAtChanged = publishedAt?.getTime() !== post.publishedAt?.getTime()
-                await assertCategoryExists(store, content.categoryId)
-                const tagIds = content.tagIds && (await findExistingTagIds(store, content.tagIds))
-
-                assertRowWritten(
-                    await store.updatePost({
-                        postId,
-                        revision: post.revision,
-                        changes: {
-                            title: content.title,
-                            description: content.description,
-                            categoryId: content.categoryId,
-                            isNotice: input.isNotice,
-                            isHide: input.isHide,
-                            isComment: input.isComment,
-                            isPublished: isPublishedAfter === post.isPublished ? undefined : isPublishedAfter,
-                            publishedAt: isPublishedAtChanged ? publishedAt : undefined,
-                            updatedAt: isContentWritten ? now : undefined,
-                        },
-                    }),
-                )
-                if (tagIds) await store.replacePostTags(postId, tagIds)
-                if (mergedDraft) await store.deletePostDraft(postId)
-
-                return {
-                    postId,
-                    status: derivePostStatus({ isPublished: isPublishedAfter, publishedAt }, now),
-                    publishedAt,
-                    revision: formatRevision(post.revision + 1, mergedDraft ? null : (locked.draft?.revision ?? null)),
-                }
-            })
-        },
+        toggleFlag: async (postId: number, flag: PostFlag) =>
+            deps.db.runLockedPostWrite(postId, async (locked, store) =>
+                writeLegacyUpdate(store, locked, { [flag]: !locked.post[flag] }, truncateToSecond(deps.now())),
+            ),
 
         saveDraft: async (postId: number, input: PostDraftSaveInput) => {
-            const now = truncateToSecond(deps.now())
             const { revision: _revision, force: _force, ...content } = input
 
             return deps.db.runLockedPostWrite(postId, async (locked, store) => {
+                const now = truncateToSecond(deps.now())
                 assertRevisionMatches(locked, input)
+                const status = derivePostStatus(locked.post, now)
+                if (status === 'scheduled') assertPublishable(content)
                 const prepared = await prepareContent(store, content)
-                if (derivePostStatus(locked.post, now) === 'published') {
+                if (status === 'published') {
                     const revision = await writePostDraft(store, locked, { ...prepared.values, tagIds: prepared.tagIds, savedAt: now })
                     return { postId, target: 'draft' as const, revision, savedAt: now }
                 }
@@ -516,10 +501,9 @@ export const createPostService = (deps: PostServiceDeps) => {
                 return { postId, discarded: true, revision: formatRevision(post.revision + 1, null) }
             }),
 
-        publish: async (postId: number, input: PostPublishInput) => {
-            const now = truncateToSecond(deps.now())
-
-            return deps.db.runLockedPostWrite(postId, async (locked, store) => {
+        publish: async (postId: number, input: PostPublishInput) =>
+            deps.db.runLockedPostWrite(postId, async (locked, store) => {
+                const now = truncateToSecond(deps.now())
                 assertRevisionMatches(locked, input)
                 assertPublishable(input.content)
                 const publishedAt = resolvePublishedAt({ current: locked.post, requested: input.publishedAt ?? null, now })
@@ -527,21 +511,18 @@ export const createPostService = (deps: PostServiceDeps) => {
                 const revision = await overwritePost(store, locked, { content, changes: { isPublished: true, publishedAt, updatedAt: now } })
 
                 return { postId, status: derivePostStatus({ isPublished: true, publishedAt }, now), publishedAt, revision }
-            })
-        },
+            }),
 
-        unpublish: async (postId: number, input: PostUnpublishInput) => {
-            const now = truncateToSecond(deps.now())
-
-            return deps.db.runLockedPostWrite(postId, async (locked, store) => {
+        unpublish: async (postId: number, input: PostUnpublishInput) =>
+            deps.db.runLockedPostWrite(postId, async (locked, store) => {
+                const now = truncateToSecond(deps.now())
                 assertRevisionMatches(locked, input)
                 const content = await prepareContent(store, input.content)
                 const publishedAt = resolvePublishedAtOnUnpublish({ current: locked.post, now })
                 const revision = await overwritePost(store, locked, { content, changes: { isPublished: false, publishedAt, updatedAt: now } })
 
                 return { postId, status: 'draft' as const, revision }
-            })
-        },
+            }),
 
         delete: async (postId: number) => {
             const existing = await deps.db.getPostIdById(postId)

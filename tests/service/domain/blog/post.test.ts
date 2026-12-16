@@ -122,7 +122,7 @@ describe('createPostService', () => {
     test('getById는 게시글과 이웃 글을 반환하고 조회수를 증가시킨다', async () => {
         const { db, service } = createService()
 
-        const result = await service.getById(1)
+        const result = await service.getById(1, { publicOnly: false })
         expect(result).not.toBeNull()
         expect(result!.post.postId).toBe(1)
         expect(result!.prev!.postId).toBe(0)
@@ -133,7 +133,7 @@ describe('createPostService', () => {
     test('getById는 존재하지 않는 게시글에 null을 반환한다', async () => {
         const { db, service } = createService()
 
-        const result = await service.getById(999)
+        const result = await service.getById(999, { publicOnly: false })
         expect(result).toBeNull()
         expect(db.incrementViews).not.toHaveBeenCalled()
     })
@@ -177,13 +177,13 @@ describe('createPostService', () => {
         db.getPostById = mock(() => Promise.reject(new Error('DB connection failed')))
         const { service } = createService(db)
 
-        await expect(service.getById(1)).rejects.toThrow('DB connection failed')
+        await expect(service.getById(1, { publicOnly: false })).rejects.toThrow('DB connection failed')
     })
 
     test('getByIdWithoutView는 게시글 행을 반환하되 조회수를 증가시키지 않는다', async () => {
         const { db, service } = createService()
 
-        const result = await service.getByIdWithoutView(1)
+        const result = await service.getByIdWithoutView(1, { publicOnly: false })
         expect(result).not.toBeNull()
         expect(result!.postId).toBe(1)
         expect(db.getPostById).toHaveBeenCalledWith(1, { includeDraftFlag: false })
@@ -193,7 +193,7 @@ describe('createPostService', () => {
     test('getByIdWithoutView는 존재하지 않는 게시글에 null을 반환한다', async () => {
         const { service } = createService()
 
-        expect(await service.getByIdWithoutView(999)).toBeNull()
+        expect(await service.getByIdWithoutView(999, { publicOnly: false })).toBeNull()
     })
 
     test('delete는 존재 확인에 전체 조회 대신 id 조회만 사용한다', async () => {
@@ -688,16 +688,19 @@ const createWriteStore = (isWriteApplied: boolean) => ({
 
 type WriteStore = ReturnType<typeof createWriteStore>
 
-const createWriteService = (locked: LockedFixture | null, options: { now?: Date; isWriteApplied?: boolean } = {}) => {
+const createWriteService = (locked: LockedFixture | null, options: { now?: Date; nowAfterLock?: Date; isWriteApplied?: boolean } = {}) => {
     const store = createWriteStore(options.isWriteApplied ?? true)
+    let isLockAcquired = false
     const db = {
         ...createMockDb(),
         runPostInsert: mock((write: (writeStore: WriteStore) => Promise<unknown>) => write(store)),
-        runLockedPostWrite: mock((_postId: number, write: (lockedPost: LockedFixture, writeStore: WriteStore) => Promise<unknown>) =>
-            locked ? write(locked, store) : Promise.resolve(null),
-        ),
+        runLockedPostWrite: mock((_postId: number, write: (lockedPost: LockedFixture, writeStore: WriteStore) => Promise<unknown>) => {
+            isLockAcquired = true
+            return locked ? write(locked, store) : Promise.resolve(null)
+        }),
     }
-    const service = createPostService({ db: db as never, now: () => options.now ?? NOW, imagePublicBaseUrl: IMAGE_BASE_URL })
+    const now = () => (isLockAcquired && options.nowAfterLock ? options.nowAfterLock : (options.now ?? NOW))
+    const service = createPostService({ db: db as never, now, imagePublicBaseUrl: IMAGE_BASE_URL })
     return { service, store, db }
 }
 
@@ -930,6 +933,211 @@ describe('글 쓰기 · 임시저장(PUT /posts/:id/draft)', () => {
 
         expect(result!.revision).toBe('4.0')
         expect(store.deletePostDraft).toHaveBeenCalledWith(LOCKED_POST_ID)
+    })
+})
+
+describe('글 쓰기 · 예약 글 임시저장의 엄격 검증(PUT /posts/:id/draft)', () => {
+    test('scheduled → 저장: 빈 제목 · 빈 본문 · 카테고리 null 이면 VALIDATION_ERROR 이고 아무것도 쓰지 않는다', async () => {
+        const { service, store } = createWriteService({ post: SCHEDULED_POST, draft: null })
+
+        await expect(service.saveDraft(LOCKED_POST_ID, { ...LOOSE_CONTENT, revision: '3.0', force: false })).rejects.toMatchObject({
+            code: 'VALIDATION_ERROR',
+        })
+        expectNoWrites(store)
+        expect(store.hasCategory).not.toHaveBeenCalled()
+    })
+
+    test('scheduled → 저장: 항목 하나만 비어도 거절한다(공백 제목 · 공백 본문 · 카테고리 해제)', async () => {
+        for (const missing of [{ title: '  ' }, { description: '\n' }, { categoryId: null }]) {
+            const { service, store } = createWriteService({ post: SCHEDULED_POST, draft: null })
+
+            await expect(service.saveDraft(LOCKED_POST_ID, { ...CONTENT, ...missing, revision: '3.0', force: false })).rejects.toMatchObject({
+                code: 'VALIDATION_ERROR',
+            })
+            expectNoWrites(store)
+        }
+    })
+
+    test('엄격 검증은 revision 비교 뒤에 한다: 예약 글이라도 revision 이 다르면 409 다', async () => {
+        const { service } = createWriteService({ post: SCHEDULED_POST, draft: null })
+
+        await expect(service.saveDraft(LOCKED_POST_ID, { ...LOOSE_CONTENT, revision: '2.0', force: false })).rejects.toMatchObject({
+            code: 'BLOG_POST_CONFLICT',
+        })
+    })
+
+    test('초안 · 공개 글의 임시저장은 그대로 느슨하다', async () => {
+        const draft = createWriteService({ post: DRAFT_POST, draft: null })
+        const published = createWriteService({ post: PUBLISHED_POST, draft: null })
+
+        expect((await draft.service.saveDraft(LOCKED_POST_ID, { ...LOOSE_CONTENT, revision: '3.0', force: false }))!.target).toBe('post')
+        expect((await published.service.saveDraft(LOCKED_POST_ID, { ...LOOSE_CONTENT, revision: '3.0', force: false }))!.target).toBe('draft')
+    })
+})
+
+describe('글 쓰기 · 잠근 시점의 now', () => {
+    const BEFORE_LOCK = new Date(NOW.getTime() - 5 * ONE_SECOND_MS)
+
+    test('저장: 잠금을 기다리는 사이 예약 시각이 지나면 작업본으로 보내 공개본을 덮지 않는다', async () => {
+        const publishedAt = new Date(NOW.getTime() - ONE_SECOND_MS)
+        const { service, store } = createWriteService(
+            { post: { ...SCHEDULED_POST, publishedAt }, draft: null },
+            { now: BEFORE_LOCK, nowAfterLock: NOW },
+        )
+
+        const result = await service.saveDraft(LOCKED_POST_ID, { ...CONTENT, revision: '3.0', force: false })
+
+        expect(result).toMatchObject({ target: 'draft', savedAt: NOW })
+        expect(store.updatePost).not.toHaveBeenCalled()
+    })
+
+    test('저장: 본행에 쓸 때 "아직 공개 전" 조건과 updated_at 은 잠근 뒤의 now 다', async () => {
+        const { service, store } = createWriteService({ post: SCHEDULED_POST, draft: null }, { now: BEFORE_LOCK, nowAfterLock: NOW })
+
+        await service.saveDraft(LOCKED_POST_ID, { ...CONTENT, revision: '3.0', force: false })
+
+        expect(updatePostCall(store).notPublishedAt).toEqual(NOW)
+        expect(updatePostCall(store).changes.updatedAt).toEqual(NOW)
+    })
+
+    test('발행: 잠금을 기다리는 사이 공개된 글에는 미래 시각을 받지 않는다', async () => {
+        const publishedAt = new Date(NOW.getTime() - ONE_SECOND_MS)
+        const { service, store } = createWriteService(
+            { post: { ...SCHEDULED_POST, publishedAt }, draft: null },
+            { now: BEFORE_LOCK, nowAfterLock: NOW },
+        )
+
+        await expect(service.publish(LOCKED_POST_ID, { content: CONTENT, publishedAt: FUTURE, revision: '3.0', force: false })).rejects.toMatchObject(
+            { code: 'VALIDATION_ERROR' },
+        )
+        expectNoWrites(store)
+    })
+
+    test('발행 취소: 잠금을 기다리는 사이 공개된 글은 첫 공개 시각을 보존한다', async () => {
+        const publishedAt = new Date(NOW.getTime() - ONE_SECOND_MS)
+        const { service, store } = createWriteService(
+            { post: { ...SCHEDULED_POST, publishedAt }, draft: null },
+            { now: BEFORE_LOCK, nowAfterLock: NOW },
+        )
+
+        await service.unpublish(LOCKED_POST_ID, { content: CONTENT, revision: '3.0', force: false })
+
+        expect(updatePostCall(store).changes).toMatchObject({ isPublished: false, publishedAt, updatedAt: NOW })
+    })
+
+    test('레거시 수정 · 플래그 토글도 잠근 뒤의 now 로 시각을 정한다', async () => {
+        const legacy = createWriteService({ post: DRAFT_POST, draft: null }, { now: BEFORE_LOCK, nowAfterLock: NOW })
+        const toggled = createWriteService({ post: DRAFT_POST, draft: null }, { now: BEFORE_LOCK, nowAfterLock: NOW })
+
+        await legacy.service.update(LOCKED_POST_ID, { title: '새 제목' })
+        await toggled.service.toggleFlag(LOCKED_POST_ID, 'isPublished')
+
+        expect(updatePostCall(legacy.store).changes.updatedAt).toEqual(NOW)
+        expect(updatePostCall(toggled.store).changes.publishedAt).toEqual(NOW)
+    })
+})
+
+describe('글 쓰기 · 어드민 플래그 토글(toggleFlag, SSR 어드민 발행 · 숨김 · 공지 · 댓글 버튼)', () => {
+    test('초안 → 발행: published_at = now, isPublished = true, 내용을 쓰지 않으므로 updated_at 그대로, 작업본 · 태그는 건드리지 않는다', async () => {
+        const { service, store } = createWriteService({ post: DRAFT_POST, draft: null })
+
+        const result = await service.toggleFlag(LOCKED_POST_ID, 'isPublished')
+
+        expect(result).toEqual({ postId: LOCKED_POST_ID, status: 'published', publishedAt: NOW, revision: '4.0' })
+        expect(updatePostCall(store)).toMatchObject({ postId: LOCKED_POST_ID, revision: 3 })
+        expect(updatePostCall(store).changes).toMatchObject({ isPublished: true, publishedAt: NOW, updatedAt: undefined })
+        expect(store.replacePostTags).not.toHaveBeenCalled()
+        expect(store.deletePostDraft).not.toHaveBeenCalled()
+    })
+
+    test('예전에 공개됐던 초안은 첫 공개 시각을 보존한 채 다시 발행한다', async () => {
+        const { service, store } = createWriteService({ post: { ...DRAFT_POST, publishedAt: PAST }, draft: null })
+
+        await service.toggleFlag(LOCKED_POST_ID, 'isPublished')
+
+        expect(updatePostCall(store).changes).toMatchObject({ isPublished: true, publishedAt: undefined })
+    })
+
+    test('공개 → 발행 취소(작업본 없음): 첫 공개 시각을 보존하고 updated_at 그대로다', async () => {
+        const { service, store } = createWriteService({ post: PUBLISHED_POST, draft: null })
+
+        const result = await service.toggleFlag(LOCKED_POST_ID, 'isPublished')
+
+        expect(result).toMatchObject({ status: 'draft', publishedAt: PAST })
+        expect(updatePostCall(store).changes).toMatchObject({ isPublished: false, publishedAt: undefined, updatedAt: undefined })
+        expect(store.replacePostTags).not.toHaveBeenCalled()
+        expect(store.deletePostDraft).not.toHaveBeenCalled()
+    })
+
+    test('예약 → 발행 취소: 미래 published_at 을 지운다', async () => {
+        const { service, store } = createWriteService({ post: SCHEDULED_POST, draft: null })
+
+        await service.toggleFlag(LOCKED_POST_ID, 'isPublished')
+
+        expect(updatePostCall(store).changes).toMatchObject({ isPublished: false, publishedAt: null })
+    })
+
+    test('작업본이 있는 공개 글을 내리면 작업본 내용(플래그 제외)을 본행에 합치고 updated_at = now, 태그를 다시 걸고 작업본을 지운다', async () => {
+        const { service, store } = createWriteService({ post: PUBLISHED_POST, draft: createLockedDraft({ tagIds: [3, 5] }) })
+
+        const result = await service.toggleFlag(LOCKED_POST_ID, 'isPublished')
+
+        expect(result!.revision).toBe('4.0')
+        const { changes } = updatePostCall(store)
+        expect(changes).toMatchObject({
+            title: '작업본 제목',
+            description: '작업본 본문',
+            categoryId: EXISTING_CATEGORY_ID,
+            isPublished: false,
+            updatedAt: NOW,
+        })
+        expect(changes.isHide).toBeUndefined()
+        expect(changes.isNotice).toBeUndefined()
+        expect(changes.isComment).toBeUndefined()
+        expect(store.replacePostTags).toHaveBeenCalledWith(LOCKED_POST_ID, [3])
+        expect(store.deletePostDraft).toHaveBeenCalledWith(LOCKED_POST_ID)
+    })
+
+    test('작업본의 태그 목록이 비어 있으면 본행 태그를 모두 지운다', async () => {
+        const { service, store } = createWriteService({ post: PUBLISHED_POST, draft: createLockedDraft({ tagIds: [] }) })
+
+        await service.toggleFlag(LOCKED_POST_ID, 'isPublished')
+
+        expect(store.replacePostTags).toHaveBeenCalledWith(LOCKED_POST_ID, [])
+    })
+
+    test('발행은 API 발행과 같은 엄격 검증이다: 카테고리 없음 · 공백 제목 · 빈 본문은 VALIDATION_ERROR 이고 쓰지 않는다', async () => {
+        for (const overrides of [{ categoryId: null }, { title: '   ' }, { description: '' }]) {
+            const { service, store } = createWriteService({ post: { ...DRAFT_POST, ...overrides }, draft: null })
+
+            await expect(service.toggleFlag(LOCKED_POST_ID, 'isPublished')).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+            expectNoWrites(store)
+        }
+    })
+
+    test('숨김 · 공지 · 댓글 허용은 현재 값을 뒤집고 updated_at · published_at 은 그대로, revision 만 올린다', async () => {
+        for (const flag of ['isHide', 'isNotice', 'isComment'] as const) {
+            const { service, store } = createWriteService({ post: PUBLISHED_POST, draft: createLockedDraft() })
+
+            const result = await service.toggleFlag(LOCKED_POST_ID, flag)
+
+            expect(result).toMatchObject({ status: 'published', publishedAt: PAST, revision: '4.4' })
+            expect(updatePostCall(store).changes[flag]).toBe(!PUBLISHED_POST[flag])
+            expect(updatePostCall(store).changes).toMatchObject({ updatedAt: undefined, publishedAt: undefined, isPublished: undefined })
+            expect(store.deletePostDraft).not.toHaveBeenCalled()
+        }
+    })
+
+    test('숨김 토글은 오래된 행(카테고리 없음)이어도 엄격 검증으로 막지 않는다', async () => {
+        const { service } = createWriteService({ post: { ...PUBLISHED_POST, categoryId: null }, draft: null })
+
+        expect(await service.toggleFlag(LOCKED_POST_ID, 'isHide')).toMatchObject({ status: 'published' })
+    })
+
+    test('없는 글은 null 이다', async () => {
+        const { service } = createWriteService(null)
+
+        expect(await service.toggleFlag(999, 'isPublished')).toBeNull()
     })
 })
 

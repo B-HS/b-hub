@@ -4,10 +4,13 @@ import { QueryBuilder } from 'drizzle-orm/mysql-core'
 import { posts } from '../../db/schema'
 import {
     POST_LIST_STATUSES,
+    POST_STATUSES,
+    createHasDraftExpression,
     createLegacyPublishedCondition,
     createNotPublishedCondition,
     createPostStatusCondition,
     createPublicPostCondition,
+    createRevisingCondition,
     derivePostStatus,
     formatRevision,
     isPublicPost,
@@ -52,11 +55,14 @@ describe('createPostStatusCondition', () => {
         expect(toQuery(createPostStatusCondition('published', NOW))).toEqual(toQuery(createPublicPostCondition(NOW)))
     })
 
-    test('scheduled 는 숨기지 않은 발행 글 중 published_at > now 다', () => {
+    test('scheduled 는 숨기지 않은 발행 글 중 published_at 이 NULL 이거나 now 보다 뒤인 글이다(derivePostStatus 와 같은 판정)', () => {
         const query = toQuery(createPostStatusCondition('scheduled', NOW))
 
-        expect(query.sql).toContain('(`posts`.`isPublished` = ? and `posts`.`isHide` = ? and `posts`.`published_at` > ?)')
+        expect(query.sql).toContain(
+            '(`posts`.`isPublished` = ? and `posts`.`isHide` = ? and (`posts`.`published_at` is null or `posts`.`published_at` > ?))',
+        )
         expect(query.params).toEqual([true, false, NOW_BOUND])
+        expect(derivePostStatus(publishedRow(null), NOW)).toBe('scheduled')
     })
 
     test('draft 는 isPublished = false 다', () => {
@@ -79,6 +85,16 @@ describe('createPostStatusCondition', () => {
 
         expect(query.sql).toContain('exists (select `post_id` from `post_drafts` where `post_drafts`.`post_id` = `posts`.`postId`)')
         expect(query.params).toEqual([])
+    })
+
+    test('revising 조건과 hasDraft 선택식은 같은 EXISTS 를 쓰고 hasDraft 는 1 · "1" 을 true 로 읽는다', () => {
+        const hasDraft = createHasDraftExpression()
+
+        expect(toQuery(hasDraft)).toEqual(toQuery(createRevisingCondition()))
+        expect(toQuery(createPostStatusCondition('revising', NOW))).toEqual(toQuery(createRevisingCondition()))
+        expect(hasDraft.decoder.mapFromDriverValue(1)).toBe(true)
+        expect(hasDraft.decoder.mapFromDriverValue('1')).toBe(true)
+        expect(hasDraft.decoder.mapFromDriverValue(0)).toBe(false)
     })
 
     test('all 은 조건이 없다', () => {
@@ -133,6 +149,13 @@ describe('derivePostStatus', () => {
     test('경계: published_at == now 이면 published, 1ms 뒤면 scheduled 다', () => {
         expect(derivePostStatus(publishedRow(new Date(NOW.getTime())), NOW)).toBe('published')
         expect(derivePostStatus(publishedRow(new Date(NOW.getTime() + ONE_MS)), NOW)).toBe('scheduled')
+    })
+
+    test('파생 상태는 POST_STATUSES 중 하나다', () => {
+        const states = [draftRow(), publishedRow(FUTURE), publishedRow(PAST), publishedRow(null)].map((row) => derivePostStatus(row, NOW))
+
+        expect([...POST_STATUSES]).toEqual(['draft', 'scheduled', 'published'])
+        expect(states.every((state) => POST_STATUSES.includes(state))).toBe(true)
     })
 
     test('발행 글의 published_at 이 NULL 이면 published 로 보지 않는다(fail-closed)', () => {

@@ -213,6 +213,28 @@ describe('PATCH /blog/comments/:id', () => {
     })
 })
 
+describe('PATCH · DELETE /blog/comments/:id 공개가 아닌 글', () => {
+    test('보는 사람(userId · admin 여부)을 서비스에 넘기고 post_not_found 면 댓글 없음 404 로 답한다', async () => {
+        const deps = createMockDeps()
+        deps.commentService.update = mock(() => Promise.resolve({ success: false as const, reason: 'post_not_found' as const }))
+        deps.commentService.delete = mock(() => Promise.resolve({ success: false as const, reason: 'post_not_found' as const }))
+        const { app } = createApp(deps)
+
+        const patched = await app.request('/blog/comments/1', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ comment: 'edit' }),
+        })
+        const deleted = await app.request('/blog/comments/1', { method: 'DELETE' })
+
+        expect(patched.status).toBe(404)
+        expect((await patched.json()).error.code).toBe('BLOG_COMMENT_NOT_FOUND')
+        expect(deleted.status).toBe(404)
+        expect(deps.commentService.update).toHaveBeenCalledWith(1, { userId: 'user-1', isAdmin: false }, { comment: 'edit' })
+        expect(deps.commentService.delete).toHaveBeenCalledWith(1, { userId: 'user-1', isAdmin: false })
+    })
+})
+
 describe('DELETE /blog/comments/:id', () => {
     test('자신의 댓글을 삭제한다', async () => {
         const { app } = createApp()

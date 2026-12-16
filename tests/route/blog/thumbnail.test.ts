@@ -57,7 +57,7 @@ describe('GET /blog/posts/:id/thumbnail 렌더 캐시', () => {
 
         expect(await readBytes(first)).toBe(await readBytes(second))
         expect(second.headers.get('Content-Type')).toBe('image/png')
-        expect(second.headers.get('Cache-Control')).toBe('public, max-age=2592000, immutable')
+        expect(second.headers.get('Cache-Control')).toBe('public, max-age=3600')
         expect(deps.imageGenerator.generate).toHaveBeenCalledTimes(1)
     })
 
@@ -112,7 +112,7 @@ describe('GET /blog/posts/:id/thumbnail', () => {
         const res = await app.request('/blog/posts/1/thumbnail')
 
         expect(res.headers.get('Content-Type')).toBe('image/png')
-        expect(res.headers.get('Cache-Control')).toBe('public, max-age=2592000, immutable')
+        expect(res.headers.get('Cache-Control')).toBe('public, max-age=3600')
     })
 
     test('존재하지 않는 게시글은 404를 반환한다', async () => {

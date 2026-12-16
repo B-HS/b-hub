@@ -6,6 +6,10 @@ export const POST_LIST_STATUSES = ['all', 'published', 'scheduled', 'draft', 'hi
 
 export type PostListStatus = (typeof POST_LIST_STATUSES)[number]
 
+export const POST_STATUSES = ['draft', 'scheduled', 'published'] as const
+
+export type PostStatus = (typeof POST_STATUSES)[number]
+
 type PostPublishState = { isPublished: boolean; publishedAt: Date | null }
 
 const DATETIME_PRECISION_MS = 1000
@@ -13,6 +17,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const PUBLISHED_AT_MIN = new Date('2000-01-01T00:00:00.000Z')
 const PUBLISHED_AT_MAX_LEAD_DAYS = 366
 const DRAFT_REVISION_NONE = 0
+
+const toBooleanFlag = (value: number | string | boolean) => Number(value) === 1
 
 const isPublishTimeReached = (publishedAt: Date | null, now: Date) => publishedAt !== null && publishedAt.getTime() <= now.getTime()
 
@@ -33,13 +39,15 @@ export const createLegacyPublishedCondition = (isPublished: boolean, now: Date) 
 
 export const createNotPublishedCondition = (now: Date) => or(createDraftCondition(), isNull(posts.publishedAt), gt(posts.publishedAt, now))
 
-const createRevisingCondition = () =>
+export const createRevisingCondition = () =>
     exists(new QueryBuilder().select({ postId: postDrafts.postId }).from(postDrafts).where(eq(postDrafts.postId, posts.postId)))
+
+export const createHasDraftExpression = () => createRevisingCondition().mapWith(toBooleanFlag)
 
 const POST_STATUS_CONDITIONS = {
     all: () => undefined,
     published: createPublicPostCondition,
-    scheduled: (now) => and(eq(posts.isPublished, true), eq(posts.isHide, false), gt(posts.publishedAt, now)),
+    scheduled: (now) => and(eq(posts.isPublished, true), eq(posts.isHide, false), or(isNull(posts.publishedAt), gt(posts.publishedAt, now))),
     draft: createDraftCondition,
     hidden: () => and(eq(posts.isPublished, true), eq(posts.isHide, true)),
     revising: createRevisingCondition,
@@ -48,13 +56,11 @@ const POST_STATUS_CONDITIONS = {
 export const createPostStatusCondition = (status: PostListStatus, now: Date) => POST_STATUS_CONDITIONS[status](now)
 
 export const derivePostStatus = (row: PostPublishState, now: Date) => {
-    if (!row.isPublished) return 'draft' as const
-    if (isPublishTimeReached(row.publishedAt, now)) return 'published' as const
+    if (!row.isPublished) return 'draft' as const satisfies PostStatus
+    if (isPublishTimeReached(row.publishedAt, now)) return 'published' as const satisfies PostStatus
 
-    return 'scheduled' as const
+    return 'scheduled' as const satisfies PostStatus
 }
-
-export type PostStatus = ReturnType<typeof derivePostStatus>
 
 export const isPublicPost = (row: PostPublishState & { isHide: boolean }, now: Date) => !row.isHide && derivePostStatus(row, now) === 'published'
 
