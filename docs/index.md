@@ -52,7 +52,7 @@
 | 문서 | 도메인 |
 |------|--------|
 | [domains/auth.md](./domains/auth.md) | 인증·보안 횡단 — better-auth, 인증 수단 총람(세션/어드민/API토큰/디바이스키/weather-key/widget-token), 레이트리밋, HMAC state |
-| [domains/blog.md](./domains/blog.md) | 블로그 API — 게시글·카테고리·태그·댓글·방명록·이미지·OG 썸네일 |
+| [domains/blog.md](./domains/blog.md) | 블로그 API — 게시글(발행 시각 · 예약 · 임시저장 작업본)·카테고리·태그·댓글·방명록·이미지·OG 썸네일·TOOLS, 운영 반영 절차 |
 | [domains/mail.md](./domains/mail.md) | 멀티계정 메일 — Gmail OAuth/IMAP, provider 추상화, 동기화, thread, 첨부, 발송, 암호화 |
 | [domains/calendar.md](./domains/calendar.md) | 일정 — 이벤트·rrule·그룹·ICS 구독·CalDAV 서버 |
 | [domains/drive.md](./domains/drive.md) | 개인 클라우드 — 자산·폴더, R2/GDrive 스토리지 계층, lifecycle cron |

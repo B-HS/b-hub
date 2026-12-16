@@ -1,6 +1,6 @@
 # 테스트 (Testing)
 
-> 기준: 2026-07-02 (chore/deps-update @ `ed87433`) 코드 검증 + 2026-09-07 (fix/audit-batch4-performance) 스위트 규모 재측정(§3). 다루는 코드: `bunfig.toml`, `package.json`, `tsconfig.json`, `tests/**`(dto·lib·middleware·page·route·service), `tests/page/admin/helpers.ts`, 대표 테스트 `tests/route/blog/post.test.ts`·`tests/page/admin/blog.test.ts`·`tests/service/domain/mail/mail-sync.test.ts`·`tests/dto/blog/post.test.ts`·`tests/middleware/require-auth.test.ts`·`tests/service/domain/weather/kma-api.test.ts`·`tests/lib/with-error-handling.test.ts`·`tests/service/domain/mail/providers/imap-provider.test.ts`·`tests/service/domain/ai/providers/anthropic-provider.test.ts`
+> 기준: 2026-07-02 (chore/deps-update @ `ed87433`) 코드 검증 + 2026-12-16 (feat/blog-redesign-api) 스위트 규모 재측정(§3, 직전 측정 2026-09-07). 다루는 코드: `bunfig.toml`, `package.json`, `tsconfig.json`, `tests/**`(dto·lib·middleware·page·route·service), `tests/page/admin/helpers.ts`, 대표 테스트 `tests/route/blog/post.test.ts`·`tests/page/admin/blog.test.ts`·`tests/service/domain/mail/mail-sync.test.ts`·`tests/dto/blog/post.test.ts`·`tests/middleware/require-auth.test.ts`·`tests/service/domain/weather/kma-api.test.ts`·`tests/lib/with-error-handling.test.ts`·`tests/service/domain/mail/providers/imap-provider.test.ts`·`tests/service/domain/ai/providers/anthropic-provider.test.ts`
 
 ## 개요
 
@@ -25,7 +25,7 @@
 | `tests/route/` | `route/` | HTTP 엔드포인트 — 상태코드 + JSON 응답 봉투(`success`/`data`/`pagination`/`error`) | 35 |
 | `tests/service/` | `service/domain/*`·`service/shared/*` | 도메인 서비스 로직(ServiceDb mock) + 횡단 서비스(storage·cache·image 등) | 57 |
 
-위 표의 폴더별 파일 수는 **2026-07-02 기준(합계 182개)** 이다. 이후 전수 감사 수정 배치(1~4차)로 스위트가 늘어 **현재 합계는 253개 `*.test.ts`** 이며(§3), 최상위 폴더도 위 6개 외에 `tests/compose/`(compose 의 ServiceDb Drizzle 구현 검증)·`tests/db/`(`db/index.ts`·`db/mongo.ts`·`db/schema.ts`)가 추가됐다. 폴더별 내역이 필요하면 `bun test` 출력으로 다시 센다.
+위 표의 폴더별 파일 수는 **2026-07-02 기준(합계 182개)** 이다. 이후 전수 감사 수정 배치(1~4차)로 스위트가 늘어 **현재 합계는 265개 `*.test.ts`** 이며(§3), 최상위 폴더도 위 6개 외에 `tests/compose/`(compose 의 ServiceDb Drizzle 구현 검증)·`tests/db/`(`db/index.ts`·`db/mongo.ts`·`db/schema.ts`)·`tests/scripts/`(`scripts/` 의 백필 · 시드 · 컬럼 확장 스크립트, 2026-12-16 추가)가 추가됐다. 폴더별 내역이 필요하면 `bun test` 출력으로 다시 센다.
 
 `tests/page/admin/helpers.ts` 는 테스트가 아니라 어드민 페이지 테스트용 공용 mock 헬퍼다.
 
@@ -48,15 +48,25 @@
 
 `bun test` 를 `~/b-hub` 에서 1회 실행한 결과:
 
-| 항목 | 2026-09-07 (`fix/audit-batch4-performance`) | 2026-07-02 (`chore/deps-update`) |
-|------|-----|-----|
-| pass | **3427** | 2269 |
-| fail | **0** | 0 |
-| 파일 | **253** | 182 |
-| expect() calls | (미측정) | 5510 |
-| 소요 | (미측정) | 23.37s |
+| 항목 | 2026-12-16 (`feat/blog-redesign-api`) | 2026-09-07 (`fix/audit-batch4-performance`) | 2026-07-02 (`chore/deps-update`) |
+|------|-----|-----|-----|
+| pass | **3969** | 3427 | 2269 |
+| fail | **0** | 0 | 0 |
+| 파일 | **264** | 253 | 182 |
+| expect() calls | 9909 | (미측정) | 5510 |
+| 소요 | 약 28초 | (미측정) | 23.37s |
+
+- 2026-12-16 측정은 블로그 재디자인 API(H1 ~ H4 + 주변 API) 반영 뒤 전체 `bun test` 1회 결과다. 직전 기준선(메일 점검 반영 뒤, 2026-12-13)은 3577 pass 였고 그 사이 순증 381건이 블로그 재디자인 테스트다(공개 판정 · 쓰기 전이 · 어드민 · 주변 API · 스크립트).
+- 블로그 묶음만 빠르게 돌릴 때: `bun test tests/route/blog tests/service/domain/blog tests/compose/blog.test.ts tests/dto/blog`.
 
 - 콘솔에 찍히는 `[mail] attachment download failed ...`, `[prepare] quota=... `, `Gmail API error 500/404/403` 등의 로그는 **테스트 실패가 아니다.** 에러 경로(다운로드 실패·쿼터 초과·API 오류)를 의도적으로 트리거하는 케이스에서 SUT 자체 로깅이 출력된 것이며, 해당 테스트는 통과한다(0 fail).
+
+### 3.1 블로그 공개 판정 테스트 방식 (2026-12-16 추가)
+
+- **누출 회귀 테스트**: 미래 `published_at` · 초안 · 숨김 행이 비admin 응답(목록 · 상세 · 이웃 · 피드 · 댓글 · 썸네일 · 카테고리/태그 글 수)에서 빠지고 admin 에게는 보이는지를 지점마다 1건 이상 검증한다. 서비스 테스트는 mock DB 가 `visibility` · `now` 대로 행을 거르게 하고, compose 테스트(`tests/compose/blog.test.ts` 의 `createRecordingCompose`)는 drizzle 프록시 드라이버(`drizzle(async (sql, params) => …)`)로 **생성된 SQL 문자열과 바인딩**(`published_at <=` 조건, `COUNT(DISTINCT)`, 검색 3갈래 `OR`)을 캡처해 확인한다. 실제 MySQL 에서 실행해 보지는 않는다.
+- **시각은 주입한다**: 서비스는 `createXxxService({ db, now: () => NOW })` 로 고정 `Date` 를 받는다. 발행 시각 규칙은 초 단위로 내리므로 픽스처 `now` 는 밀리초가 없는 값으로 둔다(`lib/post-visibility.ts` 가 `toEqual(now)` 와 어긋나지 않게).
+- **`throw new Error` 선례**: `tests/compose/blog.test.ts` 의 가짜 DB 에는 기존부터 `throw new Error`(FK 위반 · 트랜잭션 밖 insert 모사)가 있다. 프로젝트 규칙의 "테스트 fake 선례" 예외이며 새 코드에서는 쓰지 않는다.
+- **스크립트 테스트**: `tests/scripts/*.test.ts` 는 스크립트가 `if (import.meta.main)` 으로만 실행되도록 분리돼 있어 export 함수(`backfillPostPublishedAt` · `seedSiteTools` · `widenPostDescription`)를 가짜 DB 로 검증한다. 실제 DB 에 닿지 않는다.
 
 ---
 

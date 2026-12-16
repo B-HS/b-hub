@@ -1,8 +1,8 @@
 # lib/ 유틸리티 전수 인벤토리
 
-> 기준: 2026-09-07 (fix/audit-batch4-performance @ 4차 배치 반영) 코드 검증. 다루는 코드: `lib/api-response.ts`, `lib/cron-auth.ts`, `lib/db-helper.ts`, `lib/discord.ts`, `lib/env.ts`, `lib/error-code.ts`, `lib/error-message.ts`, `lib/error.ts`, `lib/hmac-state.ts`, `lib/credential-crypto.ts`, `lib/hono-types.ts`, `lib/ics-parser.ts`, `lib/ics.ts`, `lib/jwt-decode.ts`, `lib/log-service-name.ts`, `lib/mail-thread.ts`, `lib/mail-utils.ts`, `lib/pagination.ts`, `lib/privacy-policy.ts`, `lib/rate-limit.ts`, `lib/sensitive-filter.ts`, `lib/sentry.ts`, `lib/sql-utils.ts`, `lib/tailwind-converter.ts`, `lib/terms-of-service.ts`, `lib/token-utils.ts`, `lib/url-validator.ts`, `lib/with-auth.ts`, `lib/with-error-handling.ts`, `lib/with-rate-limit.ts`, `lib/with-spotify-auth.ts`, `lib/xml.ts`, `tests/lib/`
+> 기준: 2026-12-16 (feat/blog-redesign-api @ 블로그 재디자인 lib 4파일 · `BLOG_POST_CONFLICT` 반영, 이전 2026-09-07 4차 배치) 코드 검증. 다루는 코드: `lib/api-response.ts`, `lib/cron-auth.ts`, `lib/db-helper.ts`, `lib/discord.ts`, `lib/env.ts`, `lib/error-code.ts`, `lib/error-message.ts`, `lib/error.ts`, `lib/hmac-state.ts`, `lib/credential-crypto.ts`, `lib/hono-types.ts`, `lib/ics-parser.ts`, `lib/ics.ts`, `lib/jwt-decode.ts`, `lib/log-service-name.ts`, `lib/mail-thread.ts`, `lib/mail-utils.ts`, `lib/markdown-images.ts`, `lib/markdown-text.ts`, `lib/pagination.ts`, `lib/post-visibility.ts`, `lib/privacy-policy.ts`, `lib/rate-limit.ts`, `lib/sensitive-filter.ts`, `lib/sentry.ts`, `lib/site-tool-icon.ts`, `lib/sql-utils.ts`, `lib/tailwind-converter.ts`, `lib/terms-of-service.ts`, `lib/token-utils.ts`, `lib/url-validator.ts`, `lib/with-auth.ts`, `lib/with-error-handling.ts`, `lib/with-rate-limit.ts`, `lib/with-spotify-auth.ts`, `lib/xml.ts`, `tests/lib/`
 
-`lib/` 은 도메인·HTTP 프레임워크와 무관한 순수 유틸리티 + 횡단 코어(에러 체계·응답 헬퍼·HOF)를 모으는 레이어다. `lib/` 안에는 배럴(`index.ts`)이 없고 모든 소비자는 파일을 **직접 상대경로 import** 한다. 파일 33개, 대응 테스트는 `tests/lib/` 30개. (4차 배치 P-23 에서 미사용 `lib/external-api.ts` 와 `tests/lib/external-api.test.ts` 를 삭제했고, 같은 배치에서 `tests/lib/credential-crypto-cache.test.ts` 가 추가됐다.)
+`lib/` 은 도메인·HTTP 프레임워크와 무관한 순수 유틸리티 + 횡단 코어(에러 체계·응답 헬퍼·HOF)를 모으는 레이어다. `lib/` 안에는 배럴(`index.ts`)이 없고 모든 소비자는 파일을 **직접 상대경로 import** 한다. 파일 37개, 대응 테스트는 `tests/lib/` 33개(+ 픽스처 `markdown-text.fixture.ts`). (2026-12-16 블로그 재디자인에서 `post-visibility.ts` · `markdown-text.ts` · `markdown-images.ts` · `site-tool-icon.ts` 4파일과 테스트 3개가 추가됐다. 4차 배치 P-23 에서 미사용 `lib/external-api.ts` 와 `tests/lib/external-api.test.ts` 를 삭제했고, 같은 배치에서 `tests/lib/credential-crypto-cache.test.ts` 가 추가됐다.)
 
 이 문서는 **"무엇이 이미 있는지"의 인벤토리**만 소유한다. 사용 패턴(에러 throw·응답 봉투·HOF 합성 규칙)은 [../architecture.md](../architecture.md) 와 [../hono-reference.md](../hono-reference.md) 가 소유하므로 여기서 재서술하지 않고 링크한다. 환경변수 전수 목록은 [env.md](./env.md), 공유 서비스는 [shared-services.md](./shared-services.md), 엔드포인트는 [api-endpoints.md](./api-endpoints.md) 가 소유한다.
 
@@ -29,7 +29,7 @@
 | 파일 | 주요 export | 역할 | 주 사용처 (Grep 근거) | 테스트 |
 |------|-------------|------|------------------------|--------|
 | `lib/api-response.ts` | `successResponse`, `paginatedResponse`, `errorResponse` + 동명 `*Schema` | 응답 봉투 3종 + OpenAPI용 Zod 스키마 | 거의 모든 `route/*` + `middleware/error-handler.ts` | `api-response.test.ts` |
-| `lib/error-code.ts` | `ERROR_CODE`, `ErrorCode` | 에러 코드 상수 109종 + union 타입 | `dto/error-response.ts`, `middleware/log-capture.ts`, `route/weather/*` | `error-code.test.ts` |
+| `lib/error-code.ts` | `ERROR_CODE`, `ErrorCode` | 에러 코드 상수 110종 + union 타입 | `dto/error-response.ts`, `middleware/log-capture.ts`, `route/weather/*` | `error-code.test.ts` |
 | `lib/error-message.ts` | `ERROR_MESSAGE` | 코드→한국어 메시지 `Record<ErrorCode,string>` | `dto/error-response.ts`, `middleware/{error-handler,log-capture}.ts` | (전용 없음; error-code·error 테스트가 커버) |
 | `lib/error.ts` | `createAppError`, `isAppError`, `getStatusCode`, `AppError` | 코드→상태 매핑 + 에러 팩토리·가드 | 광범위: `route/*`, `service/domain/*`, `service/shared/*`, `middleware/*` | `error.test.ts` |
 | `lib/with-error-handling.ts` | `withErrorHandling` | 핸들러 try/catch → AppError/500 변환 HOF | 사실상 모든 `route/*` 핸들러 | `with-error-handling.test.ts` |
@@ -50,6 +50,10 @@
 | `lib/url-validator.ts` | `isPrivateAddress`, `isPublicUrl`, `isPublicUrlResolved`, `isAllowedRedirect`, `AddressLookup` | SSRF 가드(https·사설/예약 IP 차단 + DNS 해석 검증) + 오픈리다이렉트 가드 | `route/{mail,spotify}/account.ts`, `service/*-oauth-connect.ts`, `service/shared/icon-loader.ts` | `url-validator.test.ts` |
 | `lib/rate-limit.ts` | `createRateLimiter`, `RateLimitStore`(타입) | 고정 윈도우 리미터. 인메모리 Map 기본 + 선택적 공유 스토어 주입, cleanup 타이머 `unref` | `compose/{ai,mail}.ts`, `route/index.ts`(공개 경로) | `rate-limit.test.ts` |
 | `lib/sql-utils.ts` | `escapeLikePattern` | `LIKE` 와일드카드(`% _ \`) 이스케이프 | `compose/blog.ts`, `compose/mail.ts`, `page/admin/db.ts`(`likeContains`, 22곳) | `sql-utils.test.ts` |
+| `lib/post-visibility.ts` | `POST_LIST_STATUSES`, `PostListStatus`, `createPublicPostCondition`, `createPostStatusCondition`, `createLegacyPublishedCondition`, `createNotPublishedCondition`, `derivePostStatus`, `PostStatus`, `isPublicPost`, `resolvePublishedAtOnPublish`, `resolvePublishedAtOnUnpublish`, `formatRevision` | 글 공개 판정 단일 구현 — SQL 조건(`createPublicPostCondition`·`createPostStatusCondition`)과 JS 판정(`derivePostStatus`·`isPublicPost`), 발행 · 발행 취소 시 `published_at` 결정 규칙, 리비전 문자열(`"{posts.revision}.{draft.revision ?? 0}"`) | `service/domain/blog/{post,comment}.ts`, `compose/blog.ts`, `page/admin/db.ts`, `page/admin/pages/blog.tsx`, `dto/blog/post.ts` | `post-visibility.test.ts` |
+| `lib/markdown-text.ts` | `stripMarkdown`, `createExcerpt`, `countReadingMinutes`, `EXCERPT_MAX_LENGTH`(200), `READING_CHARS_PER_MINUTE`(500) | 마크다운 → 평문 · 발췌(200자 + `…`) · 읽는 시간(분, 최소 1) | `service/domain/blog/post.ts`(목록 · 상세 · 피드의 `excerpt` · `readingMinutes`) | `markdown-text.test.ts`(+ `markdown-text.fixture.ts`) |
+| `lib/markdown-images.ts` | `extractMarkdownImageUrls`, `toR2Key` | 본문에서 이미지 URL 추출(`![]()`, `<img src>`, 코드 펜스 안 제외, 문서 순서 · 중복 제거) + 공개 URL → R2 키 변환(다른 호스트 · 상대경로는 null) | `service/domain/blog/post.ts`(상세 `images[]` 의 크기 조회) | `markdown-images.test.ts` |
+| `lib/site-tool-icon.ts` | `SITE_TOOL_ICONS`(20종), `SiteToolIcon` | TOOLS 아이콘 허용 목록(`z.enum` 의 원천) | `dto/blog/tool.ts`, `page/admin/pages/tools.tsx`, `scripts/seed-site-tools.ts` | (DTO · 어드민 테스트가 간접 커버) |
 | `lib/mail-utils.ts` | `deriveThreadId`, `extractMessageIdTokens`, `encodeMimeWord`, `formatMailAddress`, `isBlockedHost`, `isLocalMailFolder`, `maskProviderError`, `sanitizeFilename`, `sanitizeQuotedFilename`, `escapeHtml`, `sanitizeHeaderValue`, `sanitizeEmailName`, `htmlToPlainText`, `extractReferencedContentIds` | 메일 헤더/주소/파일명 sanitize·MIME 인코딩·SSRF 호스트 차단·HTML→텍스트·본문 `cid:` 참조 추출 | `dto/mail/account.ts`, `route/mail/message.ts`, `service/domain/{mail,ai}/*`, `service/domain/drive/drive-asset.ts` | `mail-utils.test.ts` |
 | `lib/mail-thread.ts` | `computeThreadIds` | union-find 로 메시지 배치→threadId 그룹핑 | `scripts/backfill-thread-id.ts` | `mail-thread.test.ts` |
 | `lib/ics-parser.ts` | `parseICS`, `parseICSDateTime`, `extractUidFromICS`, `ParsedICS` | 인바운드 ICS(VEVENT) 파싱 — 대상 타임존 인자, VALARM 무시, `RECURRENCE-ID` 컴포넌트 스킵 | `route/calendar/caldav.ts` | `ics-parser.test.ts` |
@@ -68,8 +72,8 @@
 
 에러는 세 파일로 분리 관리한다. 새 에러는 **세 파일 모두**에 추가한다(코드·메시지·상태). `throw createAppError('CODE')` 만 쓰고 `new Error` 직접 throw 는 금지(전역 계약 → [../memory/stack-and-invariants.md](../memory/stack-and-invariants.md)).
 
-- `lib/error-code.ts` — `ERROR_CODE` 상수 객체(**109종**) + `ErrorCode = (typeof ERROR_CODE)[keyof …]` union.
-- `lib/error-message.ts` — `ERROR_MESSAGE: Record<ErrorCode, string>`(한국어). 타입이 `Record<ErrorCode,…>` 라 코드 109종과 **1:1 강제**(109개 확인).
+- `lib/error-code.ts` — `ERROR_CODE` 상수 객체(**110종**) + `ErrorCode = (typeof ERROR_CODE)[keyof …]` union.
+- `lib/error-message.ts` — `ERROR_MESSAGE: Record<ErrorCode, string>`(한국어). 타입이 `Record<ErrorCode,…>` 라 코드 110종과 **1:1 강제**(110개 확인).
 - `lib/error.ts` — `AppError` 타입, `STATUS_MAP`(코드→HTTP), `getStatusCode`, `createAppError`, `isAppError`.
   - `createAppError(code, details?)` = `{ code, message: ERROR_MESSAGE[code], statusCode: getStatusCode(code), details }`.
   - `isAppError` = `code`·`message`·`statusCode` 프로퍼티 유무로 판별(덕 타이핑).
@@ -82,7 +86,7 @@
 | (없음) 제네릭 HTTP | 공통 | 7 | `VALIDATION_ERROR`(400), `NOT_FOUND`(404), `UNAUTHORIZED`(401), `FORBIDDEN`(403), `RATE_LIMIT_EXCEEDED`(429), `INTERNAL_ERROR`(500), `EXTERNAL_API_ERROR`(502) |
 | (없음) 공유 인프라 | storage·image·auth·notify | 11 | `STORAGE_UPLOAD_FAILED`, `IMAGE_GENERATE_FAILED`, `FONT_NOT_FOUND`, `ICON_LOAD_FAILED`, `API_TOKEN_INVALID`, `SERVICE_NOT_CONFIGURED`, `AI_SUMMARIZE_FAILED` 등 |
 | `BADGE_` | 배지 | 2 | `BADGE_INVALID_DIMENSIONS`, `BADGE_INVALID_COLOR` |
-| `BLOG_` | 블로그 | 5 | `BLOG_POST_NOT_FOUND`, `BLOG_IMAGE_TOO_LARGE`(413) |
+| `BLOG_` | 블로그 | 6 | `BLOG_POST_NOT_FOUND`, `BLOG_POST_CONFLICT`(409, 글 저장 충돌 — 2026-12-16 추가), `BLOG_IMAGE_TOO_LARGE`(413) |
 | `WEATHER_` | 날씨 | 5 | `WEATHER_KMA_API_ERROR`(502), `WEATHER_KEY_RATE_LIMIT`(429) |
 | `MAIL_` | 메일 | 20 | `MAIL_ACCOUNT_NOT_FOUND`, `MAIL_SYNC_IN_PROGRESS`(409), `MAIL_OAUTH_STATE_INVALID` |
 | `SPOTIFY_` | 스포티파이 | 8 | `SPOTIFY_KEY_INVALID`(401), `SPOTIFY_WIDGET_TOKEN_INACTIVE`(403) |
@@ -94,7 +98,7 @@
 | `AI_` | AI 프로바이더 | 15 | `AI_REAUTH_REQUIRED`(401), `AI_CREDENTIALS_INVALID`(401), `AI_COMPLETION_FAILED`(502), `AI_ATTACHMENT_TOO_LARGE`(413) |
 
 - 도메인 코드는 **도메인 접두사**로 네이밍. 새 도메인 에러는 그 도메인 prefix 를 붙인다.
-- **STATUS_MAP 누락 3종**: `MAIL_UPLOAD_BLOCKED_EXTENSION`·`MAIL_BLOCKED_HOST`·`MAIL_OAUTH_ACCOUNT_MISMATCH` 는 `ERROR_CODE`/`ERROR_MESSAGE`(109)에는 있으나 `STATUS_MAP`(106)에는 없어 `getStatusCode` 의 `?? 500` fallback 으로 **500** 이 된다(metrics 8종은 세 파일 모두 등록됨). `STATUS_MAP` 은 `Record<string, number>`(≠`Record<ErrorCode,…>`)라 컴파일러가 누락을 못 잡는다. 새 코드 추가 시 세 파일 정합을 수동 확인한다.
+- **STATUS_MAP 누락 3종**: `MAIL_UPLOAD_BLOCKED_EXTENSION`·`MAIL_BLOCKED_HOST`·`MAIL_OAUTH_ACCOUNT_MISMATCH` 는 `ERROR_CODE`/`ERROR_MESSAGE`(110)에는 있으나 `STATUS_MAP`(107)에는 없어 `getStatusCode` 의 `?? 500` fallback 으로 **500** 이 된다(metrics 8종은 세 파일 모두 등록됨). `STATUS_MAP` 은 `Record<string, number>`(≠`Record<ErrorCode,…>`)라 컴파일러가 누락을 못 잡는다. 새 코드 추가 시 세 파일 정합을 수동 확인한다.
 
 ---
 
@@ -214,6 +218,23 @@
   - 사용처: `compose/mail.ts:85`(메일 계정 insert → `null` → `MAIL_ACCOUNT_ALREADY_EXISTS` 409), `compose/drive.ts:135`(자산 insert)·`:227`(자산 update → `null` → `DRIVE_DUPLICATE_FILE` 409). 규약은 **compose 의 `*ServiceDb` 구현이 중복이면 `null` 을 반환**하고, 서비스가 그 `null` 을 도메인 에러로 바꾸는 것이다(드라이버 오류를 서비스 계층으로 올리지 않는다).
   - 테스트: `tests/compose/mail.test.ts`, `tests/compose/drive.test.ts`(둘 다 `code: 'ER_DUP_ENTRY'` 오류를 주입해 `null` 반환·에러 변환 검증).
 - `batchInsert(items,inserter,size=100)`, `chunkArray(items,size)`: 비-test 미사용. 테스트: `db-helper.test.ts`.
+
+### 블로그 공개 판정 · 마크다운 (2026-12-16 추가)
+
+**`lib/post-visibility.ts`** — 글이 공개인지 판정하는 규칙의 **유일한 구현**이다. 다른 곳(compose · 어드민 · 서비스)에 같은 조건을 복제하지 않고 여기서 가져다 쓴다.
+- 상태 정의: `draft` = `!isPublished`, `published` = `isPublished` 이고 `published_at` 이 있고 `published_at <= now`(경계 포함), 그 밖은 `scheduled`(발행됐지만 `published_at` 이 NULL 인 행 포함 — fail-closed). 공개 = `published` 이고 `!isHide`. 숨김은 상태가 아니라 플래그다.
+- `createPublicPostCondition(now)` = `isPublished = 1 AND isHide = 0 AND published_at <= now`(별칭 없는 `posts` 테이블 기준). `createPostStatusCondition(status, now)` 는 `all`(조건 없음) · `published` · `scheduled`(공개 상태지만 시각 전, 숨김 제외) · `draft` · `hidden`(발행 + 숨김) · `revising`(`post_drafts` 에 행이 있음, `EXISTS`).
+- `createLegacyPublishedCondition(isPublished, now)` 는 admin 의 레거시 `isPublished` 불리언 필터(`true` → `isPublished = 1 AND published_at <= now`, `false` → `isPublished = 0`)이고, `createNotPublishedCondition(now)` 는 "아직 공개 전"(`isPublished = 0 OR published_at IS NULL OR published_at > now`)으로 초안 · 예약 글의 제자리 저장 UPDATE 가드에 쓴다.
+- `derivePostStatus(row, now)` · `isPublicPost(row, now)` 는 JS 판정이다. `publishedAt <= now` 만 쓰면 JS 의 `null <= date` 가 true 라 NULL 이 공개로 새므로 반드시 이 함수를 쓴다.
+- `resolvePublishedAtOnPublish({ current, requested, now })`: 입력 시각이 있으면 2000-01-01Z 이상 `now + 366일` 이하만 허용(밖이면 `out_of_range`), 이미 공개된 글에 미래 시각이면 `future_on_published`. 입력이 없으면 기존 `published_at` 이 `now` 이하일 때 보존(예전에 공개된 적 있는 초안 포함), 아니면 `now`. 새로 정하는 값은 초 단위로 내린다(`datetime` 이 fsp 없이 반올림하기 때문). 실패는 서비스가 `VALIDATION_ERROR` 로 바꾼다.
+- `resolvePublishedAtOnUnpublish({ current, now })`: 미래 값(예약)이면 NULL, 아니면 그대로(첫 공개 시각 보존).
+- `formatRevision(postRevision, draftRevision)` = `"3.0"` · `"3.5"` 형식의 불투명 리비전 문자열.
+
+**`lib/markdown-text.ts`** — `createExcerpt` 는 코드 펜스 · 이미지 · URL · HTML 태그 · 블록 마커를 걷어낸 평문을 200자에서 자르고 `…` 를 붙인다. `countReadingMinutes` 는 코드 펜스와 URL 을 뺀 공백 제외 글자 수를 500 으로 나눠 올림(최소 1분).
+
+**`lib/markdown-images.ts`** — `extractMarkdownImageUrls` 는 `![alt](url "title")` · `![alt](<url>)` · `<img src>`(따옴표 유무 · 대소문자 무관)를 문서 순서로 모은다. `toR2Key(url, publicBaseUrl)` 은 호스트가 같을 때만 베이스 경로를 떼어 R2 키를 돌려준다(쿼리 · 해시 무시, URL 디코딩 안 함).
+
+**`lib/site-tool-icon.ts`** — 허용 아이콘 20종(`box` · `mail` · `flame` · `calendar` · `clover` · `image` · `file-text` · `link` · `globe` · `wrench` · `code` · `terminal` · `book-open` · `database` · `cloud` · `music` · `map` · `shield` · `briefcase` · `scroll-text`).
 
 ### 미사용/중복 (테스트 전용)
 

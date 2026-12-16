@@ -90,6 +90,7 @@
 - **컬럼 rename**: Drizzle 은 스키마 diff 만으로 **rename 을 rename 으로 인식하지 못한다** — 이전 이름 컬럼은 drop, 새 이름 컬럼은 add 로 처리돼 **해당 컬럼 데이터가 유실**될 수 있다. `db:push`/`db:generate` 는 이 경우 drop+add 인지 rename 인지 확인을 요구한다. rename 은 특히 생성 SQL 을 검토한 뒤 반영한다.
 - **not-null 추가 / 타입 축소**: 기존 행에 null·초과값이 있으면 반영이 실패하거나 절단될 수 있다. 컬럼 추가 시 nullable 또는 default 를 먼저 두고, 데이터 백필 후 제약을 좁힌다.
 - 파괴적 변경 여부가 애매하면 push 하지 말고 `db:generate` 산출 SQL 을 근거로 판단한다(diff 가 정본).
+- **컬럼 타입을 바꾸는 push 는 반드시 `bun run db:push --verbose --strict` 로 문장을 먼저 본다.** drizzle-kit 은 행이 있는 테이블의 타입 변경(text → longtext 같은 확장 포함)을 데이터 손실 변경으로 보고 실행 목록에 `truncate table` 을 넣는다. `truncate` · `DROP` 이 보이면 승인하지 말고 백업 + 검증이 붙은 직접 변경 스크립트로 처리한다. 사례: [../bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md](../bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md).
 
 ## 문서 갱신 트리거
 

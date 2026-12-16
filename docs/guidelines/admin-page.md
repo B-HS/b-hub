@@ -222,7 +222,7 @@ const createApp = (overrides = {}) => {
 ### 8.3 라우트 번들 스윕 등록
 
 - `tests/page/admin/index.test.ts` 는 `adminRoutes` 배열의 모든 list 경로에 대해 관리자 200 / 미인증 303 / 비관리자 403 을 스윕한다. **새 페이지의 list 경로를 이 배열에 추가**한다.
-- 코드 사실(주의): 스윕 목록(`adminRoutes`, 현재 31개 경로)이 일부 최신 페이지를 누락하고 있다 — Log Events(`/admin/logs`)와 AI 3종(`/admin/ai/providers`·`/admin/ai/sessions`·`/admin/ai/prompts`)이 빠져 있다. 전용 테스트는 엇갈린다: Log Events 는 아직 `logs.test.ts` 가 없고, AI 는 `ai.test.ts`(list 200 / 미인증 303 / 비관리자 403 + POST 액션)가 있으나 스윕 목록엔 미등록이다. 새 페이지를 추가할 때는 전용 테스트 작성과 스윕 목록 등록을 함께 한다.
+- 코드 사실(주의): 스윕 목록(`adminRoutes`, 현재 33개 경로(`/admin/blog/tools` 포함))이 일부 최신 페이지를 누락하고 있다 — Log Events(`/admin/logs`)와 AI 3종(`/admin/ai/providers`·`/admin/ai/sessions`·`/admin/ai/prompts`)이 빠져 있다. 전용 테스트는 엇갈린다: Log Events 는 아직 `logs.test.ts` 가 없고, AI 는 `ai.test.ts`(list 200 / 미인증 303 / 비관리자 403 + POST 액션)가 있으나 스윕 목록엔 미등록이다. 새 페이지를 추가할 때는 전용 테스트 작성과 스윕 목록 등록을 함께 한다.
 - 검증: `bun test tests/page/admin/<x>.test.ts` 로 부분 실행 + `bunx tsc --noEmit`.
 
 ---

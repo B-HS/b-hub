@@ -1,6 +1,6 @@
 # API 엔드포인트 전수 인벤토리
 
-> 기준: 2026-12-13 (feat/mail-account-order @ 메일 계정 순서 저장 · 점검 수정 BE-2(K-6) · BE-3(K-2 · K-3 · K-4 · K-5 · K-7) 반영) 코드 검증. 다루는 코드: `index.ts`, `route/index.ts`, `route/**`, `page/index.ts`, `page/home.tsx`, `page/policy.tsx`, `page/well-known.ts`, `page/admin/index.ts`, `page/admin/guard.ts`, `middleware/index.ts`, `middleware/require-*.ts`, `lib/with-auth.ts`, `lib/with-spotify-auth.ts`, `lib/rate-limit.ts`, `lib/with-rate-limit.ts`, `lib/cron-auth.ts`, `vercel.json`
+> 기준: 2026-12-16 (feat/blog-redesign-api @ 블로그 재디자인 API H1 ~ H4 + 주변 API(H3) 반영, 이전 2026-12-13 메일 계정 순서 · 점검 수정 BE-2 · BE-3) 코드 검증. 다루는 코드: `index.ts`, `route/index.ts`, `route/**`, `page/index.ts`, `page/home.tsx`, `page/policy.tsx`, `page/well-known.ts`, `page/admin/index.ts`, `page/admin/guard.ts`, `middleware/index.ts`, `middleware/require-*.ts`, `lib/with-auth.ts`, `lib/with-spotify-auth.ts`, `lib/rate-limit.ts`, `lib/with-rate-limit.ts`, `lib/cron-auth.ts`, `vercel.json`
 
 ## 범위
 
@@ -96,25 +96,31 @@
 
 ## blog
 
-마운트: `/blog/posts`(post **및** thumbnail 이중 마운트), `/blog/comments`, `/blog/categories`, `/blog/tags`, `/blog/messages`, `/blog/images`, `/blog/admin`.
+마운트: `/blog/posts`(post **및** thumbnail 이중 마운트), `/blog/comments`, `/blog/categories`, `/blog/tags`, `/blog/messages`, `/blog/tools`, `/blog/images`, `/blog/admin`.
 
 | Method | 전체 Path | 인증 | 설명 | 핸들러 파일 |
 |--------|-----------|------|------|-------------|
-| GET | `/api/blog/posts` | 없음 | 게시글 목록(페이지네이션). 비admin 은 `isPublished=true`·`isHide=false` 강제 | `route/blog/post.ts` |
-| GET | `/api/blog/posts/:id` | 없음 | 게시글 상세(조회수 +1). 비admin 이 미발행·숨김 글을 요청하면 404 | `route/blog/post.ts` |
-| POST | `/api/blog/posts` | 어드민 | 게시글 생성 | `route/blog/post.ts` |
-| PUT | `/api/blog/posts/:id` | 어드민 | 게시글 수정 | `route/blog/post.ts` |
-| GET | `/api/blog/posts/:id/thumbnail` | 없음 | 게시글 OG 썸네일 PNG 생성(조회수 미증가, 공개 필터 없음) | `route/blog/thumbnail.ts` |
-| GET | `/api/blog/comments` | 없음 | 댓글 목록(postId 쿼리) | `route/blog/comment.ts` |
-| POST | `/api/blog/comments` | 세션 | 댓글 작성. 게시글 없으면 404 `BLOG_POST_NOT_FOUND`, `is_comment=false` 면 403 `FORBIDDEN` | `route/blog/comment.ts` |
-| PATCH | `/api/blog/comments/:id` | 세션 | 댓글 수정(작성자 본인) | `route/blog/comment.ts` |
-| DELETE | `/api/blog/comments/:id` | 세션 | 댓글 삭제(작성자 본인) | `route/blog/comment.ts` |
-| GET | `/api/blog/categories` | 없음 | 카테고리 목록 | `route/blog/category.ts` |
+| GET | `/api/blog/posts` | 없음(admin 세션이면 필터 해제) | 게시글 목록(페이지네이션). 정렬 `published_at DESC, postId DESC`. 비admin 은 공개 글(`isPublished=1`·`isHide=0`·`published_at <= 요청 시각`)만, `status`·`isPublished`·`isHide` 는 무시. admin 은 `status`(`all`·`published`·`scheduled`·`draft`·`hidden`·`revising`) 또는 레거시 불리언으로 거른다 | `route/blog/post.ts` |
+| GET | `/api/blog/posts/feed` | 없음 | 공개 글 경량 피드(사이트맵 · RSS 용, 세션을 읽지 않음). `/:id` 보다 먼저 등록 | `route/blog/post.ts` |
+| GET | `/api/blog/posts/:id` | 없음(admin 세션이면 비공개도 조회) | 게시글 상세 `{ post, prev, next }`. 비admin 이 공개가 아닌 글(초안 · 예약 · 숨김)을 요청하면 404. 조회수는 공개 글일 때만 +1 | `route/blog/post.ts` |
+| POST | `/api/blog/posts` | 어드민 | 게시글 생성(기본 초안, `isPublished` 면 발행 · 예약). 응답 `{ postId, status, publishedAt, revision }` | `route/blog/post.ts` |
+| PUT | `/api/blog/posts/:id` | 어드민 | 레거시 수정 · 플래그 변경(본행에 직접 씀, `revision` 이 있을 때만 충돌 검사) | `route/blog/post.ts` |
+| PUT | `/api/blog/posts/:id/draft` | 어드민 | 임시저장. 초안 · 예약 글은 본행을 제자리에서, 공개 글은 `post_drafts` 작업본에만 쓴다. 충돌 시 409 `BLOG_POST_CONFLICT` | `route/blog/post.ts` |
+| DELETE | `/api/blog/posts/:id/draft` | 어드민 | 작업본 버리기(멱등) | `route/blog/post.ts` |
+| POST | `/api/blog/posts/:id/publish` | 어드민 | 발행 · 예약 · 예약 시각 변경 · 지금 발행 · 변경 발행(작업본 반영) | `route/blog/post.ts` |
+| POST | `/api/blog/posts/:id/unpublish` | 어드민 | 발행 취소 · 예약 취소 | `route/blog/post.ts` |
+| GET | `/api/blog/posts/:id/thumbnail` | 없음 | 게시글 OG 썸네일 PNG 생성(조회수 미증가). **공개 글만**: 초안 · 예약 · 숨김 · 없는 글 · 숫자 아닌 id 는 쿠키와 무관하게 404 JSON | `route/blog/thumbnail.ts` |
+| GET | `/api/blog/comments` | 없음(세션을 읽음) | 댓글 목록(postId 쿼리). 비admin 은 글이 없거나 공개가 아니면 404 `BLOG_POST_NOT_FOUND`. 비밀 댓글 원문은 작성자 본인과 admin 에게만 | `route/blog/comment.ts` |
+| POST | `/api/blog/comments` | 세션 | 댓글 작성. 검사 순서: 글이 없거나(비admin 이면) 공개가 아님 404 `BLOG_POST_NOT_FOUND` → `is_comment=false` 403 `FORBIDDEN` | `route/blog/comment.ts` |
+| PATCH | `/api/blog/comments/:id` | 세션 | 댓글 수정(작성자 본인). 응답 `{ success, postId }` | `route/blog/comment.ts` |
+| DELETE | `/api/blog/comments/:id` | 세션 | 댓글 삭제(작성자 본인). 응답 `{ success, postId }` | `route/blog/comment.ts` |
+| GET | `/api/blog/categories` | 없음 | 카테고리 목록(숨김 제외, 항목마다 공개 글 수 `postCount`) | `route/blog/category.ts` |
 | POST | `/api/blog/categories` | 어드민 | 카테고리 생성 | `route/blog/category.ts` |
-| GET | `/api/blog/tags` | 없음 | 태그 목록 | `route/blog/tag.ts` |
+| GET | `/api/blog/tags` | 없음 | 태그 목록(항목마다 공개 글 수 `postCount`) | `route/blog/tag.ts` |
 | POST | `/api/blog/tags` | 어드민 | 태그 생성 | `route/blog/tag.ts` |
-| GET | `/api/blog/messages/user/:userId` | 없음 | 사용자별 메시지(소셜 피드) 조회 | `route/blog/message.ts` |
-| GET | `/api/blog/messages/user/:userId/profile` | 없음 | 사용자 프로필 조회 | `route/blog/message.ts` |
+| GET | `/api/blog/tools` | 없음 | 사이트 TOOLS 공개 목록(`site_tools`, 숨김 제외, `sort_order`·`id` 오름차순, 세션을 읽지 않음) | `route/blog/tool.ts` |
+| GET | `/api/blog/messages/user/:userId` | 없음 | 사용자별 메시지(소셜 피드) 조회. 이미지는 작성 순서 | `route/blog/message.ts` |
+| GET | `/api/blog/messages/user/:userId/profile` | 없음 | 사용자 프로필 조회(`email` 없음) | `route/blog/message.ts` |
 | POST | `/api/blog/messages` | 어드민 | 메시지 작성 | `route/blog/message.ts` |
 | DELETE | `/api/blog/messages/:id` | 어드민 | 메시지 삭제 | `route/blog/message.ts` |
 | GET | `/api/blog/images` | 어드민 | 이미지 에셋 목록 | `route/blog/image.ts` |
@@ -123,14 +129,16 @@
 | POST | `/api/blog/images/complete` | 업로드토큰 | 업로드 완료 콜백(upload-server 전용, HMAC 검증) | `route/blog/image.ts` |
 | GET | `/api/blog/admin/users` | 어드민 | 전체 사용자 조회 | `route/blog/admin.ts` |
 | DELETE | `/api/blog/admin/users/:id` | 어드민 | 사용자 삭제 | `route/blog/admin.ts` |
-| GET | `/api/blog/admin/posts` | 어드민 | 전체 게시글 조회 | `route/blog/admin.ts` |
-| DELETE | `/api/blog/admin/posts/:id` | 어드민 | 게시글 삭제 | `route/blog/admin.ts` |
-| PATCH | `/api/blog/admin/posts/:id` | 어드민 | 게시글 숨김 토글 | `route/blog/admin.ts` |
+| GET | `/api/blog/admin/posts` | 어드민 | 전체 게시글 조회(행마다 `publishedAt`·`status`·`hasDraft`) | `route/blog/admin.ts` |
+| GET | `/api/blog/admin/posts/counts` | 어드민 | 상태별 글 수 `{ published, scheduled, draft, hidden, revising }`. `/posts/:id` 보다 먼저 등록 | `route/blog/admin.ts` |
+| GET | `/api/blog/admin/posts/:id` | 어드민 | 편집 화면용 조회 `{ post, draft, revision }`(조회수 미증가) | `route/blog/admin.ts` |
+| DELETE | `/api/blog/admin/posts/:id` | 어드민 | 게시글 삭제(작업본은 FK cascade) | `route/blog/admin.ts` |
+| PATCH | `/api/blog/admin/posts/:id` | 어드민 | 게시글 숨김 토글(`PUT /posts/:id` 와 같은 서비스 · 규칙) | `route/blog/admin.ts` |
 | GET | `/api/blog/admin/comments` | 어드민 | 전체 댓글 조회 | `route/blog/admin.ts` |
-| DELETE | `/api/blog/admin/comments/:id` | 어드민 | 댓글 삭제 | `route/blog/admin.ts` |
-| PATCH | `/api/blog/admin/comments/:id` | 어드민 | 댓글 숨김 토글 | `route/blog/admin.ts` |
+| DELETE | `/api/blog/admin/comments/:id` | 어드민 | 댓글 삭제. 응답 `{ commentId, postId }` | `route/blog/admin.ts` |
+| PATCH | `/api/blog/admin/comments/:id` | 어드민 | 댓글 숨김 토글. 응답 `{ commentId, isHide, postId }` | `route/blog/admin.ts` |
 
-파일 카운트: `post.ts` = 4, `thumbnail.ts` = 1, `comment.ts` = 4, `category.ts` = 2, `tag.ts` = 2, `message.ts` = 4, `image.ts` = 4, `admin.ts` = 8. 상세: [../domains/blog.md](../domains/blog.md).
+파일 카운트: `post.ts` = 9, `thumbnail.ts` = 1, `comment.ts` = 4, `category.ts` = 2, `tag.ts` = 2, `tool.ts` = 1, `message.ts` = 4, `image.ts` = 4, `admin.ts` = 10. 상세: [../domains/blog.md](../domains/blog.md).
 
 ---
 
@@ -409,6 +417,7 @@
 | `/admin/login` | `page/admin/login.tsx` |
 | `/admin`(대시보드) | `page/admin/dashboard.tsx` |
 | `/admin/{users,sessions,api/tokens,api/logs,logs,blog,messages,weather,mail,spotify,resumes,calendar,drive,ai/providers,ai/sessions,ai/prompts}` | `page/admin/pages/*` |
+| `/admin/blog/tools`(Blog 그룹의 TOOLS 관리, `blog` 와 별도 파일) | `page/admin/pages/tools.tsx` |
 
 ---
 
@@ -437,14 +446,14 @@
 | `route/weather/location.ts` | 3 | `route/spotify/account.ts` | 6 |
 | `route/weather/key.ts` | 4 | `route/spotify/key.ts` | 3 |
 | `route/weather/mock.ts` | 4 | `route/spotify/data.ts` | 2 |
-| `route/blog/post.ts` | 4 | `route/spotify/playing.ts` | 3 |
+| `route/blog/post.ts` | 9 | `route/spotify/playing.ts` | 3 |
 | `route/blog/thumbnail.ts` | 1 | `route/spotify/widget-token.ts` | 4 |
 | `route/blog/comment.ts` | 4 | `route/resume/resume.ts` | 7 |
 | `route/blog/category.ts` | 2 | `route/calendar/event.ts` | 8 |
 | `route/blog/tag.ts` | 2 | `route/calendar/group.ts` | 4 |
 | `route/blog/message.ts` | 4 | `route/calendar/subscription.ts` | 4 |
 | `route/blog/image.ts` | 4 | `route/calendar/ics.ts` | 1 |
-| `route/blog/admin.ts` | 8 | `route/calendar/caldav.ts` | 24 |
+| `route/blog/admin.ts` | 10 | `route/calendar/caldav.ts` | 24 |
 | `route/drive/asset.ts` | 11 | `route/logs/log-event.ts` | 5 |
 | `route/drive/folder.ts` | 5 | `route/logs/device-key.ts` | 3 |
 | `route/drive/lifecycle.ts` | 3 | `route/ai/connection.ts` | 4 |
@@ -453,6 +462,6 @@
 | `route/ai/attachment.ts` | 2 | `route/mail/draft.ts` | 3 |
 | `route/metrics/ingest.ts` | 2 | `route/metrics/token.ts` | 3 |
 | `route/metrics/query.ts` | 3 | `route/metrics/archive.ts` | 1 |
-| `route/logs/purge.ts` | 1 | | |
+| `route/logs/purge.ts` | 1 | `route/blog/tool.ts` | 1 |
 
-- API(`/api/*`) 라우트 등록 합계 = **183**(2026-12-13 `route/mail/account.ts` 에 `PUT /order` 1개 추가. 그 이전 182 — 4차 배치는 라우트 증감 없음. 2026-09-07 3차 배치에서 `route/logs/purge.ts` 의 크론 GET 1개 추가. 그 이전 181 = 기존 172 + metrics 9 — heartbeat-check 는 2026-07-22 사용자 결정으로 제거, archive 는 같은 날 추가). CalDAV(`/caldav/*`) = **24**. 페이지/well-known = **11**(`home` 2 + `policy` 1 + `well-known` 8). 메타(`index.ts` 인라인) = **2**(비프로덕션). 어드민(`/admin/*`)은 위임(카운트 제외).
+- API(`/api/*`) 라우트 등록 합계 = **191**(2026-12-16 블로그 재디자인 API 로 +8: `route/blog/post.ts` 4 → 9(`GET /feed`·`PUT /:id/draft`·`DELETE /:id/draft`·`POST /:id/publish`·`POST /:id/unpublish`), `route/blog/admin.ts` 8 → 10(`GET /posts/counts`·`GET /posts/:id`), 신규 `route/blog/tool.ts` 1(`GET /tools`). 그 이전 183 — 2026-12-13 `route/mail/account.ts` 에 `PUT /order` 1개 추가. 그 이전 182 — 4차 배치는 라우트 증감 없음. 2026-09-07 3차 배치에서 `route/logs/purge.ts` 의 크론 GET 1개 추가. 그 이전 181 = 기존 172 + metrics 9 — heartbeat-check 는 2026-07-22 사용자 결정으로 제거, archive 는 같은 날 추가). CalDAV(`/caldav/*`) = **24**. 페이지/well-known = **11**(`home` 2 + `policy` 1 + `well-known` 8). 메타(`index.ts` 인라인) = **2**(비프로덕션). 어드민(`/admin/*`)은 위임(카운트 제외).
