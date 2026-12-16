@@ -2,7 +2,7 @@ import type { PostCreateInput, PostUpdateInput, PostListQuery } from '../../../d
 
 type PostDetail = {
     postId: number
-    categoryId: number
+    categoryId: number | null
     categoryName: string | null
     title: string
     description: string
