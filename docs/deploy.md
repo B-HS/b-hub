@@ -56,6 +56,11 @@
 - `deploy/upload-server` 는 4차에서 변경이 없다(재빌드 불필요). 다만 hub 의 `POST /api/drive/assets/:id/gdrive-token` 은 이제 Google access token 을 **프로세스 내에서 만료 60초 전까지 캐시**해 응답하므로, 같은 함수 인스턴스가 연속 업로드를 처리하면 Google 토큰 교환 왕복이 줄어든다(응답 본문 불변).
 - 인덱스 `db:push` 는 위 §3 의 순서 주의를 따른다.
 
+### CVE 대응 의존성 업그레이드(2026-12-17)가 배포에 주는 영향
+
+- `deploy/upload-server` 는 `sharp` ^0.35.6 으로 올라가고 `bun.lock` 이 새로 생겼다. Dockerfile 이 `COPY package.json bun.lock*` 뒤 `bun install --production` 하므로 **컨테이너를 다시 빌드해야** 새 sharp(libvips · libheif · librsvg 수정판)가 들어간다. 운영 서버가 `~/server` 사본으로 빌드한다면 사본에 `package.json` · `bun.lock` 을 먼저 덮어쓴다.
+- 메인 앱은 `mongodb` 7.10.1 · `satori` 0.66.1 로 바뀐다. 스키마 · env · 크론 변화는 없고 `db:push` 대상도 아니다. 배포 뒤 metrics 쓰기(Mongo 연결) · `/api/badge/image` · `/api/blog/posts/:id/thumbnail` PNG 를 한 번씩 확인한다.
+
 ### 진입점(`index.ts`) 노출
 
 - 포트: `port: process.env.PORT || 9999` (Vercel 에서는 플랫폼이 관리, 로컬 기본 9999).
