@@ -3,17 +3,6 @@
 > 베이스 룰: `CLAUDE.md` + `~/.claude/convention/*`(arrow only, 반환타입 추론, any/unknown 금지, 코드 주석 금지, named export, Factory DI + ServiceDb, `z.infer`/`ReturnType` 유도, 응답 헬퍼, 에러 3파일).
 > 문서 진입점: [index.md](./index.md) · 완료 작업 이력: [history/](./history/)
 
-## 진행 중 — CVE 대응 의존성 업그레이드 (2026-12-17)
-
-> 배경: `bun audit`(GitHub Advisory DB) 결과 메인 4건 · upload-server 1건. 브랜치 `chore/cve-deps`(`origin/dev` 에서 분기), PR 로 올리고 병합은 사용자가 한다. 베이스라인 tsc 0 · `bun test` 4045 통과 0 실패.
-
-- [x] 1. upload-server `sharp` ^0.34.4 → ^0.35.6 + `bun.lock` 추가 (high 3건: libvips · libheif · librsvg). 검증 `bun audit` 0건(67 패키지), resize · webp · metadata 스모크 통과, `bun build index.ts --target bun` 번들 성공. 컨테이너 재빌드 필요
-- [x] 2. `mongodb` 6.21.0 → 7.10.1 (critical SRV 검증 · high timeoutMS · moderate OIDC). bson 7.4.0 이 `node:v8` 스냅샷 호출을 `try/catch` 로 감싸 Bun 1.4.4 에서 모듈 로드 확인. 검증 tsc 0 · `bun test` 4045 통과 0 실패. 실제 Mongo 서버 연결은 배포 뒤 확인
-- [x] 3. `semver` 7.8.5 → 7.8.6 (sharp 경유 전이). `bun install` 로 다시 풀면 락파일이 v2 로 바뀌고 130개 패키지가 함께 움직여서, `bun.lock` 의 semver 항목(버전 · integrity)만 바꿨다. `bun install --frozen-lockfile` 통과, lockfileVersion 1 유지
-- [x] 4. `satori` 0.26.0 → 0.66.1 (moderate SVG 이스케이프, 0.33.5 수정). 새 satori 는 content-box 라 Tailwind 패딩이 있는 배지가 캔버스보다 넓게 그려져(텍스트 치우침 · 오른쪽 둥근 모서리 잘림) 배지 컨테이너에 `boxSizing: 'border-box'` 를 넣었다. 블로그 썸네일 본문 컨테이너(`width: 100%` + `padding: 60px 80px`)도 같은 이유로 오른쪽 아래 `HYUNSEOK` 서명이 사라져 같은 처리를 했다. 검증(Bun 1.3.14, Vercel 과 같은 버전) tsc 0 · `bun test` 4045 통과 0 실패 · `vercel-build` 성공 · 번들된 satori+resvg 로 배지 5종(영문 · 한글 · 아이콘 · tailwind · 긴 텍스트) 렌더해 옛 결과와 비교, 모양은 같고 글자 위치가 서브픽셀 단위로만 다름 · 썸네일도 옛 satori 0.26.0 렌더와 나란히 비교해 같음
-- [x] 5. `esbuild` 0.18.20 (drizzle-kit 경유, dev 전용) — drizzle-kit 최신도 같은 버전이라 유지, 기록만. 운영 번들에는 들어가지 않는다
-- [x] 6. 문서 — [history/2026-12-17-cve-deps-upgrade.md](./history/2026-12-17-cve-deps-upgrade.md) · deploy(upload-server 재빌드) · reference/shared-services · domains/badge · blog · metrics · db-schema
-
 ## 진행 중 — 블로그 재디자인 API (임시저장 · 예약 발행 · TOOLS) (2026-12-16)
 
 > 배경: bblog 재디자인에 필요한 임시저장(작업본) · 예약 발행 · TOOLS 의 DB 이전 등을 b-hub 에 넣는다. 구현 계획(단일 기준): `/Users/hyunseokbyun/development/bblog/docs/memory/redesign-v2/15-implementation-plan.md`. 브랜치 `feat/blog-redesign-api`(`origin/dev` 에서 분기).

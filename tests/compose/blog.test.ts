@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/mysql-proxy'
 import * as schema from '../../db/schema'
 import { composeBlog } from '../../compose/blog'
 import { createSiteLinkVersion } from '../../service/domain/blog/site-link'
+import { createSiteSettingsVersion } from '../../service/domain/blog/site-settings'
 
 const IMAGE_UUID_A = '3f7d6f2c-1a2b-4c3d-8e9f-0a1b2c3d4e5f'
 const IMAGE_UUID_B = '9c1e0b74-55aa-4b1c-9d2e-7f6a5b4c3d2e'
@@ -1204,6 +1205,77 @@ describe('composeBlog siteLinkService', () => {
         expect(queries[1].params.at(-1)).toBe(1)
         expect(queries[2].sql).toBe(`${SITE_LINK_COLUMNS_SQL} ${SITE_LINK_ORDER_SQL}`)
         expect(queries).toHaveLength(3)
+    })
+})
+
+const SITE_PROFILE_SELECT_SQL =
+    'select `name`, `handle`, `role_label`, `tagline`, `log_bio`, `started_on`, `location` from `site_profile` where `site_profile`.`id` = ?'
+const SITE_PROFILE_DB_ROW = ['Hyunseok Byun', '@B-HS', 'Frontend Developer', '잡식성 개발자', 'テッテレー', '2023-04-01', 'South Korea @ Seoul']
+const SITE_PROFILE_VALUES = {
+    name: 'Hyunseok Byun',
+    handle: '@B-HS',
+    roleLabel: 'Frontend Developer',
+    tagline: '잡식성 개발자',
+    logBio: 'テッテレー',
+    startedOn: '2023-04-01',
+    location: 'South Korea @ Seoul',
+}
+
+describe('composeBlog siteSettingsService', () => {
+    test('저장은 한 트랜잭션에서 site_profile, site_tools 순서로 FOR UPDATE 로 잠근 뒤 프로필을 고친다', async () => {
+        const lockedLink = {
+            id: 1,
+            slug: 'github',
+            section: 'about',
+            label: '깃허브',
+            href: 'https://github.com/B-HS',
+            icon: 'github',
+            sortOrder: 10,
+            isHide: false,
+        }
+        const { composed, queries, stats } = createRecordingCompose((sqlText) => {
+            if (sqlText.includes('from `site_profile`')) return [SITE_PROFILE_DB_ROW]
+            if (sqlText.startsWith('select')) return [[1, 'github', 'about', '깃허브', 'https://github.com/B-HS', 'github', 10, 0]]
+            return [{ affectedRows: 1, insertId: 0 }]
+        })
+
+        await composed.siteSettingsService.replaceAll({
+            version: createSiteSettingsVersion(SITE_PROFILE_VALUES, [lockedLink]),
+            profile: { ...SITE_PROFILE_VALUES, startedOn: null },
+            about: [{ id: 1, label: '깃허브', href: 'https://github.com/B-HS', icon: 'github', isHide: false }],
+            tools: [],
+        })
+
+        expect(stats().transactionCalls).toBe(1)
+        expect(queries[0].sql).toBe(`${SITE_PROFILE_SELECT_SQL} for update`)
+        expect(queries[0].params).toEqual([1])
+        expect(queries[1].sql).toBe(`${SITE_LINK_COLUMNS_SQL} ${SITE_LINK_ORDER_SQL} for update`)
+        expect(queries[2].sql).toBe(
+            'update `site_profile` set `name` = ?, `handle` = ?, `role_label` = ?, `tagline` = ?, `log_bio` = ?, `started_on` = ?, `location` = ?, `updated_at` = ? where `site_profile`.`id` = ?',
+        )
+        expect(queries[2].params[5]).toBeNull()
+        expect(queries[2].params.at(-1)).toBe(1)
+        expect(queries.slice(3).map((query) => query.sql)).toEqual([SITE_PROFILE_SELECT_SQL, `${SITE_LINK_COLUMNS_SQL} ${SITE_LINK_ORDER_SQL}`])
+    })
+
+    test('프로필 행이 없으면 id 1 로 INSERT 한다', async () => {
+        const { composed, queries } = createRecordingCompose((sqlText) => {
+            if (sqlText.includes('from `site_profile`')) return []
+            if (sqlText.startsWith('select')) return []
+            return [{ affectedRows: 1, insertId: 0 }]
+        })
+
+        await composed.siteSettingsService.replaceAll({
+            version: createSiteSettingsVersion(null, []),
+            profile: SITE_PROFILE_VALUES,
+            about: [],
+            tools: [],
+        })
+
+        expect(queries[2].sql).toBe(
+            'insert into `site_profile` (`id`, `name`, `handle`, `role_label`, `tagline`, `log_bio`, `started_on`, `location`, `created_at`, `updated_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        expect(queries[2].params.slice(0, 8)).toEqual([1, ...SITE_PROFILE_DB_ROW])
     })
 })
 

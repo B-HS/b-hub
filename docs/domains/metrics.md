@@ -41,7 +41,7 @@
 | `compose/index.ts` | `const metrics = composeMetrics(core)` + return 객체에 `...metrics` 스프레드 병합 |
 | `middleware/require-metrics-token.ts` | 토큰 인증 — `Authorization: Bearer` 또는 `X-Metrics-Token` 헤더. validate 실패 401, admin 요구인데 client 토큰이면 403, `checkRateLimit:true` 옵션 시 429. 통과 시 `metricsTokenId`/`metricsTokenAlias` 컨텍스트 세팅 |
 | `db/schema.ts` | `metrics_token`(`MetricsToken`/`NewMetricsToken`) 테이블 정의 |
-| `db/mongo.ts` | `mongodb` v6 싱글턴 `getMongo(uri)`(+`resetMongo(stale?)`·`closeMongo`·`isMongoClientClosed`·`ensureMetricsIndexes`), `MetricsLogDoc`·`MetricsDeviceDoc`. 서버리스용 옵션(serverSelection/connect 8s, maxPoolSize 5) |
+| `db/mongo.ts` | `mongodb` v7 싱글턴 `getMongo(uri)`(+`resetMongo(stale?)`·`closeMongo`·`isMongoClientClosed`·`ensureMetricsIndexes`), `MetricsLogDoc`·`MetricsDeviceDoc`. 서버리스용 옵션(serverSelection/connect 8s, maxPoolSize 5) |
 | `lib/cron-auth.ts` | `verifyCronAuth(c, secret)` — Bearer/`x-cron-secret` == secret 검증. metrics archive + drive lifecycle cron 공용 |
 | `route/index.ts` | `/metrics/ingest`·`/metrics/tokens`·`/metrics`(query)·`/metrics`(archive)로 마운트(`stub` 래핑, 더 구체적인 접두사 먼저) |
 | `page/admin/pages/metrics.tsx` | 어드민 SSR — 토큰 목록/발급/폐기(`/admin/metrics/tokens`). 미구성 시 안내 렌더 |
@@ -85,7 +85,7 @@
 
 - **닫힌 Mongo 클라이언트 자가치유**: Vercel 인스턴스 freeze/thaw 로 클라이언트가 닫히면(`MongoTopologyClosedError`/`MongoNotConnectedError`) 모듈 캐시 싱글턴이 죽은 채 남아 전 요청 500 이 된다(2026-07-22 프로덕션 실사고). `compose/metrics.ts` 의 `runMongo` 가 이를 감지해 `resetMongo` 후 1회 재시도한다 — Mongo 호출을 새로 추가할 땐 반드시 `runMongo` 로 감싼다.
     - **재연결은 인스턴스 대조로 멱등화돼 있다**: `runMongo` 는 자기가 실제로 쓴 인스턴스를 `resetMongo(stale)` 에 넘기고, `resetMongo` 는 **현재 싱글턴이 그 인스턴스일 때만** 교체·종료한다. 병렬로 도는 두 호출(예: `listLogs` 의 count/select)이 같은 죽은 클라이언트로 동시에 실패해도, 뒤늦은 쪽이 앞선 재연결로 새로 만들어진 클라이언트를 닫지 않는다(4차 배치 조정자 보강 — [../acknowledge/2026-09-06-consumer-repos-and-compat.md](../acknowledge/2026-09-06-consumer-repos-and-compat.md), `tests/db/mongo.test.ts`).
-- **`mongodb` 는 v7(`^7.10.1`)이다**(2026-12-17 CVE 대응으로 v6 고정 해제). 예전 7.x 의 bson 은 Bun 1.3.0 미구현 `node:v8` `startupSnapshot.isBuildingSnapshot` 을 호출해 모듈 로드가 크래시(`NotImplementedError`)해서 v6 에 고정했었다. bson 7.4.0 은 이 호출을 `try/catch` 로 감싸며, Bun 1.4.4 에서 모듈 로드와 서버 선택 실패 경로(`MongoServerSelectionError`)를 확인했다. 실제 MongoDB 서버 연결(핑·인덱스 생성)은 배포 뒤 확인한다. Bun 버전을 내릴 때는 다시 확인한다.
+- **`mongodb` 는 ^7.10.1**(`package.json`, GHSA-qmhq-mh7j-xr7c 패치 7.8.0 이상). 예전에는 7.x 의 bson 이 Bun 1.3.0 미구현 `node:v8` `startupSnapshot.isBuildingSnapshot` 을 호출해 모듈 로드가 크래시해 v6 에 고정했으나, bson 7.4.0 은 이 호출을 `try` 로 감싸 Bun 1.3.0 · 1.4.5 모두에서 로드되고 인덱스 생성 · `insertMany` · `bulkWrite` 업서트 · 조회 · 집계 · `deleteMany` 가 정상 동작함을 로컬 임시 mongod 로 실검증했다(2026-12-17). 메이저 업그레이드 전에는 계속 Bun 에서 모듈 로드를 먼저 확인한다.
 - **MongoDB DB 명은 코드 상수 `metrics` 로 고정**이라 `MONGODB_URI` 의 path 세그먼트는 무시된다(`db/mongo.ts` `MONGO_DB_NAME`).
 - **rate limit 카운트는 MySQL 이 아니라 Mongo 기준**: `MetricsTokenServiceDb.countEventsSince` 만 `compose/metrics.ts` 에서 `mongo.logs.countDocuments` 로 구현된다(나머지 token DB 는 Drizzle). 토큰 메타와 카운트 소스가 저장소를 넘나든다. 이 `countDocuments` 는 **캐시하지 않는다** — 4차 감사에서 캐시 후보였으나 일일 한도 판정의 정확성을 우선해 제외했다.
 - **`last_used_at` 은 5분 단위로만 갱신된다**(감사 P-07): `validate` 가 직전 `lastUsedAt` 로부터 5분이 지났을 때만 `touchLastUsed` 를 띄운다(여전히 fire-and-forget, 실패는 `captureException`). 어드민 Metrics Tokens 화면의 "Last used" 는 최대 5분 뒤처져 보일 수 있다. `api_token` 도 같은 규칙이다([../admin-features.md](../admin-features.md) §16).

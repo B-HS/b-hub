@@ -6,7 +6,7 @@
 
 | 파일 | 기간 | 요약 |
 |------|------|------|
-| [2026-12-17-cve-deps-upgrade.md](./2026-12-17-cve-deps-upgrade.md) | 2026-12-17 | CVE 대응 의존성 업그레이드 — upload-server `sharp` 0.35.6(+ `bun.lock`) · `mongodb` 7.10.1 · `semver` 7.8.6 · `satori` 0.66.1(배지 · 썸네일 컨테이너 border-box). `esbuild`(drizzle-kit 경유 dev 전용)는 유지. tsc 0 · 4045 pass(Bun 1.3.14). 브랜치 `chore/cve-deps` → `dev` PR. upload-server 재빌드 필요 |
+| [2026-12-17-cve-deps-upgrade.md](./2026-12-17-cve-deps-upgrade.md) | 2026-12-17 | CVE 대응 남은 항목: `semver` 7.8.6(ReDoS) 과 upload-server `bun.lock` 추가. mongodb 7 · satori 0.66 · sharp 0.35 는 dev `c28de1b` 에 반영됨 |
 | [2026-12-13-mail-account-order-and-audit.md](./2026-12-13-mail-account-order-and-audit.md) | 2026-12-13 | mail 계정 순서 저장(`mail_accounts.sort_order` · `PUT /api/mail/accounts/order`)과 메일 도메인 점검 수정(동기화 · 프로바이더 · 계정 8항목, 메시지 · 발송 · 첨부 11항목, 후속 보완 5건). tsc 0 · 3577 pass. 브랜치 `feat/mail-account-order` → `dev` 배포. 추가 계약: `markRead=false` · 첨부 `contentId` · `displayName: null` · 임시보관 `accountId`, 전달 본문은 서버가 원문을 붙임 |
 | [2026-09-07-audit-patch-log.md](./2026-09-07-audit-patch-log.md) | 2026-09-07 | 전수 감사 수정 1~4차 통합 패치로그 — 도메인별(mail·calendar·drive·blog·resume·weather·logs·metrics·spotify·badge·ai·admin·공통·스키마) 항목 전수 + 소비자가 볼 수 있는 변화 + 미적용 목록. 프로덕션 배포(2026-09-07) 기준 |
 | [2026-09-07-audit-batch4.md](./2026-09-07-audit-batch4.md) | 2026-09-07 | 전수 감사 4차 수정 배치 — P-01·P-02·P-05~P-09·P-12~P-23 의 응답 불변 범위(쿼리 병렬화·인덱스·배치 upsert·토큰 선제 갱신·캐시). 워크플로 10그룹 + 회귀 리뷰 7(원복 없음, 조정자 보강 3건). tsc 0 · 3427 pass. 브랜치 `fix/audit-batch4-performance`. **`db:push` 대상 3번째**(인덱스 8종 추가·중복 3종 제거), 헤더 추가 3곳(badge `CDN-Cache-Control` · weather `/locations` ETag · ICS ETag) |
