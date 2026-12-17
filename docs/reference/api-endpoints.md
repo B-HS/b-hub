@@ -96,7 +96,7 @@
 
 ## blog
 
-마운트: `/blog/posts`(post **및** thumbnail 이중 마운트), `/blog/comments`, `/blog/categories`, `/blog/tags`, `/blog/messages`, `/blog/tools`, `/blog/site-links`, `/blog/images`, `/blog/admin`.
+마운트: `/blog/posts`(post **및** thumbnail 이중 마운트), `/blog/comments`, `/blog/categories`, `/blog/tags`, `/blog/messages`, `/blog/tools`, `/blog/site-links`, `/blog/site-settings`, `/blog/images`, `/blog/admin`.
 
 | Method | 전체 Path | 인증 | 설명 | 핸들러 파일 |
 |--------|-----------|------|------|-------------|
@@ -120,6 +120,7 @@
 | POST | `/api/blog/tags` | 어드민 | 태그 생성 | `route/blog/tag.ts` |
 | GET | `/api/blog/tools` | 없음 | 사이트 TOOLS 공개 목록(`site_tools` 의 `section = 'tools'` 만, 숨김 제외, `sort_order`·`id` 오름차순, 세션을 읽지 않음) | `route/blog/tool.ts` |
 | GET | `/api/blog/site-links` | 없음 | 사이트 링크 공개 목록 `{ about, tools }`(숨김 제외, 구역마다 `sort_order`·`id` 오름차순, 세션을 읽지 않음) | `route/blog/site-link.ts` |
+| GET | `/api/blog/site-settings` | 없음 | 사이트 설정 공개 조회 `{ profile, about, tools }`(`profile` 은 행이 없으면 null, 링크는 `/site-links` 와 같은 규칙, 세션을 읽지 않음) | `route/blog/site-settings.ts` |
 | GET | `/api/blog/messages/user/:userId` | 없음 | 사용자별 메시지(소셜 피드) 조회. 이미지는 작성 순서 | `route/blog/message.ts` |
 | GET | `/api/blog/messages/user/:userId/profile` | 없음 | 사용자 프로필 조회(`email` 없음) | `route/blog/message.ts` |
 | POST | `/api/blog/messages` | 어드민 | 메시지 작성 | `route/blog/message.ts` |
@@ -140,6 +141,8 @@
 | PATCH | `/api/blog/admin/comments/:id` | 어드민 | 댓글 숨김 토글. 응답 `{ commentId, isHide, postId }` | `route/blog/admin.ts` |
 | GET | `/api/blog/admin/site-links` | 어드민 | 사이트 링크 편집용 조회 `{ about, tools, version }`(숨김 포함, 항목마다 `isHide`) | `route/blog/admin.ts` |
 | PUT | `/api/blog/admin/site-links` | 어드민 | 두 구역 전체 저장 `{ version, about, tools }`. `version` 불일치 · 없는 id 409 `BLOG_SITE_LINK_CONFLICT`, 중복 id 400. 응답은 GET 과 같은 모양 | `route/blog/admin.ts` |
+| GET | `/api/blog/admin/site-settings` | 어드민 | 사이트 설정 편집용 조회 `{ version, profile, about, tools }`(링크는 숨김 포함, `version` 은 프로필 + 링크 전체의 해시) | `route/blog/admin.ts` |
+| PUT | `/api/blog/admin/site-settings` | 어드민 | 프로필과 두 구역 링크를 한 트랜잭션으로 저장 `{ version, profile, about, tools }`. `version` 불일치 · 없는 링크 id 409 `BLOG_SITE_LINK_CONFLICT`, 검증 실패 · 중복 id 400(어느 쪽이든 아무것도 쓰지 않음). 응답은 GET 과 같은 모양 | `route/blog/admin.ts` |
 
 파일 카운트: `post.ts` = 9, `thumbnail.ts` = 1, `comment.ts` = 4, `category.ts` = 2, `tag.ts` = 2, `tool.ts` = 1, `site-link.ts` = 1, `message.ts` = 4, `image.ts` = 4, `admin.ts` = 12. 상세: [../domains/blog.md](../domains/blog.md).
 
@@ -468,4 +471,4 @@
 | `route/logs/purge.ts` | 1 | `route/blog/tool.ts` | 1 |
 | `route/blog/site-link.ts` | 1 | | |
 
-- API(`/api/*`) 라우트 등록 합계 = **194**(2026-12-17 사이트 링크로 +3: 신규 `route/blog/site-link.ts` 1(`GET /site-links`), `route/blog/admin.ts` 10 → 12(`GET·PUT /site-links`). 그 이전 191 — 2026-12-16 블로그 재디자인 API 로 +8: `route/blog/post.ts` 4 → 9(`GET /feed`·`PUT /:id/draft`·`DELETE /:id/draft`·`POST /:id/publish`·`POST /:id/unpublish`), `route/blog/admin.ts` 8 → 10(`GET /posts/counts`·`GET /posts/:id`), 신규 `route/blog/tool.ts` 1(`GET /tools`). 그 이전 183 — 2026-12-13 `route/mail/account.ts` 에 `PUT /order` 1개 추가. 그 이전 182 — 4차 배치는 라우트 증감 없음. 2026-09-07 3차 배치에서 `route/logs/purge.ts` 의 크론 GET 1개 추가. 그 이전 181 = 기존 172 + metrics 9 — heartbeat-check 는 2026-07-22 사용자 결정으로 제거, archive 는 같은 날 추가). CalDAV(`/caldav/*`) = **24**. 페이지/well-known = **11**(`home` 2 + `policy` 1 + `well-known` 8). 메타(`index.ts` 인라인) = **2**(비프로덕션). 어드민(`/admin/*`)은 위임(카운트 제외).
+- API(`/api/*`) 라우트 등록 합계 = **197**(2026-12-17 사이트 설정으로 +3: 신규 `route/blog/site-settings.ts` 1(`GET /site-settings`), `route/blog/admin.ts` 12 → 14(`GET·PUT /site-settings`). 그 이전 194 — 2026-12-17 사이트 링크로 +3: 신규 `route/blog/site-link.ts` 1(`GET /site-links`), `route/blog/admin.ts` 10 → 12(`GET·PUT /site-links`). 그 이전 191 — 2026-12-16 블로그 재디자인 API 로 +8: `route/blog/post.ts` 4 → 9(`GET /feed`·`PUT /:id/draft`·`DELETE /:id/draft`·`POST /:id/publish`·`POST /:id/unpublish`), `route/blog/admin.ts` 8 → 10(`GET /posts/counts`·`GET /posts/:id`), 신규 `route/blog/tool.ts` 1(`GET /tools`). 그 이전 183 — 2026-12-13 `route/mail/account.ts` 에 `PUT /order` 1개 추가. 그 이전 182 — 4차 배치는 라우트 증감 없음. 2026-09-07 3차 배치에서 `route/logs/purge.ts` 의 크론 GET 1개 추가. 그 이전 181 = 기존 172 + metrics 9 — heartbeat-check 는 2026-07-22 사용자 결정으로 제거, archive 는 같은 날 추가). CalDAV(`/caldav/*`) = **24**. 페이지/well-known = **11**(`home` 2 + `policy` 1 + `well-known` 8). 메타(`index.ts` 인라인) = **2**(비프로덕션). 어드민(`/admin/*`)은 위임(카운트 제외).

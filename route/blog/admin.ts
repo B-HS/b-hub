@@ -8,7 +8,9 @@ import { errorResponses } from '../../dto/error-response'
 import type { PostService } from '../../service/domain/blog/post'
 import type { CommentService } from '../../service/domain/blog/comment'
 import type { SiteLinkService } from '../../service/domain/blog/site-link'
+import type { SiteSettingsService } from '../../service/domain/blog/site-settings'
 import { siteLinkReplaceSchema, type SiteLinkReplaceInput } from '../../dto/blog/site-link'
+import { siteSettingsReplaceSchema, type SiteSettingsReplaceInput } from '../../dto/blog/site-settings'
 import type { PostStatus } from '../../lib/post-visibility'
 import type { Post } from '../../db/schema'
 
@@ -44,6 +46,7 @@ type AdminRouteDeps = {
     postService: PostService
     commentService: CommentService
     siteLinkService: SiteLinkService
+    siteSettingsService: SiteSettingsService
     getSession: (c: { req: { raw: { headers: Headers } } }) => Promise<{ user: { id: string; role: string | null } } | null>
     db: {
         getAllUsers: () => Promise<AdminUser[]>
@@ -302,6 +305,42 @@ export const createAdminRoute = (deps: AdminRouteDeps) => {
             const input = c.req.valid('json' as never) as SiteLinkReplaceInput
             const siteLinks = await deps.siteLinkService.replaceAll(input)
             return c.json(successResponse(siteLinks))
+        }),
+    )
+
+    route.get(
+        '/site-settings',
+        describeRoute({
+            tags: ['Blog Admin'],
+            summary: '사이트 설정 편집용 조회 (관리자)',
+            responses: {
+                200: { description: 'version · 프로필(없으면 null) · 소개 · TOOLS 전체(숨김 포함)' },
+                ...errorResponses(['UNAUTHORIZED', 'FORBIDDEN']),
+            },
+        }),
+        withErrorHandling(async (c) => {
+            await requireAdmin(c)
+            const siteSettings = await deps.siteSettingsService.getAdmin()
+            return c.json(successResponse(siteSettings))
+        }),
+    )
+
+    route.put(
+        '/site-settings',
+        describeRoute({
+            tags: ['Blog Admin'],
+            summary: '사이트 설정 전체 저장 (관리자)',
+            responses: {
+                200: { description: '저장 뒤 새 version · 프로필 · 소개 · TOOLS 전체' },
+                ...errorResponses(['VALIDATION_ERROR', 'UNAUTHORIZED', 'FORBIDDEN', 'BLOG_SITE_LINK_CONFLICT']),
+            },
+        }),
+        validator('json', siteSettingsReplaceSchema),
+        withErrorHandling(async (c) => {
+            await requireAdmin(c)
+            const input = c.req.valid('json' as never) as SiteSettingsReplaceInput
+            const siteSettings = await deps.siteSettingsService.replaceAll(input)
+            return c.json(successResponse(siteSettings))
         }),
     )
 
