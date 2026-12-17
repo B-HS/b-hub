@@ -143,6 +143,7 @@ export const createThumbnailRoute = (deps: ThumbnailRouteDeps) => {
                                     flexDirection: 'column',
                                     justifyContent: 'space-between',
                                     padding: '60px 80px',
+                                    boxSizing: 'border-box',
                                     position: 'relative',
                                 },
                                 children: [
