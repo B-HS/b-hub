@@ -8,7 +8,7 @@
 > 배경: `bun audit`(GitHub Advisory DB) 결과 메인 4건 · upload-server 1건. 브랜치 `chore/cve-deps`(`origin/dev` 에서 분기), PR 로 올리고 병합은 사용자가 한다. 베이스라인 tsc 0 · `bun test` 4045 통과 0 실패.
 
 - [x] 1. upload-server `sharp` ^0.34.4 → ^0.35.6 + `bun.lock` 추가 (high 3건: libvips · libheif · librsvg). 검증 `bun audit` 0건(67 패키지), resize · webp · metadata 스모크 통과, `bun build index.ts --target bun` 번들 성공. 컨테이너 재빌드 필요
-- [ ] 2. `mongodb` 6.21.0 → 7.10.1 (critical SRV 검증 · high timeoutMS · moderate OIDC). Bun 1.3.0 의 `node:v8` 크래시 기록(domains/metrics.md) 재확인 필요
+- [x] 2. `mongodb` 6.21.0 → 7.10.1 (critical SRV 검증 · high timeoutMS · moderate OIDC). bson 7.4.0 이 `node:v8` 스냅샷 호출을 `try/catch` 로 감싸 Bun 1.4.4 에서 모듈 로드 확인. 검증 tsc 0 · `bun test` 4045 통과 0 실패. 실제 Mongo 서버 연결은 배포 뒤 확인
 - [ ] 3. `semver` 7.8.5 → 7.8.6 (sharp 경유 전이, 잠금 파일 갱신만)
 - [ ] 4. `satori` 0.26.0 → 최신 (moderate SVG 이스케이프, 0.33.5 수정). 배지 렌더 · Vercel 빌드 확인
 - [ ] 5. `esbuild` 0.18.20 (drizzle-kit 경유, dev 전용) — drizzle-kit 최신도 같은 버전이라 유지, 기록만
