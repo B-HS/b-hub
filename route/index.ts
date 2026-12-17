@@ -17,6 +17,7 @@ import { createAdminRoute } from './blog/admin'
 import { createThumbnailRoute } from './blog/thumbnail'
 import { createToolRoute } from './blog/tool'
 import { createSiteLinkRoute } from './blog/site-link'
+import { createSiteSettingsRoute } from './blog/site-settings'
 import { createMailAccountRoute } from './mail/account'
 import { createMailFolderRoute } from './mail/folder'
 import { createMailMessageRoute } from './mail/message'
@@ -170,6 +171,7 @@ export const createRouter = (deps: RouterDeps = {}) => {
     )
     router.route('/blog/tools', createToolRoute({ toolService: stub(deps.toolService) }))
     router.route('/blog/site-links', createSiteLinkRoute({ siteLinkService: stub(deps.siteLinkService) }))
+    router.route('/blog/site-settings', createSiteSettingsRoute({ siteSettingsService: stub(deps.siteSettingsService) }))
     router.route(
         '/blog/images',
         createImageRoute({
@@ -183,6 +185,7 @@ export const createRouter = (deps: RouterDeps = {}) => {
             postService: stub(deps.postService),
             commentService: stub(deps.commentService),
             siteLinkService: stub(deps.siteLinkService),
+            siteSettingsService: stub(deps.siteSettingsService),
             getSession: stubFn(deps.getSession) as never,
             db: stub(deps.adminDb),
         }),

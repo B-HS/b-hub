@@ -183,7 +183,7 @@
 
 - 역할: `hono/jsx` 엘리먼트 → **satori** SVG → **@resvg/resvg-wasm** PNG(Buffer). WASM 은 최초 1회만 init(`ensureWasm`).
 - WASM 초기화는 **Promise 메모이즈**다(`service/shared/image-generator.ts:32-46`). `initPromise ??= (async () => { await initWasm(await loadWasm()) })()` 로 한 번만 만들고 모든 호출이 같은 Promise 를 await 한다 — 동시 요청이 `initWasm` 을 중복 호출해 `Already initialized` 로 500 이 나던 레이스가 없다. init 이 실패하면 `initPromise` 를 `null` 로 되돌리고 throw 하므로 다음 요청이 재시도한다(실패 상태가 고착되지 않는다).
-- 외부 의존: `satori`(^0.66.1), `@resvg/resvg-wasm`(^2.6.2). `composeShared` 가 `loadWasm` 으로 `node_modules/@resvg/resvg-wasm/index_bg.wasm` 을 읽어 주입(`VERCEL` 이면 basePath `/var/task`).
+- 외부 의존: `satori`(^0.66.1. 0.26 에서 올린 뒤 레이아웃이 브라우저 기본값을 따라 `box-sizing` 이 `content-box`, `border-style` 이 `none` 이다. `width: 100%` 에 padding · border 를 함께 주는 컨테이너는 `boxSizing: 'border-box'` 를 명시한다), `@resvg/resvg-wasm`(^2.6.2). `composeShared` 가 `loadWasm` 으로 `node_modules/@resvg/resvg-wasm/index_bg.wasm` 을 읽어 주입(`VERCEL` 이면 basePath `/var/task`).
 - 팩토리 시그니처: `createImageGenerator({ satori, initWasm, Resvg, loadWasm })`.
 - 주입: `composeShared` → `imageGenerator` → badgeService · blog 썸네일 라우트. badgeService 는 `generate` 호출을 try/catch 로 감싸 예외를 `IMAGE_GENERATE_FAILED` 로 변환한다([../domains/badge.md](../domains/badge.md)).
 - 테스트: `tests/service/shared/image-generator.test.ts`.

@@ -92,9 +92,11 @@ export const createBadgeService = (deps: BadgeDeps) => {
         const gap = Math.round(request.height * 0.08)
 
         const containerStyle: Record<string, string | number> = {
-            boxSizing: 'border-box',
             width: '100%',
             height: '100%',
+            boxSizing: 'border-box',
+            borderWidth: 0,
+            borderStyle: 'solid',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',

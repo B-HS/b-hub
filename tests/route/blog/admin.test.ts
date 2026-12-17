@@ -2,6 +2,7 @@ import { describe, expect, test, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { createAdminRoute } from '../../../route/blog/admin'
 import { createSiteLinkService, createSiteLinkVersion } from '../../../service/domain/blog/site-link'
+import { createSiteSettingsService, createSiteSettingsVersion } from '../../../service/domain/blog/site-settings'
 
 const SITE_LINK_ROWS = [
     { id: 1, slug: 'github', section: 'about', label: '깃허브', href: 'https://github.com/B-HS', icon: 'github', sortOrder: 10, isHide: false },
@@ -20,6 +21,41 @@ const createSiteLinkMockService = () =>
                     insertSiteLinks: mock(async () => {}),
                     listSiteLinks: mock(async () => SITE_LINK_ROWS),
                 }),
+            ),
+        },
+        now: () => new Date('2026-12-17T00:00:00.000Z'),
+        createSlugSuffix: () => 'abcd1234',
+    })
+
+const SITE_PROFILE = {
+    name: 'Hyunseok Byun',
+    handle: '@B-HS',
+    roleLabel: 'Frontend Developer',
+    tagline: '잡식성 개발자',
+    logBio: 'テッテレー',
+    startedOn: '2023-04-01',
+    location: 'South Korea @ Seoul',
+}
+
+const createSiteSettingsMockService = () =>
+    createSiteSettingsService({
+        db: {
+            getSiteProfile: mock(async () => SITE_PROFILE),
+            getVisibleSiteLinks: mock(async () => SITE_LINK_ROWS.filter((row) => !row.isHide)),
+            listSiteLinks: mock(async () => SITE_LINK_ROWS),
+            runLockedSiteSettingsWrite: mock(async (write) =>
+                write(
+                    { profile: SITE_PROFILE, links: SITE_LINK_ROWS },
+                    {
+                        deleteSiteLinks: mock(async () => {}),
+                        updateSiteLink: mock(async () => {}),
+                        insertSiteLinks: mock(async () => {}),
+                        listSiteLinks: mock(async () => SITE_LINK_ROWS),
+                        getSiteProfile: mock(async () => SITE_PROFILE),
+                        insertSiteProfile: mock(async () => {}),
+                        updateSiteProfile: mock(async () => {}),
+                    },
+                ),
             ),
         },
         now: () => new Date('2026-12-17T00:00:00.000Z'),
@@ -74,6 +110,7 @@ const createMockDeps = () => ({
         adminUpdateHide: mock((id: number, isHide: boolean) => Promise.resolve(id === 1 ? { commentId: 1, isHide } : null)),
     },
     siteLinkService: createSiteLinkMockService(),
+    siteSettingsService: createSiteSettingsMockService(),
     getSession: mock(() => Promise.resolve({ user: { id: 'admin-1', role: 'admin' } })),
     db: {
         getAllUsers: mock(() =>
@@ -395,5 +432,65 @@ describe('/blog/admin/site-links', () => {
 
         expect((await put(app, { ...SITE_LINK_REQUEST, tools: [mailtoTool] })).status).toBe(400)
         expect((await put(app, { ...SITE_LINK_REQUEST, about: [...SITE_LINK_REQUEST.about, SITE_LINK_REQUEST.tools[0]] })).status).toBe(400)
+    })
+})
+
+describe('/blog/admin/site-settings', () => {
+    const SITE_SETTINGS_REQUEST = {
+        version: createSiteSettingsVersion(SITE_PROFILE, SITE_LINK_ROWS),
+        profile: SITE_PROFILE,
+        about: [{ id: 1, label: '깃허브', href: 'https://github.com/B-HS', icon: 'github', isHide: false }],
+        tools: [{ id: 2, label: '스토리지', href: 'https://storage.gumyo.net', icon: 'box', isHide: true }],
+    }
+    const put = (app: Hono, body: unknown) =>
+        app.request('/blog/admin/site-settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+    test('관리자 GET 은 version · 프로필 · 숨김 포함 두 구역을 준다', async () => {
+        const res = await createApp().app.request('/blog/admin/site-settings')
+
+        expect(res.status).toBe(200)
+        const body = await res.json()
+        expect(Object.keys(body.data)).toEqual(['version', 'profile', 'about', 'tools'])
+        expect(body.data.profile).toEqual(SITE_PROFILE)
+        expect(body.data.tools[0]).toMatchObject({ id: 2, isHide: true })
+        expect(body.data.version).toBe(createSiteSettingsVersion(SITE_PROFILE, SITE_LINK_ROWS))
+    })
+
+    test('관리자 PUT 은 GET 과 같은 모양을 준다', async () => {
+        const res = await put(createApp().app, SITE_SETTINGS_REQUEST)
+
+        expect(res.status).toBe(200)
+        expect(Object.keys((await res.json()).data)).toEqual(['version', 'profile', 'about', 'tools'])
+    })
+
+    test('비로그인은 401, 비admin 은 403 이다', async () => {
+        const guest = createMockDeps()
+        guest.getSession = mock(() => Promise.resolve(null))
+        const user = createMockDeps()
+        user.getSession = mock(() => Promise.resolve({ user: { id: 'user-1', role: 'user' } }))
+
+        expect((await createApp(guest).app.request('/blog/admin/site-settings')).status).toBe(401)
+        expect((await put(createApp(guest).app, SITE_SETTINGS_REQUEST)).status).toBe(401)
+        expect((await createApp(user).app.request('/blog/admin/site-settings')).status).toBe(403)
+        expect((await put(createApp(user).app, SITE_SETTINGS_REQUEST)).status).toBe(403)
+    })
+
+    test('version 이 다르면 409 BLOG_SITE_LINK_CONFLICT 이고 링크 전용 version 도 통하지 않는다', async () => {
+        const res = await put(createApp().app, { ...SITE_SETTINGS_REQUEST, version: createSiteLinkVersion(SITE_LINK_ROWS) })
+
+        expect(res.status).toBe(409)
+        expect((await res.json()).error.code).toBe('BLOG_SITE_LINK_CONFLICT')
+    })
+
+    test('프로필 검증 실패 · 프로필 누락 · 중복 링크 id 는 400 이다', async () => {
+        const { app } = createApp()
+        const { profile: _profile, ...withoutProfile } = SITE_SETTINGS_REQUEST
+
+        expect((await put(app, { ...SITE_SETTINGS_REQUEST, profile: { ...SITE_PROFILE, startedOn: '2023-02-30' } })).status).toBe(400)
+        expect((await put(app, { ...SITE_SETTINGS_REQUEST, profile: { ...SITE_PROFILE, tagline: '줄\n바꿈' } })).status).toBe(400)
+        expect((await put(app, withoutProfile)).status).toBe(400)
+        expect((await put(app, { ...SITE_SETTINGS_REQUEST, about: [...SITE_SETTINGS_REQUEST.about, SITE_SETTINGS_REQUEST.tools[0]] })).status).toBe(
+            400,
+        )
     })
 })

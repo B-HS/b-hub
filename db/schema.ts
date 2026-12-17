@@ -6,6 +6,7 @@ import {
     longtext,
     boolean,
     datetime,
+    date,
     timestamp,
     bigint,
     json,
@@ -222,6 +223,19 @@ export const siteTools = mysqlTable(
     },
     (table) => [unique('uq_site_tools_slug').on(table.slug), index('idx_site_tools_hide_sort').on(table.isHide, table.sortOrder)],
 )
+
+export const siteProfile = mysqlTable('site_profile', {
+    id: int('id').primaryKey().notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    handle: varchar('handle', { length: 50 }).notNull(),
+    roleLabel: varchar('role_label', { length: 100 }).notNull(),
+    tagline: varchar('tagline', { length: 200 }).notNull(),
+    logBio: varchar('log_bio', { length: 200 }).notNull(),
+    startedOn: date('started_on', { mode: 'string' }),
+    location: varchar('location', { length: 100 }).notNull(),
+    createdAt: datetime('created_at').notNull(),
+    updatedAt: datetime('updated_at').notNull(),
+})
 
 export const images = mysqlTable('images', {
     imageId: int('imageId').autoincrement().primaryKey().notNull(),
@@ -836,6 +850,7 @@ export type WeatherApiKey = typeof weatherApiKey.$inferSelect
 export type Post = typeof posts.$inferSelect
 export type PostDraft = typeof postDrafts.$inferSelect
 export type SiteTool = typeof siteTools.$inferSelect
+export type SiteProfileRow = typeof siteProfile.$inferSelect
 export type Comment = typeof comments.$inferSelect
 
 export const driveFolders = mysqlTable(
