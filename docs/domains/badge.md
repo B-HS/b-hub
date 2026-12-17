@@ -77,7 +77,7 @@
    - **폰트와 아이콘을 `Promise.all` 로 동시에 로드**한다(`service/domain/badge/badge.ts:68-74`, 감사 P-15). 폰트는 `fontLoader.load(font, fontWeight)`(아래 폰트 흐름), 아이콘은 `iconUrl` 이 있으면 `iconLoader.loadFromUrl`, 아니면 `icon` 으로 `iconLoader.loadLocal` → data URL. 선택 규칙(`iconUrl` 우선, 둘 다 없으면 `undefined`)은 종전과 같고, 원격 아이콘 fetch 가 폰트 로드 뒤로 밀리지 않는다.
    - `convertTailwindToCSS(tailwind)` → Tailwind 스타일, `mergeStyles(tailwindStyles, css)` → `computedStyles`(css 가 tailwind 를 덮어씀).
    - 파생값: `fontSize = fontSize || round(height*0.5)`, `iconSize = iconSize || round(fontSize*1.2)`, `gap = round(height*0.08)`(`service/domain/badge/badge.ts:90-92`). `fontSize`·`iconSize` 둘 다 `||` 라 `0`·미지정 모두 auto 로 동작한다.
-   - `hono/jsx` 엘리먼트 트리 구성: 컨테이너 `div`(flex, center 정렬, `gap`, `backgroundColor`, `...computedStyles`) 안에 아이콘 `img`(있을 때)와 텍스트 `span`(글자색·크기·굵기·`fontFamily`·`ellipsis`).
+   - `hono/jsx` 엘리먼트 트리 구성: 컨테이너 `div`(`boxSizing: 'border-box'`, flex, center 정렬, `gap`, `backgroundColor`, `...computedStyles`) 안에 아이콘 `img`(있을 때)와 텍스트 `span`(글자색·크기·굵기·`fontFamily`·`ellipsis`).
    - `imageGenerator.generate(element, { width, height, fonts })` → PNG Buffer. **호출은 try/catch 로 감싸져 있고**, satori/resvg 예외는 `captureException(error)` 후 `createAppError('IMAGE_GENERATE_FAILED')`(500)로 변환된다(`service/domain/badge/badge.ts:142-155`).
    - `cache.set(key, buffer, 24h)` 후 `{ buffer, cacheHit: false }` 반환.
 3. `route/badge.ts`: `Response` 로 PNG 바이트 반환 + 헤더 `Content-Type: image/png`, `X-Cache: HIT|MISS`, `Cache-Control: public, max-age=31536000, immutable`, **`CDN-Cache-Control: public, max-age=31536000, immutable`**(둘 다 같은 상수 `BADGE_IMAGE_CACHE_CONTROL`), 그리고 rate limit 헤더 3종.
@@ -138,7 +138,8 @@ bun test tests/dto/badge.test.ts tests/lib/tailwind-converter.test.ts
 - **응답·인메모리 이중 캐시**: 응답 헤더는 `Cache-Control`·`CDN-Cache-Control` 모두 `public, max-age=31536000, immutable`(1년, 파라미터 조합별 URL 이 곧 캐시키). 서버 측은 `createCache` 인메모리 LRU(`compose/shared.ts` 에서 `maxSize: 200`, TTL 24h)로, 배지 서비스가 `cache.set(key, buffer, 24h)` 저장. 인메모리라 프로세스/서버리스 인스턴스별로 독립이며 재시작 시 사라진다.
 - **`fontSize=0` 은 auto**: 서비스가 `request.fontSize || round(height*0.5)` 를 쓰므로 `0` 과 미지정이 동일하게 `round(height*0.5)` 로 폴백한다. 이전에는 `??` 여서 `fontSize=0` 이 그대로 전달돼 글자가 보이지 않는 PNG 가 만들어졌고, 그 결과가 응답 캐시(`max-age=31536000`)와 인메모리 캐시에 그대로 고착됐다.
 - **`css` 는 컨테이너(div)에만 적용**: `css`/`tailwind` 로 병합된 `computedStyles` 는 컨테이너 스타일에 스프레드된다. 텍스트색·글자크기·굵기·`fontFamily` 는 별도 `span` 스타일에 전용 파라미터(`color`/`fontSize`/`fontWeight`/`font`)로 들어가므로, `css` 의 `color` 는 텍스트가 아니라 컨테이너에 적용된다.
-- **스타일 우선순위**: 컨테이너 기본값(width/height/flex/gap/backgroundColor) → `...computedStyles` 순서라, 사용자 `tailwind`/`css` 가 기본값(배경색 등)을 덮어쓸 수 있다. `css` 는 `tailwind` 보다 우선(`mergeStyles(tailwindStyles, css)`).
+- **컨테이너는 `border-box`**: satori 0.66 부터 기본 박스 모델이 content-box 라 `width: 100%` 에 Tailwind `px-*` 패딩이 더해져 캔버스보다 넓어진다(200px 배지가 232px 로 그려져 텍스트가 오른쪽으로 밀리고 오른쪽 둥근 모서리가 잘림). 그래서 컨테이너 기본값 첫 줄에 `boxSizing: 'border-box'` 를 둔다. 사용자 `css` 로 덮어쓸 수 있다.
+- **스타일 우선순위**: 컨테이너 기본값(boxSizing/width/height/flex/gap/backgroundColor) → `...computedStyles` 순서라, 사용자 `tailwind`/`css` 가 기본값(배경색 등)을 덮어쓸 수 있다. `css` 는 `tailwind` 보다 우선(`mergeStyles(tailwindStyles, css)`).
 - **원격 아이콘 SSRF/보안 가드**: `iconUrl` 은 `isPublicUrl`(https 전용, `localhost`·사설/링크로컬 IP 차단)만 허용하고, 원격 SVG 는 `sanitizeSvg` 로 스크립트·이벤트 핸들러를 제거한다. 로컬 `icon` 이름은 `^[a-zA-Z0-9_-]+$` 로 제한.
 - **WASM 초기화 비용**: resvg WASM 은 프로세스당 최초 1회 초기화(`ensureWasm`). 콜드 스타트 첫 요청이 상대적으로 느리다. 동시 요청은 메모이즈된 Promise 를 공유하므로 `initWasm` 이 두 번 불려 "Already initialized" 로 500 이 나던 레이스는 없다.
 - **공유 서비스 재사용**: `imageGenerator`·`fontLoader` 는 블로그 썸네일 라우트도 사용한다. 이 파일들을 바꿀 때 배지 외 영향 범위를 확인한다.
