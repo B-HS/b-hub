@@ -94,6 +94,9 @@ export const createBadgeService = (deps: BadgeDeps) => {
         const containerStyle: Record<string, string | number> = {
             width: '100%',
             height: '100%',
+            boxSizing: 'border-box',
+            borderWidth: 0,
+            borderStyle: 'solid',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
