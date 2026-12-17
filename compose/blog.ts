@@ -18,6 +18,7 @@ import { createMessageService } from '../service/domain/blog/message'
 import { createBlogImageService } from '../service/domain/blog/blog-image'
 import { createToolService } from '../service/domain/blog/tool'
 import { createSiteLinkService, type SiteLinkWriteStore } from '../service/domain/blog/site-link'
+import { createSiteSettingsService, SITE_PROFILE_ID, type SiteSettingsWriteStore } from '../service/domain/blog/site-settings'
 import type { SiteLinkSection } from '../lib/site-link-section'
 import type { ComposeBlogArgs, Db } from './types'
 
@@ -172,6 +173,22 @@ const selectSiteLinks = (executor: Pick<Db, 'select'>) => {
         .orderBy(asc(siteTools.sortOrder), asc(siteTools.id))
 }
 
+const selectSiteProfile = (executor: Pick<Db, 'select'>) => {
+    const { siteProfile } = schema
+    return executor
+        .select({
+            name: siteProfile.name,
+            handle: siteProfile.handle,
+            roleLabel: siteProfile.roleLabel,
+            tagline: siteProfile.tagline,
+            logBio: siteProfile.logBio,
+            startedOn: siteProfile.startedOn,
+            location: siteProfile.location,
+        })
+        .from(siteProfile)
+        .where(eq(siteProfile.id, SITE_PROFILE_ID))
+}
+
 const createSiteLinkWriteStore = (tx: DbTransaction) => {
     const { siteTools } = schema
 
@@ -190,6 +207,27 @@ const createSiteLinkWriteStore = (tx: DbTransaction) => {
 
         listSiteLinks: async () => selectSiteLinks(tx),
     } satisfies SiteLinkWriteStore
+}
+
+const createSiteSettingsWriteStore = (tx: DbTransaction) => {
+    const { siteProfile } = schema
+
+    return {
+        ...createSiteLinkWriteStore(tx),
+
+        getSiteProfile: async () => {
+            const [profile] = await selectSiteProfile(tx)
+            return profile ?? null
+        },
+
+        insertSiteProfile: async (values) => {
+            await tx.insert(siteProfile).values(values)
+        },
+
+        updateSiteProfile: async (values) => {
+            await tx.update(siteProfile).set(values).where(eq(siteProfile.id, SITE_PROFILE_ID))
+        },
+    } satisfies SiteSettingsWriteStore
 }
 
 const createPostWriteStore = (tx: DbTransaction) => {
@@ -878,24 +916,27 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
         },
     })
 
+    const getVisibleSiteLinks = async () => {
+        const { siteTools } = schema
+        return db
+            .select({
+                id: siteTools.id,
+                slug: siteTools.slug,
+                section: siteTools.section,
+                label: siteTools.label,
+                href: siteTools.href,
+                icon: siteTools.icon,
+                sortOrder: siteTools.sortOrder,
+            })
+            .from(siteTools)
+            .where(eq(siteTools.isHide, false))
+            .orderBy(asc(siteTools.sortOrder), asc(siteTools.id))
+    }
+    const createSlugSuffix = () => crypto.randomUUID().replaceAll('-', '').slice(0, SITE_LINK_SLUG_SUFFIX_LENGTH)
+
     const siteLinkService = createSiteLinkService({
         db: {
-            getVisibleSiteLinks: async () => {
-                const { siteTools } = schema
-                return db
-                    .select({
-                        id: siteTools.id,
-                        slug: siteTools.slug,
-                        section: siteTools.section,
-                        label: siteTools.label,
-                        href: siteTools.href,
-                        icon: siteTools.icon,
-                        sortOrder: siteTools.sortOrder,
-                    })
-                    .from(siteTools)
-                    .where(eq(siteTools.isHide, false))
-                    .orderBy(asc(siteTools.sortOrder), asc(siteTools.id))
-            },
+            getVisibleSiteLinks,
             listSiteLinks: async () => selectSiteLinks(db),
             runLockedSiteLinkWrite: async (write) =>
                 db.transaction(async (tx) => {
@@ -904,7 +945,26 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
                 }),
         },
         now,
-        createSlugSuffix: () => crypto.randomUUID().replaceAll('-', '').slice(0, SITE_LINK_SLUG_SUFFIX_LENGTH),
+        createSlugSuffix,
+    })
+
+    const siteSettingsService = createSiteSettingsService({
+        db: {
+            getSiteProfile: async () => {
+                const [profile] = await selectSiteProfile(db)
+                return profile ?? null
+            },
+            getVisibleSiteLinks,
+            listSiteLinks: async () => selectSiteLinks(db),
+            runLockedSiteSettingsWrite: async (write) =>
+                db.transaction(async (tx) => {
+                    const [profile] = await selectSiteProfile(tx).for('update')
+                    const links = await selectSiteLinks(tx).for('update')
+                    return write({ profile: profile ?? null, links }, createSiteSettingsWriteStore(tx))
+                }),
+        },
+        now,
+        createSlugSuffix,
     })
 
     const adminDb = {
@@ -980,6 +1040,7 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
         blogImageService,
         toolService,
         siteLinkService,
+        siteSettingsService,
         categoryDb,
         tagDb,
         adminDb,

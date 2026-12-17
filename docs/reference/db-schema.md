@@ -4,7 +4,7 @@
 
 ## 개요
 
-- 스키마는 단일 파일 `db/schema.ts`(`drizzle-orm/mysql-core`)에 정의된다. 물리 테이블 **총 52개**. (그 외 metrics 도메인은 MySQL 밖 **MongoDB 컬렉션 2개**를 별도로 쓴다 — 아래 [metrics](#metrics-1) 섹션 하단 참조)
+- 스키마는 단일 파일 `db/schema.ts`(`drizzle-orm/mysql-core`)에 정의된다. 물리 테이블 **총 53개**. (그 외 metrics 도메인은 MySQL 밖 **MongoDB 컬렉션 2개**를 별도로 쓴다 — 아래 [metrics](#metrics-1) 섹션 하단 참조)
 - 클라이언트는 `db/index.ts` 의 `getDb()` 싱글톤 — `mysql2` 풀(`connectionLimit: 20`, `queueLimit: 0`, `uri: DATABASE_URL`) 위에 `drizzle(pool, { schema, mode: 'default' })`. `Database = ReturnType<typeof getDb>`, `closeDb()` 로 풀 종료.
 - Drizzle 쿼리는 계층 규칙상 `compose/*`(ServiceDb 인라인 구현)에 둔다. 예외적으로 직접 접근하는 파일: `service/shared/api-token.ts`, `service/domain/weather/weather-api-key.ts`, `service/domain/logs/device-key.ts`, `middleware/request-logger.ts`, 그리고 어드민 읽기 계층 `page/admin/db.ts`. `user`/`session`/`account`/`verification` 은 better-auth(`service/shared/auth-provider.ts` 의 `drizzleAdapter` + `admin` 플러그인)가 관리한다.
 - 이 문서는 테이블 인벤토리(물리명·export·컬럼수·인덱스·관계·사용처)만 다룬다. 도메인 로직/엔드포인트는 [../domains/](../domains/), 아키텍처·명령은 [../architecture.md](../architecture.md), 불변 규칙은 [../memory/stack-and-invariants.md](../memory/stack-and-invariants.md) 참조.
@@ -75,6 +75,7 @@
 | `post_drafts` | 신규 테이블(작업본). PK = `post_id` → `posts.postId`(cascade), `category_id` → `categories`(set null) | `db:push` | 반영 완료 |
 | `site_tools` | 신규 테이블(TOOLS). unique `uq_site_tools_slug`(`slug`), 인덱스 `idx_site_tools_hide_sort`(`is_hide`,`sort_order`) | `db:push` | 반영 완료. 7행 시드는 `scripts/seed-site-tools.ts`(멱등) |
 | `site_tools` | (2026-12-17) 컬럼 `section`(varchar 20 not null default `'tools'`) 추가. 값은 `lib/site-link-section.ts` 의 `about` · `tools` | `db:push` | **미반영**. 추가형 변경 하나뿐이라 기존 행은 `tools` 가 된다. 순서 `db:push` → b-hub 배포 → 시드(소개 4행 추가) — [../domains/blog.md](../domains/blog.md) "운영 반영 절차" |
+| `site_profile` | (2026-12-17) 신규 테이블(사이트 프로필). 행은 `id = 1` 하나뿐 | `db:push` | **미반영**. 추가형 변경(새 테이블)이다. 순서 `db:push` → 시드(`scripts/seed-site-profile.ts`, 행이 있으면 건드리지 않음) → b-hub 배포 → bblog 배포 — [../domains/blog.md](../domains/blog.md) "운영 반영 절차" |
 | `posts` | `description` text → **longtext** | `scripts/widen-post-description.ts`(백업 뒤 `ALTER TABLE posts MODIFY description longtext NOT NULL`) — **`db:push` 로 하지 않았다** | 반영 완료. drizzle-kit push 가 text → longtext 변경을 `truncate table posts` 로 처리하려 했다(적용 전 미리 보기에서 발견하고 중단). 기록: [../bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md](../bug/2026-12-16-drizzle-push-text-to-longtext-truncate.md). 백업 파일은 `drizzle/` 아래(gitignore) |
 
 - **값 백필**: `scripts/backfill-post-published-at.ts` 가 `isPublished = 1 AND published_at IS NULL` 인 글의 `published_at` 을 `created_at` 으로 채운다(2026-12-16 28건 실행, 재실행 대상 0건 확인). 옛 코드는 새 글을 발행해도 `published_at` 을 채우지 않으므로 새 코드를 올리기 직전과 **직후**에 한 번씩 더 돌린다(직후 실행이 백필과 배포 사이에 옛 코드로 발행된 글을 잡는다).
@@ -92,7 +93,7 @@
 | 그룹 | 테이블 수 | 물리 테이블 |
 |------|:---:|------|
 | [auth·공통](#auth공통-6) | 6 | `user`, `session`, `account`, `verification`, `api_token`, `api_request_log` |
-| [블로그·마이크로블로그](#블로그마이크로블로그-14) | 14 | `posts`, `post_drafts`, `site_tools`, `comments`, `tags`, `categories`, `post_tags`, `images`, `image_assets`, `messages`, `message_images`, `message_likes`, `message_bookmarks`, `follows` |
+| [블로그·마이크로블로그](#블로그마이크로블로그-15) | 15 | `posts`, `post_drafts`, `site_tools`, `site_profile`, `comments`, `tags`, `categories`, `post_tags`, `images`, `image_assets`, `messages`, `message_images`, `message_likes`, `message_bookmarks`, `follows` |
 | [weather](#weather-5) | 5 | `weather_current`, `weather_ultra`, `weather_short`, `weather_api_key`, `weather_api_log` |
 | [mail](#mail-7) | 7 | `mail_accounts`, `mail_folders`, `mail_messages`, `mail_attachments`, `mail_sync_logs`, `mail_sync_sessions`, `mail_uploads` |
 | [spotify](#spotify-3) | 3 | `spotify_accounts`, `spotify_api_keys`, `spotify_widget_tokens` |
@@ -102,7 +103,7 @@
 | [logs](#logs-2) | 2 | `log_events`, `device_key` |
 | [ai](#ai-6) | 6 | `ai_providers`, `ai_models`, `ai_prompts`, `ai_sessions`, `ai_messages`, `ai_attachments` |
 | [metrics](#metrics-1) | 1 | `metrics_token` (+ MongoDB `metrics_logs`·`metrics_devices` 비-Drizzle) |
-| **합계** | **52** | |
+| **합계** | **53** | |
 
 각 인벤토리 표의 컬럼: 물리 테이블 / TS export / 핵심 컬럼(총 컬럼 수) / 인덱스·유니크 / FK·관계(onDelete) / Drizzle 소유·사용 파일.
 
@@ -117,7 +118,7 @@
 | `api_token` | `apiToken` | `id`(PK int), `user_id`, `token`(64), `name`, `expires_at`, `last_used_at` (7) | `token` unique; `idx_api_token_user`(user_id) | `user_id → user.id` (cascade) | `service/shared/api-token.ts` |
 | `api_request_log` | `apiRequestLog` | `id`(PK int), `method`, `path`, `status_code`, `user_id`(제약 없음), `ip`, `duration_ms`, `error_code` (10) | `idx_request_log_user`(user_id), `idx_request_log_created`(created_at) | `user_id` 컬럼만(FK 없음) | write: `middleware/request-logger.ts`; read: `page/admin/db.ts` |
 
-## 블로그·마이크로블로그 (14)
+## 블로그·마이크로블로그 (15)
 
 > 이 클러스터의 물리 컬럼명은 대체로 camelCase(위 [공통 규칙](#물리명--ts-필드-네이밍)). `image_assets` 만 snake_case.
 
@@ -125,7 +126,8 @@
 |------|------|------|------|------|------|
 | `posts` | `posts` | `postId`(PK int), `categoryId`(**NULL 허용**), `title`, `description`(**longtext**), `published_at`(datetime NULL), `revision`(int, 기본 0), `views`, `isPublished`/`isHide`/`isNotice`/`isComment`, `created_at`/`updated_at` (13) | `idx_posts_published_hide_created`(isPublished,isHide,created_at) — 4차 추가, 2026-09-07 반영; `idx_posts_public_published`(isPublished,isHide,published_at) — 2026-12-16 반영 | `categoryId → categories.categoryId` (onDelete 미지정) | `compose/blog.ts`, `page/admin/db.ts` |
 | `post_drafts` | `postDrafts` | `post_id`(PK int), `title`, `description`(longtext), `category_id`(NULL 허용), `tag_ids`(json `number[]`, NULL 허용), `is_notice`/`is_hide`/`is_comment`, `revision`(기본 1), `base_revision`, `saved_at`, `created_at` (12) | — (PK 가 `post_id`) | `post_id → posts.postId` (cascade), `category_id → categories.categoryId` (set null) | `compose/blog.ts`(쓰기 트랜잭션 · 편집 조회), `page/admin/db.ts`(목록 left join · 발행 토글 합치기) |
-| `site_tools` | `siteTools` | `id`(PK int), `slug`(50), `section`(20, 기본 `'tools'`, `about` · `tools`), `label`(100), `href`(500), `icon`(50), `sort_order`(기본 0), `is_hide`(기본 false), `created_at`, `updated_at` (10) | unique `uq_site_tools_slug`(`slug`); `idx_site_tools_hide_sort`(`is_hide`,`sort_order`) | — | `compose/blog.ts`(공개 조회 · 사이트 링크 잠금 저장), `page/admin/db.ts`(관리) |
+| `site_tools` | `siteTools` | `id`(PK int), `slug`(50), `section`(20, 기본 `'tools'`, `about` · `tools`), `label`(100), `href`(500), `icon`(50), `sort_order`(기본 0), `is_hide`(기본 false), `created_at`, `updated_at` (10) | unique `uq_site_tools_slug`(`slug`); `idx_site_tools_hide_sort`(`is_hide`,`sort_order`) | — | `compose/blog.ts`(공개 조회 · 사이트 링크 · 사이트 설정 잠금 저장), `page/admin/db.ts`(관리) |
+| `site_profile` | `siteProfile` | `id`(PK int, **자동 증가 아님**, 항상 1), `name`(100), `handle`(50), `role_label`(100), `tagline`(200), `log_bio`(200), `started_on`(date NULL, 문자열 모드 `YYYY-MM-DD`), `location`(100), `created_at`, `updated_at` (10) | — (PK 만) | — | `compose/blog.ts`(공개 조회 · 사이트 설정 잠금 저장), `scripts/seed-site-profile.ts`(시드) |
 | `comments` | `comments` | `commentId`(PK), `postId`, `userId`, `comment`, `isHide` (7) | `idx_comments_post_created`(postId,created_at) — 4차 추가, 2026-09-07 반영 | `postId → posts.postId`; `userId → user.id` (cascade) | `compose/blog.ts` |
 | `tags` | `tags` | `tagId`(PK), `tag` (2) | — | — | `compose/blog.ts` |
 | `categories` | `categories` | `categoryId`(PK), `category`, `isHide` (3) | — | — | `compose/blog.ts` |
@@ -227,14 +229,14 @@
 
 ### MongoDB 컬렉션 (비-Drizzle, `db/mongo.ts`)
 
-Drizzle/`db:push` 관리 밖. `mongodb` v6 싱글턴 `getMongo(uri)`(DB 명 코드 상수 `metrics` 고정, URI path 무시)가 컬렉션·인덱스를 최초 접속 시 fire-and-forget 으로 보장한다.
+Drizzle/`db:push` 관리 밖. `mongodb` v7 싱글턴 `getMongo(uri)`(DB 명 코드 상수 `metrics` 고정, URI path 무시)가 컬렉션·인덱스를 최초 접속 시 fire-and-forget 으로 보장한다.
 
 | 컬렉션 | TS type | 핵심 필드 | 인덱스 |
 |------|------|------|------|
 | `metrics_logs` | `MetricsLogDoc` | `tokenId`, `tokenAlias`, `deviceId`, `hostname`/`os`/`arch`/`agentVersion`(nullable), `payload`(자유 JSON), `receivedAt` | `{receivedAt:1}` **TTL 90일** + `{tokenId,receivedAt}` + `{deviceId,receivedAt}` |
 | `metrics_devices` | `MetricsDeviceDoc` | `deviceId`, `tokenId`, `tokenAlias`, 메타(nullable), `intervalSec`(nullable), `firstSeenAt`, `lastSeenAt` | `{deviceId}` unique |
 
-> `mongodb` 는 **v6(6.20.x) 고정**이다 — 7.x 의 bson 이 Bun 1.3.0 미구현 `node:v8` API 를 호출해 모듈 로드가 크래시한다([../domains/metrics.md](../domains/metrics.md) 함정 참조).
+> `mongodb` 는 **^7.10.1**(SRV 검증 취약점 GHSA-qmhq-mh7j-xr7c 패치 7.8.0 이상)이다. 예전 v6 고정 사유였던 bson 의 `node:v8` 호출 크래시는 bson 7.4.0 이 `try` 로 감싸 Bun 1.3.0 에서도 로드된다(2026-12-17 실검증, [../domains/metrics.md](../domains/metrics.md) 함정 참조).
 
 ## 정의됐으나 런타임 쓰기/CRUD 경로 없는 테이블
 
