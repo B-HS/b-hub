@@ -139,6 +139,7 @@ export const createRouter = (deps: RouterDeps = {}) => {
         createPostRoute({
             postService: stub(deps.postService),
             getSession: stubFn(deps.getSession) as never,
+            searchCheckLimit: deps.blogSearchCheckLimit,
         }),
     )
     router.route(
@@ -146,6 +147,7 @@ export const createRouter = (deps: RouterDeps = {}) => {
         createCommentRoute({
             commentService: stub(deps.commentService),
             getSession: stubFn(deps.getSession) as never,
+            writeCheckLimit: deps.blogCommentCheckLimit,
         }),
     )
     router.route(

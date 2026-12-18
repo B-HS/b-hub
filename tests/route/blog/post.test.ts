@@ -608,3 +608,53 @@ describe('레거시 POST · PUT 하위 호환(옛 bblog 요청 본문)', () => {
         expect(deps.postService.update).toHaveBeenCalledWith(1, { isNotice: true, revision: '2.0' })
     })
 })
+
+describe('GET /blog/posts 검색 레이트 리밋', () => {
+    const createLimitResult = (allowed: boolean) => ({ allowed, limit: 30, remaining: allowed ? 29 : 0, resetAt: Date.now() + 60_000 })
+
+    const createLimitedApp = (allowed: boolean, role = 'user') => {
+        const deps = createMockDeps()
+        deps.getSession = mock(() => Promise.resolve({ user: { id: 'user-1', role } }))
+        const searchCheckLimit = mock((_key: string, _path: string) => createLimitResult(allowed))
+        const app = new Hono()
+        app.route('/blog/posts', createPostRoute({ ...deps, searchCheckLimit }))
+        return { app, deps, searchCheckLimit }
+    }
+
+    test('키워드 검색은 클라이언트 IP 로 한도를 확인한다', async () => {
+        const { app, searchCheckLimit } = createLimitedApp(true)
+
+        const res = await app.request('/blog/posts?keyword=next', { headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } })
+
+        expect(res.status).toBe(200)
+        expect(res.headers.get('X-RateLimit-Limit')).toBe('30')
+        expect(searchCheckLimit).toHaveBeenCalledWith('203.0.113.7', 'blog:search')
+    })
+
+    test('한도를 넘으면 429 를 반환하고 목록을 조회하지 않는다', async () => {
+        const { app, deps } = createLimitedApp(false)
+
+        const res = await app.request('/blog/posts?keyword=next')
+
+        expect(res.status).toBe(429)
+        expect(deps.postService.list).not.toHaveBeenCalled()
+    })
+
+    test('키워드가 없으면 한도를 확인하지 않는다', async () => {
+        const { app, searchCheckLimit } = createLimitedApp(false)
+
+        const res = await app.request('/blog/posts?page=2')
+
+        expect(res.status).toBe(200)
+        expect(searchCheckLimit).not.toHaveBeenCalled()
+    })
+
+    test('admin 검색은 한도를 확인하지 않는다', async () => {
+        const { app, searchCheckLimit } = createLimitedApp(false, 'admin')
+
+        const res = await app.request('/blog/posts?keyword=next')
+
+        expect(res.status).toBe(200)
+        expect(searchCheckLimit).not.toHaveBeenCalled()
+    })
+})

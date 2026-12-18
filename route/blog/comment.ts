@@ -1,10 +1,11 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { describeRoute, validator } from 'hono-openapi'
 import { z } from 'zod'
 import { withErrorHandling } from '../../lib/with-error-handling'
 import { createAppError } from '../../lib/error'
 import { successResponse } from '../../lib/api-response'
 import { errorResponses } from '../../dto/error-response'
+import { enforceRateLimit, type CheckLimitFn } from '../../lib/with-rate-limit'
 import { commentListQuerySchema, commentCreateSchema, commentUpdateSchema } from '../../dto/blog/comment'
 import type { CommentService } from '../../service/domain/blog/comment'
 
@@ -13,12 +14,20 @@ type SessionUser = { id: string; role: string | null }
 type CommentRouteDeps = {
     commentService: CommentService
     getSession: (c: { req: { raw: { headers: Headers } } }) => Promise<{ user: SessionUser } | null>
+    writeCheckLimit?: CheckLimitFn
 }
+
+const BLOG_COMMENT_RATE_LIMIT_PATH = 'blog:comment'
 
 const toCommentViewer = (user: SessionUser) => ({ userId: user.id, isAdmin: user.role === 'admin' })
 
 export const createCommentRoute = (deps: CommentRouteDeps) => {
     const route = new Hono()
+
+    const enforceWriteLimit = async (c: Context, user: SessionUser) => {
+        if (user.role === 'admin' || !deps.writeCheckLimit) return
+        await enforceRateLimit(c, deps.writeCheckLimit, user.id, BLOG_COMMENT_RATE_LIMIT_PATH)
+    }
 
     route.get(
         '/',
@@ -48,13 +57,14 @@ export const createCommentRoute = (deps: CommentRouteDeps) => {
             summary: '댓글 작성',
             responses: {
                 200: { description: '생성된 댓글' },
-                ...errorResponses(['UNAUTHORIZED', 'BLOG_POST_NOT_FOUND', 'FORBIDDEN']),
+                ...errorResponses(['UNAUTHORIZED', 'BLOG_POST_NOT_FOUND', 'FORBIDDEN', 'RATE_LIMIT_EXCEEDED']),
             },
         }),
         validator('json', commentCreateSchema),
         withErrorHandling(async (c) => {
             const session = await deps.getSession(c)
             if (!session) throw createAppError('UNAUTHORIZED')
+            await enforceWriteLimit(c, session.user)
 
             const input = c.req.valid('json' as never) as z.infer<typeof commentCreateSchema>
             const result = await deps.commentService.create(toCommentViewer(session.user), input)
@@ -71,13 +81,14 @@ export const createCommentRoute = (deps: CommentRouteDeps) => {
             summary: '댓글 수정',
             responses: {
                 200: { description: '수정 결과' },
-                ...errorResponses(['UNAUTHORIZED', 'BLOG_COMMENT_NOT_FOUND']),
+                ...errorResponses(['UNAUTHORIZED', 'BLOG_COMMENT_NOT_FOUND', 'RATE_LIMIT_EXCEEDED']),
             },
         }),
         validator('json', commentUpdateSchema),
         withErrorHandling(async (c) => {
             const session = await deps.getSession(c)
             if (!session) throw createAppError('UNAUTHORIZED')
+            await enforceWriteLimit(c, session.user)
 
             const id = Number(c.req.param('id'))
             if (isNaN(id)) throw createAppError('BLOG_COMMENT_NOT_FOUND')
