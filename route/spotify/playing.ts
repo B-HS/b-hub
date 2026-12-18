@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { withErrorHandling } from '../../lib/with-error-handling'
 import { successResponse } from '../../lib/api-response'
 import { createAppError } from '../../lib/error'
+import { getClientIp } from '../../lib/client-ip'
 import { DEFAULT_THEME } from '../../service/domain/spotify/spotify-widget'
 import type { SpotifyWidgetTokenService } from '../../service/domain/spotify/spotify-widget-token'
 import type { SpotifyWidgetService } from '../../service/domain/spotify/spotify-widget'
@@ -20,13 +21,6 @@ type SpotifyPlayingRouteDeps = {
 const HEX_COLOR_RE = /^[0-9a-fA-F]{3,8}$/
 
 const SPOTIFY_PLAYING_RATE_LIMIT_PATH = 'spotify:playing'
-const UNKNOWN_CLIENT_IP = 'unknown'
-
-const getClientIp = (c: Context) => {
-    const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-    if (forwarded) return forwarded
-    return c.req.header('x-real-ip') ?? UNKNOWN_CLIENT_IP
-}
 
 const enforceRateLimit = (c: Context, token: string, checkLimit?: SpotifyPlayingRouteDeps['checkLimit']) => {
     if (!checkLimit) return
