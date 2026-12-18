@@ -259,3 +259,68 @@ describe('DELETE /blog/comments/:id', () => {
         expect(res.status).toBe(401)
     })
 })
+
+describe('POST · PATCH /blog/comments 레이트 리밋', () => {
+    const createLimitResult = (allowed: boolean) => ({ allowed, limit: 5, remaining: allowed ? 4 : 0, resetAt: Date.now() + 60_000 })
+
+    const createLimitedApp = (allowed: boolean, role = 'user') => {
+        const deps = createMockDeps()
+        deps.getSession = mock(() => Promise.resolve({ user: { id: 'user-1', role } }))
+        const writeCheckLimit = mock((_key: string, _path: string) => createLimitResult(allowed))
+        const app = new Hono()
+        app.route('/blog/comments', createCommentRoute({ ...deps, writeCheckLimit }))
+        return { app, deps, writeCheckLimit }
+    }
+
+    const jsonRequest = (method: string, body: Record<string, unknown>) => ({
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    })
+
+    test('작성은 사용자 id 로 한도를 확인한다', async () => {
+        const { app, writeCheckLimit } = createLimitedApp(true)
+
+        const res = await app.request('/blog/comments', jsonRequest('POST', { postId: 1, comment: 'Nice!' }))
+
+        expect(res.status).toBe(200)
+        expect(writeCheckLimit).toHaveBeenCalledWith('user-1', 'blog:comment')
+    })
+
+    test('작성 한도를 넘으면 429 를 반환하고 저장하지 않는다', async () => {
+        const { app, deps } = createLimitedApp(false)
+
+        const res = await app.request('/blog/comments', jsonRequest('POST', { postId: 1, comment: 'Nice!' }))
+
+        expect(res.status).toBe(429)
+        expect(deps.commentService.create).not.toHaveBeenCalled()
+    })
+
+    test('수정 한도를 넘으면 429 를 반환하고 수정하지 않는다', async () => {
+        const { app, deps } = createLimitedApp(false)
+
+        const res = await app.request('/blog/comments/1', jsonRequest('PATCH', { comment: 'Edited' }))
+
+        expect(res.status).toBe(429)
+        expect(deps.commentService.update).not.toHaveBeenCalled()
+    })
+
+    test('로그인하지 않은 요청은 한도보다 401 이 먼저다', async () => {
+        const { app, deps, writeCheckLimit } = createLimitedApp(false)
+        deps.getSession.mockImplementation(() => Promise.resolve(null as never))
+
+        const res = await app.request('/blog/comments', jsonRequest('POST', { postId: 1, comment: 'Nice!' }))
+
+        expect(res.status).toBe(401)
+        expect(writeCheckLimit).not.toHaveBeenCalled()
+    })
+
+    test('admin 은 한도를 확인하지 않는다', async () => {
+        const { app, writeCheckLimit } = createLimitedApp(false, 'admin')
+
+        const res = await app.request('/blog/comments', jsonRequest('POST', { postId: 1, comment: 'memo' }))
+
+        expect(res.status).toBe(200)
+        expect(writeCheckLimit).not.toHaveBeenCalled()
+    })
+})

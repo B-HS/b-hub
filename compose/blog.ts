@@ -2,6 +2,7 @@ import { and, asc, desc, eq, exists, gt, inArray, isNull, like, lt, notInArray, 
 import { QueryBuilder } from 'drizzle-orm/mysql-core'
 import * as schema from '../db/schema'
 import { escapeLikePattern } from '../lib/sql-utils'
+import { createRateLimiter } from '../lib/rate-limit'
 import {
     createLegacyPublishedCondition,
     createNotPublishedCondition,
@@ -28,6 +29,11 @@ const FEED_DESCRIPTION_HEAD_LENGTH = 4000
 const ADJACENT_POST_LIMIT = 1
 const SITE_TOOLS_SECTION = 'tools' satisfies SiteLinkSection
 const SITE_LINK_SLUG_SUFFIX_LENGTH = 8
+const MINUTE_MS = 60_000
+const DAY_MS = 86_400_000
+const BLOG_SEARCH_RATE_LIMIT = { windowMs: MINUTE_MS, maxRequests: 30 }
+const BLOG_COMMENT_MINUTE_RATE_LIMIT = { windowMs: MINUTE_MS, maxRequests: 5 }
+const BLOG_COMMENT_DAY_RATE_LIMIT = { windowMs: DAY_MS, maxRequests: 50 }
 
 const createPostTagsJsonExpression = () =>
     sql<
@@ -297,8 +303,22 @@ const createPostWriteStore = (tx: DbTransaction) => {
     } satisfies PostWriteStore
 }
 
-export const composeBlog = ({ db, env, storageService, imageProcessor }: ComposeBlogArgs) => {
+export const composeBlog = ({ db, env, storageService, imageProcessor, rateLimitStore }: ComposeBlogArgs) => {
     const now = () => new Date()
+
+    const blogSearchRateLimiter = createRateLimiter(BLOG_SEARCH_RATE_LIMIT, rateLimitStore)
+    const blogCommentMinuteRateLimiter = createRateLimiter(BLOG_COMMENT_MINUTE_RATE_LIMIT, rateLimitStore)
+    const blogCommentDayRateLimiter = createRateLimiter(BLOG_COMMENT_DAY_RATE_LIMIT, rateLimitStore)
+
+    const blogSearchCheckLimit = (key: string, path: string) => blogSearchRateLimiter.checkLimit(`blog-search:${key}:${path}`)
+
+    const blogCommentCheckLimit = async (key: string, path: string) => {
+        const [minute, day] = await Promise.all([
+            blogCommentMinuteRateLimiter.checkLimit(`blog-comment-minute:${key}:${path}`),
+            blogCommentDayRateLimiter.checkLimit(`blog-comment-day:${key}:${path}`),
+        ])
+        return minute.allowed ? day : minute
+    }
 
     const postService = createPostService({
         now,
@@ -1044,5 +1064,7 @@ export const composeBlog = ({ db, env, storageService, imageProcessor }: Compose
         categoryDb,
         tagDb,
         adminDb,
+        blogSearchCheckLimit,
+        blogCommentCheckLimit,
     }
 }
