@@ -3,6 +3,7 @@ import { describeRoute, resolver, validator } from 'hono-openapi'
 import { z } from 'zod'
 import { withErrorHandling } from '../lib/with-error-handling'
 import { createAppError } from '../lib/error'
+import { getClientIp } from '../lib/client-ip'
 import { badgeImageQuerySchema, badgeFontsResponseSchema } from '../dto/badge'
 import { errorResponses } from '../dto/error-response'
 import type { Context } from 'hono'
@@ -17,13 +18,6 @@ type BadgeRouteDeps = {
 
 const BADGE_IMAGE_RATE_LIMIT_PATH = 'badge:image'
 const BADGE_IMAGE_CACHE_CONTROL = 'public, max-age=31536000, immutable'
-const UNKNOWN_CLIENT_IP = 'unknown'
-
-const getClientIp = (c: Context) => {
-    const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-    if (forwarded) return forwarded
-    return c.req.header('x-real-ip') ?? UNKNOWN_CLIENT_IP
-}
 
 const applyRateLimitHeaders = (c: Context, result: RateLimitResult) => {
     const headers = {
