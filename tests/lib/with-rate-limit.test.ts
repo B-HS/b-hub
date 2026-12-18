@@ -1,6 +1,6 @@
 import { describe, expect, test, mock } from 'bun:test'
 import { Hono } from 'hono'
-import { withRateLimit } from '../../lib/with-rate-limit'
+import { enforceRateLimit, withRateLimit } from '../../lib/with-rate-limit'
 import { withErrorHandling } from '../../lib/with-error-handling'
 
 const mockUser = {
@@ -125,5 +125,25 @@ describe('withRateLimit (비동기 checkLimit)', () => {
 
         await app.request('/test')
         expect(checkLimit).toHaveBeenCalledWith('u1', 'ai:attachment:upload')
+    })
+})
+
+describe('enforceRateLimit', () => {
+    test('키와 경로로 한도를 확인하고 넘으면 429 를 반환한다', async () => {
+        const checkLimit = mock((_key: string, _path: string) => ({ allowed: false, limit: 30, remaining: 0, resetAt: Date.now() + 60000 }))
+
+        const app = new Hono()
+        app.get(
+            '/test',
+            withErrorHandling(async (c) => {
+                await enforceRateLimit(c, checkLimit, '203.0.113.7', 'blog:search')
+                return c.json({ ok: true })
+            }),
+        )
+
+        const res = await app.request('/test')
+        expect(res.status).toBe(429)
+        expect(res.headers.get('X-RateLimit-Remaining')).toBe('0')
+        expect(checkLimit).toHaveBeenCalledWith('203.0.113.7', 'blog:search')
     })
 })

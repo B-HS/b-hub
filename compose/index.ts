@@ -20,7 +20,7 @@ export const compose = () => {
     const rateLimitStore = env.REDIS_URL ? createRedisRateLimitStore({ url: env.REDIS_URL }) : undefined
 
     const shared = composeShared(core)
-    const blog = composeBlog({ ...core, storageService: shared.storageService, imageProcessor: shared.imageProcessor })
+    const blog = composeBlog({ ...core, storageService: shared.storageService, imageProcessor: shared.imageProcessor, rateLimitStore })
     const weather = composeWeather(core)
     const logs = composeLogs(core)
     const mail = composeMail({ ...core, storageService: shared.storageService, rateLimitStore })

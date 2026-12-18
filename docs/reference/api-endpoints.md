@@ -26,7 +26,7 @@
 | `구독토큰` | URL 경로 구독/ICS 토큰 | `getSubscriptionByToken`/`getSubscriptionByIcsToken` |
 | `업로드토큰` | 본문 HMAC `uploadToken` | 서비스가 서명 검증(실패 시 `UNAUTHORIZED`) |
 | `cron-secret` | `Authorization: Bearer`/`x-cron-secret` == `UPLOAD_SERVER_SECRET`(상수 시간 비교 `isSecretMatch`) | `lib/cron-auth.ts` `verifyCronAuth` — drive lifecycle·metrics archive 는 주입, `route/logs/purge.ts` 는 주입값 없으면 `getEnv()` 폴백 |
-| `IP rate limit`(추가 게이트) | `x-forwarded-for` 첫 값 → `x-real-ip` → `unknown` | `lib/rate-limit.ts` `createRateLimiter`(60초/60회, `route/index.ts` 에서 생성·주입). `GET /api/badge/image`·`GET /api/spotify/playing/:token*` 에만 적용. `X-RateLimit-*` 헤더 + 초과 시 429 |
+| `IP rate limit`(추가 게이트) | `x-forwarded-for` 첫 값 → `x-real-ip` → `unknown` | `lib/rate-limit.ts` `createRateLimiter`(60초/60회, `route/index.ts` 에서 생성·주입). `GET /api/badge/image`·`GET /api/spotify/playing/:token*` 에 적용. 블로그 키워드 검색(`GET /api/blog/posts?keyword=`, 비admin)은 `composeBlog` 의 리미터(60초/30회, `REDIS_URL` 이면 공유)로 같은 IP 키를 쓴다. `X-RateLimit-*` 헤더 + 초과 시 429 |
 
 > `X-API-Token`(`withApiToken`/`requireApiToken`)은 정의·테스트만 있고 **어떤 라우트에도 연결돼 있지 않다**(발급·관리는 세션으로). 상세: [../domains/auth.md](../domains/auth.md).
 
@@ -100,7 +100,7 @@
 
 | Method | 전체 Path | 인증 | 설명 | 핸들러 파일 |
 |--------|-----------|------|------|-------------|
-| GET | `/api/blog/posts` | 없음(admin 세션이면 필터 해제) | 게시글 목록(페이지네이션). 정렬 `published_at DESC, postId DESC`. 비admin 은 공개 글(`isPublished=1`·`isHide=0`·`published_at <= 요청 시각`)만, `status`·`isPublished`·`isHide` 는 무시. admin 은 `status`(`all`·`published`·`scheduled`·`draft`·`hidden`·`revising`) 또는 레거시 불리언으로 거른다. `scheduled` 는 `published_at` 이 NULL 인 발행 글도 포함한다(상태 표시와 같은 판정). 공개 범위 강제는 서비스 한 곳에서 한다(라우트는 쿼리를 그대로 넘김) | `route/blog/post.ts` |
+| GET | `/api/blog/posts` | 없음(admin 세션이면 필터 해제) | 게시글 목록(페이지네이션). 정렬 `published_at DESC, postId DESC`. 비admin 은 공개 글(`isPublished=1`·`isHide=0`·`published_at <= 요청 시각`)만, `status`·`isPublished`·`isHide` 는 무시. admin 은 `status`(`all`·`published`·`scheduled`·`draft`·`hidden`·`revising`) 또는 레거시 불리언으로 거른다. `scheduled` 는 `published_at` 이 NULL 인 발행 글도 포함한다(상태 표시와 같은 판정). 공개 범위 강제는 서비스 한 곳에서 한다(라우트는 쿼리를 그대로 넘김). `keyword` 가 있으면 비admin 은 IP 당 분당 30회(초과 429 `RATE_LIMIT_EXCEEDED`, `X-RateLimit-*` 헤더, 2026-12-18) | `route/blog/post.ts` |
 | GET | `/api/blog/posts/feed` | 없음 | 공개 글 경량 피드(사이트맵 · RSS 용, 세션을 읽지 않음). `/:id` 보다 먼저 등록 | `route/blog/post.ts` |
 | GET | `/api/blog/posts/:id` | 없음(admin 세션이면 비공개도 조회) | 게시글 상세 `{ post, prev, next }`. 비admin 이 공개가 아닌 글(초안 · 예약 · 숨김)을 요청하면 404. 조회수는 공개 글일 때만 +1 | `route/blog/post.ts` |
 | POST | `/api/blog/posts` | 어드민 | 게시글 생성(기본 초안, `isPublished` 면 발행 · 예약). 응답 `{ postId, status, publishedAt, revision }` | `route/blog/post.ts` |
@@ -111,8 +111,8 @@
 | POST | `/api/blog/posts/:id/unpublish` | 어드민 | 발행 취소 · 예약 취소 | `route/blog/post.ts` |
 | GET | `/api/blog/posts/:id/thumbnail` | 없음 | 게시글 OG 썸네일 PNG 생성(조회수 미증가). **공개 글만**: 초안 · 예약 · 숨김 · 없는 글 · 숫자 아닌 id 는 쿠키와 무관하게 404 JSON. `Cache-Control: public, max-age=3600`(발행 취소 · 숨김 뒤 오래 남지 않게 1시간) | `route/blog/thumbnail.ts` |
 | GET | `/api/blog/comments` | 없음(세션을 읽음) | 댓글 목록(postId 쿼리). 비admin 은 글이 없거나 공개가 아니면 404 `BLOG_POST_NOT_FOUND`. 비밀 댓글 원문은 작성자 본인과 admin 에게만 | `route/blog/comment.ts` |
-| POST | `/api/blog/comments` | 세션 | 댓글 작성. 검사 순서: 글이 없거나(비admin 이면) 공개가 아님 404 `BLOG_POST_NOT_FOUND` → `is_comment=false` 403 `FORBIDDEN` | `route/blog/comment.ts` |
-| PATCH | `/api/blog/comments/:id` | 세션 | 댓글 수정(작성자 본인). 응답 `{ success, postId }`. 비admin 은 글이 공개가 아니면 404 `BLOG_COMMENT_NOT_FOUND` | `route/blog/comment.ts` |
+| POST | `/api/blog/comments` | 세션 | 댓글 작성. 검사 순서: 세션 없음 401 → 쓰기 한도(비admin, 사용자당 분당 5회 · 하루 50회, 수정과 같은 예산, 초과 429 `RATE_LIMIT_EXCEEDED`) → 글이 없거나(비admin 이면) 공개가 아님 404 `BLOG_POST_NOT_FOUND` → `is_comment=false` 403 `FORBIDDEN` | `route/blog/comment.ts` |
+| PATCH | `/api/blog/comments/:id` | 세션 | 댓글 수정(작성자 본인). 작성과 같은 쓰기 한도(비admin, 초과 429). 응답 `{ success, postId }`. 비admin 은 글이 공개가 아니면 404 `BLOG_COMMENT_NOT_FOUND` | `route/blog/comment.ts` |
 | DELETE | `/api/blog/comments/:id` | 세션 | 댓글 삭제(작성자 본인). 응답 `{ success, postId }`. 비admin 은 글이 공개가 아니면 404 `BLOG_COMMENT_NOT_FOUND` | `route/blog/comment.ts` |
 | GET | `/api/blog/categories` | 없음 | 카테고리 목록(숨김 제외, 항목마다 공개 글 수 `postCount`) | `route/blog/category.ts` |
 | POST | `/api/blog/categories` | 어드민 | 카테고리 생성 | `route/blog/category.ts` |

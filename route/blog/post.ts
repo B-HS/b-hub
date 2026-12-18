@@ -5,6 +5,8 @@ import { withErrorHandling } from '../../lib/with-error-handling'
 import { createAppError } from '../../lib/error'
 import { successResponse, paginatedResponse } from '../../lib/api-response'
 import { errorResponses } from '../../dto/error-response'
+import { getClientIp } from '../../lib/client-ip'
+import { enforceRateLimit, type CheckLimitFn } from '../../lib/with-rate-limit'
 import {
     postListQuerySchema,
     postFeedQuerySchema,
@@ -21,7 +23,10 @@ type SessionContext = { req: { raw: { headers: Headers } } }
 type PostRouteDeps = {
     postService: PostService
     getSession: (c: SessionContext) => Promise<{ user: { id: string; role: string | null } } | null>
+    searchCheckLimit?: CheckLimitFn
 }
+
+const BLOG_SEARCH_RATE_LIMIT_PATH = 'blog:search'
 
 const parsePostId = (rawId: string | undefined) => {
     const id = Number(rawId)
@@ -48,13 +53,20 @@ export const createPostRoute = (deps: PostRouteDeps) => {
         describeRoute({
             tags: ['Blog'],
             summary: '게시글 목록 조회',
-            responses: { 200: { description: '게시글 목록' } },
+            responses: {
+                200: { description: '게시글 목록' },
+                ...errorResponses(['RATE_LIMIT_EXCEEDED']),
+            },
         }),
         validator('query', postListQuerySchema),
         withErrorHandling(async (c) => {
             const query = c.req.valid('query' as never) as z.infer<typeof postListQuerySchema>
             const session = await deps.getSession(c)
-            const result = await deps.postService.list(query, { publicOnly: session?.user.role !== 'admin' })
+            const isAdmin = session?.user.role === 'admin'
+            if (query.keyword && !isAdmin && deps.searchCheckLimit) {
+                await enforceRateLimit(c, deps.searchCheckLimit, getClientIp(c), BLOG_SEARCH_RATE_LIMIT_PATH)
+            }
+            const result = await deps.postService.list(query, { publicOnly: !isAdmin })
             return c.json(
                 paginatedResponse(result.data, {
                     page: result.page,
