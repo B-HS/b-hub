@@ -1508,3 +1508,26 @@ describe('composeBlog postDb 쓰기 경로 (잠금 · 조건부 갱신)', () => 
         expect(published.queries.some((query) => query.sql.includes('`post_tags`'))).toBe(false)
     })
 })
+
+describe('composeBlog 레이트 리밋', () => {
+    test('검색 한도는 분당 30회다', async () => {
+        const { blogSearchCheckLimit } = createServices({})
+
+        const results = []
+        for (let i = 0; i < 31; i += 1) results.push(await blogSearchCheckLimit('203.0.113.7', 'blog:search'))
+
+        expect(results[29].allowed).toBe(true)
+        expect(results[30].allowed).toBe(false)
+        expect((await blogSearchCheckLimit('203.0.113.8', 'blog:search')).allowed).toBe(true)
+    })
+
+    test('댓글 한도는 분당 5회이고 넘으면 분 단위 결과를 돌려준다', async () => {
+        const { blogCommentCheckLimit } = createServices({})
+
+        const results = []
+        for (let i = 0; i < 6; i += 1) results.push(await blogCommentCheckLimit('user-1', 'blog:comment'))
+
+        expect(results[4]).toMatchObject({ allowed: true, limit: 50 })
+        expect(results[5]).toMatchObject({ allowed: false, limit: 5 })
+    })
+})

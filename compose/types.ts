@@ -19,6 +19,7 @@ export type ComposeSharedArgs = ComposeCoreArgs
 export type ComposeBlogArgs = ComposeCoreArgs & {
     storageService: StorageService
     imageProcessor: ImageProcessor
+    rateLimitStore?: RateLimitStore
 }
 
 export type ComposeMailArgs = ComposeCoreArgs & {

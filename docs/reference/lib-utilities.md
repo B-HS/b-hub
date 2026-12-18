@@ -128,7 +128,11 @@
 - `withRateLimit`: `(c, user)` 를 받는 핸들러를 감싸 `await checkLimit(user.id, pathKey ?? c.req.path)` → `X-RateLimit-Limit/Remaining/Reset` 헤더 부착, 초과 시 `RATE_LIMIT_EXCEEDED`. **user 를 받으므로 auth HOF 뒤에 합성**해야 한다.
 - `CheckLimitFn` 은 `RateLimitResult | Promise<RateLimitResult>` 를 모두 받는다 — 공유 스토어가 주입된 리미터의 비동기 `checkLimit` 도 그대로 넘길 수 있다. 라우트의 `deps.checkLimit` 타입은 손으로 적지 않고 `Parameters<typeof withRateLimit>[0]['checkLimit']` 로 유도한다(`route/mail/{message,sync}.ts`).
 - `deps.pathKey` 로 버킷 키를 경로 대신 고정한다: mail 발송 3종은 `mail:messages:send` 하나를 공유하고, AI 는 `ai:chat:send`·`ai:chat:completion`·`ai:attachment:upload` 를 쓴다. 사용처: `route/mail/{message,sync}.ts`, `route/ai/{chat,attachment}.ts`. 테스트: `with-rate-limit.test.ts`.
+- `enforceRateLimit(c, checkLimit, key, path)`: HOF 없이 같은 검사(헤더 3개 + 초과 시 `RATE_LIMIT_EXCEEDED`)를 한다. `withRateLimit` 도 이것을 쓴다. 사용처: `route/blog/post.ts`(키워드 검색, IP 키) · `route/blog/comment.ts`(작성 · 수정, 사용자 id 키). `CheckLimitFn` 타입도 export 한다.
 - 공개 경로(badge·spotify playing)는 이 HOF 를 쓰지 않는다 — 인증된 `user` 가 없어 라우트가 IP 키로 `checkLimit` 을 직접 호출하고 같은 3개 헤더를 손으로 붙인다.
+
+**`lib/client-ip.ts`**
+- `getClientIp(c)`: `x-forwarded-for` 첫 값 → `x-real-ip` → `'unknown'`. 사용처: `route/badge.ts` · `route/spotify/playing.ts` · `route/blog/post.ts`. 테스트: `client-ip.test.ts`.
 
 **`lib/with-spotify-auth.ts`**
 - `withSpotifyAuth`: `X-Spotify-Key` 헤더가 있으면 위젯키 검증, 없으면 세션 + `accountId` 쿼리 검증(양수 정수) 후 `spotifyAccountService.getById` 로 소유권 확인. `SpotifyAuthResult{spotifyAccountId,userId}` 주입.

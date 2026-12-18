@@ -3,6 +3,17 @@
 > 베이스 룰: `CLAUDE.md` + `~/.claude/convention/*`(arrow only, 반환타입 추론, any/unknown 금지, 코드 주석 금지, named export, Factory DI + ServiceDb, `z.infer`/`ReturnType` 유도, 응답 헬퍼, 에러 3파일).
 > 문서 진입점: [index.md](./index.md) · 완료 작업 이력: [history/](./history/)
 
+## 진행 중 — 블로그 검색 · 댓글 레이트 리밋 (2026-12-18)
+
+> 배경: bblog 에 크롤러(ClaudeBot)가 `/article` 필터 · 검색 조합을 하루 약 94만 번 돌린 일 뒤 무차별 반복에 약한 곳을 점검했다. b-hub 쪽은 키워드 검색(`LIKE '%x%'` 전체 스캔, 캐시 없음)과 댓글 쓰기(GitHub 계정이면 무제한)가 남은 위험이었다(위 "공개 경로 레이트 리밋" 사용자 결정 항목). 브랜치 `fix/blog-public-rate-limit`(`origin/dev` 에서 분기).
+
+- [x] `lib/client-ip.ts` 로 IP 추출 공용화(badge · spotify playing 의 사본 제거), `lib/with-rate-limit.ts` 에 `enforceRateLimit` 추가
+- [x] `composeBlog` 에 `rateLimitStore` 주입, 검색 리미터(분당 30) · 댓글 쓰기 리미터(분당 5 · 하루 50)
+- [x] `GET /blog/posts?keyword=`(비admin, IP) · `POST · PATCH /blog/comments`(비admin, 사용자 id) 에 적용, 429 `RATE_LIMIT_EXCEEDED`
+- [x] 테스트 15건(라우트 9 · compose 2 · lib 4). 검증 tsc 0 · `bun test` 전체 4092 통과 0 실패(273 파일) · `bun run build` 성공 · 바꾼 파일 prettier 통과
+- [x] 문서 — domains/blog(주의사항) · reference/api-endpoints · reference/lib-utilities
+- [ ] PR · 리뷰 · 병합(사용자)
+
 ## 진행 중 — 블로그 재디자인 API (임시저장 · 예약 발행 · TOOLS) (2026-12-16)
 
 > 배경: bblog 재디자인에 필요한 임시저장(작업본) · 예약 발행 · TOOLS 의 DB 이전 등을 b-hub 에 넣는다. 구현 계획(단일 기준): `/Users/hyunseokbyun/development/bblog/docs/memory/redesign-v2/15-implementation-plan.md`. 브랜치 `feat/blog-redesign-api`(`origin/dev` 에서 분기).
