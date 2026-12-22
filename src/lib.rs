@@ -17,6 +17,7 @@ mod mail;
 mod metrics;
 mod middleware;
 mod outbound;
+mod pages;
 mod painter;
 mod public_host;
 mod public_url;

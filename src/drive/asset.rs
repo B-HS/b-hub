@@ -342,6 +342,20 @@ impl Drive {
         Ok(())
     }
 
+    /// Deletes a file whoever owns it, together with its history.
+    pub async fn delete_asset_of_anyone(&self, id: i32) -> Result<()> {
+        let owner = sqlx::query_scalar!("SELECT user_id FROM cloud_assets WHERE id = ?", id)
+            .fetch_optional(&self.database)
+            .await?;
+        if let Some(owner) = owner {
+            sqlx::query!("DELETE FROM storage_lifecycle_logs WHERE asset_id = ?", id)
+                .execute(&self.database)
+                .await?;
+            self.delete_asset(id, &owner).await?;
+        }
+        Ok(())
+    }
+
     pub async fn quota(&self, user_id: &str) -> Result<Quota> {
         let row = sqlx::query!(
             r#"

@@ -212,6 +212,21 @@ impl Mail {
             .await
     }
 
+    /// Synchronizes an account for an administrator.
+    pub async fn synchronize_for_owner(&self, account_id: i32) -> Result<()> {
+        let owner = sqlx::query_scalar!("SELECT user_id FROM mail_accounts WHERE id = ?", account_id)
+            .fetch_optional(&self.database)
+            .await?;
+        if let Some(owner) = owner {
+            let request = SyncRequest {
+                account_id,
+                folder_id: None,
+            };
+            self.synchronize(owner, request).await?;
+        }
+        Ok(())
+    }
+
     async fn synchronize_alone(&self, access: &Access, request: &SyncRequest) -> Result<SyncSummary> {
         let start = Instant::now();
         if !self.lock(request.account_id).await? {

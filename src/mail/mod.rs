@@ -36,6 +36,7 @@ pub use action::{FlagChange, MessageSelection, Move, ReadScope};
 pub use draft::{Draft, DraftChanges, NewDraft};
 pub use folder::Folder;
 pub use message::{Message, MessageFilter, MessageSummary, Sender};
+pub use remote::EmailAddress;
 pub use sending::{Forwarding, NewMail, Reply, Sent};
 pub use sync::{HistoricalSync, HistoricalSyncRequest, SyncRequest, SyncStatus, SyncSummary};
 pub use upload::{MAX_FILE_BYTES, StoredUpload, UploadedFile};

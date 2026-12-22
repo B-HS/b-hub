@@ -17,7 +17,7 @@ use crate::{
 const PROFILE_ID: i32 = 1;
 const SORT_STEP: i32 = 10;
 const SLUG_SUFFIX_LENGTH: usize = 8;
-const ICONS: [&str; 22] = [
+pub const ICONS: [&str; 22] = [
     "box",
     "mail",
     "flame",
@@ -43,20 +43,20 @@ const ICONS: [&str; 22] = [
 ];
 
 /// Where a link is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumString, strum::IntoStaticStr)]
 #[strum(serialize_all = "lowercase")]
-enum Section {
+pub enum Section {
     About,
     Tools,
 }
 
 impl Section {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         self.into()
     }
 
     /// The section about the author may also contain mail addresses.
-    fn accepts(self, href: &str) -> bool {
+    pub fn accepts(self, href: &str) -> bool {
         let Ok(url) = Url::parse(href) else {
             return false;
         };

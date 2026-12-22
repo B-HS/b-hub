@@ -16,6 +16,7 @@ use crate::{
     mail::{Mail, MailConfig},
     metrics::Metrics,
     outbound::Outbound,
+    pages::Csrf,
     rate_limit::RateLimits,
     spotify::Spotify,
     storage::Storage,
@@ -49,6 +50,7 @@ pub struct AppState {
     pub logs: Logs,
     pub upload_server: Arc<UploadServer>,
     pub limits: Arc<RateLimits>,
+    pub csrf: Csrf,
     pub public_url: PublicUrl,
     pub badges: Badges,
     pub blog: Blog,
@@ -125,6 +127,7 @@ impl AppState {
             &config.auth_secret,
             public_url.clone(),
         );
+        let csrf = Csrf::new(&config.auth_secret);
         let auth_config = AuthConfig {
             base_url: config.base_url,
             secret: config.auth_secret,
@@ -157,6 +160,7 @@ impl AppState {
                 secret: config.upload_server_secret,
             }),
             limits: Arc::default(),
+            csrf,
             spotify,
             public_url,
             calendar: Calendar::new(database.clone(), background.clone()),
