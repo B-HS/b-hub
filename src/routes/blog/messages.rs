@@ -7,8 +7,9 @@ use sqlx::{FromRow, MySqlPool, QueryBuilder};
 use uuid::Uuid;
 
 use crate::{
+    access::{action, resource},
     error::{AppError, Result},
-    extract::{AdminUser, CurrentUser, Id, ValidJson, ValidQuery},
+    extract::{CurrentUser, Id, Permitted, ValidJson, ValidQuery},
     response::Success,
     storage::Storage,
     time::Timestamp,
@@ -228,7 +229,7 @@ pub async fn profile(State(database): State<MySqlPool>, Id(user_id): Id<String>)
 }
 
 pub async fn create(
-    _: AdminUser,
+    _: Permitted<resource::Message, action::Write>,
     CurrentUser(user): CurrentUser,
     State(database): State<MySqlPool>,
     ValidJson(new): ValidJson<NewMessage>,
@@ -263,7 +264,7 @@ pub async fn create(
 }
 
 pub async fn remove(
-    _: AdminUser,
+    _: Permitted<resource::Message, action::Delete>,
     CurrentUser(user): CurrentUser,
     State(database): State<MySqlPool>,
     Id(id): Id<String>,

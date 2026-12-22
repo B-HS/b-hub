@@ -1,0 +1,221 @@
+use better_auth_port::AccessControl;
+use strum::{EnumString, IntoEnumIterator};
+
+/// Connects a type to the value it stands for, so that handlers can name permissions in their signatures.
+pub trait Stands<T> {
+    const FOR: T;
+}
+
+macro_rules! named_by_types {
+    ($(#[$attribute:meta])* $kind:ident in $module:ident {
+        $($(#[$note:meta])* $name:ident),+ $(,)?
+    }) => {
+        $(#[$attribute])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter, strum::IntoStaticStr)]
+        #[strum(serialize_all = "kebab-case")]
+        pub enum $kind {
+            $($(#[$note])* $name),+
+        }
+
+        pub mod $module {
+            $(
+                #[allow(dead_code, reason = "some permissions are only checked by their names")]
+                pub struct $name;
+
+                impl super::Stands<super::$kind> for $name {
+                    const FOR: super::$kind = super::$kind::$name;
+                }
+            )+
+        }
+    };
+}
+
+named_by_types! {
+    /// What permissions are about. What users own themselves needs no permission.
+    Resource in resource {
+        User,
+        Session,
+        ApiToken,
+        Dashboard,
+        Post,
+        Comment,
+        /// Categories and tags.
+        Taxonomy,
+        Image,
+        Site,
+        Message,
+        Resume,
+        Weather,
+        Log,
+        DeviceKey,
+        Metrics,
+        Mail,
+        Calendar,
+        Drive,
+        Spotify,
+        Ai,
+    }
+}
+
+named_by_types! {
+    /// What somebody does to a resource. Users and sessions use the names that better-auth gives them.
+    Action in action {
+        Read,
+        Write,
+        Delete,
+        Get,
+        List,
+        Create,
+        Update,
+        SetRole,
+        SetEmail,
+        Ban,
+        Impersonate,
+        Revoke,
+    }
+}
+
+impl Resource {
+    pub const fn actions(self) -> &'static [Action] {
+        match self {
+            Self::User => &[
+                Action::Get,
+                Action::List,
+                Action::Create,
+                Action::Update,
+                Action::Delete,
+                Action::SetRole,
+                Action::SetEmail,
+                Action::Ban,
+                Action::Impersonate,
+            ],
+            Self::Session => &[Action::List, Action::Revoke, Action::Delete],
+            Self::Dashboard => &[Action::Read],
+            _ => &[Action::Read, Action::Write, Action::Delete],
+        }
+    }
+
+    /// What it takes to look at things of this kind.
+    pub const fn viewing(self) -> Action {
+        match self {
+            Self::User | Self::Session => Action::List,
+            _ => Action::Read,
+        }
+    }
+
+    pub const fn has(self, action: Action) -> bool {
+        let actions = self.actions();
+        let mut index = 0;
+        while index < actions.len() {
+            if actions[index] as u8 == action as u8 {
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+}
+
+/// A set of permissions that users are given. Users may have several, separated by commas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter, strum::IntoStaticStr, EnumString)]
+#[strum(serialize_all = "lowercase")]
+pub enum Role {
+    /// May do everything.
+    Admin,
+    /// Looks after the blog.
+    Editor,
+    /// Looks after the server and its devices, without seeing what users keep here.
+    Operator,
+    /// Only uses what belongs to them.
+    User,
+}
+
+impl Role {
+    pub fn name(self) -> &'static str {
+        self.into()
+    }
+
+    pub fn allows(self, resource: Resource, action: Action) -> bool {
+        resource.has(action)
+            && match self {
+                Self::Admin => true,
+                Self::Editor => matches!(
+                    resource,
+                    Resource::Dashboard
+                        | Resource::Post
+                        | Resource::Comment
+                        | Resource::Taxonomy
+                        | Resource::Image
+                        | Resource::Site
+                        | Resource::Message
+                ),
+                Self::Operator => matches!(
+                    resource,
+                    Resource::Dashboard | Resource::Log | Resource::DeviceKey | Resource::Metrics | Resource::Weather
+                ),
+                Self::User => false,
+            }
+    }
+}
+
+/// Whether somebody with these roles may do something. Unknown roles permit nothing.
+pub fn allows(roles: Option<&str>, resource: Resource, action: Action) -> bool {
+    roles
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|role| role.trim().parse::<Role>().ok())
+        .any(|role| role.allows(resource, action))
+}
+
+/// The same rules for the endpoints that administrate users.
+pub fn control() -> AccessControl {
+    Role::iter().fold(AccessControl::default(), |control, role| {
+        let permissions = Resource::iter().flat_map(|resource| resource.actions().iter().map(move |action| (resource, *action)));
+        permissions
+            .filter(|(resource, action)| role.allows(*resource, *action))
+            .fold(control.with_role(role.name()), |control, (resource, action)| {
+                control.grant(role.name(), resource.into(), action.into())
+            })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gives_every_role_what_it_needs() {
+        for (role, resource, action, expected) in [
+            ("admin", Resource::User, Action::SetRole, true),
+            ("admin", Resource::Mail, Action::Read, true),
+            ("editor", Resource::Post, Action::Delete, true),
+            ("editor", Resource::Log, Action::Read, false),
+            ("editor", Resource::User, Action::List, false),
+            ("operator", Resource::Log, Action::Delete, true),
+            ("operator", Resource::Mail, Action::Read, false),
+            ("operator", Resource::Session, Action::List, false),
+            ("editor,operator", Resource::Log, Action::Read, true),
+            ("user", Resource::Post, Action::Read, false),
+            ("Admin", Resource::Post, Action::Read, false),
+            ("", Resource::Post, Action::Read, false),
+        ] {
+            assert_eq!(allows(Some(role), resource, action), expected, "{role} {resource:?} {action:?}");
+        }
+        assert!(!allows(None, Resource::Dashboard, Action::Read));
+    }
+
+    #[test]
+    fn only_administrators_manage_users() {
+        for role in Role::iter().filter(|role| *role != Role::Admin) {
+            for resource in [Resource::User, Resource::Session, Resource::ApiToken] {
+                assert!(resource.actions().iter().all(|action| !role.allows(resource, *action)), "{role:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn has_no_actions_that_make_no_sense() {
+        assert!(!allows(Some("admin"), Resource::Post, Action::Ban));
+        assert!(!allows(Some("admin"), Resource::Dashboard, Action::Write));
+    }
+}

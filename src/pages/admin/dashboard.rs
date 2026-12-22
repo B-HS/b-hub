@@ -4,6 +4,7 @@ use sqlx::{FromRow, MySqlPool};
 
 use crate::{
     AppState,
+    access::{Action, Resource, action, resource},
     error::Result,
     pages::{
         format::{bytes, mono, or_dash, shortened, time},
@@ -27,7 +28,7 @@ struct Request {
     created_at: Timestamp,
 }
 
-async fn show(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn show(AdminPage(page, ..): AdminPage<resource::Dashboard, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let counts = sqlx::query!(
         r#"
         SELECT (SELECT COUNT(*) FROM user) AS "users!", (SELECT COUNT(*) FROM session) AS "sessions!",
@@ -92,6 +93,7 @@ async fn show(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> 
             (stat("Resumes", counts.resumes, None))
             (stat("Drive Assets", counts.assets, Some(bytes(counts.asset_bytes))))
         }
+        @if page.can(Resource::User, Action::List) {
         div.card {
             h2.card-title { "최근 가입 사용자" }
             (table(
@@ -105,6 +107,8 @@ async fn show(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> 
                 NO_DATA,
             ))
         }
+        }
+        @if page.can(Resource::Log, Action::Read) {
         div.card {
             h2.card-title { "최근 API 요청" }
             (table(
@@ -168,6 +172,7 @@ async fn show(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> 
                 ]),
                 "최근 로그 이벤트가 없습니다.",
             ))
+        }
         }
     };
     let heading = Heading {

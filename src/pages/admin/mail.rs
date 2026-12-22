@@ -9,6 +9,7 @@ use sqlx::{FromRow, MySqlPool, types::Json};
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::Result,
     extract::Id,
     mail::{EmailAddress, Mail},
@@ -54,7 +55,7 @@ struct AccountRow {
     created_at: Timestamp,
 }
 
-async fn accounts(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn accounts(AdminPage(page, ..): AdminPage<resource::Mail, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -119,7 +120,12 @@ async fn accounts(AdminPage(page): AdminPage, State(database): State<MySqlPool>)
     ))
 }
 
-async fn toggle_account(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, _: Form) -> Result<Response> {
+async fn toggle_account(
+    _: AdminPage<resource::Mail, action::Write>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    _: Form,
+) -> Result<Response> {
     sqlx::query!(
         "UPDATE mail_accounts SET is_active = NOT is_active, updated_at = ? WHERE id = ?",
         Timestamp::now(),
@@ -130,7 +136,7 @@ async fn toggle_account(AdminPage(_): AdminPage, State(database): State<MySqlPoo
     Ok(finish(ACCOUNTS, Ok(())))
 }
 
-async fn synchronize(AdminPage(_): AdminPage, State(mail): State<Mail>, Id(id): Id, _: Form) -> Response {
+async fn synchronize(_: AdminPage<resource::Mail, action::Write>, State(mail): State<Mail>, Id(id): Id, _: Form) -> Response {
     let outcome = mail.synchronize_for_owner(id).await.map_err(|error| {
         tracing::warn!(%error, account_id = id, "an administrator could not synchronize a mailbox");
         Problem::Sync
@@ -151,7 +157,7 @@ struct LogRow {
     created_at: Timestamp,
 }
 
-async fn logs(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn logs(AdminPage(page, ..): AdminPage<resource::Mail, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {
@@ -222,7 +228,7 @@ struct SessionRow {
     last_batch_at: Option<Timestamp>,
 }
 
-async fn sessions(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn sessions(AdminPage(page, ..): AdminPage<resource::Mail, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {
@@ -287,7 +293,7 @@ struct MessageRow {
     received_at: Option<Timestamp>,
 }
 
-async fn messages(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn messages(AdminPage(page, ..): AdminPage<resource::Mail, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {
@@ -365,7 +371,7 @@ struct UploadRow {
     created_at: Timestamp,
 }
 
-async fn uploads(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn uploads(AdminPage(page, ..): AdminPage<resource::Mail, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -424,7 +430,7 @@ async fn uploads(AdminPage(page): AdminPage, State(database): State<MySqlPool>) 
 }
 
 async fn delete_upload(
-    AdminPage(_): AdminPage,
+    _: AdminPage<resource::Mail, action::Delete>,
     State(database): State<MySqlPool>,
     State(storage): State<Storage>,
     Id(id): Id,

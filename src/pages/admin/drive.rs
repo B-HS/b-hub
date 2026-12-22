@@ -9,6 +9,7 @@ use sqlx::{FromRow, MySqlPool};
 
 use crate::{
     AppState,
+    access::{action, resource},
     drive::Drive,
     error::Result,
     extract::Id,
@@ -49,7 +50,7 @@ struct AssetRow {
     created_at: Timestamp,
 }
 
-async fn assets(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn assets(AdminPage(page, ..): AdminPage<resource::Drive, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -127,7 +128,7 @@ async fn assets(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -
     ))
 }
 
-async fn delete(AdminPage(_): AdminPage, State(drive): State<Drive>, Id(id): Id, _: Form) -> Result<Response> {
+async fn delete(_: AdminPage<resource::Drive, action::Delete>, State(drive): State<Drive>, Id(id): Id, _: Form) -> Result<Response> {
     drive.delete_asset_of_anyone(id).await?;
     Ok(finish(ASSETS, Ok(())))
 }
@@ -142,7 +143,7 @@ struct FolderRow {
     created_at: Timestamp,
 }
 
-async fn folders(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn folders(AdminPage(page, ..): AdminPage<resource::Drive, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let paging = page.filters.paging(30, 200);
     let listing = Listing {
         columns: "drive_folders.id, drive_folders.user_id, user.email AS user_email, drive_folders.parent_id, drive_folders.name, \
@@ -186,7 +187,7 @@ struct LogRow {
     created_at: Timestamp,
 }
 
-async fn logs(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn logs(AdminPage(page, ..): AdminPage<resource::Drive, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {

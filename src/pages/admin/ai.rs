@@ -9,6 +9,7 @@ use sqlx::{FromRow, MySqlPool};
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::Result,
     extract::Id,
     pages::{
@@ -48,7 +49,7 @@ struct ProviderRow {
     models_fetched_at: Option<Timestamp>,
 }
 
-async fn providers(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn providers(AdminPage(page, ..): AdminPage<resource::Ai, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let page = page.saying("처리되었습니다.");
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
@@ -136,7 +137,12 @@ async fn providers(AdminPage(page): AdminPage, State(database): State<MySqlPool>
     ))
 }
 
-async fn change_status(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, form: Form) -> Result<Response> {
+async fn change_status(
+    _: AdminPage<resource::Ai, action::Write>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    form: Form,
+) -> Result<Response> {
     let status = if form.text("status") == Some("active") {
         "active"
     } else {
@@ -153,7 +159,7 @@ async fn change_status(AdminPage(_): AdminPage, State(database): State<MySqlPool
     Ok(finish(form.return_to(Site::Admin, PROVIDERS), Ok(())))
 }
 
-async fn delete(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, form: Form) -> Result<Response> {
+async fn delete(_: AdminPage<resource::Ai, action::Delete>, State(database): State<MySqlPool>, Id(id): Id, form: Form) -> Result<Response> {
     sqlx::query!("DELETE FROM ai_providers WHERE id = ?", id).execute(&database).await?;
     Ok(finish(form.return_to(Site::Admin, PROVIDERS), Ok(())))
 }
@@ -170,7 +176,7 @@ struct SessionRow {
     created_at: Timestamp,
 }
 
-async fn sessions(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn sessions(AdminPage(page, ..): AdminPage<resource::Ai, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {
@@ -237,7 +243,7 @@ struct PromptRow {
     created_at: Timestamp,
 }
 
-async fn prompts(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn prompts(AdminPage(page, ..): AdminPage<resource::Ai, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {

@@ -1,9 +1,12 @@
-//! A Rust port of the parts of better-auth 1.7 that b-hub relies on: social sign-in, sessions and linked accounts.
+//! A Rust port of the parts of better-auth 1.7 that b-hub relies on: social sign-in, sessions, linked accounts and the
+//! administration of users.
 //!
 //! It stays compatible with the cookies, HTTP answers and database rows of the original library,
 //! so sessions and unfinished sign-ins survive switching between the two servers.
 
+mod access;
 mod account;
+mod admin;
 mod config;
 mod cookie;
 mod error;
@@ -14,6 +17,7 @@ mod provider;
 mod random;
 mod router;
 mod session;
+mod tokens;
 mod user;
 
 use std::sync::Arc;
@@ -22,6 +26,7 @@ use reqwest::{Method, RequestBuilder};
 use sqlx::MySqlPool;
 use url::Url;
 
+pub use access::AccessControl;
 pub use config::{AuthConfig, ProviderCredentials};
 pub use error::AuthError;
 pub use oauth::{SignIn, SignInRequest};

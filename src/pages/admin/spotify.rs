@@ -9,6 +9,7 @@ use sqlx::{FromRow, MySqlPool};
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::Result,
     extract::Id,
     pages::{
@@ -45,7 +46,7 @@ struct AccountRow {
     created_at: Timestamp,
 }
 
-async fn accounts(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn accounts(AdminPage(page, ..): AdminPage<resource::Spotify, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -103,7 +104,7 @@ struct KeyRow {
     last_used_at: Option<Timestamp>,
 }
 
-async fn keys(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn keys(AdminPage(page, ..): AdminPage<resource::Spotify, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -154,7 +155,12 @@ async fn keys(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> 
     ))
 }
 
-async fn revoke_key(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, _: Form) -> Result<Response> {
+async fn revoke_key(
+    _: AdminPage<resource::Spotify, action::Delete>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    _: Form,
+) -> Result<Response> {
     sqlx::query!("DELETE FROM spotify_api_keys WHERE id = ?", id)
         .execute(&database)
         .await?;
@@ -171,7 +177,10 @@ struct WidgetTokenRow {
     is_active: bool,
 }
 
-async fn widget_tokens(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn widget_tokens(
+    AdminPage(page, ..): AdminPage<resource::Spotify, action::Read>,
+    State(database): State<MySqlPool>,
+) -> Result<Response> {
     let paging = page.filters.paging(20, 100);
     let listing = Listing {
         columns: "id, user_id, spotify_account_id, token, name, is_active",
@@ -219,7 +228,12 @@ async fn widget_tokens(AdminPage(page): AdminPage, State(database): State<MySqlP
     ))
 }
 
-async fn toggle_widget_token(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, _: Form) -> Result<Response> {
+async fn toggle_widget_token(
+    _: AdminPage<resource::Spotify, action::Write>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    _: Form,
+) -> Result<Response> {
     sqlx::query!(
         "UPDATE spotify_widget_tokens SET is_active = NOT is_active, updated_at = ? WHERE id = ?",
         Timestamp::now(),

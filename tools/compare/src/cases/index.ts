@@ -5,6 +5,7 @@ import { adminServicesSuite } from './admin-services'
 import { aiSuite } from './ai'
 import { apiTokenSuite } from './api-tokens'
 import { authSuite } from './auth'
+import { authAdminSuite } from './auth-admin'
 import { blogPostsSuite } from './blog-posts'
 import { blogSiteSuite } from './blog-site'
 import { blogTaxonomySuite } from './blog-taxonomy'
@@ -25,6 +26,7 @@ import { weatherSuite } from './weather'
 export const SUITES: CompareSuite[] = [
     httpSuite,
     authSuite,
+    authAdminSuite,
     aiSuite,
     apiTokenSuite,
     blogTaxonomySuite,

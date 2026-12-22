@@ -9,6 +9,7 @@ use sqlx::{FromRow, MySqlPool};
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::{AppError, Result},
     pages::{
         admin::identity::{unnamed_user_link, user_link},
@@ -53,7 +54,7 @@ fn state(deleted_at: Option<Timestamp>) -> Html {
     }
 }
 
-async fn messages(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn messages(AdminPage(page, ..): AdminPage<resource::Message, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {
@@ -131,14 +132,24 @@ async fn messages(AdminPage(page): AdminPage, State(database): State<MySqlPool>)
     ))
 }
 
-async fn delete(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Path(id): Path<String>, form: Form) -> Result<Response> {
+async fn delete(
+    _: AdminPage<resource::Message, action::Delete>,
+    State(database): State<MySqlPool>,
+    Path(id): Path<String>,
+    form: Form,
+) -> Result<Response> {
     sqlx::query!("UPDATE messages SET deleted_at = ? WHERE id = ?", Timestamp::now(), id)
         .execute(&database)
         .await?;
     Ok(finish(form.return_to(Site::Admin, MESSAGES), Ok(())))
 }
 
-async fn restore(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Path(id): Path<String>, form: Form) -> Result<Response> {
+async fn restore(
+    _: AdminPage<resource::Message, action::Write>,
+    State(database): State<MySqlPool>,
+    Path(id): Path<String>,
+    form: Form,
+) -> Result<Response> {
     sqlx::query!("UPDATE messages SET deleted_at = NULL WHERE id = ?", id)
         .execute(&database)
         .await?;
@@ -152,7 +163,7 @@ struct FollowRow {
     created_at: Timestamp,
 }
 
-async fn follows(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn follows(AdminPage(page, ..): AdminPage<resource::Message, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let paging = page.filters.paging(30, 200);
     let listing = Listing {
         columns: "followerId AS follower_id, followingId AS following_id, created_at",
@@ -206,7 +217,11 @@ fn reactions(title: &str, nothing: &str, reactions: &[Reaction]) -> Html {
     }
 }
 
-async fn message(AdminPage(page): AdminPage, State(database): State<MySqlPool>, Path(id): Path<String>) -> Result<Response> {
+async fn message(
+    AdminPage(page, ..): AdminPage<resource::Message, action::Read>,
+    State(database): State<MySqlPool>,
+    Path(id): Path<String>,
+) -> Result<Response> {
     let message = sqlx::query!(
         "
         SELECT messages.userId AS user_id, user.email AS `email?`, messages.body, messages.replyToId AS reply_to_id,

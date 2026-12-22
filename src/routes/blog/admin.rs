@@ -9,12 +9,13 @@ use sqlx::MySqlPool;
 
 use crate::{
     AppState,
+    access::{action, resource},
     blog::{
         Blog, DeletedPost, PostChanges, PostCounts, PostEditor, PostOverview, SiteLinkReplacement, SiteLinks, SiteSettings,
         SiteSettingsReplacement, WrittenPost,
     },
     error::{AppError, Result},
-    extract::{AdminUser, Id, ValidJson},
+    extract::{Id, Permitted, ValidJson},
     response::Success,
     time::Timestamp,
 };
@@ -95,7 +96,7 @@ struct ChangedComment {
     post_id: i32,
 }
 
-async fn users(_: AdminUser, State(database): State<MySqlPool>) -> Result<Success<Users>> {
+async fn users(_: Permitted<resource::User, action::List>, State(database): State<MySqlPool>) -> Result<Success<Users>> {
     let users = sqlx::query_as!(
         UserOverview,
         r#"
@@ -112,30 +113,34 @@ async fn users(_: AdminUser, State(database): State<MySqlPool>) -> Result<Succes
     Ok(Success(Users { users }))
 }
 
-async fn remove_user(_: AdminUser, State(database): State<MySqlPool>, Id(id): Id<String>) -> Result<Success<DeletedUser>> {
+async fn remove_user(
+    _: Permitted<resource::User, action::Delete>,
+    State(database): State<MySqlPool>,
+    Id(id): Id<String>,
+) -> Result<Success<DeletedUser>> {
     sqlx::query!("DELETE FROM user WHERE id = ?", id).execute(&database).await?;
     Ok(Success(DeletedUser { id }))
 }
 
-async fn posts(_: AdminUser, State(blog): State<Blog>) -> Result<Success<Posts>> {
+async fn posts(_: Permitted<resource::Post, action::Read>, State(blog): State<Blog>) -> Result<Success<Posts>> {
     let posts = blog.post_overviews().await?;
     Ok(Success(Posts { posts }))
 }
 
-async fn post_counts(_: AdminUser, State(blog): State<Blog>) -> Result<Success<PostCounts>> {
+async fn post_counts(_: Permitted<resource::Post, action::Read>, State(blog): State<Blog>) -> Result<Success<PostCounts>> {
     Ok(Success(blog.count_posts().await?))
 }
 
-async fn post(_: AdminUser, State(blog): State<Blog>, Id(id): Id) -> Result<Success<PostEditor>> {
+async fn post(_: Permitted<resource::Post, action::Read>, State(blog): State<Blog>, Id(id): Id) -> Result<Success<PostEditor>> {
     blog.post_editor(id).await.map(Success)
 }
 
-async fn remove_post(_: AdminUser, State(blog): State<Blog>, Id(id): Id) -> Result<Success<DeletedPost>> {
+async fn remove_post(_: Permitted<resource::Post, action::Delete>, State(blog): State<Blog>, Id(id): Id) -> Result<Success<DeletedPost>> {
     blog.delete_post(id).await.map(Success)
 }
 
 async fn hide_post(
-    _: AdminUser,
+    _: Permitted<resource::Post, action::Write>,
     State(blog): State<Blog>,
     Id(id): Id,
     ValidJson(Visibility { is_hide }): ValidJson<Visibility>,
@@ -143,7 +148,7 @@ async fn hide_post(
     blog.update_post(id, PostChanges::hide(is_hide)).await.map(Success)
 }
 
-async fn comments(_: AdminUser, State(database): State<MySqlPool>) -> Result<Success<Comments>> {
+async fn comments(_: Permitted<resource::Comment, action::Read>, State(database): State<MySqlPool>) -> Result<Success<Comments>> {
     let comments = sqlx::query_as!(
         CommentOverview,
         r#"
@@ -169,7 +174,7 @@ async fn post_of_comment(database: &MySqlPool, id: i32) -> Result<i32> {
 }
 
 async fn hide_comment(
-    _: AdminUser,
+    _: Permitted<resource::Comment, action::Write>,
     State(database): State<MySqlPool>,
     Id(id): Id,
     ValidJson(Visibility { is_hide }): ValidJson<Visibility>,
@@ -190,7 +195,11 @@ async fn hide_comment(
     }))
 }
 
-async fn remove_comment(_: AdminUser, State(database): State<MySqlPool>, Id(id): Id) -> Result<Success<ChangedComment>> {
+async fn remove_comment(
+    _: Permitted<resource::Comment, action::Delete>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+) -> Result<Success<ChangedComment>> {
     let post_id = post_of_comment(&database, id).await?;
     sqlx::query!("DELETE FROM comments WHERE commentId = ?", id)
         .execute(&database)
@@ -202,24 +211,24 @@ async fn remove_comment(_: AdminUser, State(database): State<MySqlPool>, Id(id):
     }))
 }
 
-async fn site_links(_: AdminUser, State(blog): State<Blog>) -> Result<Success<SiteLinks>> {
+async fn site_links(_: Permitted<resource::Site, action::Read>, State(blog): State<Blog>) -> Result<Success<SiteLinks>> {
     blog.site_links_for_admin().await.map(Success)
 }
 
 async fn replace_site_links(
-    _: AdminUser,
+    _: Permitted<resource::Site, action::Write>,
     State(blog): State<Blog>,
     ValidJson(replacement): ValidJson<SiteLinkReplacement>,
 ) -> Result<Success<SiteLinks>> {
     blog.replace_site_links(replacement).await.map(Success)
 }
 
-async fn site_settings(_: AdminUser, State(blog): State<Blog>) -> Result<Success<SiteSettings>> {
+async fn site_settings(_: Permitted<resource::Site, action::Read>, State(blog): State<Blog>) -> Result<Success<SiteSettings>> {
     blog.site_settings_for_admin().await.map(Success)
 }
 
 async fn replace_site_settings(
-    _: AdminUser,
+    _: Permitted<resource::Site, action::Write>,
     State(blog): State<Blog>,
     ValidJson(replacement): ValidJson<SiteSettingsReplacement>,
 ) -> Result<Success<SiteSettings>> {

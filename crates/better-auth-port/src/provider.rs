@@ -2,6 +2,7 @@ use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{Method, header::ACCEPT};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use url::Url;
 
 use crate::{Auth, ProviderCredentials};
@@ -24,6 +25,7 @@ pub(crate) struct Tokens {
     pub refresh_token: Option<String>,
     pub id_token: Option<String>,
     pub access_token_expires_at: Option<DateTime<Utc>>,
+    pub refresh_token_expires_at: Option<DateTime<Utc>>,
     /// Granted permissions, separated by commas.
     pub scope: Option<String>,
 }
@@ -53,6 +55,8 @@ pub(crate) enum ProviderError {
     Request(#[from] reqwest::Error),
     #[error("the provider refused: {0}")]
     Refused(String),
+    #[error("the profile is unreadable")]
+    UnreadableProfile,
     #[error("the identity token is unreadable")]
     InvalidIdToken,
 }
@@ -63,6 +67,7 @@ struct TokenResponse {
     refresh_token: Option<String>,
     id_token: Option<String>,
     expires_in: Option<i64>,
+    refresh_token_expires_in: Option<i64>,
     scope: Option<String>,
     error: Option<String>,
 }
@@ -151,11 +156,13 @@ impl ProviderId {
 
 impl From<TokenResponse> for Tokens {
     fn from(response: TokenResponse) -> Self {
+        let in_seconds = |seconds: i64| Utc::now() + TimeDelta::seconds(seconds);
         Self {
             access_token: response.access_token,
             refresh_token: response.refresh_token,
             id_token: response.id_token,
-            access_token_expires_at: response.expires_in.map(|seconds| Utc::now() + TimeDelta::seconds(seconds)),
+            access_token_expires_at: response.expires_in.map(in_seconds),
+            refresh_token_expires_at: response.refresh_token_expires_in.map(in_seconds),
             scope: response.scope.map(|scope| scope.replace(' ', ",")),
         }
     }
@@ -207,10 +214,33 @@ impl Auth {
             ("client_id", &credentials.client_id),
             ("client_secret", &credentials.client_secret),
         ];
+        self.request_tokens(provider, &form).await
+    }
+
+    pub(crate) async fn refresh_tokens(
+        &self,
+        provider: ProviderId,
+        credentials: &ProviderCredentials,
+        refresh_token: &str,
+    ) -> Result<Tokens, ProviderError> {
+        let form = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", &credentials.client_id),
+            ("client_secret", &credentials.client_secret),
+        ];
+        let tokens = self.request_tokens(provider, &form).await?;
+        if tokens.access_token.as_deref().is_none_or(str::is_empty) {
+            return Err(ProviderError::Refused("no access token".to_owned()));
+        }
+        Ok(tokens)
+    }
+
+    async fn request_tokens(&self, provider: ProviderId, form: &[(&str, &str)]) -> Result<Tokens, ProviderError> {
         let endpoint = Url::parse(provider.token_endpoint()).expect("the endpoints are valid addresses");
         let response = (self.request)(Method::POST, endpoint)
             .header(ACCEPT, "application/json")
-            .form(&form)
+            .form(form)
             .send()
             .await?;
         let response: TokenResponse = response.error_for_status()?.json().await?;
@@ -221,18 +251,29 @@ impl Auth {
     }
 
     pub(crate) async fn fetch_profile(&self, provider: ProviderId, tokens: &Tokens) -> Result<Profile, ProviderError> {
+        let (profile, _) = self.fetch_identity(provider, tokens).await?;
+        Ok(profile)
+    }
+
+    /// Returns who a user is, together with everything the provider says about them.
+    pub(crate) async fn fetch_identity(&self, provider: ProviderId, tokens: &Tokens) -> Result<(Profile, Value), ProviderError> {
         match provider {
             ProviderId::Github => {
                 let token = tokens.access_token.as_deref().unwrap_or_default();
-                let (user, emails) = tokio::try_join!(
-                    self.fetch_github::<GithubUser>("https://api.github.com/user", token),
+                let (mut data, emails) = tokio::try_join!(
+                    self.fetch_github::<Value>("https://api.github.com/user", token),
                     self.fetch_github::<Vec<GithubEmail>>("https://api.github.com/user/emails", token)
                 )?;
-                Ok(user.into_profile(&emails))
+                let user = GithubUser::deserialize(&data).map_err(|_| ProviderError::UnreadableProfile)?;
+                let profile = user.into_profile(&emails);
+                data["email"] = profile.email.clone().into();
+                Ok((profile, data))
             }
             ProviderId::Google => {
                 let token = tokens.id_token.as_deref().ok_or(ProviderError::InvalidIdToken)?;
-                read_claims::<GoogleClaims>(token).map(Profile::from)
+                let data: Value = read_claims(token)?;
+                let claims = GoogleClaims::deserialize(&data).map_err(|_| ProviderError::InvalidIdToken)?;
+                Ok((claims.into(), data))
             }
         }
     }

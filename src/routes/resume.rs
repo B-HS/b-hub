@@ -7,8 +7,9 @@ use serde::Serialize;
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::Result,
-    extract::{AdminUser, CurrentUser, Id, ValidJson, ValidQuery},
+    extract::{CurrentUser, Id, Permitted, ValidJson, ValidQuery},
     response::{Page, Success},
     resume::{NewResume, PublicWebResume, Resume, ResumeChanges, ResumeFilter, Resumes, WebResume},
 };
@@ -79,7 +80,11 @@ async fn show_public_web(State(resumes): State<Resumes>) -> Result<Success<Publi
     resumes.public_web().await.map(Success)
 }
 
-async fn update_web(_: AdminUser, State(resumes): State<Resumes>, ValidJson(resume): ValidJson<WebResume>) -> Result<Success<Done>> {
+async fn update_web(
+    _: Permitted<resource::Resume, action::Write>,
+    State(resumes): State<Resumes>,
+    ValidJson(resume): ValidJson<WebResume>,
+) -> Result<Success<Done>> {
     resumes.update_web(resume).await?;
     Ok(Success(DONE))
 }

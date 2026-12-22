@@ -8,6 +8,7 @@ use maud::{Html, html};
 
 use crate::{
     AppState,
+    access::{action, resource},
     blog::{Blog, Direction, ToolContent, ToolRow},
     error::Result,
     extract::Id,
@@ -65,7 +66,7 @@ fn fields(tool: Option<&ToolRow>) -> Html {
     }
 }
 
-async fn tools(AdminPage(page): AdminPage, State(blog): State<Blog>) -> Result<Response> {
+async fn tools(AdminPage(page, ..): AdminPage<resource::Site, action::Read>, State(blog): State<Blog>) -> Result<Response> {
     let tools = blog.tool_rows().await?;
     let is_neighbor = |index: Option<usize>, section: &str| {
         index
@@ -148,14 +149,14 @@ fn entered(form: &Form) -> Option<ToolContent> {
     ToolContent::new(field("slug"), field("section"), field("label"), field("href"), field("icon"))
 }
 
-async fn create(AdminPage(_): AdminPage, State(blog): State<Blog>, form: Form) -> Response {
+async fn create(_: AdminPage<resource::Site, action::Write>, State(blog): State<Blog>, form: Form) -> Response {
     let Some(tool) = entered(&form) else {
         return finish(TOOLS, Err(Problem::Validation));
     };
     finish(TOOLS, blog.create_tool(&tool).await.map_err(Problem::from))
 }
 
-async fn edit(AdminPage(page): AdminPage, State(blog): State<Blog>, Id(id): Id) -> Response {
+async fn edit(AdminPage(page, ..): AdminPage<resource::Site, action::Read>, State(blog): State<Blog>, Id(id): Id) -> Response {
     let tool = match blog.tool_row(id).await {
         Ok(tool) => tool,
         Err(error) => return finish(TOOLS, Err(error.into())),
@@ -181,7 +182,7 @@ async fn edit(AdminPage(page): AdminPage, State(blog): State<Blog>, Id(id): Id) 
     page.show(&heading, &content)
 }
 
-async fn update(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, form: Form) -> Response {
+async fn update(_: AdminPage<resource::Site, action::Write>, State(blog): State<Blog>, Id(id): Id, form: Form) -> Response {
     let edit_path = format!("{TOOLS}/{id}/edit");
     let Some(tool) = entered(&form) else {
         return finish(&edit_path, Err(Problem::Validation));
@@ -192,22 +193,22 @@ async fn update(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, f
     }
 }
 
-async fn move_up(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, _: Form) -> Result<Response> {
+async fn move_up(_: AdminPage<resource::Site, action::Write>, State(blog): State<Blog>, Id(id): Id, _: Form) -> Result<Response> {
     blog.move_tool(id, Direction::Up).await?;
     Ok(finish(TOOLS, Ok(())))
 }
 
-async fn move_down(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, _: Form) -> Result<Response> {
+async fn move_down(_: AdminPage<resource::Site, action::Write>, State(blog): State<Blog>, Id(id): Id, _: Form) -> Result<Response> {
     blog.move_tool(id, Direction::Down).await?;
     Ok(finish(TOOLS, Ok(())))
 }
 
-async fn toggle(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, _: Form) -> Result<Response> {
+async fn toggle(_: AdminPage<resource::Site, action::Write>, State(blog): State<Blog>, Id(id): Id, _: Form) -> Result<Response> {
     blog.toggle_tool(id).await?;
     Ok(finish(TOOLS, Ok(())))
 }
 
-async fn delete(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, _: Form) -> Result<Response> {
+async fn delete(_: AdminPage<resource::Site, action::Delete>, State(blog): State<Blog>, Id(id): Id, _: Form) -> Result<Response> {
     blog.delete_tool(id).await?;
     Ok(finish(TOOLS, Ok(())))
 }

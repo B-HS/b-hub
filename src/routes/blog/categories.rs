@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
 
 use crate::{
+    access::{action, resource},
     error::Result,
-    extract::{AdminUser, ValidJson},
+    extract::{Permitted, ValidJson},
     response::Success,
 };
 
@@ -60,7 +61,7 @@ pub async fn list(State(database): State<MySqlPool>) -> Result<Success<CategoryL
 }
 
 pub async fn create(
-    _: AdminUser,
+    _: Permitted<resource::Taxonomy, action::Write>,
     State(database): State<MySqlPool>,
     ValidJson(NewCategory { category }): ValidJson<NewCategory>,
 ) -> Result<Success<Category>> {

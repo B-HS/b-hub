@@ -18,8 +18,9 @@ use serde_json::Value;
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::{AppError, ErrorReport, Result},
-    extract::{AdminUser, CurrentUser, ForwardedFor, Id, ValidJson, ValidQuery},
+    extract::{CurrentUser, ForwardedFor, Id, Permitted, ValidJson, ValidQuery},
     response::Success,
     state::SharedKma,
     weather::{
@@ -293,7 +294,7 @@ async fn delete_key(CurrentUser(user): CurrentUser, State(keys): State<WeatherKe
 }
 
 async fn set_key_limit(
-    _: AdminUser,
+    _: Permitted<resource::Weather, action::Write>,
     State(keys): State<WeatherKeys>,
     Id(id): Id,
     ValidJson(limit): ValidJson<KeyLimit>,

@@ -5,7 +5,7 @@ use better_auth_port::{Auth, AuthConfig};
 use sqlx::{Connection, MySqlPool, mysql::MySqlPoolOptions};
 
 use crate::{
-    Config, PublicUrl,
+    Config, PublicUrl, access,
     ai::Ai,
     api_token::ApiTokens,
     background::Background,
@@ -140,6 +140,7 @@ impl AppState {
             trusted_origins: config.trusted_origins,
             github: config.github,
             google: config.google,
+            access: access::control(),
         };
         let metrics = match &config.mongodb_uri {
             Some(uri) => {

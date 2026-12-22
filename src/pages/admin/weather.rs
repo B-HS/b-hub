@@ -9,6 +9,7 @@ use sqlx::{FromRow, MySqlPool};
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::Result,
     extract::Id,
     pages::{
@@ -46,7 +47,7 @@ struct KeyRow {
     last_used_at: Option<Timestamp>,
 }
 
-async fn keys(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn keys(AdminPage(page, ..): AdminPage<resource::Weather, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -102,7 +103,12 @@ async fn keys(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> 
     ))
 }
 
-async fn revoke_key(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, _: Form) -> Result<Response> {
+async fn revoke_key(
+    _: AdminPage<resource::Weather, action::Delete>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    _: Form,
+) -> Result<Response> {
     sqlx::query!("DELETE FROM weather_api_key WHERE id = ?", id)
         .execute(&database)
         .await?;
@@ -120,7 +126,7 @@ struct LogRow {
     created_at: Timestamp,
 }
 
-async fn logs(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn logs(AdminPage(page, ..): AdminPage<resource::Weather, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {
@@ -177,7 +183,7 @@ async fn logs(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> 
     ))
 }
 
-async fn cache(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn cache(AdminPage(page, ..): AdminPage<resource::Weather, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let counts = sqlx::query!(
         "
         SELECT (SELECT COUNT(*) FROM weather_current) AS `current!: i64`,
@@ -239,7 +245,7 @@ async fn cache(AdminPage(page): AdminPage, State(database): State<MySqlPool>) ->
 }
 
 async fn drop_grid(
-    AdminPage(_): AdminPage,
+    _: AdminPage<resource::Weather, action::Delete>,
     State(database): State<MySqlPool>,
     Path((nx, ny)): Path<(i32, i32)>,
     _: Form,
