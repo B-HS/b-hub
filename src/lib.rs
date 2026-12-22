@@ -1,5 +1,6 @@
 mod background;
 mod blog;
+mod calendar;
 mod config;
 mod drive;
 mod error;
@@ -9,6 +10,7 @@ mod logs;
 mod metrics;
 mod middleware;
 mod outbound;
+mod public_url;
 mod rate_limit;
 mod response;
 mod routes;
@@ -16,8 +18,10 @@ mod state;
 mod storage;
 mod time;
 mod token;
+mod uri;
 mod weather;
 
 pub use config::{Config, ConfigError};
+pub use public_url::PublicUrl;
 pub use routes::router;
 pub use state::{AppState, StartError, UploadServer};

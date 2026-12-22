@@ -14,7 +14,7 @@ use crate::{
 };
 
 const STATE_COOKIE: &str = "state";
-const STATE_COOKIE_LIFETIME: Duration = Duration::from_secs(5 * 60);
+const STATE_COOKIE_LIFETIME: Duration = Duration::from_mins(5);
 const STATE_LIFETIME: TimeDelta = TimeDelta::minutes(10);
 const STATE_LENGTH: usize = 32;
 const CODE_VERIFIER_LENGTH: usize = 128;

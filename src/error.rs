@@ -93,6 +93,28 @@ pub enum AppError {
     #[strum(props(status = 404))]
     MetricsDeviceNotFound,
 
+    #[error("캘린더 이벤트를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    CalendarEventNotFound,
+    #[error("캘린더 구독을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    CalendarSubscriptionNotFound,
+    #[error("ICS 데이터 파싱에 실패했습니다")]
+    #[strum(props(status = 422))]
+    CalendarIcsParseFailed,
+    #[error("ICS 데이터가 크기 제한을 초과했습니다")]
+    #[strum(props(status = 413))]
+    CalendarIcsTooLarge,
+    #[error("캘린더 그룹을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    CalendarGroupNotFound,
+    #[error("이벤트가 있는 그룹은 삭제할 수 없습니다")]
+    #[strum(props(status = 409))]
+    CalendarGroupHasEvents,
+    #[error("유효하지 않은 날짜 범위입니다")]
+    #[strum(props(status = 400))]
+    CalendarInvalidDateRange,
+
     #[error("파일을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     DriveAssetNotFound,

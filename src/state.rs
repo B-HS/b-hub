@@ -5,9 +5,10 @@ use better_auth_port::{Auth, AuthConfig};
 use sqlx::{Connection, MySqlPool, mysql::MySqlPoolOptions};
 
 use crate::{
-    Config,
+    Config, PublicUrl,
     background::Background,
     blog::Blog,
+    calendar::Calendar,
     drive::{Drive, GoogleDrive},
     logs::Logs,
     metrics::Metrics,
@@ -44,7 +45,9 @@ pub struct AppState {
     pub logs: Logs,
     pub upload_server: Arc<UploadServer>,
     pub limits: Arc<RateLimits>,
+    pub public_url: PublicUrl,
     pub blog: Blog,
+    pub calendar: Calendar,
     pub drive: Drive,
     pub kma: SharedKma,
     pub weather_keys: WeatherKeys,
@@ -84,6 +87,7 @@ impl AppState {
             config.google.clone(),
             config.google_drive_root_folder_id,
         );
+        let public_url = PublicUrl::new(&config.base_url);
         let auth_config = AuthConfig {
             base_url: config.base_url,
             secret: config.auth_secret,
@@ -114,6 +118,8 @@ impl AppState {
                 secret: config.upload_server_secret,
             }),
             limits: Arc::default(),
+            public_url,
+            calendar: Calendar::new(database.clone(), background.clone()),
             blog: Blog::new(database.clone(), background.clone(), storage.clone()),
             drive: Drive::new(database.clone(), background.clone(), storage.clone(), google_drive),
             storage,

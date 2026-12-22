@@ -151,3 +151,22 @@ INSERT INTO `cloud_assets` (`id`, `user_id`, `s3_key`, `original_name`, `mime_ty
     (6, 'compare-user-admin', 'users/compare-user-admin/f/admin.txt', 'admin.txt', 'text/plain', 30, 'hash-1', 'compare-folder-admin', NULL, 0, 'ready', NULL, 'gd-6', 'L1,L3', 0, NOW(3), '2026-04-06 00:00:00.000', '2026-04-06 00:00:00.000'),
     (7, 'compare-user-normal', 'users/compare-user-normal/g/deep.txt', 'deep.txt', 'text/plain', 40, 'hash-7', 'compare-folder-2026', NULL, 0, 'ready', NULL, NULL, 'L1', 0, NOW(3), '2026-04-07 00:00:00.000', '2026-04-07 00:00:00.000'),
     (8, 'compare-user-normal', 'users/compare-user-normal/h/fresh.bin', 'fresh.bin', 'application/octet-stream', 50, 'hash-8', NULL, NULL, 0, 'uploading', 'token-8', NULL, '', 0, NULL, DATE_ADD(DATE(NOW()), INTERVAL 1 DAY), '2026-04-08 00:00:00.000');
+
+UPDATE `user` SET `timezone` = 'America/New_York' WHERE `id` = 'compare-user-admin';
+
+INSERT INTO `calendar_group` (`id`, `user_id`, `name`, `color`, `sort_order`, `is_visible`, `created_at`, `updated_at`) VALUES
+    ('compare-group-work', 'compare-user-normal', '업무', '#ff0000', 1, 1, '2026-05-01 00:00:00.000', '2026-05-01 00:00:00.000'),
+    ('compare-group-home', 'compare-user-normal', '집', 'blue', 0, 0, '2026-05-02 00:00:00.000', '2026-05-02 00:00:00.000'),
+    ('compare-group-admin', 'compare-user-admin', '관리', 'green', 0, 1, '2026-05-03 00:00:00.000', '2026-05-03 00:00:00.000');
+
+INSERT INTO `calendar_event` (`id`, `user_id`, `uid`, `summary`, `description`, `location`, `dtstart`, `dtend`, `is_all_day`, `rrule`, `exdate`, `status`, `transp`, `priority`, `categories`, `color`, `group_id`, `sequence`, `dtstamp`, `created_at`, `updated_at`) VALUES
+    ('compare-event-1', 'compare-user-normal', 'meeting-1@b-calendar', '회의; "주간", 정리', '첫 줄\n둘째 줄 & <끝>', '서울, 강남', '2026-05-04 10:00:00', '2026-05-04 11:30:00', 0, NULL, NULL, 'TENTATIVE', 'OPAQUE', 5, '["업무, 회의", "중요"]', '#123456', 'compare-group-work', 2, '2026-05-01 00:00:00', '2026-05-01 00:00:00.000', '2026-05-01 01:02:03.456'),
+    ('compare-event-2', 'compare-user-normal', 'holiday-2', '휴가', NULL, NULL, '2026-05-10 00:00:00', '2026-05-13 00:00:00', 1, NULL, '["20260511T000000Z"]', 'CONFIRMED', 'TRANSPARENT', NULL, NULL, NULL, NULL, 0, '2026-05-02 00:00:00', '2026-05-02 00:00:00.000', '2026-05-02 00:00:00.000'),
+    ('compare-event-3', 'compare-user-normal', 'weekly-3@b-calendar', '반복', NULL, NULL, '2026-05-05 09:00:00', '2026-05-05 09:30:00', 0, '{"freq": "WEEKLY", "interval": 1, "byDay": ["TU", "TH"], "until": "2026-06-30T00:00:00.000Z"}', '["20260507T090000"]', 'CONFIRMED', 'OPAQUE', 0, NULL, NULL, 'compare-group-home', 0, '2026-05-03 00:00:00', '2026-05-03 00:00:00.000', '2026-05-03 00:00:00.000'),
+    ('compare-event-4', 'compare-user-normal', 'birthday-4', '생일', NULL, NULL, '2020-05-20 00:00:00', '2020-05-21 00:00:00', 1, '{"freq": "YEARLY"}', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, '2026-05-04 00:00:00', '2026-05-04 00:00:00.000', '2026-05-04 00:00:00.000'),
+    ('compare-event-5', 'compare-user-admin', 'admin-5', '관리자 일정', NULL, NULL, '2026-05-04 10:00:00', '2026-05-04 11:00:00', 0, NULL, NULL, 'CONFIRMED', 'OPAQUE', NULL, NULL, NULL, 'compare-group-admin', 0, '2026-05-05 00:00:00', '2026-05-05 00:00:00.000', '2026-05-05 00:00:00.000');
+
+INSERT INTO `calendar_subscription` (`id`, `user_id`, `token`, `ics_token`, `name`, `is_active`, `ctag`, `last_accessed_at`, `created_at`, `updated_at`) VALUES
+    ('compare-subscription-user', 'compare-user-normal', 'caldav-token-user', 'ics-token-user', 'Schedule', 1, 'momk4jnk', NULL, '2026-05-01 00:00:00.000', '2026-05-01 00:00:00.000'),
+    ('compare-subscription-admin', 'compare-user-admin', 'caldav-token-admin', 'ics-token-admin', NULL, 1, '0', '2036-01-01 00:00:00', '2026-05-01 00:00:00.000', '2026-05-01 00:00:00.000'),
+    ('compare-subscription-banned', 'compare-user-banned', 'caldav-token-off', 'ics-token-off', 'Off', 0, '0', NULL, '2026-05-01 00:00:00.000', '2026-05-01 00:00:00.000');

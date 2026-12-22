@@ -62,7 +62,7 @@ export const createDatabaseReader = (side: Side) => {
             FROM performance_schema.events_statements_summary_by_user_by_event_name
             WHERE USER = ${database}
               AND (EVENT_NAME = 'statement/com/Execute' OR EVENT_NAME LIKE 'statement/sql/%')
-              AND EVENT_NAME NOT IN ('statement/sql/set_option', 'statement/sql/prepare_sql', 'statement/sql/execute_sql')`
+              AND EVENT_NAME NOT IN ('statement/sql/begin', 'statement/sql/commit', 'statement/sql/rollback', 'statement/sql/set_option', 'statement/sql/prepare_sql', 'statement/sql/execute_sql')`
         return Number(row?.count ?? 0)
     }
 

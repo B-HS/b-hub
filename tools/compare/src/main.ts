@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { CACHE_DIR, SIDES, type Side } from './config'
 import { createDatabaseReader, resetDatabases } from './database'
 import { createMongoReader } from './mongo'
-import { FIRST_ERROR_STATUS, compareResponses, compareTables, findChangedRows, type Difference, type TableRows } from './diff'
+import { FIRST_ERROR_STATUS, MISSING, compareResponses, compareTables, findChangedRows, type Difference, type TableRows } from './diff'
 import { buildOrigin, startServer } from './servers'
 import { createSessionCookie } from './session'
 import { MISSING_CONTENT_TYPE_HEADER } from './platform'
@@ -86,7 +86,11 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
 
 type RunResult = Awaited<ReturnType<Awaited<ReturnType<typeof createSideContext>>['run']>>
 
-const findDifferences = ({ intended, normalize = [], ignoredTables = [], ignoredRequests }: CompareCase, origin: RunResult, rust: RunResult) => {
+const findDifferences = (
+    { intended, normalize = [], additions = [], ignoredTables = [], ignoredRequests }: CompareCase,
+    origin: RunResult,
+    rust: RunResult,
+) => {
     if (intended && !isSelfCheck) {
         const { status, reason } = intended
         return rust.response.status === status ? [] : [{ field: `status (${reason})`, origin: String(status), rust: String(rust.response.status) }]
@@ -97,7 +101,9 @@ const findDifferences = ({ intended, normalize = [], ignoredTables = [], ignored
             : []
     return [
         ...statementDifference,
-        ...compareResponses(origin.response, rust.response, normalize, origin.method),
+        ...compareResponses(origin.response, rust.response, normalize, origin.method).filter(
+            ({ field, origin: value }) => !(value === MISSING && additions.includes(field)),
+        ),
         ...compareTables(origin.changes, rust.changes, [...DATABASE_NORMALIZERS, ...normalize]).filter(
             ({ field }) => !ignoredTables.some((table) => field === `table ${table}`),
         ),

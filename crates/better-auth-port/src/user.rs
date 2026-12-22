@@ -31,7 +31,13 @@ pub struct User {
 #[derive(Debug, PartialEq)]
 pub(crate) struct UserChanges {
     name: Option<String>,
-    image: Option<Option<String>>,
+    image: Option<ProfileImage>,
+}
+
+#[derive(Debug, PartialEq)]
+enum ProfileImage {
+    Removed,
+    At(String),
 }
 
 impl UserChanges {
@@ -49,8 +55,8 @@ impl UserChanges {
         };
         let image = match body.get("image") {
             None => None,
-            Some(Value::Null) => Some(None),
-            Some(Value::String(image)) => Some(Some(image.clone())),
+            Some(Value::Null) => Some(ProfileImage::Removed),
+            Some(Value::String(image)) => Some(ProfileImage::At(image.clone())),
             Some(_) => return Err(AuthError::InvalidInput("image must be a string".to_owned())),
         };
         if name.is_none() && image.is_none() {
@@ -65,11 +71,15 @@ impl Auth {
     pub(crate) async fn update_user(&self, headers: &HeaderMap, changes: UserChanges) -> Result<String, AuthError> {
         let current = self.require_session(headers).await?;
         let is_image_changed = changes.image.is_some();
+        let image = match changes.image {
+            Some(ProfileImage::At(url)) => Some(url),
+            Some(ProfileImage::Removed) | None => None,
+        };
         sqlx::query!(
             "UPDATE user SET name = COALESCE(?, name), image = IF(?, ?, image), updated_at = ? WHERE id = ?",
             changes.name,
             is_image_changed,
-            changes.image.flatten(),
+            image,
             Utc::now(),
             current.user.id
         )
@@ -85,24 +95,24 @@ mod tests {
 
     use super::*;
 
-    fn parse(body: Value) -> Result<UserChanges, AuthError> {
+    fn parse(body: &Value) -> Result<UserChanges, AuthError> {
         UserChanges::parse(body.as_object().unwrap())
     }
 
     #[test]
     fn accepts_the_name_and_the_image() {
-        let changes = parse(json!({ "name": "a", "image": null, "unknown": 1 })).unwrap();
-        assert_eq!((changes.name.as_deref(), changes.image), (Some("a"), Some(None)));
+        let changes = parse(&json!({ "name": "a", "image": null, "unknown": 1 })).unwrap();
+        assert_eq!((changes.name.as_deref(), changes.image), (Some("a"), Some(ProfileImage::Removed)));
     }
 
     #[test]
     fn refuses_everything_users_must_not_change() {
         assert!(matches!(
-            parse(json!({ "name": "a", "email": "b" })),
+            parse(&json!({ "name": "a", "email": "b" })),
             Err(AuthError::EmailNotUpdatable)
         ));
-        assert!(matches!(parse(json!({ "role": "admin" })), Err(AuthError::FieldNotAllowed(field)) if field == "role"));
-        assert!(matches!(parse(json!({ "unknown": 1 })), Err(AuthError::InvalidInput(_))));
-        assert!(matches!(parse(json!({ "name": 1 })), Err(AuthError::InvalidInput(_))));
+        assert!(matches!(parse(&json!({ "role": "admin" })), Err(AuthError::FieldNotAllowed(field)) if field == "role"));
+        assert!(matches!(parse(&json!({ "unknown": 1 })), Err(AuthError::InvalidInput(_))));
+        assert!(matches!(parse(&json!({ "name": 1 })), Err(AuthError::InvalidInput(_))));
     }
 }

@@ -1,5 +1,7 @@
 mod api_tokens;
 mod blog;
+mod caldav;
+mod calendar;
 mod drive;
 mod health;
 mod logs;
@@ -34,6 +36,7 @@ pub fn router(state: AppState) -> Router {
             get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),
         )
         .nest("/blog", blog::router(state.clone()))
+        .nest("/calendar", calendar::router())
         .nest("/drive", drive::router())
         .nest("/logs", logs::router())
         .nest("/metrics", metrics::router())
@@ -45,6 +48,8 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .nest("/api", api)
+        .merge(caldav::router())
+        .route("/", caldav::discovery())
         .fallback(async || AppError::NotFound)
         .layer(from_fn_with_state(state.clone(), log_capture))
         .layer(from_fn(security_headers))

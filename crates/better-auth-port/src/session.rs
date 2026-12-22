@@ -9,7 +9,7 @@ use crate::{Auth, AuthError, User, random};
 pub(crate) const SESSION_COOKIE: &str = "session_token";
 const SESSION_DATA_COOKIE: &str = "session_data";
 const DO_NOT_REMEMBER_COOKIE: &str = "dont_remember";
-const SESSION_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const SESSION_LIFETIME: Duration = Duration::from_hours(7 * 24);
 const SESSION_LIFETIME_DELTA: TimeDelta = TimeDelta::days(7);
 const SESSION_UPDATE_AGE: TimeDelta = TimeDelta::days(1);
 const FRESH_SESSION_AGE: TimeDelta = TimeDelta::days(1);

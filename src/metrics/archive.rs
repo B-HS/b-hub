@@ -79,10 +79,10 @@ impl Metrics {
 
         let prefix = format!("metrics-archive/{day}/");
         let used: HashSet<_> = self.storage.list_keys(&prefix).await?.into_iter().collect();
-        let key = (0..)
+        let key = (0..=used.len())
             .map(|part| format!("{prefix}{part}.jsonl.gz"))
             .find(|key| !used.contains(key))
-            .expect("there are more part numbers than objects");
+            .expect("there is one more part number than objects");
         self.storage.upload(&key, lines, "application/gzip").await?;
 
         let deleted = self.logs.delete_many(period).await?.deleted_count;
