@@ -7,7 +7,8 @@
         "routes": "bun run src/routes.ts",
         "permissions": "bun run src/permissions.ts",
         "consumers": "bun run src/consumers.ts",
-        "check": "bun run compare && bun run routes && bun run permissions && bun run consumers",
+        "ownership": "bun run src/ownership.ts",
+        "check": "bun run compare && bun run routes && bun run permissions && bun run ownership && bun run consumers",
         "typecheck": "tsc --noEmit",
         "test": "bun test"
     },
