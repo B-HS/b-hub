@@ -202,6 +202,52 @@ pub enum AppError {
     #[strum(props(status = 500))]
     DriveUploadEventFailed,
 
+    #[error("메일 계정을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MailAccountNotFound,
+    #[error("메일 계정 등록 한도를 초과했습니다")]
+    #[strum(props(status = 400))]
+    MailAccountLimitExceeded,
+    #[error("이미 연결된 메일 계정입니다")]
+    #[strum(props(status = 409))]
+    MailAccountAlreadyExists,
+    #[error("메일 계정 인증 정보가 유효하지 않습니다")]
+    #[strum(props(status = 401))]
+    MailCredentialsInvalid,
+    #[error("OAuth 계정 소유권이 일치하지 않습니다")]
+    #[strum(props(status = 500))]
+    MailOauthAccountMismatch,
+    #[error("메일 폴더를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MailFolderNotFound,
+    #[error("메일 메시지를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MailMessageNotFound,
+    #[error("첨부 파일을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MailAttachmentNotFound,
+    #[error("첨부 파일을 내려받지 못했습니다")]
+    #[strum(props(status = 502))]
+    MailAttachmentDownloadFailed(String),
+    #[error("메일 서버 연결에 실패했습니다")]
+    #[strum(props(status = 502))]
+    MailProviderError(String),
+    #[error("메일 발송에 실패했습니다")]
+    #[strum(props(status = 502))]
+    MailSendFailed(String),
+    #[error("파일 크기가 제한을 초과했습니다")]
+    #[strum(props(status = 413))]
+    MailUploadTooLarge,
+    #[error("허용되지 않는 파일 형식입니다")]
+    #[strum(props(status = 422))]
+    MailUploadInvalidType,
+    #[error("보안상 허용되지 않는 파일 확장자입니다")]
+    #[strum(props(status = 422))]
+    MailUploadBlockedExtension,
+    #[error("업로드된 파일을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MailUploadNotFound,
+
     #[error("이력서를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     ResumeNotFound,
@@ -287,7 +333,10 @@ impl AppError {
             | Self::AiReauthRequired(reason)
             | Self::AiTokenRefreshFailed(reason)
             | Self::AiModelFetchFailed(reason)
-            | Self::AiCompletionFailed(reason) => format!("{self} ({reason})"),
+            | Self::AiCompletionFailed(reason)
+            | Self::MailAttachmentDownloadFailed(reason)
+            | Self::MailProviderError(reason)
+            | Self::MailSendFailed(reason) => format!("{self} ({reason})"),
             Self::InternalError(source) => source.to_string(),
             _ => self.to_string(),
         };

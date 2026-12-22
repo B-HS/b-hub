@@ -34,6 +34,7 @@ publish.workspace = true
 
 [dependencies]
 aes-gcm = "0.11.1"
+async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 async-stream = "0.3.6"
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
 base64 = "0.23.1"
@@ -47,6 +48,8 @@ getrandom = "0.4.4"
 hex = "0.4.3"
 hmac = "0.13.0"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+lettre = { version = "0.11.26", default-features = false, features = ["aws-lc-rs", "builder", "smtp-transport", "tokio1-rustls", "webpki-roots"] }
+mail-parser = { version = "1.0.6", features = ["full_encoding"] }
 mongodb = "3.11.0"
 moka = { version = "0.12.16", features = ["future", "sync"] }
 percent-encoding = "2.3.2"
@@ -64,12 +67,14 @@ strum = { version = "0.27", features = ["derive"] }
 subtle = "2.6.1"
 thiserror.workspace = true
 tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt-multi-thread", "signal"] }
+tokio-rustls = "0.26.6"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 tower-http = { version = "0.7.1", features = ["compression-br", "compression-gzip", "cors", "set-header"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["serde", "v4"] }
+webpki-roots = "1.0.12"
 
 [lints]
 workspace = true

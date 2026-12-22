@@ -15,9 +15,12 @@ export const SIDES = ['origin', 'rust'] as const
 export type Side = (typeof SIDES)[number]
 
 export const SIDE_CONFIG = {
-    origin: { port: 19101, upstreamPort: 19201, database: 'hub_origin', redisIndex: 1, mongoPort: 27117 },
-    rust: { port: 19102, upstreamPort: 19202, database: 'hub_rust', redisIndex: 2, mongoPort: 27118 },
-} as const satisfies Record<Side, { port: number; upstreamPort: number; database: string; redisIndex: number; mongoPort: number }>
+    origin: { port: 19101, upstreamPort: 19201, database: 'hub_origin', redisIndex: 1, mongoPort: 27117, imapPort: 23143, smtpPort: 19301 },
+    rust: { port: 19102, upstreamPort: 19202, database: 'hub_rust', redisIndex: 2, mongoPort: 27118, imapPort: 23144, smtpPort: 19302 },
+} as const satisfies Record<
+    Side,
+    { port: number; upstreamPort: number; database: string; redisIndex: number; mongoPort: number; imapPort: number; smtpPort: number }
+>
 
 export const getMongoUri = (side: Side) => `mongodb://127.0.0.1:${SIDE_CONFIG[side].mongoPort}`
 

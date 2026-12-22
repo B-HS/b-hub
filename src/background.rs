@@ -20,6 +20,11 @@ impl Background {
         self.0.spawn(work);
     }
 
+    /// Runs work to its end, even when the client that waits for the result disconnects.
+    pub async fn complete<T: Send + 'static>(&self, work: impl Future<Output = T> + Send + 'static) -> T {
+        self.0.spawn(work).await.expect("the work neither panics nor is cancelled")
+    }
+
     /// Waits until everything that was started has finished.
     pub async fn finish(&self) {
         self.0.close();

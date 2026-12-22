@@ -199,7 +199,7 @@ impl Ai {
     async fn prepare_message(&self, user_id: &str, session_id: &str, message: NewMessage) -> Result<(Prepared, Exchange)> {
         let session = self.session(user_id, session_id).await?;
         let provider = session.provider.parse().map_err(|_| AppError::AiProviderNotFound)?;
-        let prompt_ids = session.prompt_ids.map(|ids| ids.0).unwrap_or_default();
+        let prompt_ids = session.prompt_ids.map_or_default(|ids| ids.0);
         let (connection, preamble, history, images) = tokio::try_join!(
             self.usable_connection(user_id, provider),
             self.preamble(user_id, &prompt_ids),

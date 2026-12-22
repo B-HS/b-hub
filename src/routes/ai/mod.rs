@@ -26,7 +26,7 @@ pub struct Deleted {
 
 const DELETED: Deleted = Deleted { deleted: true };
 
-pub fn router(state: AppState) -> Router<AppState> {
+pub fn router(state: &AppState) -> Router<AppState> {
     let limited = |kind: &'static str| {
         from_fn_with_state(
             state.clone(),

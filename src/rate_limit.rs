@@ -27,6 +27,7 @@ pub struct RateLimits {
     /// For addresses that anyone may open.
     pub public: RateLimiter,
     pub ai: RateLimiter,
+    pub mail: RateLimiter,
     pub blog_search: RateLimiter,
     pub comments_per_minute: RateLimiter,
     pub comments_per_day: RateLimiter,
@@ -37,6 +38,7 @@ impl Default for RateLimits {
         Self {
             public: RateLimiter::new(60, MINUTE),
             ai: RateLimiter::new(30, MINUTE),
+            mail: RateLimiter::new(20, MINUTE),
             blog_search: RateLimiter::new(30, MINUTE),
             comments_per_minute: RateLimiter::new(5, MINUTE),
             comments_per_day: RateLimiter::new(50, DAY),

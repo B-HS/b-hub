@@ -42,9 +42,15 @@ export type UpstreamFixture = {
 
 export type MongoSeed = Record<string, Record<string, unknown>[]>
 
+export type MailboxSeed = {
+    folder: string
+    messages: { source: string; flags: string[]; receivedAt: string }[]
+}[]
+
 export type CompareSuite = {
     name: string
     mongo?: MongoSeed
+    mailbox?: MailboxSeed
     cases: CompareCase[]
     upstream?: UpstreamFixture[]
 }

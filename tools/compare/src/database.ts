@@ -39,6 +39,15 @@ export const resetDatabases = async () => {
     )
 }
 
+export const connectMailAccounts = async () => {
+    await Promise.all(
+        SIDES.map(async (side) => {
+            const { database, imapPort, smtpPort } = SIDE_CONFIG[side]
+            await runMysql(`UPDATE mail_accounts SET imap_port = ${imapPort}, smtp_port = ${smtpPort} WHERE imap_host = '127.0.0.1'`, database)
+        }),
+    )
+}
+
 export const createDatabaseReader = (side: Side) => {
     const { database } = SIDE_CONFIG[side]
     const sql = new SQL(`mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${SCHEMA_DATABASE}`, { max: 4 })

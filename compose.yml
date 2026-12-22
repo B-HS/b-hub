@@ -33,3 +33,19 @@ services:
         image: redis:8-alpine
         ports:
             - '127.0.0.1:26379:6379'
+    imap:
+        image: dovecot/dovecot:2.4.5
+        volumes:
+            - ./tools/compare/dovecot.conf:/etc/dovecot/dovecot.conf:ro
+        ports:
+            - '127.0.0.1:23143:31143'
+        tmpfs:
+            - /srv/vmail:mode=1777
+    imap-rust:
+        image: dovecot/dovecot:2.4.5
+        volumes:
+            - ./tools/compare/dovecot.conf:/etc/dovecot/dovecot.conf:ro
+        ports:
+            - '127.0.0.1:23144:31143'
+        tmpfs:
+            - /srv/vmail:mode=1777
