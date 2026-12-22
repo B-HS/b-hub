@@ -1,0 +1,59 @@
+import { spawn } from 'bun'
+import { mkdir, rm, symlink } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { CACHE_DIR, ORIGIN_DIR, RUST_BINARY, SIDE_CONFIG, createServerEnv, type Side } from './config'
+
+const ORIGIN_RUN_DIR = resolve(CACHE_DIR, 'origin')
+const ORIGIN_BUNDLE = resolve(ORIGIN_RUN_DIR, 'api/hub.js')
+const START_TIMEOUT_MS = 20_000
+const START_POLL_MS = 50
+
+export const buildOrigin = async () => {
+    await rm(ORIGIN_RUN_DIR, { recursive: true, force: true })
+    await mkdir(ORIGIN_RUN_DIR, { recursive: true })
+    await Promise.all(['node_modules', 'public'].map((name) => symlink(resolve(ORIGIN_DIR, name), resolve(ORIGIN_RUN_DIR, name))))
+    const child = spawn(['bun', 'build', resolve(ORIGIN_DIR, 'index.ts'), '--outfile', ORIGIN_BUNDLE, '--target', 'bun', '--format', 'esm'], {
+        cwd: ORIGIN_RUN_DIR,
+        env: { PATH: process.env.PATH ?? '', HOME: CACHE_DIR },
+        stdout: 'ignore',
+        stderr: 'inherit',
+    })
+    if ((await child.exited) !== 0) throw new Error('원본 번들 생성 실패')
+}
+
+const SERVER_COMMAND = {
+    origin: ['bun', '--preload', resolve(import.meta.dir, 'origin-preload.ts'), resolve(import.meta.dir, 'origin-server.ts')],
+    rust: [RUST_BINARY],
+} as const satisfies Record<Side, string[]>
+
+export const startServer = async (kind: Side, side: Side = kind) => {
+    const child = spawn([...SERVER_COMMAND[kind]], {
+        cwd: ORIGIN_RUN_DIR,
+        env: { ...createServerEnv(side), ORIGIN_BUNDLE },
+        stdout: Bun.file(resolve(CACHE_DIR, `${side}.log`)),
+        stderr: Bun.file(resolve(CACHE_DIR, `${side}.error.log`)),
+    })
+    const baseUrl = `http://127.0.0.1:${SIDE_CONFIG[side].port}`
+
+    const isReady = async () => {
+        try {
+            return (await fetch(`${baseUrl}/api/health`)).ok
+        } catch {
+            return false
+        }
+    }
+
+    const deadline = Date.now() + START_TIMEOUT_MS
+    while (!(await isReady())) {
+        if (child.exitCode !== null) throw new Error(`${side} 서버가 시작 중 종료됐습니다. .cache/${side}.error.log 를 확인하세요`)
+        if (Date.now() > deadline) throw new Error(`${side} 서버 시작 시간 초과`)
+        await Bun.sleep(START_POLL_MS)
+    }
+
+    const stop = async () => {
+        child.kill()
+        await child.exited
+    }
+
+    return { baseUrl, stop }
+}
