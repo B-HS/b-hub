@@ -123,6 +123,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 | `bun run compare` | 같은 요청에 대한 응답, DB 변경, 외부 요청 |
 | `bun run routes` | 원본에 등록된 경로가 Rust 에 모두 있는지 |
 | `bun run permissions` | 모든 엔드포인트를 비로그인, 만료된 세션, user, editor, operator, admin 으로 호출한 결과 |
+| `bun run ownership` | 로그인한 사용자가 남의 자원을 읽거나 바꾸지 못하는지, 남의 자격으로 외부 요청이 나가지 않는지. 같은 요청이 소유자에게는 통하는지도 확인한다 |
 | `bun run consumers` | `bblog`, `Storage`, `Calendar`, `mail` 의 API 함수를 그대로 실행한 결과와 브라우저의 CORS 검사 |
 
 ### 환경변수
@@ -221,6 +222,7 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
     - [x] better-auth 관리자 플러그인과 토큰 조회·갱신(117건)
     - [x] 역할별 권한(`src/access.rs`)과 화면의 역할 편집
     - [x] 엔드포인트 428개 × 신분 6가지 검사
+    - [x] 남의 자원에 접근하는 요청 108건 검사
 - [x] 8-2. 앱 연동 테스트: `bblog`(76), `Storage`(38), `Calendar`(38), `mail`(67). 실제 화면을 브라우저로 여는 시험은 배포 뒤에 한다
 - [ ] 9. 전환
     - [ ] `api.gumyo.net` 인증서 발급, 쿠키 도메인·OAuth·DB 를 운영 값으로 교체, 비교 도구 전체 재실행
