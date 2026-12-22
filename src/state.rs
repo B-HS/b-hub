@@ -7,9 +7,11 @@ use sqlx::{Connection, MySqlPool, mysql::MySqlPoolOptions};
 use crate::{
     Config,
     background::Background,
+    blog::Blog,
     logs::Logs,
     metrics::Metrics,
     outbound::Outbound,
+    rate_limit::RateLimits,
     storage::Storage,
     weather::{Kma, WeatherKeys},
 };
@@ -39,7 +41,9 @@ pub struct AppState {
     pub database: MySqlPool,
     pub auth: Auth,
     pub logs: Logs,
-    pub secrets: Arc<Secrets>,
+    pub upload_server: Arc<UploadServer>,
+    pub limits: Arc<RateLimits>,
+    pub blog: Blog,
     pub kma: SharedKma,
     pub weather_keys: WeatherKeys,
     pub storage: Storage,
@@ -47,9 +51,11 @@ pub struct AppState {
     pub metrics: Option<SharedMetrics>,
 }
 
-pub struct Secrets {
+/// The server that receives large files from browsers.
+pub struct UploadServer {
+    pub url: String,
     /// Shared with the upload server and the scheduler.
-    pub upload_server: Option<String>,
+    pub secret: Option<String>,
 }
 
 impl AppState {
@@ -87,7 +93,6 @@ impl AppState {
             None => None,
         };
         Ok(Self {
-            storage,
             metrics,
             kma: Arc::new(Kma::new(config.kma_api_key.unwrap_or_default(), outbound.clone())),
             weather_keys: WeatherKeys::new(database.clone(), background.clone()),
@@ -96,9 +101,13 @@ impl AppState {
                 Arc::new(move |method, url| outbound.request(method, url))
             }),
             logs: Logs::new(database.clone(), background.clone(), outbound, config.discord_webhook_url),
-            secrets: Arc::new(Secrets {
-                upload_server: config.upload_server_secret,
+            upload_server: Arc::new(UploadServer {
+                url: config.upload_server_url,
+                secret: config.upload_server_secret,
             }),
+            limits: Arc::default(),
+            blog: Blog::new(database.clone(), background.clone(), storage.clone()),
+            storage,
             database,
             background,
         })

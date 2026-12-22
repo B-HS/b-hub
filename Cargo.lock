@@ -897,6 +897,8 @@ checksum = "5d7f479d28d1daedf23970890723b8774d120aa627abcb33c1d7c93d0965e6c3"
 dependencies = [
  "compact_str",
  "garde_derive",
+ "once_cell",
+ "regex",
  "smallvec",
 ]
 
@@ -908,6 +910,7 @@ checksum = "7b0252cacdca8e6f30a900e6d436fbf294e23f674b9288ca4a5bd35976bef87c"
 dependencies = [
  "proc-macro2",
  "quote",
+ "regex",
  "syn 2.0.119",
 ]
 
@@ -1157,6 +1160,7 @@ name = "hub"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "better-auth-port",
  "chrono",
  "flate2",
@@ -1164,9 +1168,11 @@ dependencies = [
  "garde",
  "getrandom 0.4.4",
  "hex",
+ "hmac",
  "moka",
  "mongodb",
  "percent-encoding",
+ "regex",
  "reqwest",
  "rusty-s3",
  "serde",
@@ -1182,6 +1188,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -2146,6 +2153,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
  "bitflags",
+]
+
+[[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]

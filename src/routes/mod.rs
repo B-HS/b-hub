@@ -32,7 +32,7 @@ pub fn router(state: AppState) -> Router {
             "/auth/token",
             get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),
         )
-        .nest("/blog", blog::router())
+        .nest("/blog", blog::router(state.clone()))
         .nest("/logs", logs::router())
         .nest("/metrics", metrics::router())
         .nest("/resume", resume::router())
