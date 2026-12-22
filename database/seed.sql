@@ -170,3 +170,28 @@ INSERT INTO `calendar_subscription` (`id`, `user_id`, `token`, `ics_token`, `nam
     ('compare-subscription-user', 'compare-user-normal', 'caldav-token-user', 'ics-token-user', 'Schedule', 1, 'momk4jnk', NULL, '2026-05-01 00:00:00.000', '2026-05-01 00:00:00.000'),
     ('compare-subscription-admin', 'compare-user-admin', 'caldav-token-admin', 'ics-token-admin', NULL, 1, '0', '2036-01-01 00:00:00', '2026-05-01 00:00:00.000', '2026-05-01 00:00:00.000'),
     ('compare-subscription-banned', 'compare-user-banned', 'caldav-token-off', 'ics-token-off', 'Off', 0, '0', NULL, '2026-05-01 00:00:00.000', '2026-05-01 00:00:00.000');
+
+INSERT INTO `account` (`id`, `account_id`, `provider_id`, `user_id`, `access_token`, `refresh_token`, `access_token_expires_at`, `scope`, `created_at`, `updated_at`) VALUES
+    ('compare-spotify-valid', 'spotify-valid', 'spotify', 'compare-user-normal', 'spotify-valid-token', 'spotify-valid-refresh', '2036-01-01 00:00:00.000', 'user-read-playback-state', '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
+    ('compare-spotify-expired', 'spotify-expired', 'spotify', 'compare-user-normal', 'spotify-expired-token', 'spotify-expired-refresh', '2026-06-01 01:00:00.000', 'user-read-playback-state', '2026-06-02 00:00:00.000', '2026-06-02 00:00:00.000'),
+    ('compare-spotify-revoked', 'spotify-revoked', 'spotify', 'compare-user-normal', 'spotify-revoked-token', 'spotify-revoked-refresh', '2036-01-01 00:00:00.000', 'user-read-playback-state', '2026-06-03 00:00:00.000', '2026-06-03 00:00:00.000'),
+    ('compare-spotify-idle', 'spotify-idle', 'spotify', 'compare-user-admin', 'spotify-idle-token', NULL, '2036-01-01 00:00:00.000', 'user-read-playback-state', '2026-06-04 00:00:00.000', '2026-06-04 00:00:00.000');
+
+INSERT INTO `spotify_accounts` (`id`, `user_id`, `spotify_user_id`, `display_name`, `email`, `better_auth_account_id`, `is_active`, `created_at`, `updated_at`) VALUES
+    (1, 'compare-user-normal', 'spotify-valid', '듣는 사람', 'listener@example.test', 'compare-spotify-valid', 1, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
+    (2, 'compare-user-normal', 'spotify-expired', NULL, NULL, 'compare-spotify-expired', 1, '2026-06-02 00:00:00.000', '2026-06-02 00:00:00.000'),
+    (3, 'compare-user-normal', 'spotify-inactive', '꺼짐', NULL, 'compare-spotify-valid', 0, '2026-06-03 00:00:00.000', '2026-06-03 00:00:00.000'),
+    (4, 'compare-user-normal', 'spotify-unlinked', '연결 끊김', NULL, NULL, 1, '2026-06-04 00:00:00.000', '2026-06-04 00:00:00.000'),
+    (5, 'compare-user-admin', 'spotify-idle', '관리자', NULL, 'compare-spotify-idle', 1, '2026-06-05 00:00:00.000', '2026-06-05 00:00:00.000'),
+    (6, 'compare-user-normal', 'spotify-revoked', NULL, NULL, 'compare-spotify-revoked', 1, '2026-06-06 00:00:00.000', '2026-06-06 00:00:00.000');
+
+INSERT INTO `spotify_api_keys` (`id`, `user_id`, `spotify_account_id`, `token`, `name`, `expires_at`, `last_used_at`, `created_at`) VALUES
+    (1, 'compare-user-normal', 1, SHA2('spotify-key', 256), '스크립트', NULL, NULL, '2026-06-01 00:00:00.000'),
+    (2, 'compare-user-normal', 1, SHA2('spotify-key-expired', 256), NULL, '2026-06-02 00:00:00.000', '2026-06-01 12:00:00.000', '2026-06-01 00:00:00.000'),
+    (3, 'compare-user-admin', 5, SHA2('spotify-key-admin', 256), '관리자', '2036-01-01 00:00:00.000', NULL, '2026-06-01 00:00:00.000');
+
+INSERT INTO `spotify_widget_tokens` (`id`, `user_id`, `spotify_account_id`, `token`, `name`, `is_active`, `created_at`, `updated_at`) VALUES
+    (1, 'compare-user-normal', 1, SHA2('widget-playing', 256), '블로그', 1, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
+    (2, 'compare-user-admin', 5, SHA2('widget-idle', 256), NULL, 1, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
+    (3, 'compare-user-normal', 1, SHA2('widget-off', 256), NULL, 0, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
+    (4, 'compare-user-normal', 3, SHA2('widget-inactive-account', 256), NULL, 1, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000');

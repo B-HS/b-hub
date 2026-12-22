@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=480"/>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:480px;height:140px;overflow:hidden;font-family:'Segoe UI',Ubuntu,sans-serif;background:transparent}
+.card{width:480px;height:140px;background:#{{bg}};border-radius:{{radius}}px;position:relative;display:flex;align-items:center;padding:20px;gap:20px}
+.art{width:100px;height:100px;border-radius:8px;background:#282828;flex-shrink:0;object-fit:cover}
+.info{flex:1;min-width:0}
+.status{font-size:11px;color:#{{accent}};text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
+.name{font-size:14px;font-weight:bold;color:#{{color}};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:4px}
+.artist{font-size:12px;color:#{{secondary}};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:12px}
+.bar{width:100%;height:4px;background:#404040;border-radius:2px;overflow:hidden;margin-bottom:6px}
+.fill{height:100%;background:#{{accent}};border-radius:2px;will-change:width}
+.time{font-size:11px;color:#{{secondary}}}
+.eq{position:absolute;top:30px;right:30px;display:flex;gap:4px;align-items:flex-end;height:20px}
+.eq b{display:block;width:6px;border-radius:2px;will-change:height}
+.eq b.on{background:#{{accent}}}
+.eq b.off{background:#535353}
+.ph{display:flex;align-items:center;justify-content:center;width:100px;height:100px;border-radius:8px;background:#282828;flex-shrink:0}
+.ph svg{width:30px;height:30px;fill:#535353}
+@keyframes e1{0%,100%{height:8px}50%{height:20px}}
+@keyframes e2{0%,100%{height:14px}50%{height:8px}}
+@keyframes e3{0%,100%{height:10px}50%{height:18px}}
+.eq b.a1{animation:e1 .8s ease-in-out infinite}
+.eq b.a2{animation:e2 .6s ease-in-out infinite}
+.eq b.a3{animation:e3 .7s ease-in-out infinite}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="ph" id="ac"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>
+  <div class="info">
+    <div class="status" id="st">Not Playing</div>
+    <div class="name" id="nm">-</div>
+    <div class="artist" id="ar">Spotify</div>
+    <div class="bar"><div class="fill" id="pg"></div></div>
+    <div class="time" id="tm">0:00 / 0:00</div>
+  </div>
+  <div class="eq" id="eq"><b class="off" id="b0"></b><b class="off" id="b1"></b><b class="off" id="b2"></b></div>
+</div>
+<script>
+(function(){
+  var S={p:0,d:0,on:false,t:0},
+      $=function(i){return document.getElementById(i)},
+      pg=$('pg'),tm=$('tm'),st=$('st'),nm=$('nm'),ar=$('ar'),ac=$('ac'),
+      b0=$('b0'),b1=$('b1'),b2=$('b2');
+
+  function f(ms){var s=Math.floor(ms/1000),m=Math.floor(s/60);return m+':'+String(s%60).padStart(2,'0')}
+
+  function eq(on){
+    var c=on?'on':'off',a1=on?' a1':'',a2=on?' a2':'',a3=on?' a3':'';
+    b0.className=c+a1;b1.className=c+a2;b2.className=c+a3;
+    if(!on){b0.style.height='6px';b1.style.height='10px';b2.style.height='8px'}
+    else{b0.style.height='';b1.style.height='';b2.style.height=''}
+  }
+
+  function tick(){
+    if(S.on&&S.d>0){
+      var c=Math.min(S.p+Date.now()-S.t,S.d);
+      pg.style.width=(c/S.d*100)+'%';
+      tm.textContent=f(c)+' / '+f(S.d);
+    }
+  }
+
+  function reset(){
+    S.p=0;S.d=0;S.on=false;st.textContent='Not Playing';nm.textContent='-';ar.textContent='Spotify';
+    pg.style.width='0%';tm.textContent='0:00 / 0:00';
+    ac.innerHTML='<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+    eq(false);
+  }
+
+  function apply(d){
+    S.t=Date.now();S.on=d.isPlaying;
+    if(d.isPlaying&&d.track){
+      S.p=d.track.progressMs||0;S.d=d.track.durationMs||0;
+      st.textContent='Now Playing';
+      nm.textContent=d.track.name;ar.textContent=d.track.artist;
+      var cur=ac.querySelector('img');
+      if(d.track.albumArt){
+        if(!cur||cur.src!==d.track.albumArt){
+          var img=document.createElement('img');img.className='art';img.src=d.track.albumArt;
+          ac.textContent='';ac.appendChild(img);
+        }
+      }else if(cur){ac.innerHTML='<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>'}
+      pg.style.width=(S.d>0?S.p/S.d*100:0)+'%';
+      tm.textContent=f(S.p)+' / '+f(S.d);
+      eq(true);
+    }else{
+      reset();
+    }
+  }
+
+  var url={{data_url}};
+  function poll(){fetch(url).then(function(r){return r.json()}).then(function(j){if(j.success)apply(j.data)}).catch(function(){})}
+
+  poll();
+  setInterval(poll,5000);
+  setInterval(tick,200);
+})();
+</script>
+</body>
+</html>

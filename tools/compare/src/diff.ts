@@ -30,7 +30,7 @@ const OK_STATUS = 200
 const MAX_REPORTED_LENGTH = 300
 const VALIDATION_ERROR = 'VALIDATION_ERROR'
 export const MISSING = '(없음)'
-const XML_DECLARATION = '<?xml'
+const MARKUP_BEGINNINGS = ['<?xml', '<svg', '<!DOCTYPE']
 
 export type Difference = { field: string; origin: string; rust: string }
 
@@ -103,7 +103,7 @@ const canonicalizeXml = (xml: string) => {
 }
 
 const parseBody = ({ body }: CapturedResponse, normalizers: Normalizer[]) =>
-    body.startsWith(XML_DECLARATION) ? canonicalizeXml(normalizeText(body, normalizers)) : (parseJson(body) ?? body)
+    MARKUP_BEGINNINGS.some((beginning) => body.startsWith(beginning)) ? canonicalizeXml(normalizeText(body, normalizers)) : (parseJson(body) ?? body)
 
 const compareSuccessBodies = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[]) => {
     if (origin.isBinary || rust.isBinary) return origin.body === rust.body ? [] : [createDifference('body', origin.body, rust.body)]

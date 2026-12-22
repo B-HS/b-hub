@@ -93,6 +93,22 @@ pub enum AppError {
     #[strum(props(status = 404))]
     MetricsDeviceNotFound,
 
+    #[error("Spotify 계정을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    SpotifyAccountNotFound,
+    #[error("Spotify API 호출에 실패했습니다")]
+    #[strum(props(status = 502))]
+    SpotifyApiError(String),
+    #[error("Spotify API 키가 유효하지 않습니다")]
+    #[strum(props(status = 401))]
+    SpotifyKeyInvalid,
+    #[error("Spotify 위젯 토큰을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    SpotifyWidgetTokenNotFound,
+    #[error("Spotify 위젯 토큰이 비활성화되었습니다")]
+    #[strum(props(status = 403))]
+    SpotifyWidgetTokenInactive,
+
     #[error("캘린더 이벤트를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     CalendarEventNotFound,
@@ -225,7 +241,9 @@ impl AppError {
 
     fn report(&self) -> ErrorReport {
         let description = match self {
-            Self::ValidationError(reason) | Self::WeatherKmaApiError(reason) => format!("{self} ({reason})"),
+            Self::ValidationError(reason) | Self::WeatherKmaApiError(reason) | Self::SpotifyApiError(reason) => {
+                format!("{self} ({reason})")
+            }
             Self::InternalError(source) => source.to_string(),
             _ => self.to_string(),
         };

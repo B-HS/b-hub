@@ -14,6 +14,7 @@ use crate::{
     metrics::Metrics,
     outbound::Outbound,
     rate_limit::RateLimits,
+    spotify::Spotify,
     storage::Storage,
     weather::{Kma, WeatherKeys},
 };
@@ -49,6 +50,7 @@ pub struct AppState {
     pub blog: Blog,
     pub calendar: Calendar,
     pub drive: Drive,
+    pub spotify: Spotify,
     pub kma: SharedKma,
     pub weather_keys: WeatherKeys,
     pub storage: Storage,
@@ -88,6 +90,14 @@ impl AppState {
             config.google_drive_root_folder_id,
         );
         let public_url = PublicUrl::new(&config.base_url);
+        let spotify = Spotify::new(
+            database.clone(),
+            background.clone(),
+            outbound.clone(),
+            config.spotify,
+            &config.auth_secret,
+            public_url.clone(),
+        );
         let auth_config = AuthConfig {
             base_url: config.base_url,
             secret: config.auth_secret,
@@ -118,6 +128,7 @@ impl AppState {
                 secret: config.upload_server_secret,
             }),
             limits: Arc::default(),
+            spotify,
             public_url,
             calendar: Calendar::new(database.clone(), background.clone()),
             blog: Blog::new(database.clone(), background.clone(), storage.clone()),

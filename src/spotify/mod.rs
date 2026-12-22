@@ -1,0 +1,59 @@
+mod account;
+mod connect;
+mod key;
+mod player;
+mod widget;
+
+use std::{sync::Arc, time::Duration};
+
+use axum::body::Bytes;
+use better_auth_port::ProviderCredentials;
+use moka::future::Cache;
+use sqlx::MySqlPool;
+
+use crate::{PublicUrl, background::Background, outbound::Outbound};
+
+pub use account::{AccountChanges, SpotifyAccount};
+pub use key::{KeySummary, NewCredential, WidgetTokenSummary};
+pub use player::{Access, NowPlaying, Playlists};
+pub use widget::{Theme, ThemeQuery};
+
+const MAX_CACHED_COVERS: u64 = 200;
+const COVER_LIFETIME: Duration = Duration::from_mins(5);
+
+/// Connects Spotify accounts and shows what they are playing.
+#[derive(Clone)]
+pub struct Spotify {
+    database: MySqlPool,
+    background: Background,
+    outbound: Outbound,
+    credentials: Option<Arc<ProviderCredentials>>,
+    state_secret: Arc<str>,
+    public_url: PublicUrl,
+    /// Album covers as they are embedded in widgets, by address.
+    covers: Cache<String, Bytes>,
+}
+
+impl Spotify {
+    pub fn new(
+        database: MySqlPool,
+        background: Background,
+        outbound: Outbound,
+        credentials: Option<ProviderCredentials>,
+        state_secret: &str,
+        public_url: PublicUrl,
+    ) -> Self {
+        Self {
+            database,
+            background,
+            outbound,
+            credentials: credentials.map(Arc::new),
+            state_secret: state_secret.into(),
+            public_url,
+            covers: Cache::builder()
+                .max_capacity(MAX_CACHED_COVERS)
+                .time_to_live(COVER_LIFETIME)
+                .build(),
+        }
+    }
+}

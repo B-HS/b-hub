@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="140" viewBox="0 0 480 140">
+  <style>
+    .status { font: 11px 'Segoe UI', Ubuntu, sans-serif; fill: #{{accent}}; text-transform: uppercase; letter-spacing: 1px; }
+    .title { font: bold 14px 'Segoe UI', Ubuntu, sans-serif; fill: #{{color}}; }
+    .artist { font: 12px 'Segoe UI', Ubuntu, sans-serif; fill: #{{secondary}}; }
+    .album { font: 11px 'Segoe UI', Ubuntu, sans-serif; fill: #686868; }
+  </style>
+  <rect width="480" height="140" rx="{{radius}}" fill="#{{bg}}"/>
+  {{cover}}
+  <g transform="translate(432, 48)">
+      <style>
+        @keyframes eq1 { 0%,100% { height: 8px; y: 12px; } 50% { height: 20px; y: 0; } }
+        @keyframes eq2 { 0%,100% { height: 14px; y: 6px; } 50% { height: 8px; y: 12px; } }
+        @keyframes eq3 { 0%,100% { height: 10px; y: 10px; } 50% { height: 18px; y: 2px; } }
+        .bar1 { animation: eq1 0.8s ease-in-out infinite; }
+        .bar2 { animation: eq2 0.6s ease-in-out infinite; }
+        .bar3 { animation: eq3 0.7s ease-in-out infinite; }
+      </style>
+      <rect class="bar1" x="0" y="12" width="6" height="8" rx="2" fill="#{{accent}}"/>
+      <rect class="bar2" x="10" y="6" width="6" height="14" rx="2" fill="#{{accent}}"/>
+      <rect class="bar3" x="20" y="10" width="6" height="10" rx="2" fill="#{{accent}}"/>
+    </g>
+  <text x="140" y="46" class="status">Now Playing</text>
+  <text x="140" y="67" class="title">{{track}}</text>
+  <text x="140" y="86" class="artist">{{artist}}</text>
+  <text x="140" y="106" class="album">{{album}}</text>
+</svg>

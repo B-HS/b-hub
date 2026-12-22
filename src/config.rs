@@ -36,6 +36,7 @@ pub struct Config {
     pub trusted_origins: Vec<Url>,
     pub github: Option<ProviderCredentials>,
     pub google: Option<ProviderCredentials>,
+    pub spotify: Option<ProviderCredentials>,
     /// Shared with the upload server and the scheduler.
     pub upload_server_secret: Option<String>,
     pub upload_server_url: String,
@@ -60,6 +61,7 @@ impl Config {
             trusted_origins: trusted_origins()?,
             github: provider("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", &[])?,
             google: provider("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", &GOOGLE_SCOPES)?,
+            spotify: provider("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", &[])?,
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
             upload_server_url: optional("UPLOAD_SERVER_URL")?.unwrap_or_default(),
             google_drive_root_folder_id: optional("GDRIVE_ROOT_FOLDER_ID")?.unwrap_or_default(),
@@ -67,7 +69,9 @@ impl Config {
             kma_api_key: optional("KMA_API_KEY")?,
             mongodb_uri: optional("MONGODB_URI")?,
             storage: storage()?,
-            storage_public_url: optional("R2_CUSTOM_DOMAIN")?.unwrap_or_else(|| DEFAULT_STORAGE_PUBLIC_URL.to_owned()),
+            storage_public_url: optional("R2_CUSTOM_DOMAIN")?
+                .or(optional("R2_CUSTOME_DOMAIN")?)
+                .unwrap_or_else(|| DEFAULT_STORAGE_PUBLIC_URL.to_owned()),
             stand_in: optional("UPSTREAM_ORIGIN")?,
         })
     }
