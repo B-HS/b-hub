@@ -1,0 +1,55 @@
+import { homedir } from 'node:os'
+import { resolve } from 'node:path'
+
+export const REPOSITORY_DIR = resolve(import.meta.dir, '../../..')
+export const ORIGIN_DIR = process.env.ORIGIN_DIR ?? resolve(homedir(), 'development/b-hub')
+export const CACHE_DIR = resolve(REPOSITORY_DIR, '.cache')
+export const RUST_BINARY = resolve(REPOSITORY_DIR, 'target/debug/hub')
+
+export const MYSQL_ROOT_PASSWORD = 'compare'
+export const MYSQL_PORT = 23306
+export const MONGO_PORT = 27117
+export const REDIS_PORT = 26379
+
+export const SIDES = ['origin', 'rust'] as const
+export type Side = (typeof SIDES)[number]
+
+export const SIDE_CONFIG = {
+    origin: { port: 19101, upstreamPort: 19201, database: 'hub_origin', redisIndex: 1 },
+    rust: { port: 19102, upstreamPort: 19202, database: 'hub_rust', redisIndex: 2 },
+} as const satisfies Record<Side, { port: number; upstreamPort: number; database: string; redisIndex: number }>
+
+export const PUBLIC_BASE_URL = 'https://api.gumyo.net'
+export const AUTH_SECRET = 'compare-only-auth-secret-8f1b6f0d3a7c4e52'
+export const CRON_SECRET = 'compare-only-cron-secret'
+
+export const createServerEnv = (side: Side) => {
+    const { port, upstreamPort, database, redisIndex } = SIDE_CONFIG[side]
+    return {
+        PATH: process.env.PATH ?? '',
+        HOME: CACHE_DIR,
+        NODE_ENV: 'production',
+        PORT: String(port),
+        BASE_URL: PUBLIC_BASE_URL,
+        DATABASE_URL: `mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${database}`,
+        MONGODB_URI: `mongodb://127.0.0.1:${MONGO_PORT}`,
+        REDIS_URL: `redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`,
+        BETTER_AUTH_SECRET: AUTH_SECRET,
+        MAIL_ENCRYPTION_KEY: 'compare-only-mail-encryption-key-000',
+        AI_ENCRYPTION_KEY: 'compare-only-ai-encryption-key-00000',
+        UPLOAD_SERVER_SECRET: CRON_SECRET,
+        UPLOAD_SERVER_URL: 'https://upload.example.test',
+        GITHUB_CLIENT_ID: 'compare-github-id',
+        GITHUB_CLIENT_SECRET: 'compare-github-secret',
+        GOOGLE_CLIENT_ID: 'compare-google-id',
+        GOOGLE_CLIENT_SECRET: 'compare-google-secret',
+        SPOTIFY_CLIENT_ID: 'compare-spotify-id',
+        SPOTIFY_CLIENT_SECRET: 'compare-spotify-secret',
+        KMA_API_KEY: 'compare-kma-key',
+        R2_END_POINT: `http://127.0.0.1:${upstreamPort}/r2`,
+        R2_ACCESS_KEY_ID: 'compare-r2-id',
+        R2_SECRET_ACCESS_KEY: 'compare-r2-secret',
+        R2_BUCKET: 'compare-bucket',
+        UPSTREAM_ORIGIN: `http://127.0.0.1:${upstreamPort}`,
+    }
+}

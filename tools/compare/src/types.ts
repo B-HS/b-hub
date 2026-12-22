@@ -1,0 +1,41 @@
+import type { Actor } from './session'
+
+export type Saved = Readonly<Record<string, string>>
+
+export type RequestSpec = {
+    method?: string
+    path: string
+    headers?: Record<string, string>
+    actor?: Actor
+    json?: unknown
+    body?: string
+}
+
+export type CapturedResponse = {
+    status: number
+    headers: [string, string][]
+    body: string
+    isBinary: boolean
+}
+
+export type Normalizer = { pattern: RegExp; label: string }
+
+export type CompareCase = {
+    name: string
+    request: RequestSpec | ((saved: Saved) => RequestSpec)
+    normalize?: Normalizer[]
+    save?: (response: CapturedResponse) => Saved
+}
+
+export type UpstreamFixture = {
+    match: string
+    status?: number
+    headers?: Record<string, string>
+    body: string
+}
+
+export type CompareSuite = {
+    name: string
+    cases: CompareCase[]
+    upstream?: UpstreamFixture[]
+}

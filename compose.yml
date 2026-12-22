@@ -1,0 +1,26 @@
+name: hub-compare
+
+services:
+    mysql:
+        image: mysql:9.7.4
+        environment:
+            MYSQL_ROOT_PASSWORD: compare
+        ports:
+            - '127.0.0.1:23306:3306'
+        tmpfs:
+            - /var/lib/mysql
+        healthcheck:
+            test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -uroot -pcompare --silent']
+            interval: 2s
+            timeout: 5s
+            retries: 60
+    mongo:
+        image: mongo:8
+        ports:
+            - '127.0.0.1:27117:27017'
+        tmpfs:
+            - /data/db
+    redis:
+        image: redis:8-alpine
+        ports:
+            - '127.0.0.1:26379:6379'
