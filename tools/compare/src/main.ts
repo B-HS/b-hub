@@ -16,7 +16,7 @@ const MAX_PRINTED_FAILURES = 8
 const TEXT_CONTENT_TYPE_PATTERN = /^(text\/|application\/(json|xml|javascript)|image\/svg)|\+(json|xml)/
 const DATABASE_NORMALIZERS: Normalizer[] = [
     { pattern: /\\?"duration_?[mM]s\\?":\s*\d+/g, label: 'duration' },
-    { pattern: /(?<=요청 데이터가 유효하지 않습니다|실패했습니다)(?: \(.*?\))?(?=")/g, label: 'reason' },
+    { pattern: /(?<="error_description":"[^"(]*)(?: \((?:[^"\\]|\\.)*\))?(?=",)/g, label: 'reason' },
 ]
 
 const args = process.argv.slice(2)
@@ -87,7 +87,7 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
 type RunResult = Awaited<ReturnType<Awaited<ReturnType<typeof createSideContext>>['run']>>
 
 const findDifferences = (
-    { intended, normalize = [], additions = [], ignoredTables = [], ignoredRequests }: CompareCase,
+    { intended, normalize = [], additions = [], extraStatements, ignoredTables = [], ignoredRequests }: CompareCase,
     origin: RunResult,
     rust: RunResult,
 ) => {
@@ -96,7 +96,7 @@ const findDifferences = (
         return rust.response.status === status ? [] : [{ field: `status (${reason})`, origin: String(status), rust: String(rust.response.status) }]
     }
     const statementDifference =
-        rust.response.status < FIRST_ERROR_STATUS && rust.statementCount > origin.statementCount
+        rust.response.status < FIRST_ERROR_STATUS && rust.statementCount > origin.statementCount + (extraStatements?.count ?? 0)
             ? [{ field: 'SQL 실행 횟수', origin: String(origin.statementCount), rust: String(rust.statementCount) }]
             : []
     return [

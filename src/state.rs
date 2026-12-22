@@ -6,6 +6,7 @@ use sqlx::{Connection, MySqlPool, mysql::MySqlPoolOptions};
 
 use crate::{
     Config, PublicUrl,
+    ai::Ai,
     background::Background,
     blog::Blog,
     calendar::Calendar,
@@ -51,6 +52,7 @@ pub struct AppState {
     pub calendar: Calendar,
     pub drive: Drive,
     pub spotify: Spotify,
+    pub ai: Ai,
     pub kma: SharedKma,
     pub weather_keys: WeatherKeys,
     pub storage: Storage,
@@ -90,6 +92,15 @@ impl AppState {
             config.google_drive_root_folder_id,
         );
         let public_url = PublicUrl::new(&config.base_url);
+        let logs = Logs::new(database.clone(), background.clone(), outbound.clone(), config.discord_webhook_url);
+        let ai = Ai::new(
+            database.clone(),
+            background.clone(),
+            outbound.clone(),
+            storage.clone(),
+            logs.clone(),
+            config.ai_encryption_key.as_deref(),
+        );
         let spotify = Spotify::new(
             database.clone(),
             background.clone(),
@@ -122,7 +133,8 @@ impl AppState {
                 let outbound = outbound.clone();
                 Arc::new(move |method, url| outbound.request(method, url))
             }),
-            logs: Logs::new(database.clone(), background.clone(), outbound, config.discord_webhook_url),
+            logs,
+            ai,
             upload_server: Arc::new(UploadServer {
                 url: config.upload_server_url,
                 secret: config.upload_server_secret,

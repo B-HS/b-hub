@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{Drive, is_duplicate, tiers::Tiers};
 use crate::{
     error::{AppError, Result},
-    filename,
+    filename, image_type,
     time::Timestamp,
     token,
 };
@@ -30,13 +30,6 @@ const BLOCKED_MIME_TYPES: [&str; 11] = [
     "application/x-ms-shortcut",
 ];
 const BLOCKED_EXTENSIONS: [&str; 11] = ["exe", "bat", "cmd", "scr", "msi", "pif", "vbs", "js", "ps1", "sh", "com"];
-/// How files of these types begin.
-const SIGNATURES: [(&str, &[u8]); 4] = [
-    ("image/jpeg", &[0xff, 0xd8, 0xff]),
-    ("image/png", &[0x89, b'P', b'N', b'G']),
-    ("image/gif", b"GIF8"),
-    ("image/webp", b"RIFF"),
-];
 
 /// How far the upload of a file has come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -155,13 +148,6 @@ fn check_type(name: &str, mime_type: &str) -> Result<()> {
         return Err(AppError::DriveInvalidMimeType);
     }
     Ok(())
-}
-
-fn check_content(content: &[u8], mime_type: &str) -> Result<()> {
-    match SIGNATURES.iter().find(|(known, _)| *known == mime_type) {
-        Some((_, signature)) if !content.starts_with(signature) => Err(AppError::DriveInvalidMimeType),
-        _ => Ok(()),
-    }
 }
 
 /// Shrinks an image to a small preview. Files that are no readable images have none.
@@ -336,7 +322,9 @@ impl Drive {
         }
         let name = filename::sanitize(name);
         check_type(&name, &mime_type)?;
-        check_content(&content, &mime_type)?;
+        if !image_type::matches(&content, &mime_type) {
+            return Err(AppError::DriveInvalidMimeType);
+        }
         let file_hash = hex::encode(Sha256::digest(&content));
         let allowance = self.allowance(user_id, folder_id.as_deref(), &file_hash).await?;
         if allowance.duplicate_id.is_some() {
@@ -486,13 +474,6 @@ mod tests {
         }
         assert!(check_type("보고서.pdf", "application/pdf").is_ok());
         assert!(check_type("a.b.svg", "image/svg+xml").is_ok());
-    }
-
-    #[test]
-    fn compares_images_with_their_type() {
-        assert!(check_content(b"\xff\xd8\xff\xe0", "image/jpeg").is_ok());
-        assert!(check_content(b"GIF89a", "image/png").is_err());
-        assert!(check_content(b"anything", "application/pdf").is_ok());
     }
 
     #[test]

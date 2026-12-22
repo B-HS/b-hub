@@ -26,6 +26,7 @@ export type CompareCase = {
     request: RequestSpec | ((saved: Saved) => RequestSpec)
     normalize?: Normalizer[]
     additions?: string[]
+    extraStatements?: { count: number; reason: string }
     ignoredTables?: string[]
     ignoredRequests?: RegExp
     intended?: { status: number; reason: string }

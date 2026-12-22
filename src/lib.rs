@@ -1,11 +1,14 @@
+mod ai;
 mod background;
 mod blog;
 mod calendar;
+mod cipher;
 mod config;
 mod drive;
 mod error;
 mod extract;
 mod filename;
+mod image_type;
 mod logs;
 mod metrics;
 mod middleware;

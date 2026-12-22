@@ -37,6 +37,8 @@ pub struct Config {
     pub github: Option<ProviderCredentials>,
     pub google: Option<ProviderCredentials>,
     pub spotify: Option<ProviderCredentials>,
+    /// Encrypts the credentials of AI providers.
+    pub ai_encryption_key: Option<String>,
     /// Shared with the upload server and the scheduler.
     pub upload_server_secret: Option<String>,
     pub upload_server_url: String,
@@ -61,6 +63,7 @@ impl Config {
             trusted_origins: trusted_origins()?,
             github: provider("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", &[])?,
             google: provider("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", &GOOGLE_SCOPES)?,
+            ai_encryption_key: optional("AI_ENCRYPTION_KEY")?,
             spotify: provider("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", &[])?,
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
             upload_server_url: optional("UPLOAD_SERVER_URL")?.unwrap_or_default(),

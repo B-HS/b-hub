@@ -93,6 +93,40 @@ pub enum AppError {
     #[strum(props(status = 404))]
     MetricsDeviceNotFound,
 
+    #[error("AI 프로바이더 연결을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    AiProviderNotFound,
+    #[error("AI 프로바이더 자격증명이 유효하지 않습니다")]
+    #[strum(props(status = 401))]
+    AiCredentialsInvalid(String),
+    #[error("AI 프로바이더 재인증이 필요합니다. 자격증명을 다시 등록해주세요")]
+    #[strum(props(status = 401))]
+    AiReauthRequired(String),
+    #[error("AI OAuth 토큰 갱신에 실패했습니다")]
+    #[strum(props(status = 502))]
+    AiTokenRefreshFailed(String),
+    #[error("AI 모델 목록 조회에 실패했습니다")]
+    #[strum(props(status = 502))]
+    AiModelFetchFailed(String),
+    #[error("AI 세션을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    AiSessionNotFound,
+    #[error("AI 프롬프트를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    AiPromptNotFound,
+    #[error("AI 첨부파일을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    AiAttachmentNotFound,
+    #[error("AI 첨부파일 크기가 제한을 초과했습니다")]
+    #[strum(props(status = 413))]
+    AiAttachmentTooLarge,
+    #[error("허용되지 않는 AI 첨부파일 형식입니다")]
+    #[strum(props(status = 422))]
+    AiAttachmentInvalidType,
+    #[error("AI 응답 생성에 실패했습니다")]
+    #[strum(props(status = 502))]
+    AiCompletionFailed(String),
+
     #[error("Spotify 계정을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     SpotifyAccountNotFound,
@@ -239,16 +273,26 @@ impl AppError {
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     }
 
-    fn report(&self) -> ErrorReport {
+    /// The code that clients branch on.
+    pub fn code(&self) -> &'static str {
+        self.into()
+    }
+
+    pub fn report(&self) -> ErrorReport {
         let description = match self {
-            Self::ValidationError(reason) | Self::WeatherKmaApiError(reason) | Self::SpotifyApiError(reason) => {
-                format!("{self} ({reason})")
-            }
+            Self::ValidationError(reason)
+            | Self::WeatherKmaApiError(reason)
+            | Self::SpotifyApiError(reason)
+            | Self::AiCredentialsInvalid(reason)
+            | Self::AiReauthRequired(reason)
+            | Self::AiTokenRefreshFailed(reason)
+            | Self::AiModelFetchFailed(reason)
+            | Self::AiCompletionFailed(reason) => format!("{self} ({reason})"),
             Self::InternalError(source) => source.to_string(),
             _ => self.to_string(),
         };
         ErrorReport {
-            code: self.into(),
+            code: self.code(),
             description,
         }
     }

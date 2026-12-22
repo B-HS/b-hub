@@ -195,3 +195,43 @@ INSERT INTO `spotify_widget_tokens` (`id`, `user_id`, `spotify_account_id`, `tok
     (2, 'compare-user-admin', 5, SHA2('widget-idle', 256), NULL, 1, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
     (3, 'compare-user-normal', 1, SHA2('widget-off', 256), NULL, 0, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
     (4, 'compare-user-normal', 3, SHA2('widget-inactive-account', 256), NULL, 1, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000');
+
+INSERT INTO `ai_providers` (`id`, `user_id`, `provider`, `auth_type`, `credentials`, `status`, `status_detail`, `display_name`, `last_used_at`, `created_at`, `updated_at`) VALUES
+    (1, 'compare-user-normal', 'anthropic', 'apikey', 'v2:/Lpz8db6qavSpfHV0+HIutLe3LupWydDBa77u92o+F0UDCTIWOQzsUXzCXLVCVajdPt8X/iidpB9Vw5j7uRZXXcDZL/IsQ==', 'active', NULL, '내 클로드', '2026-07-05 00:00:00.000', '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000'),
+    (2, 'compare-user-normal', 'ollama', 'apikey', 'v2:3JtYukz4ap+QTYca/ZoB7KIHW8AbXV5f6cI24C0//ud5f/plFAXEOkvH/B4Spk2Ejl+/vX6C717uFz8nJfATWMbAFQ==', 'active', NULL, NULL, NULL, '2026-07-02 00:00:00.000', '2026-07-02 00:00:00.000'),
+    (3, 'compare-user-normal', 'codex', 'oauth', 'v2:D1vtukkeFHFq6Vh+6Dyw68pnuNGpx04dwmjE8t+H7CyiGgDzCOl2KwZfibwfuATvqF2w8F+WTiw+8X4kVVo2qJgGR8ET0l5GaWMPGlJvF9qLk5P4ZQD6La0mkNkabf7z7mUg7WMsaXRSW39Z7q9sjkLWjI10fUP4KtoNXX7K3dE+P+L0YIktnm48BqN36PtuefXffg7M3RB6kfr2AzawZgo/nSKxMGyaZzmqN8KOJQoYJZaKIzssgNQ4cJV81ZfXAqbYHIp2NY+rslAcE+pHRPObn2H1+xJ7yz69jBC3m2F8PmKDqjz8uveNSnLatlKj6BuhSo+WcDMwIIYu6DmEzhfZWyIAlvapMODMNoT5bM0CLRqNES+XqOfNKpZc395a5Bht5Np3wcI5W0Umnd0tTDzfirxuzJ1yBMc=', 'active', NULL, NULL, NULL, '2026-07-03 00:00:00.000', '2026-07-03 00:00:00.000'),
+    (4, 'compare-user-admin', 'codex', 'token', 'v2:i9MYVhUYTUJBnD5rScVwrn0zeOF9ZfQvZhmUOcMUC2xJ0Z4W6dgR+jpMuQ6RiLnP+h1+bAd6a8cIQNORGlzcYLSZRGJhy1XWas/iFIxT/aI6ZuzMV4xCPnr/WLGSLrf6pWwXyMjBxdtIldF3uEes4WHdBIqGtqO/Rda9Dsfwa4kI64meVFc=', 'active', NULL, NULL, NULL, '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000'),
+    (5, 'compare-user-admin', 'anthropic', 'apikey', 'v2:/Lpz8db6qavSpfHV0+HIutLe3LupWydDBa77u92o+F0UDCTIWOQzsUXzCXLVCVajdPt8X/iidpB9Vw5j7uRZXXcDZL/IsQ==', 'reauth_required', '다시 등록 필요', NULL, NULL, '2026-07-02 00:00:00.000', '2026-07-02 00:00:00.000'),
+    (6, 'compare-user-admin', 'ollama', 'apikey', 'v2:3JtYukz4ap+QTYca/ZoB7KIHW8AbXV5f6cI24C0//ud5f/plFAXEOkvH/B4Spk2Ejl+/vX6C717uFz8nJfATWMbAFQ==', 'disabled', NULL, NULL, NULL, '2026-07-03 00:00:00.000', '2026-07-03 00:00:00.000'),
+    (7, 'compare-user-other', 'codex', 'oauth', 'v2:zL/s45GeHY93uKTC8R0uUvo4XVm0drKTsLHh51b21HIXoi0Z4G4JtG6v8kss3A1LkaGRiMZ1gYj7S0DK8V1HqvdTLxvAj+6UTAsiGgmlgeonLQE7yYlR4ilyalTfXiz8Oi71DUx+jMeBKOw1vCPBR5LQ8SQ0fUX+xCcdkkzEouFS3G5sG3WXUHoo5mV8Tc4nlVcTuK/A/stkSwEhmpdRTVLvvbS8AbQS9QHNyOsBm0T2NEYS62E+ibxNCKB2GP3bAzYprN/4SYjc+XwHYkZVeI4Gu1vHQRrYSzZhsQcgpCHjx4FnFj5us6wznVZ1CW4ryL/Fr+c5VPH/DG8c18hyD6m1jcVxPddpl9EstP7SRedl', 'active', NULL, NULL, NULL, '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000');
+
+INSERT INTO `ai_models` (`id`, `provider_id`, `model_id`, `display_name`, `metadata`, `fetched_at`, `created_at`) VALUES
+    (1, 1, 'claude-b', NULL, NULL, '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000'),
+    (2, 1, 'claude-a', '클로드 A', '{"createdAt": "2026-01-01T00:00:00Z"}', '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000');
+
+INSERT INTO `ai_prompts` (`id`, `user_id`, `name`, `description`, `stage`, `content`, `feature_key`, `sort_order`, `is_active`, `created_at`, `updated_at`) VALUES
+    (1, 'compare-user-normal', '기본', '설명', 'system', '시스템 지시', 'mail', 2, 1, '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000'),
+    (2, 'compare-user-normal', '맥락', NULL, 'context', '맥락 지시', NULL, 1, 1, '2026-07-02 00:00:00.000', '2026-07-02 00:00:00.000'),
+    (3, 'compare-user-normal', '예시 질문', NULL, 'user', '예시 질문', 'mail', 3, 1, '2026-07-03 00:00:00.000', '2026-07-03 00:00:00.000'),
+    (4, 'compare-user-normal', '예시 답', NULL, 'assistant', '예시 답', 'mail', 4, 1, '2026-07-04 00:00:00.000', '2026-07-04 00:00:00.000'),
+    (5, 'compare-user-normal', '꺼짐', NULL, 'system', '쓰지 않는 지시', NULL, 0, 0, '2026-07-05 00:00:00.000', '2026-07-05 00:00:00.000'),
+    (6, 'compare-user-admin', '관리자', NULL, 'system', '관리자 지시', NULL, 0, 1, '2026-07-06 00:00:00.000', '2026-07-06 00:00:00.000');
+
+INSERT INTO `ai_sessions` (`id`, `user_id`, `provider_id`, `provider`, `model_id`, `title`, `feature_key`, `prompt_ids`, `last_message_at`, `created_at`, `updated_at`) VALUES
+    ('compare-ai-anthropic', 'compare-user-normal', 1, 'anthropic', 'claude-a', '클로드 대화', 'mail', '[4, 1, 2, 3, 5]', '2026-07-10 00:00:00.000', '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000'),
+    ('compare-ai-ollama', 'compare-user-normal', 2, 'ollama', 'llama', NULL, NULL, NULL, NULL, '2026-07-02 00:00:00.000', '2026-07-02 00:00:00.000'),
+    ('compare-ai-codex', 'compare-user-normal', 3, 'codex', 'gpt-5.5', NULL, 'mail', '[]', '2026-07-09 00:00:00.000', '2026-07-03 00:00:00.000', '2026-07-03 00:00:00.000'),
+    ('compare-ai-admin', 'compare-user-admin', 4, 'codex', 'gpt-5.5', NULL, NULL, NULL, NULL, '2026-07-04 00:00:00.000', '2026-07-04 00:00:00.000'),
+    ('compare-ai-reauth', 'compare-user-admin', 5, 'anthropic', 'claude-a', NULL, NULL, NULL, NULL, '2026-07-05 00:00:00.000', '2026-07-05 00:00:00.000'),
+    ('compare-ai-disabled', 'compare-user-admin', 6, 'ollama', 'llama', NULL, NULL, NULL, NULL, '2026-07-06 00:00:00.000', '2026-07-06 00:00:00.000'),
+    ('compare-ai-revoked', 'compare-user-other', 7, 'codex', 'gpt-5.5', NULL, NULL, NULL, NULL, '2026-07-07 00:00:00.000', '2026-07-07 00:00:00.000');
+
+INSERT INTO `ai_messages` (`id`, `session_id`, `role`, `content`, `model_id`, `input_tokens`, `output_tokens`, `duration_ms`, `created_at`) VALUES
+    (1, 'compare-ai-anthropic', 'user', '지난 질문', NULL, NULL, NULL, NULL, '2026-07-10 00:00:00.000'),
+    (2, 'compare-ai-anthropic', 'assistant', '지난 답', 'claude-a', 10, 20, 300, '2026-07-10 00:00:00.000'),
+    (3, 'compare-ai-codex', 'user', '코덱스 질문', NULL, NULL, NULL, NULL, '2026-07-09 00:00:00.000'),
+    (4, 'compare-ai-codex', 'assistant', '코덱스 답', 'gpt-5.5', NULL, NULL, 100, '2026-07-09 00:00:01.000');
+
+INSERT INTO `ai_attachments` (`id`, `user_id`, `message_id`, `filename`, `mime_type`, `size_bytes`, `r2_key`, `created_at`) VALUES
+    (1, 'compare-user-normal', NULL, '없어진 그림.png', 'image/png', 100, 'ai/attachments/compare-user-normal/a/missing.png', '2026-07-01 00:00:00.000'),
+    (2, 'compare-user-admin', NULL, 'admin.png', 'image/png', 100, 'ai/attachments/compare-user-admin/b/admin.png', '2026-07-01 00:00:00.000');

@@ -1,4 +1,5 @@
 import type { CompareSuite } from '../types'
+import { aiSuite } from './ai'
 import { apiTokenSuite } from './api-tokens'
 import { authSuite } from './auth'
 import { blogPostsSuite } from './blog-posts'
@@ -16,6 +17,7 @@ import { weatherSuite } from './weather'
 export const SUITES: CompareSuite[] = [
     httpSuite,
     authSuite,
+    aiSuite,
     apiTokenSuite,
     blogTaxonomySuite,
     blogPostsSuite,
