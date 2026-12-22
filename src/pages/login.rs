@@ -126,6 +126,16 @@ async fn sign_out(Extension(site): Extension<Site>, State(auth): State<Auth>, he
     Ok((StatusCode::FOUND, [(LOCATION, login_page(site))], cookies).into_response())
 }
 
-async fn sign_out_with_form(site: Extension<Site>, auth: State<Auth>, headers: HeaderMap, _: Form) -> Result<Response> {
-    sign_out(site, auth, headers).await
+/// Signs out whoever sent the form. Those who are already signed out are only sent on.
+async fn sign_out_with_form(
+    site: Extension<Site>,
+    auth: State<Auth>,
+    headers: HeaderMap,
+    user: Option<CurrentUser>,
+    form: Result<Form, Response>,
+) -> Result<Response> {
+    match form {
+        Err(rejection) if user.is_some() => Ok(rejection),
+        _ => sign_out(site, auth, headers).await,
+    }
 }

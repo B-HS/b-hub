@@ -4,7 +4,7 @@ import { MYSQL_PORT, MYSQL_ROOT_PASSWORD, REDIS_PORT, REPOSITORY_DIR, SCHEMA_DAT
 
 const LOG_TABLES = ['log_events', 'weather_api_log']
 
-const runMysql = async (sql: string, database?: string) => {
+export const runMysql = async (sql: string, database?: string) => {
     const command = ['docker', 'compose', 'exec', '-T', 'mysql', 'mysql', '-uroot', `-p${MYSQL_ROOT_PASSWORD}`, '--default-character-set=utf8mb4']
     const child = spawn([...command, ...(database ? [database] : [])], {
         cwd: REPOSITORY_DIR,

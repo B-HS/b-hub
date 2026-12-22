@@ -1,0 +1,149 @@
+import { resolve } from 'node:path'
+import { SQL } from 'bun'
+import { CACHE_DIR, MYSQL_PORT, MYSQL_ROOT_PASSWORD, REPOSITORY_DIR, SIDES, SIDE_CONFIG, type Side } from './config'
+import { resetDatabases, runMysql } from './database'
+import { readEndpoints, toSamplePath, type Endpoint } from './endpoints'
+import { createCsrfToken } from './page-requests'
+import { buildOrigin, startServer } from './servers'
+import { ACTOR_SESSION_TOKEN, createSessionCookie } from './session'
+import { createUpstreamServer } from './upstream'
+
+const WRITE_DOCS_FLAG = '--write-docs'
+const DOCS_PATH = 'docs/memory/endpoint-permissions.md'
+const ACTORS = ['nobody', 'expired', 'user', 'editor', 'operator', 'admin'] as const
+type Actor = (typeof ACTORS)[number]
+/** The original does not know the other roles. */
+const SHARED_ACTORS = ['nobody', 'expired', 'user', 'admin'] as const satisfies Actor[]
+type Outcome = 'login' | 'denied' | 'open'
+type Answer = { status: number; outcome: Outcome }
+
+const EDITOR_ENDPOINTS = [/^\/api\/blog\/(?!admin\/users)/, /^\/admin\/blog\//, /^\/admin\/messages/, /^\/admin$/]
+const OPERATOR_ENDPOINTS = [/^\/api\/logs/, /^\/api\/weather\/keys/, /^\/admin\/(?:logs|metrics|weather|api\/logs)/, /^\/admin$/]
+
+const LOGIN_PATTERN = /\/login\?next=/
+const BAD_REQUEST = 400
+const PAGE_PATTERN = /^\/(?:admin|manage)(?:\/|$)/
+const HOSTS_PER_SUBNET = 250
+const LEFT_OUT = new Set(['GET /swagger'])
+/** The original meant to serve these, but better-auth answered first. */
+const REVIVED = new Set(['GET /api/auth/token', 'POST /api/auth/token'])
+
+const addressOf = (index: number) => `203.0.${Math.floor(index / HOSTS_PER_SUBNET)}.${(index % HOSTS_PER_SUBNET) + 1}`
+
+const ADD_ROLES = `
+    INSERT INTO user (id, name, email, email_verified, role, banned) VALUES
+        ('compare-user-editor', '편집자', 'editor@example.test', 1, 'editor', 0),
+        ('compare-user-operator', '운영자', 'operator@example.test', 1, 'operator', 0);
+`
+const SESSIONS = [
+    ['admin', 'compare-user-admin', '2036-01-01'],
+    ['user', 'compare-user-normal', '2036-01-01'],
+    ['expired', 'compare-user-normal', '2026-01-06'],
+    ['editor', 'compare-user-editor', '2036-01-01'],
+    ['operator', 'compare-user-operator', '2036-01-01'],
+] as const
+
+await resetDatabases()
+await Promise.all(SIDES.map((side) => runMysql(ADD_ROLES, SIDE_CONFIG[side].database)))
+await buildOrigin()
+const upstreams = SIDES.map((side) => createUpstreamServer(side, []))
+const [origin, rust] = await Promise.all([startServer('origin'), startServer('rust')])
+const servers = { origin, rust }
+const databases = {
+    origin: new SQL(`mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${SIDE_CONFIG.origin.database}`, { max: 1 }),
+    rust: new SQL(`mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${SIDE_CONFIG.rust.database}`, { max: 1 }),
+}
+
+/** Endpoints may end sessions, so every request starts with fresh ones. */
+const restoreSession = async (side: Side, actor: Actor) => {
+    const session = SESSIONS.find(([name]) => name === actor)
+    if (!session) return
+    const [name, userId, expiresAt] = session
+    await databases[side]`
+        REPLACE INTO session (id, token, user_id, expires_at, created_at, updated_at)
+        VALUES (${`permission-${name}`}, ${ACTOR_SESSION_TOKEN[name]}, ${userId}, ${expiresAt}, NOW(), NOW())`
+}
+
+const createBody = ({ method, path }: Endpoint, actor: Actor) => {
+    if (method === 'GET' || method === 'HEAD') return {}
+    if (!PAGE_PATTERN.test(path)) return { body: '{}', type: 'application/json' }
+    const isKnown = actor !== 'nobody' && actor !== 'expired'
+    return { body: new URLSearchParams(isKnown ? { _csrf: createCsrfToken(actor) } : {}).toString(), type: 'application/x-www-form-urlencoded' }
+}
+
+const ask = async (side: Side, endpoint: Endpoint, actor: Actor, index: number): Promise<Answer> => {
+    await restoreSession(side, actor)
+    const { body, type } = createBody(endpoint, actor)
+    const headers = {
+        origin: 'https://blog.gumyo.net',
+        'x-forwarded-for': addressOf(index),
+        ...(type ? { 'content-type': type } : {}),
+        ...(actor === 'nobody' ? {} : { cookie: createSessionCookie(actor) }),
+    }
+    const response = await fetch(`${servers[side].baseUrl}${toSamplePath(endpoint.path)}`, {
+        method: endpoint.method,
+        headers,
+        body,
+        redirect: 'manual',
+    })
+    await response.body?.cancel()
+    const { status } = response
+    if (status === 401 || LOGIN_PATTERN.test(response.headers.get('location') ?? '')) return { status, outcome: 'login' }
+    return { status, outcome: status === 403 ? 'denied' : 'open' }
+}
+
+const matches = (patterns: RegExp[], path: string) => patterns.some((pattern) => pattern.test(path))
+const expectRole = (actor: 'editor' | 'operator', { path }: Endpoint, answers: Record<Actor, Answer>): Outcome => {
+    const isRestricted = answers.user.outcome === 'denied' && answers.admin.outcome === 'open'
+    if (!isRestricted) return answers.user.outcome
+    return matches(actor === 'editor' ? EDITOR_ENDPOINTS : OPERATOR_ENDPOINTS, path) ? 'open' : 'denied'
+}
+
+const describe = (answers: Record<Actor, Answer>) => {
+    if (answers.nobody.outcome === 'open') return '공개'
+    if (answers.admin.outcome === 'login') return '키·토큰'
+    if (answers.user.outcome === 'open') return '로그인'
+    return ['admin', 'editor', 'operator'].filter((actor) => answers[actor as Actor].outcome === 'open').join(', ')
+}
+
+const problems: string[] = []
+const rows: { name: string; access: string }[] = []
+const counts = { checked: 0, guardedEarlier: 0 }
+try {
+    const endpoints = (await readEndpoints(origin.baseUrl)).filter(({ method, path }) => !LEFT_OUT.has(`${method} ${path}`))
+    for (const [index, endpoint] of endpoints.entries()) {
+        const name = `${endpoint.method} ${endpoint.path}`
+        const entries: [Actor, Answer][] = []
+        for (const [offset, actor] of ACTORS.entries()) entries.push([actor, await ask('rust', endpoint, actor, index * ACTORS.length + offset)])
+        const answers = Object.fromEntries(entries) as Record<Actor, Answer>
+        counts.checked += ACTORS.length
+
+        for (const [offset, actor] of SHARED_ACTORS.entries()) {
+            const expected = await ask('origin', endpoint, actor, index * ACTORS.length + offset)
+            const actual = answers[actor]
+            if (expected.outcome === actual.outcome || REVIVED.has(name)) continue
+            if (expected.status === BAD_REQUEST && actual.outcome !== 'open') counts.guardedEarlier += 1
+            else problems.push(`${name} [${actor}] 원본 ${expected.outcome}(${expected.status}) / Rust ${actual.outcome}(${actual.status})`)
+        }
+        for (const actor of ['editor', 'operator'] as const) {
+            const expected = expectRole(actor, endpoint, answers)
+            if (expected !== answers[actor].outcome)
+                problems.push(`${name} [${actor}] 권한표 ${expected} / Rust ${answers[actor].outcome}(${answers[actor].status})`)
+        }
+        rows.push({ name, access: describe(answers) })
+    }
+} finally {
+    await Promise.all([origin.stop(), rust.stop(), ...upstreams.map((upstream) => upstream.stop()), databases.origin.close(), databases.rust.close()])
+}
+
+await Bun.write(resolve(CACHE_DIR, 'permissions.json'), JSON.stringify({ counts, problems, rows }, null, 4))
+if (process.argv.includes(WRITE_DOCS_FLAG)) {
+    const table = rows.toSorted((left, right) => left.name.localeCompare(right.name)).map(({ name, access }) => `| \`${name}\` | ${access} |`)
+    const intro =
+        '# 엔드포인트별 접근 권한\n\n`tools/compare` 에서 `bun run src/permissions.ts --write-docs` 로 만든 표다. 직접 고치지 않는다. 역할 정의는 `src/access.rs` 에 있다.\n'
+    await Bun.write(resolve(REPOSITORY_DIR, DOCS_PATH), `${intro}\n| 엔드포인트 | 누가 쓸 수 있나 |\n| --- | --- |\n${table.join('\n')}\n`)
+}
+process.stdout.write(
+    `엔드포인트 ${rows.length}개, 요청 ${counts.checked}건, 문제 ${problems.length}건, 원본보다 먼저 막은 것 ${counts.guardedEarlier}건\n${problems.join('\n')}\n`,
+)
+process.exit(problems.length > 0 ? 1 : 0)
