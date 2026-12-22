@@ -235,3 +235,63 @@ INSERT INTO `ai_messages` (`id`, `session_id`, `role`, `content`, `model_id`, `i
 INSERT INTO `ai_attachments` (`id`, `user_id`, `message_id`, `filename`, `mime_type`, `size_bytes`, `r2_key`, `created_at`) VALUES
     (1, 'compare-user-normal', NULL, '없어진 그림.png', 'image/png', 100, 'ai/attachments/compare-user-normal/a/missing.png', '2026-07-01 00:00:00.000'),
     (2, 'compare-user-admin', NULL, 'admin.png', 'image/png', 100, 'ai/attachments/compare-user-admin/b/admin.png', '2026-07-01 00:00:00.000');
+
+INSERT INTO `account` (`id`, `account_id`, `provider_id`, `user_id`, `access_token`, `refresh_token`, `access_token_expires_at`, `scope`, `created_at`, `updated_at`) VALUES
+    ('compare-mail-valid', 'google-valid', 'google', 'compare-user-normal', 'mail-valid-token', 'mail-valid-refresh', '2036-01-01 00:00:00.000', 'openid,email', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    ('compare-mail-expired', 'google-expired', 'google', 'compare-user-normal', 'mail-expired-token', 'mail-expired-refresh', '2026-01-01 00:00:00.000', 'openid,email', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    ('compare-mail-revoked', 'google-revoked', 'google', 'compare-user-normal', 'mail-revoked-token', 'mail-revoked-refresh', NULL, 'openid,email', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    ('compare-mail-fresh', 'google-fresh', 'google', 'compare-user-other', 'mail-fresh-token', NULL, NULL, 'openid,email', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000');
+
+INSERT INTO `mail_accounts` (`id`, `user_id`, `provider`, `email`, `display_name`, `signature`, `credentials`, `imap_host`, `imap_port`, `imap_tls`, `smtp_host`, `smtp_port`, `smtp_tls`, `last_sync_status`, `better_auth_account_id`, `sort_order`, `created_at`, `updated_at`) VALUES
+    (1, 'compare-user-normal', 'gmail', 'me@gmail.test', '나', '서명', NULL, NULL, NULL, 1, NULL, NULL, 1, 'success', 'compare-mail-valid', 1, '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (2, 'compare-user-normal', 'imap', 'me@mail.test', NULL, NULL, 'v2:fac/bSA9q02hYl+0fC6OKh2wyFLtMpXgYvrF9dI9LZ42IcI1kMTwxXsZZL0BckyOK3hLyVmeDqXvWOYtfa/ni4yHLQzDbYfLqustcU8g2D3MrTFrJ4t47mWF0A==', '127.0.0.1', 143, 0, '127.0.0.1', 25, 0, 'pending', NULL, 0, '2026-08-02 00:00:00.000', '2026-08-02 00:00:00.000'),
+    (3, 'compare-user-normal', 'naver', 'me@naver.test', NULL, NULL, NULL, NULL, NULL, 1, NULL, NULL, 1, 'pending', NULL, 2, '2026-08-03 00:00:00.000', '2026-08-03 00:00:00.000'),
+    (4, 'compare-user-normal', 'gmail', 'expired@gmail.test', NULL, NULL, NULL, NULL, NULL, 1, NULL, NULL, 1, 'pending', 'compare-mail-expired', 3, '2026-08-04 00:00:00.000', '2026-08-04 00:00:00.000'),
+    (5, 'compare-user-normal', 'gmail', 'revoked@gmail.test', NULL, NULL, NULL, NULL, NULL, 1, NULL, NULL, 1, 'error', 'compare-mail-revoked', 4, '2026-08-05 00:00:00.000', '2026-08-05 00:00:00.000'),
+    (6, 'compare-user-normal', 'imap', 'wrong@mail.test', NULL, NULL, 'v2:prAy5ORuqzz3eUyvM0MJlFwZrqc1LXxGUIsecxXr7u0nwt5LECg8jZ8JQKMgexVytQO6N7VgRZEQZs3DMGxIxQ==', '127.0.0.1', 143, 0, '127.0.0.1', 25, 0, 'pending', NULL, 5, '2026-08-06 00:00:00.000', '2026-08-06 00:00:00.000'),
+    (7, 'compare-user-admin', 'naver', 'admin@naver.test', '관리자', NULL, NULL, NULL, NULL, 1, NULL, NULL, 1, NULL, NULL, 0, '2026-08-07 00:00:00.000', '2026-08-07 00:00:00.000'),
+    (8, 'compare-user-other', 'gmail', 'fresh@gmail.test', NULL, NULL, NULL, NULL, NULL, 1, NULL, NULL, 1, 'pending', 'compare-mail-fresh', 0, '2026-08-08 00:00:00.000', '2026-08-08 00:00:00.000'),
+    (9, 'compare-user-other', 'gmail', 'unlinked@gmail.test', NULL, NULL, NULL, NULL, NULL, 1, NULL, NULL, 1, 'pending', NULL, 1, '2026-08-09 00:00:00.000', '2026-08-09 00:00:00.000');
+
+INSERT INTO `mail_folders` (`id`, `account_id`, `remote_folder_id`, `name`, `type`, `message_count`, `unread_count`, `sync_cursor`, `created_at`, `updated_at`) VALUES
+    (1, 1, 'INBOX', 'INBOX', 'inbox', 2, 1, '100', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (2, 1, 'SENT', 'SENT', 'sent', 1, 0, '100', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (3, 1, 'TRASH', 'TRASH', 'trash', 1, 1, '100', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (4, 1, 'Label_1', '업무', 'custom', 1, 1, '100', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (5, 1, 'DRAFT', 'DRAFT', 'drafts', 1, 0, '100', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (6, 7, 'INBOX', 'INBOX', 'inbox', 1, 1, NULL, '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (7, 2, 'INBOX', 'INBOX', 'inbox', 0, 0, NULL, '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (8, 2, 'Sent', 'Sent', 'custom', 0, 0, NULL, '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (9, 2, 'Trash', '옛 이름', 'trash', 0, 0, NULL, '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (10, 2, '스팸메일함', '스팸메일함', 'spam', 0, 0, NULL, '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (11, 2, '업무/2026', '2026', 'custom', 0, 0, NULL, '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    (12, 8, 'SENT', 'SENT', 'sent', 0, 0, NULL, '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000');
+
+INSERT INTO `mail_messages` (`id`, `account_id`, `folder_id`, `remote_message_id`, `message_id_header`, `thread_id`, `in_reply_to`, `references_header`, `from_address`, `to_addresses`, `cc_addresses`, `bcc_addresses`, `subject`, `body_html`, `body_text`, `snippet`, `is_read`, `is_starred`, `is_draft`, `has_attachments`, `sent_at`, `received_at`, `uid`, `created_at`, `updated_at`) VALUES
+    (1, 1, 1, 'm1', '<m1@example.test>', 't1', NULL, NULL, '{"name": "김철수", "address": "kim@example.test"}', '[{"name": "나", "address": "me@gmail.test"}]', '[]', '[]', '회의 안내 메일입니다', '<p>내일 회의가 있습니다 <img src="cid:logo"></p>', '내일 회의가 있습니다', '내일 회의가', 0, 0, 0, 1, '2026-08-01 01:00:00.000', '2026-08-01 01:00:05.000', NULL, '2026-08-01 02:00:00.000', '2026-08-01 02:00:00.000'),
+    (2, 1, 1, 'm2', '<m2@example.test>', 't1', '<m1@example.test>', '<m1@example.test>', '{"name": "이영희 100%", "address": "lee_1@example.test"}', '[{"name": "", "address": "me@gmail.test"}, {"name": "박", "address": "park@example.test"}]', '[{"name": "", "address": "cc@example.test"}]', '[]', 'Re: 회의 안내 메일입니다', NULL, '회의에 참석합니다\n감사합니다 <이영희>', '회의에 참석합니다', 1, 1, 0, 0, '2026-08-02 01:00:00.000', '2026-08-02 01:00:05.000', NULL, '2026-08-02 02:00:00.000', '2026-08-02 02:00:00.000'),
+    (3, 1, 2, 'm3', NULL, 't3', NULL, NULL, '{"name": "나", "address": "me@gmail.test"}', '[{"name": "", "address": "kim@example.test"}]', '[]', '[]', '보고서 전달', '<p>보고서</p>', '보고서', '보고서', 1, 1, 0, 0, '2026-08-03 01:00:00.000', '2026-08-03 01:00:00.000', NULL, '2026-08-03 02:00:00.000', '2026-08-03 02:00:00.000'),
+    (4, 1, 3, 'm4', NULL, 't4', NULL, NULL, '{"name": "김 아무개", "address": "kim@example.test"}', '[]', '[]', '[]', '버린 회의 안내', NULL, '회의 취소', '회의 취소', 0, 0, 0, 0, '2026-08-04 01:00:00.000', '2026-08-04 01:00:00.000', NULL, '2026-08-04 02:00:00.000', '2026-08-04 02:00:00.000'),
+    (5, 1, 4, 'm5', NULL, NULL, NULL, NULL, NULL, '[]', '[]', '[]', NULL, NULL, NULL, NULL, 0, 0, 0, 1, NULL, '2026-08-05 01:00:00.000', NULL, '2026-08-05 02:00:00.000', '2026-08-05 02:00:00.000'),
+    (6, 1, 5, 'local-draft:1', NULL, 't1', '<m1@example.test>', '<m1@example.test>', '{"name": "나", "address": "me@gmail.test"}', '[]', '[]', '[]', '쓰던 글', '<p>쓰던 <b>글</b></p>', NULL, '쓰던 글', 1, 0, 1, 0, NULL, '2026-08-06 01:00:00.000', NULL, '2026-08-06 02:00:00.000', '2026-08-06 02:00:00.000'),
+    (7, 7, 6, '1', NULL, 'admin', NULL, NULL, '{"name": "", "address": "secret@example.test"}', '[]', '[]', '[]', '관리자 회의', NULL, '회의 비밀', '회의 비밀', 0, 0, 0, 1, NULL, '2026-08-07 01:00:00.000', 1, '2026-08-07 02:00:00.000', '2026-08-07 02:00:00.000');
+
+INSERT INTO `mail_attachments` (`id`, `message_id`, `remote_attachment_id`, `filename`, `mime_type`, `size_bytes`, `content_id`, `is_inline`, `r2_key`, `created_at`) VALUES
+    (1, 1, 'att-1', '보고서 (최종).pdf', 'application/pdf', 11, NULL, 0, NULL, '2026-08-01 02:00:00.000'),
+    (2, 1, 'att-logo', 'logo.png', 'image/png', 4, 'logo', 1, NULL, '2026-08-01 02:00:00.000'),
+    (3, 5, 'att-stale', '바뀐 첨부.txt', 'text/plain', 5, NULL, 0, NULL, '2026-08-05 02:00:00.000'),
+    (4, 5, 'att-broken', '없는 첨부.txt', 'text/plain', 9, NULL, 0, NULL, '2026-08-05 02:00:00.000'),
+    (5, 7, '2', 'secret.txt', 'text/plain', 5, NULL, 0, NULL, '2026-08-07 02:00:00.000'),
+    (6, 5, NULL, '원본 없음.txt', NULL, NULL, NULL, 0, NULL, '2026-08-05 02:00:00.000');
+
+INSERT INTO `mail_uploads` (`id`, `user_id`, `filename`, `mime_type`, `size_bytes`, `r2_key`, `is_inline`, `created_at`) VALUES
+    (1, 'compare-user-normal', '없어진 파일.txt', 'text/plain', 5, 'mail/uploads/compare-user-normal/a/missing.txt', 0, '2026-08-01 00:00:00.000'),
+    (2, 'compare-user-admin', 'admin.txt', 'text/plain', 5, 'mail/uploads/compare-user-admin/b/admin.txt', 0, '2026-08-01 00:00:00.000');
+
+INSERT INTO `mail_sync_logs` (`id`, `account_id`, `sync_type`, `status`, `folder_id`, `messages_added`, `messages_updated`, `messages_deleted`, `duration_ms`, `error_message`, `started_at`, `completed_at`, `created_at`) VALUES
+    (1, 1, 'incremental', 'error', NULL, 0, 0, 0, 10, '실패', '2026-08-01 00:00:00.000', '2026-08-01 00:00:01.000', '2026-08-01 00:00:00.000'),
+    (2, 1, 'folder', 'success', 1, 1, 2, 3, 40, NULL, '2026-08-02 00:00:00.000', '2026-08-02 00:00:01.000', '2026-08-02 00:00:00.000');
+
+INSERT INTO `mail_sync_sessions` (`id`, `account_id`, `folder_id`, `sync_type`, `status`, `total_estimate`, `synced_count`, `cursor`, `started_at`, `last_batch_at`, `completed_at`, `created_at`) VALUES
+    (1, 1, 1, 'historical', 'paused', 300, 100, 'page-2', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000', NULL, '2026-08-01 00:00:00.000'),
+    (2, 7, 6, 'historical', 'paused', 300, 100, '10', NOW(), NOW(), NULL, '2026-08-01 00:00:00.000');

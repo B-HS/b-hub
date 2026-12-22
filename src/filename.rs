@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use axum::http::HeaderValue;
-use percent_encoding::{percent_decode_str, utf8_percent_encode};
+use percent_encoding::{AsciiSet, percent_decode_str, utf8_percent_encode};
 
 use crate::uri::COMPONENT;
 
@@ -30,6 +30,23 @@ pub fn attachment(name: &str) -> HeaderValue {
     HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")).expect("escaped names are valid")
 }
 
+/// Like [`attachment`], but also names the file for browsers that read nothing but ASCII.
+pub fn international_attachment(name: &str) -> HeaderValue {
+    const EXTENDED: &AsciiSet = &COMPONENT.add(b'\'').add(b'(').add(b')').add(b'*');
+    let ascii: String = name
+        .chars()
+        .map(|char| {
+            if matches!(char, ' '..='~') && !matches!(char, '"' | '\\') {
+                char
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let extended = utf8_percent_encode(name, EXTENDED);
+    HeaderValue::from_str(&format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{extended}")).expect("escaped names are valid")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,5 +70,9 @@ mod tests {
     #[test]
     fn escapes_names_in_headers() {
         assert_eq!(attachment("a 가\".txt"), "attachment; filename=\"a%20%EA%B0%80%22.txt\"");
+        assert_eq!(
+            international_attachment("a(1) 가\".txt"),
+            "attachment; filename=\"a(1) __.txt\"; filename*=UTF-8''a%281%29%20%EA%B0%80%22.txt"
+        );
     }
 }

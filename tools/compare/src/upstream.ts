@@ -1,4 +1,5 @@
 import { SIDE_CONFIG, type Side } from './config'
+import { describeMail } from './mail-message'
 import type { UpstreamFixture } from './types'
 
 const UNEXPECTED_UPSTREAM_STATUS = 599
@@ -40,6 +41,21 @@ const canonicalizeText = (text: string) => {
     }
 }
 
+const LABEL_CHANGES_PATTERN = /\/messages\/batchModify$/
+const SENT_MESSAGE_PATTERN = /\/messages\/send$/
+
+const describeRequest = async (method: string, path: string, text: string) => {
+    if (LABEL_CHANGES_PATTERN.test(path)) {
+        const { ids, ...changes }: { ids: string[] } = JSON.parse(text)
+        return ids.map((id) => `${method} ${path.replace('batchModify', `${id}/modify`)} ${canonicalizeText(JSON.stringify(changes))}`)
+    }
+    if (SENT_MESSAGE_PATTERN.test(path)) {
+        const { raw, ...rest }: { raw: string } = JSON.parse(text)
+        return [`${method} ${path} ${JSON.stringify({ ...rest, message: await describeMail(Buffer.from(raw, 'base64url')) })}`]
+    }
+    return [`${method} ${path} ${canonicalizeText(text)}`.trimEnd()]
+}
+
 export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) => {
     const state = { requests: [] as string[], objects: new Map<string, StoredObject>() }
 
@@ -77,7 +93,8 @@ export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) =>
             if (url.pathname.startsWith(STORAGE_PATH)) return handleStorage(request, url)
             const target = `${request.method} ${url.pathname}${url.search}`
             const text = await request.text()
-            state.requests = [...state.requests, `${target} ${canonicalizeText(text)}`.trimEnd()]
+            const described = await describeRequest(request.method, `${url.pathname}${url.search}`, text)
+            state.requests = [...state.requests, ...described]
             const requestLine = `${target}${text ? ` ${text}` : ''}`
             const token = request.headers.get('authorization')?.replace('Bearer ', '')
             const fixture = fixtures.find(({ match }) => match.test(token ? `${requestLine}#${token}` : requestLine))
@@ -92,5 +109,9 @@ export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) =>
         return requests
     }
 
-    return { takeRequests, stop: () => server.stop(true) }
+    const record = (request: string) => {
+        state.requests = [...state.requests, request]
+    }
+
+    return { record, takeRequests, stop: () => server.stop(true) }
 }

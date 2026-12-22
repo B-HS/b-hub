@@ -12,6 +12,7 @@ use crate::{
     calendar::Calendar,
     drive::{Drive, GoogleDrive},
     logs::Logs,
+    mail::{Mail, MailConfig},
     metrics::Metrics,
     outbound::Outbound,
     rate_limit::RateLimits,
@@ -53,6 +54,7 @@ pub struct AppState {
     pub drive: Drive,
     pub spotify: Spotify,
     pub ai: Ai,
+    pub mail: Mail,
     pub kma: SharedKma,
     pub weather_keys: WeatherKeys,
     pub storage: Storage,
@@ -101,6 +103,18 @@ impl AppState {
             logs.clone(),
             config.ai_encryption_key.as_deref(),
         );
+        let mail = Mail::new(
+            database.clone(),
+            background.clone(),
+            outbound.clone(),
+            storage.clone(),
+            MailConfig {
+                google: config.google.clone(),
+                encryption_secret: config.mail_encryption_key.as_deref(),
+                state_secret: &config.auth_secret,
+                public_url: public_url.clone(),
+            },
+        );
         let spotify = Spotify::new(
             database.clone(),
             background.clone(),
@@ -135,6 +149,7 @@ impl AppState {
             }),
             logs,
             ai,
+            mail,
             upload_server: Arc::new(UploadServer {
                 url: config.upload_server_url,
                 secret: config.upload_server_secret,

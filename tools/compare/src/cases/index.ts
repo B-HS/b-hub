@@ -9,6 +9,7 @@ import { calendarSuite } from './calendar'
 import { driveSuite } from './drive'
 import { httpSuite } from './http'
 import { logsSuite } from './logs'
+import { mailSuite } from './mail'
 import { metricsSuite } from './metrics'
 import { resumeSuite } from './resume'
 import { spotifySuite } from './spotify'
@@ -25,6 +26,7 @@ export const SUITES: CompareSuite[] = [
     calendarSuite,
     driveSuite,
     logsSuite,
+    mailSuite,
     metricsSuite,
     resumeSuite,
     spotifySuite,

@@ -2,16 +2,16 @@ use std::{sync::Arc, time::Duration};
 
 use better_auth_port::ProviderCredentials;
 use reqwest::{Method, Response, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sqlx::MySqlPool;
 use tokio::{sync::Mutex, time::Instant};
 
 use crate::{
     error::{AppError, Result},
+    google,
     outbound::Outbound,
 };
 
-const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
 const TOKEN_EXPIRY_MARGIN: Duration = Duration::from_mins(1);
 
@@ -36,13 +36,6 @@ struct AccessToken {
 pub struct DriveAccess {
     access_token: String,
     root_folder_id: String,
-}
-
-#[derive(Deserialize)]
-struct TokenResponse {
-    access_token: String,
-    #[serde(default)]
-    expires_in: u64,
 }
 
 impl GoogleDrive {
@@ -118,26 +111,13 @@ impl GoogleDrive {
         let Some(refresh_token) = self.refresh_token().await else {
             return Ok(None);
         };
-        let response: TokenResponse = self
-            .outbound
-            .post(TOKEN_URL)
-            .form(&[
-                ("client_id", credentials.client_id.as_str()),
-                ("client_secret", credentials.client_secret.as_str()),
-                ("refresh_token", refresh_token.as_str()),
-                ("grant_type", "refresh_token"),
-            ])
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let lifetime = Duration::from_secs(response.expires_in).saturating_sub(TOKEN_EXPIRY_MARGIN);
+        let renewal = google::renew(&self.outbound, credentials, &refresh_token).await?;
+        let lifetime = Duration::from_secs(renewal.expires_in.into()).saturating_sub(TOKEN_EXPIRY_MARGIN);
         *current = Some(AccessToken {
-            value: response.access_token.clone(),
+            value: renewal.access_token.clone(),
             expires_at: Instant::now() + lifetime,
         });
-        Ok(Some(response.access_token))
+        Ok(Some(renewal.access_token))
     }
 
     /// Finds the Google account that granted access to its drive, preferring that of an administrator.

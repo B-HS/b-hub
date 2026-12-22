@@ -1,0 +1,83 @@
+mod account;
+mod action;
+mod attachment;
+mod connect;
+mod draft;
+mod folder;
+mod folder_name;
+mod gmail;
+mod imap;
+mod mailbox;
+mod message;
+mod outgoing;
+mod remote;
+mod sending;
+mod server;
+mod sync;
+mod text;
+mod upload;
+
+use std::sync::Arc;
+
+use better_auth_port::ProviderCredentials;
+use sqlx::MySqlPool;
+
+use crate::{
+    PublicUrl,
+    background::Background,
+    cipher::Cipher,
+    error::{AppError, Result},
+    outbound::Outbound,
+    storage::Storage,
+};
+
+pub use account::{AccountChanges, AccountOrder, MailAccount, NewAccount, TestResult};
+pub use action::{FlagChange, MessageSelection, Move, ReadScope};
+pub use draft::{Draft, DraftChanges, NewDraft};
+pub use folder::Folder;
+pub use message::{Message, MessageFilter, MessageSummary, Sender};
+pub use sending::{Forwarding, NewMail, Reply, Sent};
+pub use sync::{HistoricalSync, HistoricalSyncRequest, SyncRequest, SyncStatus, SyncSummary};
+pub use upload::{MAX_FILE_BYTES, StoredUpload, UploadedFile};
+
+/// Reads and writes the mailboxes that users have connected.
+#[derive(Clone)]
+pub struct Mail {
+    database: MySqlPool,
+    background: Background,
+    outbound: Outbound,
+    storage: Storage,
+    google: Option<Arc<ProviderCredentials>>,
+    /// Missing when no secret is configured, in which case only Gmail accounts can be connected.
+    cipher: Option<Cipher>,
+    state_secret: Arc<str>,
+    public_url: PublicUrl,
+}
+
+pub struct MailConfig<'a> {
+    pub google: Option<ProviderCredentials>,
+    /// Encrypts the passwords of mail accounts.
+    pub encryption_secret: Option<&'a str>,
+    /// Signs the state of connections that users are about to permit.
+    pub state_secret: &'a str,
+    pub public_url: PublicUrl,
+}
+
+impl Mail {
+    pub fn new(database: MySqlPool, background: Background, outbound: Outbound, storage: Storage, config: MailConfig<'_>) -> Self {
+        Self {
+            database,
+            background,
+            outbound,
+            storage,
+            google: config.google.map(Arc::new),
+            cipher: config.encryption_secret.map(Cipher::new),
+            state_secret: config.state_secret.into(),
+            public_url: config.public_url,
+        }
+    }
+
+    fn cipher(&self) -> Result<&Cipher> {
+        self.cipher.as_ref().ok_or(AppError::ServiceNotConfigured)
+    }
+}

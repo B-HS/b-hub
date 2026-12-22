@@ -182,31 +182,28 @@ impl Ai {
     }
 
     async fn check_codex(&self, new: NewCodexCredentials) -> Result<Checked> {
-        let (credentials, auth_type) = match new.id_token.zip(new.refresh_token) {
-            Some((id_token, refresh_token)) => {
-                let credentials = CodexCredentials {
-                    id_token: Some(id_token),
-                    access_token: new.access_token,
-                    refresh_token: Some(refresh_token),
-                    account_id: new.account_id,
-                    last_refresh: Some(new.last_refresh.unwrap_or_else(|| Timestamp::now().to_string())),
-                };
-                (credentials.with_account()?, "oauth")
-            }
-            None => {
-                let account_id = match new.account_id.filter(|id| !id.is_empty()) {
-                    Some(account_id) => account_id,
-                    None => self.codex_account(&new.access_token).await?,
-                };
-                let credentials = CodexCredentials {
-                    id_token: None,
-                    access_token: new.access_token,
-                    refresh_token: None,
-                    account_id: Some(account_id),
-                    last_refresh: None,
-                };
-                (credentials, "token")
-            }
+        let (credentials, auth_type) = if let Some((id_token, refresh_token)) = new.id_token.zip(new.refresh_token) {
+            let credentials = CodexCredentials {
+                id_token: Some(id_token),
+                access_token: new.access_token,
+                refresh_token: Some(refresh_token),
+                account_id: new.account_id,
+                last_refresh: Some(new.last_refresh.unwrap_or_else(|| Timestamp::now().to_string())),
+            };
+            (credentials.with_account()?, "oauth")
+        } else {
+            let account_id = match new.account_id.filter(|id| !id.is_empty()) {
+                Some(account_id) => account_id,
+                None => self.codex_account(&new.access_token).await?,
+            };
+            let credentials = CodexCredentials {
+                id_token: None,
+                access_token: new.access_token,
+                refresh_token: None,
+                account_id: Some(account_id),
+                last_refresh: None,
+            };
+            (credentials, "token")
         };
         let encrypted = self.encrypt(&credentials).await?;
         check(&Client::Codex(CodexClient::new(self.outbound.clone(), credentials)?)).await?;

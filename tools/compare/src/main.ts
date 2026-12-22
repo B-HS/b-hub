@@ -1,11 +1,13 @@
 import { resolve } from 'node:path'
 import { CACHE_DIR, SIDES, type Side } from './config'
-import { createDatabaseReader, resetDatabases } from './database'
+import { connectMailAccounts, createDatabaseReader, resetDatabases } from './database'
+import { readMailbox, resetMailboxes } from './mailbox'
 import { createMongoReader } from './mongo'
 import { FIRST_ERROR_STATUS, MISSING, compareResponses, compareTables, findChangedRows, type Difference, type TableRows } from './diff'
 import { buildOrigin, startServer } from './servers'
 import { createSessionCookie } from './session'
 import { MISSING_CONTENT_TYPE_HEADER } from './platform'
+import { createSmtpServer } from './smtp'
 import { createUpstreamServer } from './upstream'
 import { SUITES } from './cases'
 import type { CapturedResponse, CompareCase, CompareSuite, Normalizer, RequestSpec, Saved } from './types'
@@ -60,8 +62,24 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
     const mongo = suite.mongo ? await createMongoReader(side, suite.mongo) : undefined
     const server = await startServer(isSelfCheck ? 'origin' : side, side)
     const reader = createDatabaseReader(side)
-    const readAllTables = async () => new Map([...(await reader.readTables()), ...((await mongo?.readCollections()) ?? [])])
-    const state = { saved: {} as Saved, tables: (await readAllTables()) as TableRows, statements: await reader.readStatementCount() }
+    const smtp = suite.mailbox ? createSmtpServer(side, upstream.record) : undefined
+    const readAllTables = async () =>
+        new Map([...(await reader.readTables()), ...((await mongo?.readCollections()) ?? []), ...(suite.mailbox ? await readMailbox(side) : [])])
+    const stop = async () => {
+        await server.stop()
+        smtp?.stop()
+        await Promise.all([reader.close(), mongo?.close(), upstream.stop()])
+    }
+
+    const readInitialState = async () => {
+        try {
+            return { saved: {} as Saved, tables: (await readAllTables()) as TableRows, statements: await reader.readStatementCount() }
+        } catch (error) {
+            await stop()
+            throw error
+        }
+    }
+    const state = await readInitialState()
 
     const run = async ({ request, save }: CompareCase) => {
         const spec = typeof request === 'function' ? request(state.saved) : request
@@ -74,11 +92,6 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
         const changes = findChangedRows(state.tables, tables)
         state.tables = tables
         return { method: spec.method ?? 'GET', response, changes, statementCount, upstreamRequests: upstream.takeRequests() }
-    }
-
-    const stop = async () => {
-        await server.stop()
-        await Promise.all([reader.close(), mongo?.close(), upstream.stop()])
     }
 
     return { run, stop }
@@ -117,6 +130,7 @@ const findDifferences = (
 
 const runSuite = async (suite: CompareSuite) => {
     await resetDatabases()
+    if (suite.mailbox) await Promise.all([resetMailboxes(suite.mailbox), connectMailAccounts()])
     const [origin, rust] = await Promise.all([createSideContext('origin', suite), createSideContext('rust', suite)])
     const failures: { suite: string; name: string; differences: Difference[] }[] = []
     const statementTotals = { origin: 0, rust: 0 }

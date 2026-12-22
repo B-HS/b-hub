@@ -26,25 +26,25 @@ const SERVER_COMMAND = {
     rust: [RUST_BINARY],
 } as const satisfies Record<Side, string[]>
 
+const isServing = async (url: string) => {
+    try {
+        return (await fetch(`${url}/api/health`)).ok
+    } catch {
+        return false
+    }
+}
+
 export const startServer = async (kind: Side, side: Side = kind) => {
+    const baseUrl = `http://127.0.0.1:${SIDE_CONFIG[side].port}`
+    if (await isServing(baseUrl)) throw new Error(`${side} 포트에 이전 서버가 남아 있습니다: ${baseUrl}`)
     const child = spawn([...SERVER_COMMAND[kind]], {
         cwd: ORIGIN_RUN_DIR,
         env: { ...createServerEnv(side), ORIGIN_BUNDLE },
         stdout: Bun.file(resolve(CACHE_DIR, `${side}.log`)),
         stderr: Bun.file(resolve(CACHE_DIR, `${side}.error.log`)),
     })
-    const baseUrl = `http://127.0.0.1:${SIDE_CONFIG[side].port}`
-
-    const isReady = async () => {
-        try {
-            return (await fetch(`${baseUrl}/api/health`)).ok
-        } catch {
-            return false
-        }
-    }
-
     const deadline = Date.now() + START_TIMEOUT_MS
-    while (!(await isReady())) {
+    while (!(await isServing(baseUrl))) {
         if (child.exitCode !== null) throw new Error(`${side} 서버가 시작 중 종료됐습니다. .cache/${side}.error.log 를 확인하세요`)
         if (Date.now() > deadline) throw new Error(`${side} 서버 시작 시간 초과`)
         await Bun.sleep(START_POLL_MS)

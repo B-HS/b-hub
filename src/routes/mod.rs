@@ -6,6 +6,7 @@ mod calendar;
 mod drive;
 mod health;
 mod logs;
+mod mail;
 mod metrics;
 mod resume;
 mod spotify;
@@ -37,11 +38,12 @@ pub fn router(state: AppState) -> Router {
             "/auth/token",
             get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),
         )
-        .nest("/ai", ai::router(state.clone()))
+        .nest("/ai", ai::router(&state))
         .nest("/blog", blog::router(state.clone()))
         .nest("/calendar", calendar::router())
         .nest("/drive", drive::router())
         .nest("/logs", logs::router())
+        .nest("/mail", mail::router(&state))
         .nest("/metrics", metrics::router())
         .nest("/resume", resume::router())
         .nest("/spotify", spotify::router(state.clone()))

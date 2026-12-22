@@ -41,7 +41,7 @@ const DEFAULT_MODELS: [(&str, &str); 7] = [
     ("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark"),
 ];
 
-/// The credentials of a ChatGPT account, as they are stored after encryption.
+/// The credentials of a `ChatGPT` account, as they are stored after encryption.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexCredentials {
@@ -127,7 +127,7 @@ impl CodexCredentials {
     }
 }
 
-/// Access to the models of a ChatGPT account.
+/// Access to the models of a `ChatGPT` account.
 pub struct CodexClient {
     outbound: Outbound,
     access_token: String,
