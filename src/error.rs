@@ -24,6 +24,21 @@ pub enum AppError {
     NotFound,
     #[error("허용되지 않는 메서드입니다")]
     MethodNotAllowed,
+    #[error("요청 본문이 허용 크기를 초과했습니다")]
+    PayloadTooLarge,
+
+    #[error("이력서를 찾을 수 없습니다")]
+    ResumeNotFound,
+
+    #[error("로그 이벤트를 찾을 수 없습니다")]
+    LogEventNotFound,
+    #[error("로그 배치 크기가 허용 한도를 초과했습니다")]
+    LogBatchTooLarge,
+    #[error("디바이스 인증 키가 유효하지 않습니다")]
+    LogDeviceKeyInvalid,
+    #[error("디바이스 로그 전송 한도를 초과했습니다")]
+    LogDeviceKeyRateLimit,
+
     #[error("서버 내부 오류가 발생했습니다")]
     InternalError(#[source] Box<dyn Error + Send + Sync>),
 }
@@ -51,10 +66,12 @@ impl AppError {
     fn status(&self) -> StatusCode {
         match self {
             Self::ValidationError(_) => StatusCode::BAD_REQUEST,
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Unauthorized | Self::LogDeviceKeyInvalid => StatusCode::UNAUTHORIZED,
             Self::Forbidden => StatusCode::FORBIDDEN,
-            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::NotFound | Self::ResumeNotFound | Self::LogEventNotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            Self::PayloadTooLarge | Self::LogBatchTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::LogDeviceKeyRateLimit => StatusCode::TOO_MANY_REQUESTS,
             Self::InternalError(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }

@@ -1,0 +1,3 @@
+[macros.type-overrides]
+'DATETIME' = "crate::time::Timestamp"
+'TIMESTAMP' = "crate::time::Timestamp"

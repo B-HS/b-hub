@@ -1,8 +1,8 @@
 use axum::extract::State;
 use chrono::Utc;
+use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
-use validator::Validate;
 
 use crate::{
     error::Result,
@@ -31,8 +31,9 @@ pub struct TagList {
 }
 
 #[derive(Deserialize, Validate)]
+#[garde(allow_unvalidated)]
 pub struct NewTag {
-    #[validate(length(min = 1, max = 255))]
+    #[garde(length(chars, min = 1, max = 255))]
     tag: String,
 }
 

@@ -1,8 +1,12 @@
+mod api_tokens;
 mod blog;
 mod health;
+mod logs;
+mod resume;
 
 use axum::{
     Router,
+    extract::DefaultBodyLimit,
     http::{HeaderValue, header::CACHE_CONTROL},
     middleware::{from_fn, from_fn_with_state},
     routing::get,
@@ -15,12 +19,19 @@ use crate::{
     middleware::{cors, log_capture, security_headers},
 };
 
+const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
 const REVALIDATE: HeaderValue = HeaderValue::from_static("public, max-age=0, must-revalidate");
 
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::check))
+        .route(
+            "/auth/token",
+            get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),
+        )
         .nest("/blog", blog::router())
+        .nest("/logs", logs::router())
+        .nest("/resume", resume::router())
         .fallback(async || AppError::NotFound)
         .method_not_allowed_fallback(async || AppError::MethodNotAllowed)
         .layer(cors());
@@ -32,5 +43,6 @@ pub fn router(state: AppState) -> Router {
         .layer(from_fn(security_headers))
         .layer(SetResponseHeaderLayer::if_not_present(CACHE_CONTROL, REVALIDATE))
         .layer(CompressionLayer::new())
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }

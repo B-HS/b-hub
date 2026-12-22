@@ -1,4 +1,4 @@
-use std::env;
+use std::{env, str::FromStr};
 
 use url::Url;
 
@@ -17,26 +17,32 @@ pub struct Config {
     pub base_url: Url,
     pub database_url: String,
     pub auth_secret: String,
+    /// Shared with the upload server and the scheduler.
+    pub upload_server_secret: Option<String>,
+    pub discord_webhook_url: Option<Url>,
 }
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
-        let port = match env::var("PORT") {
-            Ok(value) => value.parse().map_err(|_| ConfigError::Invalid("PORT"))?,
-            Err(_) => DEFAULT_PORT,
-        };
         Ok(Self {
-            port,
-            base_url: required("BASE_URL")?.parse().map_err(|_| ConfigError::Invalid("BASE_URL"))?,
+            port: optional("PORT")?.unwrap_or(DEFAULT_PORT),
+            base_url: required("BASE_URL")?,
             database_url: required("DATABASE_URL")?,
             auth_secret: required("BETTER_AUTH_SECRET")?,
+            upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
+            discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
         })
     }
 }
 
-fn required(name: &'static str) -> Result<String, ConfigError> {
+fn optional<T: FromStr>(name: &'static str) -> Result<Option<T>, ConfigError> {
     env::var(name)
         .ok()
         .filter(|value| !value.is_empty())
-        .ok_or(ConfigError::Missing(name))
+        .map(|value| value.parse().map_err(|_| ConfigError::Invalid(name)))
+        .transpose()
+}
+
+fn required<T: FromStr>(name: &'static str) -> Result<T, ConfigError> {
+    optional(name)?.ok_or(ConfigError::Missing(name))
 }

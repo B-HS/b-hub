@@ -7,6 +7,7 @@ export const CACHE_DIR = resolve(REPOSITORY_DIR, '.cache')
 export const RUST_BINARY = resolve(REPOSITORY_DIR, 'target/debug/hub')
 
 export const MYSQL_ROOT_PASSWORD = 'compare'
+export const SCHEMA_DATABASE = 'hub_schema'
 export const MYSQL_PORT = 23306
 export const MONGO_PORT = 27117
 export const REDIS_PORT = 26379
@@ -31,7 +32,7 @@ export const createServerEnv = (side: Side) => {
         NODE_ENV: 'production',
         PORT: String(port),
         BASE_URL: PUBLIC_BASE_URL,
-        DATABASE_URL: `mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${database}`,
+        DATABASE_URL: `mysql://${database}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${database}`,
         MONGODB_URI: `mongodb://127.0.0.1:${MONGO_PORT}`,
         REDIS_URL: `redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`,
         BETTER_AUTH_SECRET: AUTH_SECRET,

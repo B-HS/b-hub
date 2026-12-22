@@ -29,3 +29,29 @@ INSERT INTO `post_tags` (`postId`, `tagId`) VALUES (1, 1), (1, 2), (2, 1), (4, 3
 INSERT INTO `comments` (`commentId`, `postId`, `userId`, `comment`, `created_at`, `updated_at`, `isHide`) VALUES
     (1, 1, 'compare-user-normal', '좋은 글이네요', '2026-02-10 00:00:00', '2026-02-10 00:00:00', 0),
     (2, 1, 'compare-user-other', '비밀 댓글', '2026-02-11 00:00:00', '2026-02-11 00:00:00', 1);
+
+INSERT INTO `api_token` (`id`, `user_id`, `token`, `name`, `expires_at`, `last_used_at`, `created_at`) VALUES
+    (1, 'compare-user-admin', SHA2('api-token-admin', 256), '관리자 토큰', '2036-01-01 00:00:00.000', '2026-01-07 00:00:00.000', '2026-01-06 00:00:00.000'),
+    (2, 'compare-user-normal', SHA2('api-token-user', 256), NULL, NULL, NULL, '2026-01-06 00:00:00.000');
+
+INSERT INTO `resumes` (`id`, `user_id`, `type`, `title`, `data`, `is_public`, `created_at`, `updated_at`) VALUES
+    (1, 'compare-user-admin', 'web', '관리자 웹', '{"profile": {"firstName": "관리"}, "count": 1.5}', 0, '2026-01-10 00:00:00.000', '2026-01-10 00:00:00.000'),
+    (2, 'compare-user-normal', 'web', '사용자 웹', '{"profile": {"firstName": "사용"}}', 1, '2026-01-11 00:00:00.000', '2026-01-12 00:00:00.123'),
+    (3, 'compare-user-normal', 'cv', '사용자 경력', '{"name": "이름"}', 0, '2026-01-13 00:00:00.000', '2026-01-13 00:00:00.000'),
+    (4, 'compare-user-normal', 'resume', '사용자 이력', '{}', 0, '2026-01-14 00:00:00.000', '2026-01-14 00:00:00.000');
+
+INSERT INTO `device_key` (`id`, `token`, `device_id`, `label`, `daily_limit`, `last_used_at`, `revoked_at`, `created_at`) VALUES
+    (1, SHA2('device-key-named', 256), 'esp32-1', '거실', 2000, '2026-01-07 00:00:00.000', NULL, '2026-01-06 00:00:00.000'),
+    (2, SHA2('device-key-anonymous', 256), NULL, NULL, 2000, NULL, NULL, '2026-01-07 00:00:00.000'),
+    (3, SHA2('device-key-revoked', 256), 'esp32-2', NULL, 2000, NULL, '2026-01-08 00:00:00.000', '2026-01-08 00:00:00.000'),
+    (4, SHA2('device-key-exhausted', 256), 'esp32-3', NULL, 1, NULL, NULL, '2026-01-09 00:00:00.000');
+
+INSERT INTO `log_events` (`id`, `service`, `error_code`, `error_description`, `severity`, `category`, `device_id`, `source`, `correlation_id`, `occurred_at`, `resolved_at`, `details`, `ingest_ip`, `created_at`) VALUES
+    (1, 'firmware', 'SENSOR', '센서 오류', 40, 'sensor', 'esp32-1', 'device', 'corr-seed', '2026-01-01 00:00:00.500', NULL, '{"b": 1, "aa": [1, 2.5]}', '203.0.113.5', '2036-01-05 00:00:00.000'),
+    (2, 'firmware', 'WIFI', NULL, 30, NULL, 'esp32-1', 'device', NULL, NULL, '2026-01-02 00:00:00.000', NULL, NULL, '2036-01-04 00:00:00.000'),
+    (3, 'b-hub-mail', 'MAIL_SEND_FAILED', '발송 실패', 40, NULL, 'esp32-3', 'server', NULL, NULL, NULL, NULL, NULL, '2036-01-03 00:00:00.000'),
+    (4, 'b-hub-api', 'INFO', NULL, 20, NULL, NULL, 'server', NULL, NULL, NULL, NULL, NULL, DATE(NOW()) - INTERVAL 10 DAY),
+    (5, 'b-hub-api', 'WARN', NULL, 30, NULL, NULL, 'server', NULL, NULL, NULL, NULL, NULL, DATE(NOW()) - INTERVAL 10 DAY),
+    (6, 'b-hub-api', 'WARN_OLD', NULL, 30, NULL, NULL, 'server', NULL, NULL, NULL, NULL, NULL, DATE(NOW()) - INTERVAL 40 DAY),
+    (7, 'b-hub-api', 'ERROR', NULL, 40, NULL, NULL, 'server', NULL, NULL, NULL, NULL, NULL, DATE(NOW()) - INTERVAL 40 DAY),
+    (8, 'b-hub-api', 'ERROR_OLD', NULL, 50, NULL, NULL, 'server', NULL, NULL, NULL, NULL, NULL, DATE(NOW()) - INTERVAL 200 DAY);

@@ -2,16 +2,15 @@ use std::time::Instant;
 
 use axum::{
     extract::{Request, State},
-    http::{HeaderMap, StatusCode},
     middleware::Next,
     response::Response,
 };
 use serde_json::json;
-use sqlx::MySqlPool;
 
 use crate::{
     error::ErrorReport,
-    logs::{self, NewLogEvent, Severity},
+    extract::ForwardedFor,
+    logs::{Logs, NewLogEvent, Severity},
 };
 
 const LOG_API_PREFIX: &str = "/api/logs";
@@ -21,12 +20,15 @@ const CALENDAR_RESOURCES: [&str; 3] = ["events", "groups", "subscription"];
 const TOKEN_PREFIXES: [&str; 2] = ["/api/spotify/playing/", "/caldav/"];
 
 /// Records every failed request in `log_events`.
-pub async fn log_capture(State(database): State<MySqlPool>, request: Request, next: Next) -> Response {
+pub async fn log_capture(State(logs): State<Logs>, ForwardedFor(client_ip): ForwardedFor, request: Request, next: Next) -> Response {
     let started_at = Instant::now();
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    let correlation_id = header(request.headers(), "x-correlation-id");
-    let client_ip = header(request.headers(), "x-forwarded-for").or_else(|| header(request.headers(), "x-real-ip"));
+    let correlation_id = request
+        .headers()
+        .get("x-correlation-id")
+        .and_then(|id| id.to_str().ok())
+        .map(str::to_owned);
 
     let response = next.run(request).await;
     let status = response.status();
@@ -35,33 +37,31 @@ pub async fn log_capture(State(database): State<MySqlPool>, request: Request, ne
     }
 
     let report = response.extensions().get::<ErrorReport>();
+    let severity = if status.is_server_error() {
+        Severity::Error
+    } else {
+        Severity::Warn
+    };
     let event = NewLogEvent {
-        service: service_name(&path),
-        error_code: report.map_or("UNKNOWN", |report| report.code),
-        error_description: report.map(|report| report.description.as_str()),
-        severity: if status.is_server_error() {
-            Severity::Error
-        } else {
-            Severity::Warn
-        },
-        source: "server",
-        correlation_id: correlation_id.as_deref(),
-        ingest_ip: client_ip.as_deref(),
-        details: json!({
+        service: service_name(&path).to_owned(),
+        error_code: report.map_or_else(|| format!("HTTP_{}", status.as_u16()), |report| report.code.to_owned()),
+        error_description: report.map(|report| report.description.clone()),
+        severity: severity as i16,
+        source: Some("server".to_owned()),
+        correlation_id,
+        ingest_ip: client_ip,
+        details: Some(json!({
             "path": mask_token(&path),
             "method": method.as_str(),
-            "status": StatusCode::as_u16(&status),
+            "status": status.as_u16(),
             "durationMs": started_at.elapsed().as_millis(),
-        }),
+        })),
+        ..NewLogEvent::default()
     };
-    if let Err(error) = logs::insert(&database, &event).await {
+    if let Err(error) = logs.record(event).await {
         tracing::error!(%error, "failed to record a log event");
     }
     response
-}
-
-fn header(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers.get(name)?.to_str().ok().map(str::to_owned)
 }
 
 fn service_name(path: &str) -> &'static str {
