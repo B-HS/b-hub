@@ -8,6 +8,7 @@ use serde_json::json;
 use url::Url;
 
 use super::NewLogEvent;
+use crate::outbound::Outbound;
 
 const WINDOW: Duration = Duration::from_secs(60);
 const MAX_ALERTS_PER_WINDOW: usize = 20;
@@ -17,15 +18,15 @@ const MAX_CONTENT_LENGTH: usize = 1900;
 /// Reports severe events to Discord, at most once a minute for each kind.
 pub struct Alerter {
     webhook: Url,
-    client: reqwest::Client,
+    outbound: Outbound,
     sent: Mutex<HashMap<(String, String), Instant>>,
 }
 
 impl Alerter {
-    pub fn new(webhook: Url) -> Self {
+    pub fn new(webhook: Url, outbound: Outbound) -> Self {
         Self {
             webhook,
-            client: reqwest::Client::new(),
+            outbound,
             sent: Mutex::default(),
         }
     }
@@ -35,7 +36,7 @@ impl Alerter {
             return;
         }
         let body = json!({ "content": content(event), "allowed_mentions": { "parse": [] } });
-        let request = self.client.post(self.webhook.clone()).timeout(REQUEST_TIMEOUT).json(&body);
+        let request = self.outbound.post(self.webhook.clone()).timeout(REQUEST_TIMEOUT).json(&body);
         if let Err(error) = request.send().await.and_then(reqwest::Response::error_for_status) {
             tracing::warn!(error = %error.without_url(), "failed to send an alert");
         }
@@ -54,8 +55,8 @@ impl Alerter {
 }
 
 fn content(event: &NewLogEvent) -> String {
-    let device = event.device_id.as_ref().map(|id| format!(", device `{id}`")).unwrap_or_default();
-    let description = event.error_description.as_ref().map(|text| format!("\n{text}")).unwrap_or_default();
+    let device = event.device_id.as_ref().map_or(String::new(), |id| format!(", device `{id}`"));
+    let description = event.error_description.as_ref().map_or(String::new(), |text| format!("\n{text}"));
     format!(
         "**{}** `{}` (severity {}{device}){description}",
         event.service, event.error_code, event.severity
@@ -79,7 +80,7 @@ mod tests {
 
     #[tokio::test]
     async fn limits_repeated_and_total_alerts() {
-        let alerter = Alerter::new("https://example.test".parse().unwrap());
+        let alerter = Alerter::new("https://example.test".parse().unwrap(), Outbound::new(None));
         let now = Instant::now();
         assert!(alerter.reserve(&event("A"), now));
         assert!(!alerter.reserve(&event("A"), now + WINDOW / 2));

@@ -3,6 +3,7 @@ mod blog;
 mod health;
 mod logs;
 mod resume;
+mod weather;
 
 use axum::{
     Router,
@@ -32,6 +33,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/blog", blog::router())
         .nest("/logs", logs::router())
         .nest("/resume", resume::router())
+        .nest("/weather", weather::router(state.clone()))
         .fallback(async || AppError::NotFound)
         .method_not_allowed_fallback(async || AppError::MethodNotAllowed)
         .layer(cors());

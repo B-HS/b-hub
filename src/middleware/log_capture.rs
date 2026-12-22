@@ -58,9 +58,7 @@ pub async fn log_capture(State(logs): State<Logs>, ForwardedFor(client_ip): Forw
         })),
         ..NewLogEvent::default()
     };
-    if let Err(error) = logs.record(event).await {
-        tracing::error!(%error, "failed to record a log event");
-    }
+    logs.record_later(event);
     response
 }
 

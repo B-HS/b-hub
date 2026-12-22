@@ -20,6 +20,9 @@ pub struct Config {
     /// Shared with the upload server and the scheduler.
     pub upload_server_secret: Option<String>,
     pub discord_webhook_url: Option<Url>,
+    pub kma_api_key: Option<String>,
+    /// Replaces every external service in tests.
+    pub stand_in: Option<Url>,
 }
 
 impl Config {
@@ -31,6 +34,8 @@ impl Config {
             auth_secret: required("BETTER_AUTH_SECRET")?,
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
             discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
+            kma_api_key: optional("KMA_API_KEY")?,
+            stand_in: optional("UPSTREAM_ORIGIN")?,
         })
     }
 }

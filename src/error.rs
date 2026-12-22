@@ -27,6 +27,17 @@ pub enum AppError {
     #[error("요청 본문이 허용 크기를 초과했습니다")]
     PayloadTooLarge,
 
+    #[error("기상청 API 호출에 실패했습니다")]
+    WeatherKmaApiError(String),
+    #[error("유효하지 않은 격자 좌표입니다")]
+    WeatherInvalidGrid,
+    #[error("기상 데이터를 찾을 수 없습니다")]
+    WeatherDataNotFound,
+    #[error("날씨 API 키가 유효하지 않습니다")]
+    WeatherKeyInvalid,
+    #[error("날씨 API 일일 요청 한도를 초과했습니다")]
+    WeatherKeyRateLimit,
+
     #[error("이력서를 찾을 수 없습니다")]
     ResumeNotFound,
 
@@ -65,20 +76,21 @@ struct ErrorDetail {
 impl AppError {
     fn status(&self) -> StatusCode {
         match self {
-            Self::ValidationError(_) => StatusCode::BAD_REQUEST,
-            Self::Unauthorized | Self::LogDeviceKeyInvalid => StatusCode::UNAUTHORIZED,
+            Self::ValidationError(_) | Self::WeatherInvalidGrid => StatusCode::BAD_REQUEST,
+            Self::Unauthorized | Self::LogDeviceKeyInvalid | Self::WeatherKeyInvalid => StatusCode::UNAUTHORIZED,
             Self::Forbidden => StatusCode::FORBIDDEN,
-            Self::NotFound | Self::ResumeNotFound | Self::LogEventNotFound => StatusCode::NOT_FOUND,
+            Self::NotFound | Self::ResumeNotFound | Self::LogEventNotFound | Self::WeatherDataNotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PayloadTooLarge | Self::LogBatchTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::LogDeviceKeyRateLimit => StatusCode::TOO_MANY_REQUESTS,
+            Self::LogDeviceKeyRateLimit | Self::WeatherKeyRateLimit => StatusCode::TOO_MANY_REQUESTS,
+            Self::WeatherKmaApiError(_) => StatusCode::BAD_GATEWAY,
             Self::InternalError(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
     fn report(&self) -> ErrorReport {
         let description = match self {
-            Self::ValidationError(reason) => format!("{self} ({reason})"),
+            Self::ValidationError(reason) | Self::WeatherKmaApiError(reason) => format!("{self} ({reason})"),
             Self::InternalError(source) => source.to_string(),
             _ => self.to_string(),
         };

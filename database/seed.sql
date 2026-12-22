@@ -55,3 +55,12 @@ INSERT INTO `log_events` (`id`, `service`, `error_code`, `error_description`, `s
     (6, 'b-hub-api', 'WARN_OLD', NULL, 30, NULL, NULL, 'server', NULL, NULL, NULL, NULL, NULL, DATE(NOW()) - INTERVAL 40 DAY),
     (7, 'b-hub-api', 'ERROR', NULL, 40, NULL, NULL, 'server', NULL, NULL, NULL, NULL, NULL, DATE(NOW()) - INTERVAL 40 DAY),
     (8, 'b-hub-api', 'ERROR_OLD', NULL, 50, NULL, NULL, 'server', NULL, NULL, NULL, NULL, NULL, DATE(NOW()) - INTERVAL 200 DAY);
+
+INSERT INTO `weather_api_key` (`id`, `user_id`, `token`, `name`, `daily_limit`, `expires_at`, `last_used_at`, `created_at`) VALUES
+    (1, 'compare-user-admin', SHA2('weather-key-active', 256), '거실 날씨', 1000, NULL, '2026-01-07 00:00:00.000', '2026-01-06 00:00:00.000'),
+    (2, 'compare-user-normal', SHA2('weather-key-exhausted', 256), NULL, 1, '2036-01-01 00:00:00.000', NULL, '2026-01-06 00:00:00.000'),
+    (3, 'compare-user-normal', SHA2('weather-key-expired', 256), '만료', 100, '2026-01-07 00:00:00.000', NULL, '2026-01-06 00:00:00.000');
+
+INSERT INTO `weather_api_log` (`id`, `key_id`, `user_id`, `endpoint`, `status_code`, `created_at`) VALUES
+    (1, 2, 'compare-user-normal', '/api/weather/current', 200, '2036-01-05 00:00:00'),
+    (2, 1, 'compare-user-admin', '/api/weather/current', 200, '2026-01-05 00:00:00');

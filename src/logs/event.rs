@@ -128,6 +128,13 @@ impl Logs {
         )
     }
 
+    /// Records an event without delaying the response it belongs to.
+    pub fn record_later(&self, event: NewLogEvent) {
+        let logs = self.clone();
+        self.background
+            .write("log event", async move { logs.record(event).await.map(drop) });
+    }
+
     /// Returns whether the event exists.
     pub async fn resolve(&self, id: i64, resolved_at: Timestamp) -> sqlx::Result<bool> {
         let updated = sqlx::query!("UPDATE log_events SET resolved_at = ? WHERE id = ?", resolved_at, id)
@@ -172,7 +179,7 @@ impl Logs {
         if severe.is_empty() {
             return;
         }
-        tokio::spawn(async move {
+        self.background.spawn(async move {
             for event in &severe {
                 alerter.send(event).await;
             }

@@ -10,6 +10,8 @@ use url::Url;
 
 use alert::Alerter;
 
+use crate::{background::Background, outbound::Outbound};
+
 pub use device_key::DeviceKeySummary;
 pub use event::{EventFilter, LogEvent, NewLogEvent, Severity};
 pub use purge::{PurgedEvents, PurgedRecords};
@@ -18,14 +20,16 @@ pub use purge::{PurgedEvents, PurgedRecords};
 #[derive(Clone)]
 pub struct Logs {
     database: MySqlPool,
+    background: Background,
     alerter: Option<Arc<Alerter>>,
 }
 
 impl Logs {
-    pub fn new(database: MySqlPool, webhook: Option<Url>) -> Self {
+    pub fn new(database: MySqlPool, background: Background, outbound: Outbound, webhook: Option<Url>) -> Self {
         Self {
             database,
-            alerter: webhook.map(|webhook| Arc::new(Alerter::new(webhook))),
+            background,
+            alerter: webhook.map(|webhook| Arc::new(Alerter::new(webhook, outbound))),
         }
     }
 }
