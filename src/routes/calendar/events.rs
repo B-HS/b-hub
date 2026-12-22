@@ -11,7 +11,8 @@ use crate::{
     time::Timestamp,
 };
 
-const MAX_RANGE: TimeDelta = TimeDelta::days(366);
+/// The assistant of the calendar app reads the months of one year before and after the current one.
+const MAX_RANGE: TimeDelta = TimeDelta::days(25 * 31);
 const LAST_SECOND: TimeDelta = TimeDelta::seconds(24 * 60 * 60 - 1);
 const TIME_FORMAT: &str = "%H:%M";
 const TIME_LENGTH: usize = "00:00".len();
