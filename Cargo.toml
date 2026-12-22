@@ -1,0 +1,53 @@
+[workspace]
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde", "std"] }
+http = "1"
+serde = { version = "1.0.229", features = ["derive"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "json", "macros", "mysql", "runtime-tokio"] }
+thiserror = "2.0.21"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+module_name_repetitions = "allow"
+struct_field_names = "allow"
+must_use_candidate = "allow"
+
+[package]
+name = "hub"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8.9", features = ["macros"] }
+better-auth-port = { path = "crates/better-auth-port" }
+chrono.workspace = true
+serde.workspace = true
+serde_json = "1"
+sqlx.workspace = true
+strum = { version = "0.27", features = ["derive"] }
+thiserror.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tower-http = { version = "0.7.1", features = ["compression-br", "compression-gzip", "cors", "set-header"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5.9"
+validator = { version = "0.21.0", features = ["derive"] }
+
+[lints]
+workspace = true
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
