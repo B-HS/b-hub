@@ -1,0 +1,19 @@
+[package]
+name = "better-auth-port"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+chrono.workspace = true
+hmac = "0.13.0"
+http.workspace = true
+percent-encoding = "2.3.2"
+serde.workspace = true
+sha2 = "0.11.3"
+sqlx.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
