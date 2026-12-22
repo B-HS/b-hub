@@ -58,8 +58,11 @@ export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) =>
             const url = new URL(request.url)
             if (url.pathname.startsWith(STORAGE_PATH)) return handleStorage(request, url)
             const target = `${request.method} ${url.pathname}${url.search}`
-            state.requests = [...state.requests, `${target} ${await request.text()}`.trimEnd()]
-            const fixture = fixtures.find(({ match }) => match.test(target))
+            const text = await request.text()
+            state.requests = [...state.requests, `${target} ${text}`.trimEnd()]
+            const requestLine = `${target}${text ? ` ${text}` : ''}`
+            const token = request.headers.get('authorization')?.replace('Bearer ', '')
+            const fixture = fixtures.find(({ match }) => match.test(token ? `${requestLine}#${token}` : requestLine))
             if (!fixture) return new Response(`예상하지 않은 외부 요청: ${target}`, { status: UNEXPECTED_UPSTREAM_STATUS })
             return new Response(fixture.body, { status: fixture.status ?? 200, headers: fixture.headers ?? { 'content-type': 'application/json' } })
         },

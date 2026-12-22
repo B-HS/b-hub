@@ -33,6 +33,7 @@ export const createServerEnv = (side: Side) => {
         NODE_ENV: 'production',
         PORT: String(port),
         BASE_URL: PUBLIC_BASE_URL,
+        COOKIE_DOMAIN: '.gumyo.net',
         DATABASE_URL: `mysql://${database}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${database}`,
         MONGODB_URI: getMongoUri(side),
         REDIS_URL: `redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`,

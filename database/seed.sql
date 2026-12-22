@@ -71,3 +71,15 @@ INSERT INTO `metrics_token` (`id`, `token`, `alias`, `scope`, `daily_limit`, `ex
     (3, SHA2('metrics-revoked', 256), '폐기', 'admin', 20000, NULL, NULL, '2026-01-08 00:00:00.000', '2026-01-08 00:00:00.000'),
     (4, SHA2('metrics-expired', 256), '만료', 'admin', 20000, '2026-01-09 00:00:00.000', NULL, NULL, '2026-01-09 00:00:00.000'),
     (5, SHA2('metrics-exhausted', 256), '한도', 'client', 1, NULL, NULL, NULL, '2026-01-10 00:00:00.000');
+
+INSERT INTO `user` (`id`, `name`, `email`, `email_verified`, `image`, `created_at`, `updated_at`, `role`, `banned`, `ban_reason`, `ban_expires`) VALUES
+    ('compare-user-banned', '차단된 사용자', 'banned@example.test', 1, NULL, '2026-01-05 00:00:00.000', '2026-01-05 00:00:00.000', 'user', 1, '도배', NULL),
+    ('compare-user-released', '차단이 끝난 사용자', 'released@example.test', 1, NULL, '2026-01-06 00:00:00.000', '2026-01-06 00:00:00.000', 'user', 1, '도배', '2026-01-07 00:00:00.000');
+
+INSERT INTO `account` (`id`, `account_id`, `provider_id`, `user_id`, `scope`, `created_at`, `updated_at`) VALUES
+    ('compare-account-banned', '3003', 'github', 'compare-user-banned', 'read:user,user:email', '2026-01-05 00:00:00.000', '2026-01-05 00:00:00.000'),
+    ('compare-account-released', '4004', 'github', 'compare-user-released', 'read:user,user:email', '2026-01-06 00:00:00.000', '2026-01-06 00:00:00.000');
+
+INSERT INTO `session` (`id`, `expires_at`, `token`, `created_at`, `updated_at`, `ip_address`, `user_agent`, `user_id`) VALUES
+    ('compare-session-stale', DATE(NOW()) + INTERVAL 5 DAY, 'compare-session-token-stale-0001', '2026-01-05 00:00:00.000', '2026-01-05 00:00:00.000', NULL, NULL, 'compare-user-normal'),
+    ('compare-session-banned', '2036-01-01 00:00:00.000', 'compare-session-token-banned-001', '2026-01-05 00:00:00.000', '2026-01-05 00:00:00.000', NULL, NULL, 'compare-user-banned');

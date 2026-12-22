@@ -1,28 +1,71 @@
+use std::time::Duration;
+
+use axum::http::{HeaderMap, HeaderValue, header::COOKIE};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
-use http::{HeaderMap, header::COOKIE};
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use sha2::Sha256;
 
 use crate::AuthConfig;
 
 const COOKIE_PREFIX: &str = "better-auth";
 const SECURE_PREFIX: &str = "__Secure-";
+/// The characters that `encodeURIComponent` escapes.
+const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
 
 impl AuthConfig {
-    fn cookie_name(&self, name: &str) -> String {
-        let secure_prefix = if self.use_secure_cookies { SECURE_PREFIX } else { "" };
-        format!("{secure_prefix}{COOKIE_PREFIX}.{name}")
-    }
-
     /// Returns the value of a signed cookie when its signature is valid.
     pub(crate) fn signed_cookie(&self, headers: &HeaderMap, name: &str) -> Option<String> {
         let cookie = find_cookie(headers, &self.cookie_name(name))?;
         let (value, signature) = cookie.rsplit_once('.')?;
         let signature = BASE64_STANDARD.decode(signature).ok()?;
-        let mac = Hmac::<Sha256>::new_from_slice(self.secret.as_bytes()).ok()?;
-        mac.chain_update(value).verify_slice(&signature).ok()?;
+        self.mac(value).verify_slice(&signature).ok()?;
         Some(value.to_owned())
+    }
+
+    /// Creates a `Set-Cookie` value. Without a lifetime the cookie ends with the browser session.
+    pub(crate) fn signed_cookie_header(&self, name: &str, value: &str, lifetime: Option<Duration>) -> HeaderValue {
+        let signature = BASE64_STANDARD.encode(self.mac(value).finalize().into_bytes());
+        let signed = format!("{value}.{signature}");
+        self.cookie_header(name, &utf8_percent_encode(&signed, COMPONENT).to_string(), lifetime)
+    }
+
+    /// Creates a `Set-Cookie` value that makes browsers forget the cookie.
+    pub(crate) fn expired_cookie_header(&self, name: &str) -> HeaderValue {
+        self.cookie_header(name, "", Some(Duration::ZERO))
+    }
+
+    fn cookie_name(&self, name: &str) -> String {
+        let secure_prefix = if self.uses_https() { SECURE_PREFIX } else { "" };
+        format!("{secure_prefix}{COOKIE_PREFIX}.{name}")
+    }
+
+    fn cookie_header(&self, name: &str, value: &str, lifetime: Option<Duration>) -> HeaderValue {
+        let name = self.cookie_name(name);
+        let max_age = lifetime.map_or(String::new(), |lifetime| format!("; Max-Age={}", lifetime.as_secs()));
+        let domain = self
+            .cookie_domain
+            .as_ref()
+            .map_or(String::new(), |domain| format!("; Domain={domain}"));
+        let secure = if self.uses_https() { "; Secure" } else { "" };
+        format!("{name}={value}{max_age}{domain}; Path=/; HttpOnly{secure}; SameSite=Lax")
+            .parse()
+            .expect("cookies consist of visible characters")
+    }
+
+    fn mac(&self, value: &str) -> Hmac<Sha256> {
+        Hmac::<Sha256>::new_from_slice(self.secret.as_bytes())
+            .expect("keys may have any length")
+            .chain_update(value)
     }
 }
 
@@ -41,15 +84,9 @@ fn find_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::tests::config;
 
     const SIGNED_BY_BETTER_AUTH: &str = "token-1.z6Q6o7%2B3LOuJwFYbE2adCa92l8eK4cPKIBGm1lF3fqU%3D";
-
-    fn config() -> AuthConfig {
-        AuthConfig {
-            secret: "test-secret".to_owned(),
-            use_secure_cookies: true,
-        }
-    }
 
     fn headers(cookie: &str) -> HeaderMap {
         HeaderMap::from_iter([(COOKIE, cookie.parse().unwrap())])
@@ -65,6 +102,17 @@ mod tests {
     }
 
     #[test]
+    fn writes_the_cookie_better_auth_would_write() {
+        let header = config().signed_cookie_header("session_token", "token-1", Some(Duration::from_secs(60)));
+        assert_eq!(
+            header.to_str().unwrap(),
+            format!(
+                "__Secure-better-auth.session_token={SIGNED_BY_BETTER_AUTH}; Max-Age=60; Domain=.example.test; Path=/; HttpOnly; Secure; SameSite=Lax"
+            )
+        );
+    }
+
+    #[test]
     fn rejects_tampered_or_unsigned_values() {
         let tampered = SIGNED_BY_BETTER_AUTH.replace("token-1", "token-2");
         for value in [tampered.as_str(), "token-1", "token-1.", "token-1.not-base64", ""] {
@@ -74,8 +122,11 @@ mod tests {
     }
 
     #[test]
-    fn ignores_the_insecure_name_when_secure_cookies_are_used() {
+    fn uses_plain_names_without_https() {
+        let mut config = config();
+        config.base_url = "http://localhost:9999".parse().unwrap();
         let cookie = format!("better-auth.session_token={SIGNED_BY_BETTER_AUTH}");
-        assert_eq!(config().signed_cookie(&headers(&cookie), "session_token"), None);
+        assert_eq!(config.signed_cookie(&headers(&cookie), "session_token").as_deref(), Some("token-1"));
+        assert!(!config.expired_cookie_header("session_token").to_str().unwrap().contains("Secure"));
     }
 }

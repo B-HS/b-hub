@@ -1,10 +1,20 @@
 use std::{env, str::FromStr};
 
+use better_auth_port::ProviderCredentials;
 use url::Url;
 
 use crate::storage::StorageConfig;
 
 const DEFAULT_PORT: u16 = 9999;
+/// Google sign-in also grants access to the mailbox and the files that this server manages for the user.
+const GOOGLE_SCOPES: [&str; 6] = [
+    "openid",
+    "email",
+    "profile",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.send",
+    "https://www.googleapis.com/auth/drive.file",
+];
 const DEFAULT_BUCKET: &str = "blog-cloud";
 const DEFAULT_STORAGE_PUBLIC_URL: &str = "https://blogimg.gumyo.net";
 
@@ -21,6 +31,11 @@ pub struct Config {
     pub base_url: Url,
     pub database_url: String,
     pub auth_secret: String,
+    /// Shares the session with all sites below this domain.
+    pub cookie_domain: Option<String>,
+    pub trusted_origins: Vec<Url>,
+    pub github: Option<ProviderCredentials>,
+    pub google: Option<ProviderCredentials>,
     /// Shared with the upload server and the scheduler.
     pub upload_server_secret: Option<String>,
     pub discord_webhook_url: Option<Url>,
@@ -39,6 +54,10 @@ impl Config {
             base_url: required("BASE_URL")?,
             database_url: required("DATABASE_URL")?,
             auth_secret: required("BETTER_AUTH_SECRET")?,
+            cookie_domain: optional("COOKIE_DOMAIN")?,
+            trusted_origins: trusted_origins()?,
+            github: provider("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", &[])?,
+            google: provider("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", &GOOGLE_SCOPES)?,
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
             discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
             kma_api_key: optional("KMA_API_KEY")?,
@@ -48,6 +67,27 @@ impl Config {
             stand_in: optional("UPSTREAM_ORIGIN")?,
         })
     }
+}
+
+fn trusted_origins() -> Result<Vec<Url>, ConfigError> {
+    let origins: String = optional("TRUSTED_ORIGINS")?.unwrap_or_default();
+    origins
+        .split(',')
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+        .map(|origin| origin.parse().map_err(|_| ConfigError::Invalid("TRUSTED_ORIGINS")))
+        .collect()
+}
+
+fn provider(id: &'static str, secret: &'static str, scopes: &[&str]) -> Result<Option<ProviderCredentials>, ConfigError> {
+    let Some(client_id) = optional(id)? else {
+        return Ok(None);
+    };
+    Ok(Some(ProviderCredentials {
+        client_id,
+        client_secret: required(secret)?,
+        scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+    }))
 }
 
 fn storage() -> Result<Option<StorageConfig>, ConfigError> {

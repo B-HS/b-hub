@@ -28,6 +28,8 @@ pub enum AppError {
     MethodNotAllowed,
     #[error("요청 본문이 허용 크기를 초과했습니다")]
     PayloadTooLarge,
+    #[error("요청 한도를 초과했습니다")]
+    RateLimitExceeded,
 
     #[error("기상청 API 호출에 실패했습니다")]
     WeatherKmaApiError(String),
@@ -80,6 +82,26 @@ pub struct ErrorReport {
     pub description: String,
 }
 
+impl ErrorReport {
+    /// Describes a failure that did not come from an [`AppError`], such as those of the authentication endpoints.
+    pub fn for_status(status: StatusCode) -> Self {
+        let error = match status {
+            StatusCode::UNAUTHORIZED => AppError::Unauthorized,
+            StatusCode::FORBIDDEN => AppError::Forbidden,
+            StatusCode::NOT_FOUND => AppError::NotFound,
+            StatusCode::METHOD_NOT_ALLOWED => AppError::MethodNotAllowed,
+            StatusCode::TOO_MANY_REQUESTS => AppError::RateLimitExceeded,
+            _ if status.is_client_error() => {
+                let code = (&AppError::ValidationError(String::new())).into();
+                let description = AppError::ValidationError(String::new()).to_string();
+                return Self { code, description };
+            }
+            _ => AppError::InternalError(format!("HTTP {status}").into()),
+        };
+        error.report()
+    }
+}
+
 #[derive(Serialize)]
 struct ErrorBody {
     success: bool,
@@ -110,7 +132,9 @@ impl AppError {
             Self::PayloadTooLarge | Self::LogBatchTooLarge | Self::MetricsPayloadTooLarge | Self::MetricsBatchTooLarge => {
                 StatusCode::PAYLOAD_TOO_LARGE
             }
-            Self::LogDeviceKeyRateLimit | Self::WeatherKeyRateLimit | Self::MetricsTokenRateLimit => StatusCode::TOO_MANY_REQUESTS,
+            Self::RateLimitExceeded | Self::LogDeviceKeyRateLimit | Self::WeatherKeyRateLimit | Self::MetricsTokenRateLimit => {
+                StatusCode::TOO_MANY_REQUESTS
+            }
             Self::InternalError(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::WeatherKmaApiError(_) => StatusCode::BAD_GATEWAY,
             Self::ServiceNotConfigured => StatusCode::SERVICE_UNAVAILABLE,

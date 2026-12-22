@@ -1,0 +1,250 @@
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{Path, Query, Request, State},
+    http::{
+        HeaderMap, HeaderValue, Method, StatusCode,
+        header::{CACHE_CONTROL, LOCATION, PRAGMA, SET_COOKIE},
+    },
+    middleware::{Next, from_fn_with_state},
+    response::{AppendHeaders, IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value};
+use url::Url;
+
+use crate::{
+    Auth, AuthError, Session, SignIn, SignInRequest,
+    account::LinkedAccount,
+    oauth::{Callback, Link},
+    session::{Lookup, client_ip},
+    user::UserChanges,
+};
+
+/// The endpoints, to be mounted where the clients of better-auth expect them.
+pub fn router<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
+    Router::new()
+        .route("/get-session", get(show_session))
+        .route("/sign-in/social", post(sign_in))
+        .route("/callback/{provider}", get(callback))
+        .route("/sign-out", post(sign_out))
+        .route("/list-accounts", get(list_accounts))
+        .route("/link-social", post(link_social))
+        .route("/unlink-account", post(unlink_account))
+        .route("/update-user", post(update_user))
+        .route("/list-sessions", get(list_sessions))
+        .route("/revoke-session", post(revoke_session))
+        .route("/revoke-sessions", post(revoke_sessions))
+        .route("/revoke-other-sessions", post(revoke_other_sessions))
+        .route("/ok", get(async || Json(Health { ok: true })))
+        .route("/error", get(explain_error))
+        .layer(from_fn_with_state(auth.clone(), protect))
+        .with_state(auth)
+}
+
+/// Limits request rates and refuses requests that foreign sites make with the cookies of a user.
+async fn protect(State(auth): State<Auth>, request: Request, next: Next) -> Result<Response, AuthError> {
+    let client = client_ip(request.headers()).unwrap_or_default();
+    auth.limiter.check(client, request.uri().path())?;
+    if !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        auth.config.check_origin(request.headers())?;
+    }
+    Ok(next.run(request).await)
+}
+
+#[derive(Serialize)]
+struct Health {
+    ok: bool,
+}
+
+#[derive(Serialize)]
+struct Done {
+    status: bool,
+}
+
+#[derive(Serialize)]
+struct SignedOut {
+    success: bool,
+}
+
+#[derive(Serialize)]
+struct Redirect {
+    url: Url,
+    redirect: bool,
+}
+
+const DONE: Json<Done> = Json(Done { status: true });
+
+fn set_cookies(cookies: impl IntoIterator<Item = HeaderValue>) -> AppendHeaders<Vec<(axum::http::HeaderName, HeaderValue)>> {
+    AppendHeaders(cookies.into_iter().map(|cookie| (SET_COOKIE, cookie)).collect())
+}
+
+/// Reads a JSON body. Clients of better-auth leave it out when there is nothing to say.
+fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, AuthError> {
+    let body = if body.trim_ascii().is_empty() { b"{}" } else { body };
+    serde_json::from_slice(body).map_err(|error| AuthError::InvalidInput(error.to_string()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionQuery {
+    #[serde(default)]
+    disable_refresh: bool,
+}
+
+async fn show_session(State(auth): State<Auth>, headers: HeaderMap, Query(query): Query<SessionQuery>) -> Result<Response, AuthError> {
+    let uncached = [
+        (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        (PRAGMA, HeaderValue::from_static("no-cache")),
+    ];
+    let response = match auth.look_up_session(&headers, !query.disable_refresh).await? {
+        Lookup::Anonymous => (uncached, Json(Value::Null)).into_response(),
+        Lookup::Ended => (uncached, set_cookies(auth.expired_session_cookies()), Json(Value::Null)).into_response(),
+        Lookup::Active { found, is_extended } => {
+            let cookie = is_extended.then(|| auth.session_cookie(&found.session.token));
+            (uncached, set_cookies(cookie), Json(found)).into_response()
+        }
+    };
+    Ok(response)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInBody {
+    provider: String,
+    #[serde(default)]
+    disable_redirect: bool,
+}
+
+/// Reads a sign-in, telling unknown providers apart from malformed bodies.
+fn parse_sign_in(body: &[u8]) -> Result<(SignInRequest, bool), AuthError> {
+    let SignInBody {
+        provider,
+        disable_redirect,
+    } = parse(body)?;
+    if crate::ProviderId::parse(&provider).is_none() {
+        return Err(AuthError::ProviderNotFound);
+    }
+    Ok((parse(body)?, !disable_redirect))
+}
+
+fn redirect_to_provider(SignIn { url, cookie }: SignIn, should_redirect: bool) -> Response {
+    let location = should_redirect.then(|| (LOCATION, url.as_str().parse().expect("addresses are valid header values")));
+    let headers = AppendHeaders(location.into_iter().chain([(SET_COOKIE, cookie)]).collect::<Vec<_>>());
+    (
+        headers,
+        Json(Redirect {
+            url,
+            redirect: should_redirect,
+        }),
+    )
+        .into_response()
+}
+
+async fn sign_in(State(auth): State<Auth>, body: Bytes) -> Result<Response, AuthError> {
+    let (request, should_redirect) = parse_sign_in(&body)?;
+    Ok(redirect_to_provider(auth.begin_sign_in(request).await?, should_redirect))
+}
+
+async fn link_social(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) -> Result<Response, AuthError> {
+    let current = auth.require_session(&headers).await?;
+    let (request, should_redirect) = parse_sign_in(&body)?;
+    let link = Link {
+        email: current.user.email,
+        user_id: current.user.id,
+    };
+    Ok(redirect_to_provider(auth.begin(request, Some(link)).await?, should_redirect))
+}
+
+async fn callback(
+    State(auth): State<Auth>,
+    Path(provider): Path<String>,
+    Query(callback): Query<Callback>,
+    headers: HeaderMap,
+) -> Result<Response, AuthError> {
+    let arrival = auth.finish(&provider, callback, &headers).await?;
+    let location: HeaderValue = arrival
+        .location
+        .parse()
+        .map_err(|_| AuthError::InvalidInput("the address to return to is invalid".to_owned()))?;
+    Ok((StatusCode::FOUND, [(LOCATION, location)], set_cookies(arrival.cookies)).into_response())
+}
+
+async fn sign_out(State(auth): State<Auth>, headers: HeaderMap) -> Result<Response, AuthError> {
+    let cookies = auth.sign_out(&headers).await?;
+    Ok((set_cookies(cookies), Json(SignedOut { success: true })).into_response())
+}
+
+async fn list_accounts(State(auth): State<Auth>, headers: HeaderMap) -> Result<Json<Vec<LinkedAccount>>, AuthError> {
+    let current = auth.require_session(&headers).await?;
+    Ok(Json(auth.linked_accounts(&current.user.id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnlinkBody {
+    account_id: String,
+}
+
+async fn unlink_account(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) -> Result<Json<Done>, AuthError> {
+    let current = auth.require_fresh_session(&headers).await?;
+    let body: UnlinkBody = parse(&body)?;
+    auth.unlink_account(&current.user.id, &body.account_id).await?;
+    Ok(DONE)
+}
+
+async fn update_user(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) -> Result<Response, AuthError> {
+    let body: Map<String, Value> = parse(&body)?;
+    let changes = UserChanges::parse(&body);
+    if changes.is_err() {
+        auth.require_session(&headers).await?;
+    }
+    let token = auth.update_user(&headers, changes?).await?;
+    Ok((set_cookies([auth.session_cookie(&token)]), DONE).into_response())
+}
+
+async fn list_sessions(State(auth): State<Auth>, headers: HeaderMap) -> Result<Json<Vec<Session>>, AuthError> {
+    let current = auth.require_fresh_session(&headers).await?;
+    Ok(Json(auth.sessions(&current.user.id).await?))
+}
+
+#[derive(Deserialize)]
+struct RevokeBody {
+    token: String,
+}
+
+async fn revoke_session(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) -> Result<Json<Done>, AuthError> {
+    let current = auth.require_session(&headers).await?;
+    let body: RevokeBody = parse(&body)?;
+    auth.revoke_session(&current.user.id, &body.token).await?;
+    Ok(DONE)
+}
+
+async fn revoke_sessions(State(auth): State<Auth>, headers: HeaderMap) -> Result<Response, AuthError> {
+    let current = auth.require_session(&headers).await?;
+    auth.revoke_sessions(&current.user.id, None).await?;
+    Ok((set_cookies(auth.expired_session_cookies()), DONE).into_response())
+}
+
+async fn revoke_other_sessions(State(auth): State<Auth>, headers: HeaderMap) -> Result<Json<Done>, AuthError> {
+    let current = auth.require_session(&headers).await?;
+    auth.revoke_sessions(&current.user.id, Some(&current.session.token)).await?;
+    Ok(DONE)
+}
+
+#[derive(Deserialize)]
+struct Explanation {
+    error: Option<String>,
+    error_description: Option<String>,
+}
+
+/// Sends users who could not sign in to the start page, which is the only page everyone may see.
+async fn explain_error(Query(explanation): Query<Explanation>) -> Response {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("error", explanation.error.as_deref().unwrap_or("UNKNOWN"));
+    if let Some(description) = &explanation.error_description {
+        query.append_pair("error_description", description);
+    }
+    (StatusCode::FOUND, [(LOCATION, format!("/?{}", query.finish()))]).into_response()
+}

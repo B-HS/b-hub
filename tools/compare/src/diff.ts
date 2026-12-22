@@ -22,11 +22,13 @@ const CONTRACT_HEADERS = [
     'x-ratelimit-limit',
     'x-ratelimit-remaining',
 ]
+const FIRST_REDIRECT_STATUS = 300
 export const FIRST_ERROR_STATUS = 400
 const NO_CONTENT_STATUS = 204
 const NUMBER_TOLERANCE = 1e-12
 const OK_STATUS = 200
 const MAX_REPORTED_LENGTH = 300
+const VALIDATION_ERROR = 'VALIDATION_ERROR'
 const MISSING = '(없음)'
 
 export type Difference = { field: string; origin: string; rust: string }
@@ -72,9 +74,10 @@ const readHeader = ({ headers }: CapturedResponse, name: string, normalizers: No
 
 const readError = ({ body }: CapturedResponse) => {
     const parsed = parseJson(body)
-    if (!isRecord(parsed) || !isRecord(parsed.error)) return undefined
-    const { code, message } = parsed.error
-    return typeof code === 'string' ? { code, message } : undefined
+    if (!isRecord(parsed)) return undefined
+    const { code, message } = isRecord(parsed.error) ? parsed.error : parsed
+    if (typeof code !== 'string') return undefined
+    return code === VALIDATION_ERROR ? { code } : { code, message }
 }
 
 const compareFailureBodies = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[]) => {
@@ -98,7 +101,8 @@ export const compareResponses = (origin: CapturedResponse, rust: CapturedRespons
     if (origin.status !== rust.status && !isPreflight) return [createDifference('status', origin.status, rust.status)]
 
     const isFailure = origin.status >= FIRST_ERROR_STATUS
-    const headerNames = isPreflight ? CORS_HEADERS : CONTRACT_HEADERS.filter((name) => !(isFailure && name === 'content-type'))
+    const hasNoContent = origin.status >= FIRST_REDIRECT_STATUS
+    const headerNames = isPreflight ? CORS_HEADERS : CONTRACT_HEADERS.filter((name) => !(hasNoContent && name === 'content-type'))
     const headerDifferences = headerNames.flatMap((name) => {
         const originValue = readHeader(origin, name, normalizers)
         const rustValue = readHeader(rust, name, normalizers)

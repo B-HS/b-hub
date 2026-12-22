@@ -27,6 +27,7 @@ const REVALIDATE: HeaderValue = HeaderValue::from_static("public, max-age=0, mus
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::check))
+        .nest("/auth", better_auth_port::router(state.auth.clone()))
         .route(
             "/auth/token",
             get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),

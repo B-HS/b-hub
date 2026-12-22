@@ -1,0 +1,487 @@
+use std::time::Duration;
+
+use axum::http::{HeaderMap, HeaderValue};
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+use chrono::{TimeDelta, Utc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use url::Url;
+
+use crate::{
+    Auth, AuthError, ProviderId,
+    provider::{AuthorizationRequest, Profile, Tokens},
+    random,
+};
+
+const STATE_COOKIE: &str = "state";
+const STATE_COOKIE_LIFETIME: Duration = Duration::from_secs(5 * 60);
+const STATE_LIFETIME: TimeDelta = TimeDelta::minutes(10);
+const STATE_LENGTH: usize = 32;
+const CODE_VERIFIER_LENGTH: usize = 128;
+const DEFAULT_ROLE: &str = "user";
+const BANNED_MESSAGE: &str = "You have been banned from this application. Please contact support if you believe this is an error.";
+
+/// Asks to sign in with a provider.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInRequest {
+    pub provider: ProviderId,
+    #[serde(rename = "callbackURL")]
+    pub callback_url: Option<String>,
+    #[serde(rename = "newUserCallbackURL")]
+    pub new_user_callback_url: Option<String>,
+    #[serde(rename = "errorCallbackURL")]
+    pub error_callback_url: Option<String>,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    pub login_hint: Option<String>,
+}
+
+/// Where to send the user to sign in, and the cookie that proves they started from this browser.
+pub struct SignIn {
+    pub url: Url,
+    pub cookie: HeaderValue,
+}
+
+/// Everything about a sign-in that has to survive the visit to the provider. Stored as better-auth stores it.
+#[derive(Debug, Deserialize, Serialize)]
+struct State {
+    #[serde(rename = "callbackURL")]
+    callback_url: String,
+    #[serde(rename = "codeVerifier")]
+    code_verifier: String,
+    #[serde(rename = "errorURL", skip_serializing_if = "Option::is_none")]
+    error_url: Option<String>,
+    #[serde(rename = "newUserURL", skip_serializing_if = "Option::is_none")]
+    new_user_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<Link>,
+    #[serde(rename = "expiresAt")]
+    expires_at: i64,
+}
+
+/// The user to whom the account is added instead of signing in with it.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Link {
+    pub email: String,
+    pub user_id: String,
+}
+
+/// The parameters with which a provider sends users back.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct Callback {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+    error_description: Option<String>,
+}
+
+/// Where users go after returning from a provider, and the cookies to set on the way.
+pub(crate) struct Arrival {
+    pub location: String,
+    pub cookies: Vec<HeaderValue>,
+}
+
+/// A failure that is explained to users on the page they return to.
+struct Failure {
+    code: &'static str,
+    description: Option<String>,
+}
+
+impl From<&'static str> for Failure {
+    fn from(code: &'static str) -> Self {
+        Self { code, description: None }
+    }
+}
+
+struct Owner {
+    account_id: String,
+    user_id: String,
+    is_email_verified: bool,
+    email: String,
+}
+
+impl Auth {
+    /// Starts signing in with a provider.
+    pub async fn begin_sign_in(&self, request: SignInRequest) -> Result<SignIn, AuthError> {
+        self.begin(request, None).await
+    }
+
+    pub(crate) async fn begin(&self, request: SignInRequest, link: Option<Link>) -> Result<SignIn, AuthError> {
+        self.config.check_redirect(request.callback_url.as_deref(), "callbackURL")?;
+        self.config
+            .check_redirect(request.error_callback_url.as_deref(), "errorCallbackURL")?;
+        self.config
+            .check_redirect(request.new_user_callback_url.as_deref(), "newUserCallbackURL")?;
+        let credentials = self.config.credentials(request.provider).ok_or(AuthError::ProviderNotFound)?;
+
+        let expires_at = Utc::now() + STATE_LIFETIME;
+        let state = random::url_safe(STATE_LENGTH);
+        let data = State {
+            callback_url: request.callback_url.unwrap_or_else(|| self.config.base_url.to_string()),
+            code_verifier: random::url_safe(CODE_VERIFIER_LENGTH),
+            error_url: request.error_callback_url,
+            new_user_url: request.new_user_callback_url,
+            link,
+            expires_at: expires_at.timestamp_millis(),
+        };
+        sqlx::query!(
+            "INSERT INTO verification (id, identifier, value, expires_at) VALUES (?, ?, ?, ?)",
+            random::id(),
+            state_identifier(&state),
+            serde_json::to_string(&data).expect("the state consists of plain values"),
+            expires_at
+        )
+        .execute(&self.pool)
+        .await?;
+
+        let url = request.provider.authorization_url(
+            credentials,
+            &AuthorizationRequest {
+                state: &state,
+                code_challenge: &BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(&data.code_verifier)),
+                redirect_uri: &self.redirect_uri(request.provider),
+                extra_scopes: &request.scopes,
+                login_hint: request.login_hint.as_deref(),
+            },
+        );
+        let cookie = self.config.signed_cookie_header(STATE_COOKIE, &state, Some(STATE_COOKIE_LIFETIME));
+        Ok(SignIn { url, cookie })
+    }
+
+    /// Finishes what [`Auth::begin`] started once the provider sends the user back.
+    pub(crate) async fn finish(&self, provider: &str, callback: Callback, headers: &HeaderMap) -> Result<Arrival, AuthError> {
+        let default_error_url = self.config.endpoint("/error").to_string();
+        let Some(state) = callback.state.as_deref() else {
+            return Ok(Arrival::failed(&default_error_url, &"state_not_found".into(), Vec::new()));
+        };
+        let Some(data) = self.find_state(state).await? else {
+            return Ok(Arrival::failed(&default_error_url, &"state_mismatch".into(), Vec::new()));
+        };
+        let error_url = data.error_url.clone().unwrap_or(default_error_url);
+        if self.config.signed_cookie(headers, STATE_COOKIE).as_deref() != Some(state) {
+            return Ok(Arrival::failed(&error_url, &"state_mismatch".into(), Vec::new()));
+        }
+
+        sqlx::query!("DELETE FROM verification WHERE identifier = ?", state_identifier(state))
+            .execute(&self.pool)
+            .await?;
+        let mut cookies = vec![self.config.expired_cookie_header(STATE_COOKIE)];
+        match self.complete(provider, callback, data, headers).await? {
+            Ok((location, session_token)) => {
+                cookies.extend(session_token.map(|token| self.session_cookie(&token)));
+                Ok(Arrival { location, cookies })
+            }
+            Err(failure) => Ok(Arrival::failed(&error_url, &failure, cookies)),
+        }
+    }
+
+    /// Returns where to go next and, unless an account was linked, the token of the new session.
+    async fn complete(
+        &self,
+        provider: &str,
+        callback: Callback,
+        state: State,
+        headers: &HeaderMap,
+    ) -> Result<Result<(String, Option<String>), Failure>, AuthError> {
+        if state.expires_at < Utc::now().timestamp_millis() {
+            return Ok(Err("state_mismatch".into()));
+        }
+        if let Some(error) = callback.error {
+            return Ok(Err(Failure {
+                code: known_provider_error(&error),
+                description: callback.error_description,
+            }));
+        }
+        let Some(code) = callback.code else {
+            return Ok(Err("no_code".into()));
+        };
+        let provider = ProviderId::parse(provider).and_then(|provider| Some((provider, self.config.credentials(provider)?)));
+        let Some((provider, credentials)) = provider else {
+            return Ok(Err("oauth_provider_not_found".into()));
+        };
+
+        let redirect_uri = self.redirect_uri(provider);
+        let tokens = match self
+            .exchange_code(provider, credentials, &code, &state.code_verifier, &redirect_uri)
+            .await
+        {
+            Ok(tokens) => tokens,
+            Err(error) => {
+                tracing::warn!(%error, provider = provider.as_str(), "exchanging an authorization code failed");
+                return Ok(Err("invalid_code".into()));
+            }
+        };
+        let mut profile = match self.fetch_profile(provider, &tokens).await {
+            Ok(profile) => profile,
+            Err(error) => {
+                tracing::warn!(%error, provider = provider.as_str(), "fetching a profile failed");
+                return Ok(Err("unable_to_get_user_info".into()));
+            }
+        };
+        profile.email = profile.email.map(|email| email.to_lowercase());
+
+        if let Some(link) = state.link {
+            return Ok(self
+                .link_account(provider, &profile, &tokens, &link)
+                .await?
+                .map(|()| (state.callback_url, None)));
+        }
+        let (user_id, is_new) = match self.resolve_user(provider, &profile, &tokens).await? {
+            Ok(resolved) => resolved,
+            Err(failure) => return Ok(Err(failure)),
+        };
+        if self.is_banned(&user_id).await? {
+            return Ok(Err(Failure {
+                code: "BANNED_USER",
+                description: Some(BANNED_MESSAGE.to_owned()),
+            }));
+        }
+        let token = self.create_session(&user_id, headers).await?;
+        let location = state.new_user_url.filter(|_| is_new).unwrap_or(state.callback_url);
+        Ok(Ok((location, Some(token))))
+    }
+
+    /// Finds the user an identity belongs to, or creates one. Returns whether the user is new.
+    async fn resolve_user(
+        &self,
+        provider: ProviderId,
+        profile: &Profile,
+        tokens: &Tokens,
+    ) -> Result<Result<(String, bool), Failure>, AuthError> {
+        let Some(email) = &profile.email else {
+            return Ok(Err("email_not_found".into()));
+        };
+
+        if let Some(owner) = self.find_owner(provider, &profile.account_id).await? {
+            self.update_tokens(&owner.account_id, tokens).await?;
+            if profile.is_email_verified && !owner.is_email_verified && owner.email == *email {
+                self.mark_email_verified(&owner.user_id).await?;
+            }
+            return Ok(Ok((owner.user_id, false)));
+        }
+
+        let existing = sqlx::query!(
+            r#"SELECT id, email_verified AS "email_verified: bool" FROM user WHERE email = ?"#,
+            email
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        if let Some(user) = existing {
+            // Whoever controls an unverified address could otherwise take over the user who really owns it.
+            if !profile.is_email_verified || !user.email_verified {
+                return Ok(Err("account_not_linked".into()));
+            }
+            insert_account(&self.pool, &user.id, provider, &profile.account_id, tokens).await?;
+            return Ok(Ok((user.id, false)));
+        }
+        Ok(Ok((self.create_user(email, provider, profile, tokens).await?, true)))
+    }
+
+    async fn create_user(&self, email: &str, provider: ProviderId, profile: &Profile, tokens: &Tokens) -> Result<String, AuthError> {
+        let id = random::id();
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query!(
+            "INSERT INTO user (id, name, email, email_verified, image, role) VALUES (?, ?, ?, ?, ?, ?)",
+            id,
+            profile.name,
+            email,
+            profile.is_email_verified,
+            profile.image,
+            DEFAULT_ROLE
+        )
+        .execute(&mut *transaction)
+        .await?;
+        insert_account(&mut *transaction, &id, provider, &profile.account_id, tokens).await?;
+        transaction.commit().await?;
+        Ok(id)
+    }
+
+    async fn link_account(
+        &self,
+        provider: ProviderId,
+        profile: &Profile,
+        tokens: &Tokens,
+        link: &Link,
+    ) -> Result<Result<(), Failure>, AuthError> {
+        if !profile.is_email_verified {
+            return Ok(Err("unable_to_link_account".into()));
+        }
+        if profile.email.as_deref() != Some(link.email.to_lowercase().as_str()) {
+            return Ok(Err("email_doesn't_match".into()));
+        }
+        match self.find_owner(provider, &profile.account_id).await? {
+            Some(owner) if owner.user_id != link.user_id => return Ok(Err("account_already_linked_to_different_user".into())),
+            Some(owner) => self.update_tokens(&owner.account_id, tokens).await?,
+            None => insert_account(&self.pool, &link.user_id, provider, &profile.account_id, tokens).await?,
+        }
+        Ok(Ok(()))
+    }
+
+    async fn find_owner(&self, provider: ProviderId, account_id: &str) -> Result<Option<Owner>, AuthError> {
+        Ok(sqlx::query_as!(
+            Owner,
+            r#"SELECT account.id AS account_id, user.id AS user_id, user.email, user.email_verified AS "is_email_verified: bool"
+               FROM account JOIN user ON user.id = account.user_id
+               WHERE account.account_id = ? AND account.provider_id = ?"#,
+            account_id,
+            provider.as_str()
+        )
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Stores new tokens. Providers do not repeat a refresh token that is still valid, so missing ones are kept.
+    async fn update_tokens(&self, account_id: &str, tokens: &Tokens) -> Result<(), AuthError> {
+        sqlx::query!(
+            "UPDATE account
+             SET access_token = COALESCE(?, access_token), refresh_token = COALESCE(?, refresh_token),
+                 id_token = COALESCE(?, id_token), access_token_expires_at = COALESCE(?, access_token_expires_at), updated_at = ?
+             WHERE id = ?",
+            tokens.access_token,
+            tokens.refresh_token,
+            tokens.id_token,
+            tokens.access_token_expires_at,
+            Utc::now(),
+            account_id
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn mark_email_verified(&self, user_id: &str) -> Result<(), AuthError> {
+        sqlx::query!(
+            "UPDATE user SET email_verified = TRUE, updated_at = ? WHERE id = ?",
+            Utc::now(),
+            user_id
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Checks whether a user is banned, lifting bans that have run out.
+    async fn is_banned(&self, user_id: &str) -> Result<bool, AuthError> {
+        let user = sqlx::query!(r#"SELECT banned AS "banned: bool", ban_expires FROM user WHERE id = ?"#, user_id)
+            .fetch_one(&self.pool)
+            .await?;
+        if user.banned != Some(true) {
+            return Ok(false);
+        }
+        let now = Utc::now();
+        if user.ban_expires.is_none_or(|ends_at| ends_at >= now) {
+            return Ok(true);
+        }
+        sqlx::query!(
+            "UPDATE user SET banned = FALSE, ban_reason = NULL, ban_expires = NULL, updated_at = ? WHERE id = ?",
+            now,
+            user_id
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(false)
+    }
+
+    async fn find_state(&self, state: &str) -> Result<Option<State>, AuthError> {
+        let value = sqlx::query_scalar!("SELECT value FROM verification WHERE identifier = ?", state_identifier(state))
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(value.and_then(|value| serde_json::from_str(&value).ok()))
+    }
+
+    fn redirect_uri(&self, provider: ProviderId) -> Url {
+        self.config.endpoint(&format!("/callback/{}", provider.as_str()))
+    }
+}
+
+async fn insert_account<'e>(
+    executor: impl sqlx::MySqlExecutor<'e>,
+    user_id: &str,
+    provider: ProviderId,
+    account_id: &str,
+    tokens: &Tokens,
+) -> Result<(), AuthError> {
+    let now = Utc::now();
+    sqlx::query!(
+        "INSERT INTO account (id, account_id, provider_id, user_id, access_token, refresh_token, id_token, access_token_expires_at,
+                              scope, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        random::id(),
+        account_id,
+        provider.as_str(),
+        user_id,
+        tokens.access_token,
+        tokens.refresh_token,
+        tokens.id_token,
+        tokens.access_token_expires_at,
+        tokens.scope,
+        now,
+        now
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+fn state_identifier(state: &str) -> String {
+    format!("auth-state:{state}")
+}
+
+/// Passes on the errors defined by OAuth and hides anything else, since the value comes from the address bar.
+fn known_provider_error(error: &str) -> &'static str {
+    const KNOWN: [&str; 6] = [
+        "access_denied",
+        "invalid_request",
+        "invalid_scope",
+        "server_error",
+        "temporarily_unavailable",
+        "unauthorized_client",
+    ];
+    KNOWN.into_iter().find(|known| *known == error).unwrap_or("oauth_error")
+}
+
+impl Arrival {
+    fn failed(url: &str, failure: &Failure, cookies: Vec<HeaderValue>) -> Self {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("error", failure.code);
+        if let Some(description) = &failure.description {
+            query.append_pair("error_description", description);
+        }
+        let separator = if url.contains('?') { '&' } else { '?' };
+        Self {
+            location: format!("{url}{separator}{}", query.finish()),
+            cookies,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explains_failures_in_the_address() {
+        let failure = Failure {
+            code: "access_denied",
+            description: Some("no & never".to_owned()),
+        };
+        let arrival = Arrival::failed("https://a.test/x?from=login", &failure, Vec::new());
+        assert_eq!(
+            arrival.location,
+            "https://a.test/x?from=login&error=access_denied&error_description=no+%26+never"
+        );
+        assert_eq!(Arrival::failed("/x", &"no_code".into(), Vec::new()).location, "/x?error=no_code");
+    }
+
+    #[test]
+    fn reads_the_state_stored_by_better_auth() {
+        let stored = r#"{"callbackURL":"https://a.test","codeVerifier":"v","expiresAt":1,"oauthState":"s","link":{"email":"e","userId":"u","encryptedSessionToken":"t"}}"#;
+        let state: State = serde_json::from_str(stored).unwrap();
+        assert_eq!(
+            (state.callback_url.as_str(), state.link.unwrap().user_id.as_str()),
+            ("https://a.test", "u")
+        );
+    }
+}

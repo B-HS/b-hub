@@ -1,0 +1,89 @@
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::Serialize;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AuthError {
+    #[error("the authentication database failed")]
+    Database(#[from] sqlx::Error),
+    #[error("Unauthorized")]
+    Unauthorized,
+    #[error("Session is not fresh")]
+    SessionNotFresh,
+    #[error("Invalid origin")]
+    InvalidOrigin,
+    #[error("Missing or null Origin")]
+    MissingOrigin,
+    #[error("Invalid {0}")]
+    InvalidRedirect(&'static str),
+    #[error("Provider not found")]
+    ProviderNotFound,
+    #[error("{0}")]
+    InvalidInput(String),
+    #[error("Email can not be updated")]
+    EmailNotUpdatable,
+    #[error("{0} is not allowed to be set")]
+    FieldNotAllowed(String),
+    #[error("Account not found")]
+    AccountNotFound,
+    #[error("You can't unlink your last account")]
+    LastAccount,
+    #[error("Too many requests. Please try again later.")]
+    TooManyRequests { retry_after_seconds: u64 },
+}
+
+#[derive(Serialize)]
+struct ErrorBody {
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+}
+
+impl AuthError {
+    fn parts(&self) -> (StatusCode, Option<&'static str>) {
+        match self {
+            Self::Database(_) => (StatusCode::INTERNAL_SERVER_ERROR, None),
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, Some("UNAUTHORIZED")),
+            Self::SessionNotFresh => (StatusCode::FORBIDDEN, Some("SESSION_NOT_FRESH")),
+            Self::InvalidOrigin => (StatusCode::FORBIDDEN, Some("INVALID_ORIGIN")),
+            Self::MissingOrigin => (StatusCode::FORBIDDEN, Some("MISSING_OR_NULL_ORIGIN")),
+            Self::InvalidRedirect(field) => {
+                let code = match *field {
+                    "errorCallbackURL" => "INVALID_ERROR_CALLBACK_URL",
+                    "newUserCallbackURL" => "INVALID_NEW_USER_CALLBACK_URL",
+                    _ => "INVALID_CALLBACK_URL",
+                };
+                (StatusCode::FORBIDDEN, Some(code))
+            }
+            Self::ProviderNotFound => (StatusCode::NOT_FOUND, Some("PROVIDER_NOT_FOUND")),
+            Self::InvalidInput(_) => (StatusCode::BAD_REQUEST, Some("VALIDATION_ERROR")),
+            Self::EmailNotUpdatable => (StatusCode::BAD_REQUEST, Some("EMAIL_CAN_NOT_BE_UPDATED")),
+            Self::FieldNotAllowed(_) => (StatusCode::BAD_REQUEST, Some("FIELD_NOT_ALLOWED")),
+            Self::AccountNotFound => (StatusCode::BAD_REQUEST, Some("ACCOUNT_NOT_FOUND")),
+            Self::LastAccount => (StatusCode::BAD_REQUEST, Some("FAILED_TO_UNLINK_LAST_ACCOUNT")),
+            Self::TooManyRequests { .. } => (StatusCode::TOO_MANY_REQUESTS, None),
+        }
+    }
+}
+
+impl IntoResponse for AuthError {
+    fn into_response(self) -> Response {
+        if let Self::Database(error) = &self {
+            tracing::error!(%error, "the authentication database failed");
+        }
+        let (status, code) = self.parts();
+        let body = Json(ErrorBody {
+            message: self.to_string(),
+            code,
+        });
+        match self {
+            Self::TooManyRequests { retry_after_seconds } => {
+                (status, [("x-retry-after", retry_after_seconds.to_string())], body).into_response()
+            }
+            _ => (status, body).into_response(),
+        }
+    }
+}
