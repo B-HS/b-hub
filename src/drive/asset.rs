@@ -88,12 +88,12 @@ impl AssetFilter {
 
     fn order(&self) -> &'static str {
         match (&self.sort, &self.order) {
-            (SortKey::Created, SortOrder::Asc) => " ORDER BY created_at",
-            (SortKey::Created, SortOrder::Desc) => " ORDER BY created_at DESC",
-            (SortKey::Name, SortOrder::Asc) => " ORDER BY original_name",
-            (SortKey::Name, SortOrder::Desc) => " ORDER BY original_name DESC",
-            (SortKey::Size, SortOrder::Asc) => " ORDER BY size_bytes",
-            (SortKey::Size, SortOrder::Desc) => " ORDER BY size_bytes DESC",
+            (SortKey::Created, SortOrder::Asc) => " ORDER BY created_at, id",
+            (SortKey::Created, SortOrder::Desc) => " ORDER BY created_at DESC, id DESC",
+            (SortKey::Name, SortOrder::Asc) => " ORDER BY original_name, id",
+            (SortKey::Name, SortOrder::Desc) => " ORDER BY original_name DESC, id DESC",
+            (SortKey::Size, SortOrder::Asc) => " ORDER BY size_bytes, id",
+            (SortKey::Size, SortOrder::Desc) => " ORDER BY size_bytes DESC, id DESC",
         }
     }
 }

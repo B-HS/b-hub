@@ -60,6 +60,10 @@ export const httpSuite: CompareSuite = {
         },
         { name: 'x-real-ip 만 있는 404 로그', request: { path: '/api/mail/nope', headers: { 'x-real-ip': '203.0.113.10' } } },
         { name: 'logs 경로는 자기 자신을 기록하지 않음', request: { path: '/api/logs/nope' } },
-        { name: '일정 구독 토큰이 든 경로 가리기', request: { method: 'POST', path: '/api/calendar/secret-token-value' } },
+        {
+            name: '일정 구독 토큰이 든 경로 가리기',
+            request: { method: 'POST', path: '/api/calendar/secret-token-value' },
+            intended: { status: 405, reason: '읽기만 되는 주소' },
+        },
     ],
 }
