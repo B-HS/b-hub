@@ -10,6 +10,7 @@ import { httpSuite } from './http'
 import { logsSuite } from './logs'
 import { metricsSuite } from './metrics'
 import { resumeSuite } from './resume'
+import { spotifySuite } from './spotify'
 import { weatherSuite } from './weather'
 
 export const SUITES: CompareSuite[] = [
@@ -24,5 +25,6 @@ export const SUITES: CompareSuite[] = [
     logsSuite,
     metricsSuite,
     resumeSuite,
+    spotifySuite,
     weatherSuite,
 ]

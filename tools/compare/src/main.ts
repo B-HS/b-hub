@@ -16,7 +16,7 @@ const MAX_PRINTED_FAILURES = 8
 const TEXT_CONTENT_TYPE_PATTERN = /^(text\/|application\/(json|xml|javascript)|image\/svg)|\+(json|xml)/
 const DATABASE_NORMALIZERS: Normalizer[] = [
     { pattern: /\\?"duration_?[mM]s\\?":\s*\d+/g, label: 'duration' },
-    { pattern: /(?<=요청 데이터가 유효하지 않습니다)(?: \(.*?\))?(?=")/g, label: 'reason' },
+    { pattern: /(?<=요청 데이터가 유효하지 않습니다|실패했습니다)(?: \(.*?\))?(?=")/g, label: 'reason' },
 ]
 
 const args = process.argv.slice(2)

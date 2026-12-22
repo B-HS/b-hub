@@ -14,6 +14,8 @@ mod public_url;
 mod rate_limit;
 mod response;
 mod routes;
+mod signed_state;
+mod spotify;
 mod state;
 mod storage;
 mod time;

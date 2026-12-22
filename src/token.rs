@@ -2,10 +2,20 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 const TOKEN_BYTES: usize = 32;
+const SHORT_TOKEN_BYTES: usize = 16;
 
 /// Creates a random token. Only its [`hash`] is stored, so the token itself is shown once.
 pub fn generate() -> String {
-    let mut bytes = [0; TOKEN_BYTES];
+    random_hex::<TOKEN_BYTES>()
+}
+
+/// Creates a random token for addresses that people copy.
+pub fn generate_short() -> String {
+    random_hex::<SHORT_TOKEN_BYTES>()
+}
+
+fn random_hex<const LENGTH: usize>() -> String {
+    let mut bytes = [0; LENGTH];
     getrandom::fill(&mut bytes).expect("the operating system provides randomness");
     hex::encode(bytes)
 }
