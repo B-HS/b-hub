@@ -10,8 +10,6 @@ use axum::{
 use crate::{assets, error::AppError};
 
 const STYLESHEET: &str = include_str!("../../assets/pages.css");
-/// Describes the endpoints under `/api` in the OpenAPI format.
-const API_DESCRIPTION: &str = include_str!("../../assets/openapi.json");
 const FOR_A_DAY: HeaderValue = HeaderValue::from_static("public, max-age=86400");
 
 fn content_type(name: &str) -> &'static str {
@@ -54,8 +52,4 @@ pub async fn icon(Path(name): Path<String>) -> Response {
 pub async fn stylesheet() -> impl IntoResponse {
     let kind = HeaderValue::from_static("text/css; charset=utf-8");
     ([(CONTENT_TYPE, kind), (CACHE_CONTROL, FOR_A_DAY)], STYLESHEET)
-}
-
-pub async fn api_description() -> impl IntoResponse {
-    ([(CONTENT_TYPE, HeaderValue::from_static("application/json"))], API_DESCRIPTION)
 }

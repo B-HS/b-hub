@@ -89,8 +89,9 @@ pub enum Client {
     Codex(CodexClient),
 }
 
-pub fn failed(error: impl ToString) -> AppError {
-    AppError::AiCompletionFailed(error.to_string())
+#[expect(clippy::needless_pass_by_value, reason = "errors are passed on by `map_err`")]
+pub fn failed(reason: impl ToString) -> AppError {
+    AppError::AiCompletionFailed(reason.to_string())
 }
 
 /// Turns refusals into errors that name the reason, without the credentials some providers repeat in it.

@@ -290,24 +290,19 @@ fn upload_form(page: &Page) -> Html {
     }
 }
 
-async fn show(ManagePage(page): ManagePage, State(mail): State<Mail>, Id(id): Id) -> Result<Response> {
-    let message = match mail.open_message(&page.user.id, id, true).await {
-        Ok(message) => message,
-        Err(error) => return Ok(finish(MESSAGES, Err(error.into()))),
-    };
-    let folders = folders_of(&mail, Some(message.summary.account_id), &page.user.id).await?;
-    let Message {
+fn message_card(
+    Message {
         summary,
         body_html,
         body_text,
-        attachments,
-    } = &message;
-    let here = format!("{MESSAGES}/{id}");
-    let content = html! {
+        ..
+    }: &Message,
+) -> Html {
+    html! {
         div.card {
             dl.kv {
                 dt { "ID" }
-                dd.mono { (id) }
+                dd.mono { (summary.id) }
                 dt { "From" }
                 dd { (sender(summary)) }
                 dt { "To" }
@@ -324,6 +319,19 @@ async fn show(ManagePage(page): ManagePage, State(mail): State<Mail>, Id(id): Id
                 p.text-muted.mt-sm { "HTML 본문은 보안을 위해 렌더링하지 않습니다." }
             }
         }
+    }
+}
+
+async fn show(ManagePage(page): ManagePage, State(mail): State<Mail>, Id(id): Id) -> Result<Response> {
+    let message = match mail.open_message(&page.user.id, id, true).await {
+        Ok(message) => message,
+        Err(error) => return Ok(finish(MESSAGES, Err(error.into()))),
+    };
+    let folders = folders_of(&mail, Some(message.summary.account_id), &page.user.id).await?;
+    let Message { summary, attachments, .. } = &message;
+    let here = format!("{MESSAGES}/{id}");
+    let content = html! {
+        (message_card(&message))
         div.card {
             h3.card-title-sm { "첨부파일 (" (attachments.len()) ")" }
             (table(

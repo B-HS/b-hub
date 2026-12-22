@@ -26,7 +26,6 @@ pub fn router() -> Router<AppState> {
         .route("/policy", get(policy::show))
         .route("/favicon.ico", get(files::favicon))
         .route("/icon/{name}", get(files::icon))
-        .route("/docs", get(files::api_description))
         .route("/admin/styles.css", get(files::stylesheet))
         .route("/manage/styles.css", get(files::stylesheet))
         .nest("/admin", admin::router().merge(login::router(Site::Admin)))

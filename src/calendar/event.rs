@@ -280,8 +280,8 @@ impl Calendar {
         sqlx::query!(
             "
             INSERT INTO calendar_event (id, user_id, uid, summary, description, location, dtstart, dtend, is_all_day, rrule, exdate,
-                                        status, transp, priority, categories, color, group_id, dtstamp, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                        status, transp, priority, categories, color, group_id, dtstamp, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ",
             Uuid::new_v4().to_string(),
             user_id,
@@ -300,6 +300,7 @@ impl Calendar {
             content.categories.as_ref().map(Json),
             content.color,
             content.group_id,
+            now,
             now,
             now
         )

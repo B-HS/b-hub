@@ -123,6 +123,7 @@ fn identifier<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::E
 }
 
 /// Tells a value that is `null` from one that is missing.
+#[expect(clippy::option_option, reason = "`null` clears a field, and a missing field is kept")]
 fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<T>>, D::Error> {
     Option::deserialize(deserializer).map(Some)
 }
@@ -155,6 +156,7 @@ impl Roles {
 }
 
 /// What administrators may change about a user. Unknown fields are ignored.
+#[expect(clippy::option_option, reason = "`null` clears a field, and a missing field is kept")]
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UserFields {

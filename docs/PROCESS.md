@@ -1,6 +1,6 @@
 # b-hub Rust 포팅 계획
 
-기준 원본: `/Users/hyunseokbyun/development/b-hub` `dev` 브랜치 `bd027b5` (운영 배포 2026-12-18). 작성: 2026-12-22. 상태: API 도메인(4~6단계) 완료, 7단계(이미지) 진행 중. 배포는 아직 하지 않았다.
+기준 원본: `/Users/hyunseokbyun/development/b-hub` `dev` 브랜치 `bd027b5` (운영 배포 2026-12-18). 작성: 2026-12-22. 상태: 1~8단계 완료(API, 이미지, 화면, 권한, 앱 연동 테스트). 남은 것은 0단계의 배포 실증과 9단계 전환이다. 배포는 아직 하지 않았다.
 
 ## 목표와 완료 기준
 
@@ -10,6 +10,8 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 - 맞춰야 하는 계약: 상태 코드, JSON 필드와 값, 오류 봉투의 `code`·`message`, 의미 있는 헤더, DB 변경 결과. 기준은 원본 `docs/reference/consumer-contracts.md` 의 "전 소비자 공통 불변 조건" 이다.
 - 일부러 다르게 만든 동작은 비교 항목에 `intended` 로 이유와 함께 적는다.
 - 기존 로그인 세션과 암호화된 메일·AI 자격증명이 전환 뒤에도 유효하다.
+- 모든 엔드포인트의 인증·권한을 자동으로 전수 검사한다. (사용자 결정 2026-12-23)
+- `bblog`, `Storage`, `Calendar`, `mail` 의 API 코드를 원본과 Rust 에 그대로 실행해 결과가 같다. (사용자 결정 2026-12-23)
 
 ## 범위
 
@@ -42,13 +44,19 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 공통 | 요청 한도를 본문 검증보다 먼저 센다. 실패한 요청도 한도에 들어간다 | 검사 순서를 미들웨어 → 가드 → 핸들러로 통일 |
 | 공통 | 너무 큰 본문은 413 `PAYLOAD_TOO_LARGE` | 원본은 플랫폼이 평문으로 거절 |
 | 공통 | API 키의 마지막 사용 시각은 5분 단위로 기록 | 요청마다 쓰지 않기 위해 |
-| 인증 | 이메일·비밀번호, `get-access-token`, `refresh-token`, `account-info`, admin 플러그인 경로는 404 | 소비자가 쓰지 않고, 이메일 로그인은 원본에서도 꺼져 있다 |
+| 인증 | 이메일·비밀번호 로그인, 비밀번호 재설정, 이메일 변경, 탈퇴 경로는 404 | 원본 설정에서 꺼져 있어 실패만 하는 경로다 |
+| 인증 | 관리자가 비밀번호를 정하는 요청은 400 `EMAIL_PASSWORD_DISABLED` | 비밀번호로 로그인할 수 없으므로 쓰지 못할 값을 저장하지 않는다 |
+| 인증 | 정의된 역할만 줄 수 있다 | 원본은 아무 문자열이나 역할로 저장한다 |
+| 인증 | `/api/auth/token` 의 목록·발급이 동작한다 | 원본은 better-auth 가 먼저 받아 항상 404 |
 | 블로그 | 이미지 업로드 완료를 업로드 서버 키 없이 부르면 401 | 가드 순서 |
 | 캘린더 | `isAllDay` 와 `exdate` 를 보내지 않으면 기존 값을 유지 | 원본은 지운다. Calendar 앱은 항상 보낸다 |
 | 캘린더 | `sequence` 는 127 에서 멈춘다. 동기화는 토큰 뒤에 바뀐 일정만 돌려준다 | 원본은 컬럼 범위를 넘으면 500, 토큰과 무관하게 전부 반환 |
 | AI | 스트림에 `X-Accel-Buffering: no` 추가 | nginx 가 스트림을 모아 두지 않게 하기 위해 |
 | 날씨 | 사용량을 요청당 한 번만 센다 | 원본은 두 번 센다 |
 | 메일 | 바꿀 항목이 없는 계정 수정은 200 | 원본은 500 |
+| 화면 | 쿠키에 `Secure` 를 붙이고 `<!DOCTYPE html>` 을 넣는다 | 원본은 빌드 설정 문제로 `Secure` 가 빠져 있다 |
+| 화면 | 작업 뒤 돌아가는 주소가 모든 필터를 유지한다. 잘못된 이력서 JSON 은 무시하지 않고 알린다 | 원본은 일부 필터를 잃고, 잘못된 JSON 을 버린 채 저장됐다고 표시한다 |
+| 화면 | 역할을 여러 개 고를 수 있고, 볼 수 없는 메뉴와 대시보드 구역은 보이지 않는다 | 역할별 권한 추가 |
 | 메일 | 허용되지 않는 확장자는 422 | 원본은 상태 코드가 빠져 500 |
 | 메일 | IMAP 연결 실패는 502 `MAIL_PROVIDER_ERROR` | 원본은 지난 메일 동기화에서만 500 |
 | 메일 | 이미 저장한 메일은 읽음·별표·임시보관 상태만 갱신 | 메일 본문은 바뀌지 않는다. 본문을 다시 쓰면 전문 검색 색인도 다시 만든다 |
@@ -70,6 +78,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 전환 방식 | 사용자 결정 (2026-12-22) | `api.hyns.dev` 에서 전체를 시험한 뒤 `api.gumyo.net` 을 Lightsail 로 한 번에 옮긴다. 경로별 Vercel rewrite 는 쓰지 않는다 |
 | 코드 위치 | 사용자 결정 (2026-12-22) | 이 폴더(`hub`)를 새 저장소로 쓴다. 원격 저장소는 아직 없다 |
 | DB 접근 | 사용자 결정 (2026-12-22) | ORM 대신 sqlx. N+1 을 없애고 소유권 확인을 같은 문장에 넣는다 |
+| 권한 | 사용자 결정 (2026-12-23) | 역할 기반(RBAC)으로 구현한다. 아래 "권한" 참고 |
 | Redis | 쓰지 않음 | 서버가 한 대라서 요청 한도와 캐시를 메모리에 둔다 |
 | 입력 검증 | garde | 구조체에 규칙을 붙이고 extractor 가 실행한다 |
 | 이미지 렌더링 | takumi | satori 와 같은 방식(요소 트리 + CSS)을 지원하는 Rust 크레이트. 원본 대비 다른 점의 비율은 최대 2.2% 이고 글자 가장자리에서만 난다. 썸네일 한 장에 약 6ms |
@@ -79,14 +88,48 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 위치 | 역할 |
 | --- | --- |
 | `src/middleware` | CORS, 보안 헤더, 실패 요청 기록 |
-| `src/extract` | 가드(`CurrentUser`, `AdminUser`)와 입력 검증(`ValidJson`). axum extractor 라서 핸들러 인자 순서가 곧 검사 순서다 |
+| `src/access.rs` | 역할과 권한의 정의 |
+| `src/extract` | 가드(`CurrentUser`, `Permitted<자원, 동작>`)와 입력 검증(`ValidJson`). axum extractor 라서 핸들러 인자 순서가 곧 검사 순서다 |
 | `src/routes` | 경로와 핸들러. 입력을 읽고 도메인 모듈을 부른 뒤 응답 모양으로 바꾼다 |
-| `src/{ai,blog,calendar,drive,logs,mail,metrics,spotify,weather}` | 도메인 로직과 SQL |
+| `src/pages` | 서버가 그리는 화면. 틀·양식·표는 공용이고 `admin/`, `manage/` 에 화면별 파일이 있다 |
+| `src/{ai,blog,calendar,drive,logs,mail,metrics,resume,spotify,weather}` | 도메인 로직과 SQL |
 | `src/error.rs` | `AppError`. 변형 이름이 응답의 `error.code` 가 된다 |
 | `crates/better-auth-port` | better-auth 호환 세션·쿠키 |
 | `tools/compare` | 원본과 Rust 비교 도구 |
 
 SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만든 로컬 DB(`hub_schema`)와 대조한다. 그래서 빌드 전에 `docker compose up -d --wait` 가 필요하다. 배포 이미지 빌드에는 DB 없이 쓰는 오프라인 정보(`cargo sqlx prepare`)를 0단계 배포 작업에서 추가한다.
+
+### 권한
+
+- 권한은 자원과 동작의 쌍이다. 핸들러가 `Permitted<resource::Post, action::Write>` 처럼 시그니처에 적고, 없는 조합은 컴파일되지 않는다.
+- 역할은 기존 `user.role` 컬럼에 쉼표로 구분해 저장한다(better-auth 형식). DB 스키마는 바꾸지 않았다. 정의에 없는 역할은 아무 권한도 없다.
+- 본인 소유의 데이터는 권한이 아니라 SQL 의 소유자 조건으로 지킨다.
+
+| 역할 | 할 수 있는 일 |
+| --- | --- |
+| `admin` | 전부. 원본의 관리자와 같다 |
+| `editor` | 블로그 글, 댓글, 카테고리·태그, 이미지, 사이트 설정, 메시지 |
+| `operator` | 로그, 기기 키, metrics, 날씨 키·캐시. 사용자의 메일·일정·파일은 볼 수 없다 |
+| `user` | 자기 것만. 원본의 일반 사용자와 같다 |
+
+`editor` 와 `operator` 는 새로 정한 역할이고 아직 아무에게도 주지 않았다. 엔드포인트별 표는 `docs/memory/endpoint-permissions.md` 에 있다.
+
+### 자동 검사
+
+`cd tools/compare && bun run check` 가 아래를 차례로 실행한다. 로컬 컨테이너(`docker compose up -d --wait`)와 `cargo build` 가 먼저 필요하다.
+
+| 명령 | 확인하는 것 |
+| --- | --- |
+| `bun run compare` | 같은 요청에 대한 응답, DB 변경, 외부 요청 |
+| `bun run routes` | 원본에 등록된 경로가 Rust 에 모두 있는지 |
+| `bun run permissions` | 모든 엔드포인트를 비로그인, 만료된 세션, user, editor, operator, admin 으로 호출한 결과 |
+| `bun run consumers` | `bblog`, `Storage`, `Calendar`, `mail` 의 API 함수를 그대로 실행한 결과와 브라우저의 CORS 검사 |
+
+### 환경변수
+
+값은 배포할 때 사용자가 넣는다. 이름은 `src/config.rs` 가 읽는 것과 같다.
+
+`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KMA_API_KEY`, `MAIL_ENCRYPTION_KEY`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
 
 ### 배포 구성 (Lightsail)
 
@@ -173,7 +216,12 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 ### 마무리
 
 - [x] 7. 이미지: `/api/badge/image`, `/api/blog/posts/:id/thumbnail` (96건), 드라이브 썸네일
-- [ ] 8. 화면: 홈, 정책, `/admin`, `/manage`
+- [x] 8. 화면: 홈, 정책(36건), `/admin`(191건), `/manage`(174건)
+- [x] 8-1. 권한과 인증 전수 검사
+    - [x] better-auth 관리자 플러그인과 토큰 조회·갱신(117건)
+    - [x] 역할별 권한(`src/access.rs`)과 화면의 역할 편집
+    - [x] 엔드포인트 428개 × 신분 6가지 검사
+- [x] 8-2. 앱 연동 테스트: `bblog`(76), `Storage`(38), `Calendar`(38), `mail`(67). 실제 화면을 브라우저로 여는 시험은 배포 뒤에 한다
 - [ ] 9. 전환
     - [ ] `api.gumyo.net` 인증서 발급, 쿠키 도메인·OAuth·DB 를 운영 값으로 교체, 비교 도구 전체 재실행
     - [ ] 운영 DB 백업 → DNS 를 Lightsail 로 변경 → 크론 이전 → 소비자별 확인

@@ -197,7 +197,7 @@ async fn logs(AdminPage(page, ..): AdminPage<resource::Drive, action::Read>, Sta
     };
     let (logs, total): (Vec<LogRow>, _) = listing
         .fetch(&database, paging, |conditions| {
-            conditions.equals("asset_id", filters.number("assetId"))
+            conditions.equals("asset_id", filters.number("assetId"));
         })
         .await?;
     let content = html! {

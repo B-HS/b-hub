@@ -90,7 +90,7 @@ fn is_font_size(size: &u32, _: &()) -> garde::Result {
 }
 
 fn is_font_weight(weight: &u16, _: &()) -> garde::Result {
-    if !(100..=900).contains(weight) || weight % 100 != 0 {
+    if !(100..=900).contains(weight) || !weight.is_multiple_of(100) {
         return Err(garde::Error::new("the weight must be a multiple of 100 up to 900"));
     }
     Ok(())
@@ -134,7 +134,7 @@ impl Badges {
 
     async fn draw(&self, badge: &BadgeDescription) -> Result<Bytes> {
         let ((fonts, family), icon) = tokio::join!(self.font(&badge.font, badge.font_weight), self.icon(badge));
-        let font_size = badge.font_size.filter(|size| *size > 0).unwrap_or((badge.height + 1) / 2);
+        let font_size = badge.font_size.filter(|size| *size > 0).unwrap_or(badge.height.div_ceil(2));
         let icon_size = if badge.icon_size > 0 {
             badge.icon_size
         } else {
