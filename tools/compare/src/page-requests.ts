@@ -2,9 +2,13 @@ import { AUTH_SECRET } from './config'
 import type { Actor } from './session'
 import type { CompareCase, Normalizer } from './types'
 
-const USER_IDS = { admin: 'compare-user-admin', user: 'compare-user-normal', other: 'compare-user-other' } as const satisfies Partial<
-    Record<Actor, string>
->
+const USER_IDS = {
+    admin: 'compare-user-admin',
+    user: 'compare-user-normal',
+    other: 'compare-user-other',
+    editor: 'compare-user-editor',
+    operator: 'compare-user-operator',
+} as const satisfies Partial<Record<Actor, string>>
 type PageActor = keyof typeof USER_IDS
 
 export const createCsrfToken = (actor: PageActor) => new Bun.CryptoHasher('sha256', AUTH_SECRET).update(USER_IDS[actor]).digest('hex')

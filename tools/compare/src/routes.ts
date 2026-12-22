@@ -1,22 +1,14 @@
 import { resolve } from 'node:path'
 import { REPOSITORY_DIR } from './config'
 import { resetDatabases } from './database'
-import { ROUTES_PATH } from './platform'
+import { readEndpoints, toSamplePath } from './endpoints'
 import { buildOrigin, startServer } from './servers'
 
 const UPDATE_DOCS_FLAG = '--update-docs'
 const UNKNOWN_METHOD = 'LINK'
 const METHOD_NOT_ALLOWED = 405
 const UNKNOWN_PATH = '/nowhere/at/all'
-const SAMPLE_VALUE = 'sample'
-const CALDAV_TOKEN = 'caldav-token-user'
 const LEFT_OUT = new Set(['GET /swagger'])
-
-const toSamplePath = (path: string) =>
-    path
-        .replace('/caldav/:token', `/caldav/${CALDAV_TOKEN}`)
-        .replace(/:[A-Za-z]+(?:\{[^}]*\})?\??/g, SAMPLE_VALUE)
-        .replace(/\*$/, SAMPLE_VALUE)
 
 await resetDatabases()
 await buildOrigin()
@@ -40,12 +32,11 @@ try {
         return answer.status !== METHOD_NOT_ALLOWED && answer.body !== nowhere.body
     }
 
-    const routes: { method: string; path: string }[] = await (await fetch(`${origin.baseUrl}${ROUTES_PATH}`)).json()
-    const endpoints = [...new Set(routes.filter(({ method }) => method !== 'ALL').map(({ method, path }) => `${method} ${path}`))]
+    const endpoints = await readEndpoints(origin.baseUrl)
     const missing: string[] = []
-    for (const endpoint of endpoints.filter((candidate) => !LEFT_OUT.has(candidate))) {
-        const [method = '', path = ''] = endpoint.split(' ')
-        if (!(await isServed(method, toSamplePath(path)))) missing.push(endpoint)
+    for (const { method, path } of endpoints) {
+        const name = `${method} ${path}`
+        if (!LEFT_OUT.has(name) && !(await isServed(method, toSamplePath(path)))) missing.push(name)
     }
     process.stdout.write(`원본 엔드포인트 ${endpoints.length}개 중 Rust 에 없는 것 ${missing.length}개, 일부러 뺀 것 ${LEFT_OUT.size}개\n`)
     process.stdout.write(missing.map((endpoint) => `  ${endpoint}\n`).join(''))
