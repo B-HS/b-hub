@@ -128,9 +128,9 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 
 ### 환경변수
 
-값은 배포할 때 사용자가 넣는다. 이름은 `src/config.rs` 가 읽는 것과 같다.
+값은 배포할 때 사용자가 넣는다. 이름은 `src/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
 
-`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KMA_API_KEY`, `MAIL_ENCRYPTION_KEY`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
+`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KMA_API_KEY`, `MAIL_ENCRYPTION_KEY`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
 
 ### 배포 구성 (Lightsail)
 
@@ -193,14 +193,14 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
     - [ ] 운영 DB 백업. 복사본 DB 를 만들 때와 전환 직전에 새로 만든다
     - [x] 로컬 MySQL·MongoDB·Redis 와 합성 데이터. 운영 데이터는 쓰지 않는다
     - [x] 같은 요청을 원본과 Rust 에 보내 상태·헤더·본문·DB 변경을 비교하는 도구(`cd tools/compare && bun run compare`). 외부 HTTP 요청은 가짜 서버로 돌린다. 원본끼리 비교해 헛차이 0건 확인(`--self`)
-    - [ ] `b-hub-rust` 의 기능 문서 123개를 현재 원본과 대조. 작성 뒤 커밋 35개(블로그 재디자인, 메일 수정)가 빠져 있다
+    - [x] 원본의 경로 목록 전수 대조(`bun run routes`). `b-hub-rust` 의 기능 문서 123개는 오래돼 쓰지 않았고 따로 대조하지 않았다
 - [x] 1. DB 와 설정
     - [x] 환경변수 검증, MySQL 연결 풀, 컴파일 시점 SQL 검사
     - [x] Mongo 연결, 자격증명 복호화(AES-256-GCM + scrypt, v1·v2). 원본이 암호화한 값을 읽는 테스트 포함
-- [ ] 2. 공통 미들웨어
+- [x] 2. 공통 미들웨어
     - [x] CORS, 보안 헤더, 기본 캐시 헤더, 압축, 실패 요청 기록, 오류 봉투, 404·405 (비교 30건 차이 0건)
     - [x] Discord 알림
-    - [ ] Sentry
+    - [x] Sentry. 예상하지 못한 오류(`ERROR` 로그)만 보낸다. 로컬 수집 서버로 전송을 확인했고, 원본의 성능 추적(10% 표본)은 넣지 않았다
 - [x] 3. 인증·검증·가드
     - [x] 세션 확인·만료·연장, 관리자 가드, 본문 검증. 카테고리·태그 API 로 확인 (비교 38건 차이 0건)
     - [x] better-auth 의 OAuth 로그인·로그아웃과 계정·세션 경로 (94건)
