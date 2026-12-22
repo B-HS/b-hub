@@ -18,6 +18,9 @@ pub struct DeviceKey {
 /// A request made by the scheduler with the shared secret.
 pub struct Scheduler;
 
+/// A request made by the upload server with the shared secret.
+pub struct FromUploadServer;
+
 impl FromRequestParts<AppState> for DeviceKey {
     type Rejection = AppError;
 
@@ -37,6 +40,20 @@ impl FromRequestParts<AppState> for Scheduler {
         match (provided, expected) {
             (Some(provided), Some(expected)) if token::is_same_secret(provided, expected) => Ok(Self),
             _ => Err(AppError::Unauthorized),
+        }
+    }
+}
+
+impl FromRequestParts<AppState> for FromUploadServer {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        let expected = state.upload_server.secret.as_deref().ok_or(AppError::ServiceNotConfigured)?;
+        let provided = bearer_token(&parts.headers).or_else(|| header(&parts.headers, "x-upload-server-secret"));
+        if provided.is_some_and(|provided| token::is_same_secret(provided, expected)) {
+            Ok(Self)
+        } else {
+            Err(AppError::Unauthorized)
         }
     }
 }

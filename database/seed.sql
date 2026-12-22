@@ -130,3 +130,24 @@ INSERT INTO `site_tools` (`id`, `slug`, `section`, `label`, `href`, `icon`, `sor
 
 INSERT INTO `site_profile` (`id`, `name`, `handle`, `role_label`, `tagline`, `log_bio`, `started_on`, `location`, `created_at`, `updated_at`) VALUES
     (1, '이름', 'handle', '개발자', '한 줄 소개', '', '2020-03-01', '서울', '2026-01-01 00:00:00', '2026-01-01 00:00:00');
+
+UPDATE `account` SET `scope` = 'openid,email,profile,https://www.googleapis.com/auth/drive.file', `refresh_token` = 'compare-google-refresh' WHERE `id` = 'compare-account-google';
+
+UPDATE `user` SET `storage_quota_bytes` = 10000 WHERE `id` = 'compare-user-normal';
+
+INSERT INTO `drive_folders` (`id`, `user_id`, `parent_id`, `name`, `created_at`, `updated_at`) VALUES
+    ('compare-folder-docs', 'compare-user-normal', NULL, '문서', '2026-04-01 00:00:00.000', '2026-04-01 00:00:00.000'),
+    ('compare-folder-work', 'compare-user-normal', 'compare-folder-docs', '업무', '2026-04-02 00:00:00.000', '2026-04-02 00:00:00.000'),
+    ('compare-folder-2026', 'compare-user-normal', 'compare-folder-work', '2026', '2026-04-03 00:00:00.000', '2026-04-03 00:00:00.000'),
+    ('compare-folder-photos', 'compare-user-normal', NULL, 'Photos', '2026-04-04 00:00:00.000', '2026-04-04 00:00:00.000'),
+    ('compare-folder-admin', 'compare-user-admin', NULL, '관리자', '2026-04-05 00:00:00.000', '2026-04-05 00:00:00.000');
+
+INSERT INTO `cloud_assets` (`id`, `user_id`, `s3_key`, `original_name`, `mime_type`, `size_bytes`, `file_hash`, `folder_id`, `thumbnail_blob`, `is_public`, `upload_status`, `upload_token`, `gdrive_file_id`, `storage_tiers`, `access_count`, `last_viewed_at`, `created_at`, `updated_at`) VALUES
+    (1, 'compare-user-normal', 'users/compare-user-normal/a/보고서 1.pdf', '보고서 1.pdf', 'application/pdf', 1000, 'hash-1', NULL, NULL, 0, 'ready', NULL, NULL, 'L1', 2, '2026-04-10 00:00:00.000', '2026-04-01 00:00:00.000', '2026-04-01 00:00:00.000'),
+    (2, 'compare-user-normal', 'users/compare-user-normal/b/photo.png', 'photo.png', 'image/png', 2000, 'hash-2', 'compare-folder-photos', 'thumbnail', 1, 'ready', NULL, 'gd-2', 'L1,L3', 0, NULL, '2026-04-02 00:00:00.000', '2026-04-02 00:00:00.000'),
+    (3, 'compare-user-normal', 'users/compare-user-normal/c/video.mp4', 'video.mp4', 'video/mp4', 3000, 'hash-3', 'compare-folder-work', NULL, 0, 'ready', NULL, 'gd-3', 'L3', 9, NOW(3), '2026-04-03 00:00:00.000', '2026-04-03 00:00:00.000'),
+    (4, 'compare-user-normal', 'users/compare-user-normal/d/old.bin', 'old.bin', 'application/octet-stream', 10, 'hash-4', NULL, NULL, 0, 'preparing', 'token-4', NULL, '', 0, NULL, '2026-04-04 00:00:00.000', '2026-04-04 00:00:00.000'),
+    (5, 'compare-user-normal', 'users/compare-user-normal/e/lost.txt', 'lost.txt', 'text/plain', 20, 'hash-5', NULL, NULL, 0, 'ready', NULL, 'gd-5', '', 0, NULL, '2026-04-05 00:00:00.000', '2026-04-05 00:00:00.000'),
+    (6, 'compare-user-admin', 'users/compare-user-admin/f/admin.txt', 'admin.txt', 'text/plain', 30, 'hash-1', 'compare-folder-admin', NULL, 0, 'ready', NULL, 'gd-6', 'L1,L3', 0, NOW(3), '2026-04-06 00:00:00.000', '2026-04-06 00:00:00.000'),
+    (7, 'compare-user-normal', 'users/compare-user-normal/g/deep.txt', 'deep.txt', 'text/plain', 40, 'hash-7', 'compare-folder-2026', NULL, 0, 'ready', NULL, NULL, 'L1', 0, NOW(3), '2026-04-07 00:00:00.000', '2026-04-07 00:00:00.000'),
+    (8, 'compare-user-normal', 'users/compare-user-normal/h/fresh.bin', 'fresh.bin', 'application/octet-stream', 50, 'hash-8', NULL, NULL, 0, 'uploading', 'token-8', NULL, '', 0, NULL, DATE_ADD(DATE(NOW()), INTERVAL 1 DAY), '2026-04-08 00:00:00.000');

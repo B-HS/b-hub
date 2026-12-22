@@ -9,6 +9,7 @@ export type RequestSpec = {
     actor?: Actor
     json?: unknown
     body?: string
+    createForm?: () => FormData
 }
 
 export type CapturedResponse = {
@@ -25,6 +26,7 @@ export type CompareCase = {
     request: RequestSpec | ((saved: Saved) => RequestSpec)
     normalize?: Normalizer[]
     ignoredTables?: string[]
+    ignoredRequests?: RegExp
     intended?: { status: number; reason: string }
     save?: (response: CapturedResponse) => Saved
 }
