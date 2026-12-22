@@ -1,14 +1,12 @@
-import { resolve } from 'node:path'
-import { REPOSITORY_DIR } from './config'
 import { resetDatabases } from './database'
 import { readEndpoints, toSamplePath } from './endpoints'
 import { buildOrigin, startServer } from './servers'
 
-const UPDATE_DOCS_FLAG = '--update-docs'
 const UNKNOWN_METHOD = 'LINK'
 const METHOD_NOT_ALLOWED = 405
 const UNKNOWN_PATH = '/nowhere/at/all'
-const LEFT_OUT = new Set(['GET /swagger'])
+/** The original meant to serve these only while developing. */
+const LEFT_OUT = new Set(['GET /docs', 'GET /swagger'])
 
 await resetDatabases()
 await buildOrigin()
@@ -20,10 +18,6 @@ const request = async (method: string, path: string) => {
 }
 
 try {
-    if (process.argv.includes(UPDATE_DOCS_FLAG)) {
-        const description = await (await fetch(`${origin.baseUrl}/docs`)).text()
-        await Bun.write(resolve(REPOSITORY_DIR, 'assets/openapi.json'), description)
-    }
     const nowhere = await request('GET', UNKNOWN_PATH)
     const isServed = async (method: string, path: string) => {
         const probe = await request(UNKNOWN_METHOD, path)

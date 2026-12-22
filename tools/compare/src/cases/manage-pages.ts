@@ -15,7 +15,7 @@ const NEW_IDS: Normalizer[] = [
     { pattern: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, label: 'uuid' },
     { pattern: /(?<="ics_token":")[0-9a-f]{64}/g, label: 'token' },
     { pattern: /(?<="credentials":")v2:[^"]+/g, label: 'credentials' },
-    { pattern: /(?<="ctag":")m[0-9a-z]{7}/g, label: 'ctag' },
+    { pattern: /(?<="(?:ctag|sync_token)":")m[0-9a-z]{7}/g, label: 'ctag' },
 ]
 const INVALID_DATA = { status: 303, reason: '잘못된 JSON 을 무시하지 않고 알린다' }
 const NUMERIC_ID = { status: 400, reason: '숫자가 아닌 ID 는 400 으로 통일' }
