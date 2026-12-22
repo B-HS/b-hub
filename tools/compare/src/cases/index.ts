@@ -1,4 +1,7 @@
 import type { CompareSuite } from '../types'
+import { adminContentSuite } from './admin-content'
+import { adminPagesSuite } from './admin-pages'
+import { adminServicesSuite } from './admin-services'
 import { aiSuite } from './ai'
 import { apiTokenSuite } from './api-tokens'
 import { authSuite } from './auth'
@@ -12,6 +15,7 @@ import { imagesSuite } from './images'
 import { logsSuite } from './logs'
 import { mailSuite } from './mail'
 import { metricsSuite } from './metrics'
+import { pagesSuite } from './pages'
 import { resumeSuite } from './resume'
 import { spotifySuite } from './spotify'
 import { weatherSuite } from './weather'
@@ -30,6 +34,10 @@ export const SUITES: CompareSuite[] = [
     logsSuite,
     mailSuite,
     metricsSuite,
+    pagesSuite,
+    adminPagesSuite,
+    adminContentSuite,
+    adminServicesSuite,
     resumeSuite,
     spotifySuite,
     weatherSuite,

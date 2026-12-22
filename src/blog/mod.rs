@@ -3,6 +3,7 @@ mod edit;
 mod post;
 mod site;
 mod text;
+mod tool;
 mod upload_token;
 
 use std::time::Duration;
@@ -15,10 +16,12 @@ use crate::{background::Background, storage::Storage};
 use cover::Cover;
 
 pub use edit::{
-    ContentRevision, DeletedPost, DiscardedDraft, NewPost, PostChanges, Publication, SavedDraft, StoredDraft, UnpublishedPost, WrittenPost,
+    ContentRevision, DeletedPost, DiscardedDraft, NewPost, PostChanges, PostFlag, Publication, SavedDraft, StoredDraft, UnpublishedPost,
+    WrittenPost,
 };
-pub use post::{Audience, FeedPost, PostCounts, PostDetail, PostEditor, PostFilter, PostItem, PostOverview};
+pub use post::{Audience, FeedPost, PostCounts, PostDetail, PostEditor, PostFilter, PostItem, PostOverview, PostStatus, format_revision};
 pub use site::{SiteLinkReplacement, SiteLinks, SiteSettings, SiteSettingsReplacement, SiteTool};
+pub use tool::{Direction, ToolContent, ToolRow};
 pub use upload_token::{UploadToken, UploadTokens, image_key};
 
 const MAX_COVERS: u64 = 20;

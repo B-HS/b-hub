@@ -1,4 +1,5 @@
 import { normalizeNumber, normalizeText } from './normalize'
+import { describeMarkup, hasGeneratedStyle, isMarkup } from './markup'
 import { comparePictures } from './picture'
 import type { CapturedResponse, Normalizer } from './types'
 
@@ -29,6 +30,7 @@ const NO_CONTENT_STATUS = 204
 const NUMBER_TOLERANCE = 1e-12
 const OK_STATUS = 200
 const MAX_REPORTED_LENGTH = 300
+const MAX_MARKUP_DIFFERENCES = 6
 const VALIDATION_ERROR = 'VALIDATION_ERROR'
 export const MISSING = '(없음)'
 const MARKUP_BEGINNINGS = ['<?xml', '<svg', '<!DOCTYPE']
@@ -83,8 +85,15 @@ const readError = ({ body }: CapturedResponse) => {
     return code === VALIDATION_ERROR ? { code } : { code, message }
 }
 
+const compareMarkup = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[]) => {
+    const isStyleIgnored = hasGeneratedStyle(origin.body)
+    const [left, right] = [origin, rust].map(({ body }) => describeMarkup(normalizeText(body, normalizers), isStyleIgnored))
+    return compareValues('html', left, right, []).slice(0, MAX_MARKUP_DIFFERENCES)
+}
+
 const compareFailureBodies = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[]) => {
     if (origin.body === rust.body) return []
+    if (isMarkup(origin.body) && isMarkup(rust.body)) return compareMarkup(origin, rust, normalizers)
     const originError = readError(origin)
     const rustError = readError(rust)
     if (rustError === undefined) return [createDifference('오류 봉투', originError, rust.body)]
@@ -126,6 +135,7 @@ const compareSuccessBodies = (origin: CapturedResponse, rust: CapturedResponse, 
         return share <= pictureTolerance ? [] : [createDifference('그림에서 다른 점의 비율', pictureTolerance, share)]
     }
     if (origin.isBinary || rust.isBinary) return origin.body === rust.body ? [] : [createDifference('body', origin.body, rust.body)]
+    if (isMarkup(origin.body) && isMarkup(rust.body)) return compareMarkup(origin, rust, normalizers)
     return compareValues('body', parseBody(origin, normalizers), parseBody(rust, normalizers), normalizers)
 }
 

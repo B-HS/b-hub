@@ -9,6 +9,7 @@ export type RequestSpec = {
     actor?: Actor
     json?: unknown
     body?: string
+    form?: Record<string, string>
     createForm?: () => FormData
 }
 

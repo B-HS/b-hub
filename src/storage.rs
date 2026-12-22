@@ -87,6 +87,13 @@ impl Storage {
         Ok(())
     }
 
+    /// Deletes an object whose record is deleted anyway. Failures are only logged.
+    pub async fn delete_quietly(&self, key: &str) {
+        if let Err(error) = self.delete(key).await {
+            tracing::warn!(%error, key, "an object without a record could not be deleted");
+        }
+    }
+
     /// Opens an object for reading. Returns `None` when it does not exist.
     pub async fn open(&self, key: &str) -> Result<Option<Response>, StorageError> {
         let response = self

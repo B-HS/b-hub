@@ -295,3 +295,27 @@ INSERT INTO `mail_sync_logs` (`id`, `account_id`, `sync_type`, `status`, `folder
 INSERT INTO `mail_sync_sessions` (`id`, `account_id`, `folder_id`, `sync_type`, `status`, `total_estimate`, `synced_count`, `cursor`, `started_at`, `last_batch_at`, `completed_at`, `created_at`) VALUES
     (1, 1, 1, 'historical', 'paused', 300, 100, 'page-2', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000', NULL, '2026-08-01 00:00:00.000'),
     (2, 7, 6, 'historical', 'paused', 300, 100, '10', NOW(), NOW(), NULL, '2026-08-01 00:00:00.000');
+
+INSERT INTO `message_likes` (`messageId`, `userId`, `created_at`) VALUES
+    ('compare-message-1', 'compare-user-normal', '2026-03-06 00:00:00'),
+    ('compare-message-1', 'compare-user-other', '2026-03-07 00:00:00');
+
+INSERT INTO `message_bookmarks` (`messageId`, `userId`, `created_at`) VALUES ('compare-message-1', 'compare-user-other', '2026-03-08 00:00:00');
+
+INSERT INTO `weather_current` (`nx`, `ny`, `base_date`, `base_time`, `category`, `obsr_value`, `created_at`) VALUES
+    (11, 12, '20260101', '0900', 'T1H', '1.5', '2026-01-01 00:00:00'),
+    (11, 12, '20260101', '1000', 'T1H', '2.5', '2026-01-01 01:00:00'),
+    (13, 14, '20260102', '0900', 'REH', '50', '2026-01-02 00:00:00');
+
+INSERT INTO `weather_ultra` (`nx`, `ny`, `base_date`, `base_time`, `fcst_date`, `fcst_time`, `category`, `fcst_value`, `created_at`) VALUES
+    (11, 12, '20260101', '0930', '20260101', '1000', 'T1H', '2', '2026-01-01 00:00:00');
+
+INSERT INTO `weather_short` (`nx`, `ny`, `base_date`, `base_time`, `fcst_date`, `fcst_time`, `category`, `fcst_value`, `created_at`) VALUES
+    (11, 12, '20260101', '0800', '20260101', '1200', 'TMP', '3', '2026-01-01 00:00:00');
+
+INSERT INTO `storage_lifecycle_logs` (`asset_id`, `action`, `from_tier`, `to_tier`, `reason`, `created_at`) VALUES
+    (5, 'evict', 'L1', 'L3', '30일 동안 쓰지 않음', '2026-04-20 00:00:00.000'),
+    (6, 'promote', 'L3', 'L1', '자주 찾음', '2026-04-21 00:00:00.000');
+
+INSERT INTO `deleted_calendar_event` (`id`, `user_id`, `uid`, `deleted_at`, `sync_token`) VALUES
+    ('compare-deleted-event', 'compare-user-banned', 'deleted-uid@example.test', '2026-05-02 00:00:00', '0');

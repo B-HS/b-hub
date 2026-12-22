@@ -41,14 +41,14 @@ pub struct NewMetricsToken {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenSummary {
-    id: i32,
-    alias: String,
-    scope: String,
-    daily_limit: i32,
-    expires_at: Option<Timestamp>,
-    last_used_at: Option<Timestamp>,
-    revoked_at: Option<Timestamp>,
-    created_at: Timestamp,
+    pub id: i32,
+    pub alias: String,
+    pub scope: String,
+    pub daily_limit: i32,
+    pub expires_at: Option<Timestamp>,
+    pub last_used_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
 }
 
 impl Metrics {

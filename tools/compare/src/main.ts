@@ -28,12 +28,13 @@ const suiteFilters = args.filter((arg) => arg !== SELF_FLAG)
 
 const sendRequest = async (baseUrl: string, spec: RequestSpec): Promise<CapturedResponse> => {
     const headers = new Headers({ 'accept-encoding': 'identity', ...spec.headers })
-    if (spec.actor) headers.set('cookie', createSessionCookie(spec.actor))
+    if (spec.actor) headers.set('cookie', [headers.get('cookie'), createSessionCookie(spec.actor)].filter(Boolean).join('; '))
     if (spec.json !== undefined) headers.set('content-type', 'application/json')
     const response = await fetch(`${baseUrl}${spec.path}`, {
         method: spec.method ?? 'GET',
         headers,
-        body: spec.createForm?.() ?? (spec.json === undefined ? spec.body : JSON.stringify(spec.json)),
+        body:
+            spec.createForm?.() ?? (spec.form && new URLSearchParams(spec.form)) ?? (spec.json === undefined ? spec.body : JSON.stringify(spec.json)),
         redirect: 'manual',
     })
     const bytes = new Uint8Array(await response.arrayBuffer())

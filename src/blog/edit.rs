@@ -69,7 +69,27 @@ pub struct PostChanges {
     revision: Option<String>,
 }
 
+/// A property of a post that is either on or off.
+#[derive(Clone, Copy, Debug)]
+pub enum PostFlag {
+    Published,
+    Hidden,
+    Notice,
+    Comments,
+}
+
 impl PostChanges {
+    fn toggling(flag: PostFlag, post: &LockedPost) -> Self {
+        let mut changes = Self::default();
+        match flag {
+            PostFlag::Published => changes.is_published = Some(!post.is_published),
+            PostFlag::Hidden => changes.is_hide = Some(!post.is_hide),
+            PostFlag::Notice => changes.is_notice = Some(!post.is_notice),
+            PostFlag::Comments => changes.is_comment = Some(!post.is_comment),
+        }
+        changes
+    }
+
     pub fn hide(is_hide: bool) -> Self {
         Self {
             is_hide: Some(is_hide),
@@ -505,9 +525,19 @@ impl Blog {
     }
 
     pub async fn update_post(&self, id: i32, changes: PostChanges) -> Result<WrittenPost> {
+        self.change_post(id, |_| changes).await
+    }
+
+    /// Turns a property of a post on or off, whatever it is now.
+    pub async fn toggle_post(&self, id: i32, flag: PostFlag) -> Result<WrittenPost> {
+        self.change_post(id, |post| PostChanges::toggling(flag, post)).await
+    }
+
+    async fn change_post(&self, id: i32, decide: impl FnOnce(&LockedPost) -> PostChanges) -> Result<WrittenPost> {
         let now = Timestamp::now().whole_second();
         let mut transaction = self.database.begin().await?;
         let mut post = LockedPost::load(&mut transaction, id).await?;
+        let changes = decide(&post);
         if changes.revision.is_some_and(|revision| revision != post.format_revision()) {
             return Err(AppError::BlogPostConflict);
         }

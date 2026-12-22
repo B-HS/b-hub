@@ -26,7 +26,10 @@ use crate::{
     AppState,
     error::AppError,
     middleware::{cors, log_capture, security_headers},
+    pages,
 };
+
+pub use caldav::discovery as caldav_discovery;
 
 const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
 const REVALIDATE: HeaderValue = HeaderValue::from_static("public, max-age=0, must-revalidate");
@@ -57,7 +60,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .nest("/api", api)
         .merge(caldav::router())
-        .route("/", caldav::discovery())
+        .merge(pages::router())
         .fallback(async || AppError::NotFound)
         .layer(from_fn_with_state(state.clone(), log_capture))
         .layer(from_fn(security_headers))
