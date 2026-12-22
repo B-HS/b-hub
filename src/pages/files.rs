@@ -2,7 +2,7 @@ use axum::{
     extract::Path,
     http::{
         HeaderValue,
-        header::{CACHE_CONTROL, CONTENT_TYPE},
+        header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE},
     },
     response::{IntoResponse, Response},
 };
@@ -10,6 +10,8 @@ use axum::{
 use crate::{assets, error::AppError};
 
 const STYLESHEET: &str = include_str!("../../assets/pages.css");
+/// Describes the endpoints under `/api` in the OpenAPI format.
+const API_DESCRIPTION: &str = include_str!("../../assets/openapi.json");
 const FOR_A_DAY: HeaderValue = HeaderValue::from_static("public, max-age=86400");
 
 fn content_type(name: &str) -> &'static str {
@@ -23,7 +25,19 @@ fn content_type(name: &str) -> &'static str {
 
 fn file(path: &str) -> Response {
     match assets::find(path) {
-        Some(file) => ([(CONTENT_TYPE, content_type(path))], file).into_response(),
+        Some(file) => {
+            let kind = HeaderValue::from_static(content_type(path));
+            let everyone = HeaderValue::from_static("*");
+            (
+                [
+                    (CONTENT_TYPE, kind),
+                    (CACHE_CONTROL, FOR_A_DAY),
+                    (ACCESS_CONTROL_ALLOW_ORIGIN, everyone),
+                ],
+                file,
+            )
+                .into_response()
+        }
         None => AppError::NotFound.into_response(),
     }
 }
@@ -40,4 +54,8 @@ pub async fn icon(Path(name): Path<String>) -> Response {
 pub async fn stylesheet() -> impl IntoResponse {
     let kind = HeaderValue::from_static("text/css; charset=utf-8");
     ([(CONTENT_TYPE, kind), (CACHE_CONTROL, FOR_A_DAY)], STYLESHEET)
+}
+
+pub async fn api_description() -> impl IntoResponse {
+    ([(CONTENT_TYPE, HeaderValue::from_static("application/json"))], API_DESCRIPTION)
 }

@@ -5,6 +5,7 @@ import { CACHE_DIR, ORIGIN_DIR, RUST_BINARY, SIDE_CONFIG, createServerEnv, type 
 
 const ORIGIN_RUN_DIR = resolve(CACHE_DIR, 'origin')
 const ORIGIN_BUNDLE = resolve(ORIGIN_RUN_DIR, 'api/hub.js')
+const EXPORTED_APP = /fetch: (\w+)\.fetch(?=,?\s*\})/
 const START_TIMEOUT_MS = 20_000
 const START_POLL_MS = 50
 
@@ -19,6 +20,9 @@ export const buildOrigin = async () => {
         stderr: 'inherit',
     })
     if ((await child.exited) !== 0) throw new Error('원본 번들 생성 실패')
+    const bundle = await Bun.file(ORIGIN_BUNDLE).text()
+    if (!EXPORTED_APP.test(bundle)) throw new Error('원본 번들에서 앱을 찾지 못했습니다')
+    await Bun.write(ORIGIN_BUNDLE, bundle.replace(EXPORTED_APP, 'fetch: $1.fetch, routes: $1.routes'))
 }
 
 const SERVER_COMMAND = {
