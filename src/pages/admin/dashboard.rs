@@ -1,5 +1,5 @@
 use axum::{Router, extract::State, response::Response, routing::get};
-use maud::html;
+use maud::{Html, html};
 use sqlx::{FromRow, MySqlPool};
 
 use crate::{
@@ -7,6 +7,7 @@ use crate::{
     access::{Action, Resource, action, resource},
     error::Result,
     pages::{
+        admin::identity::user_link,
         format::{bytes, mono, or_dash, shortened, time},
         page::{AdminPage, Heading},
         widgets::{NO_DATA, cell, column, stat, table},
@@ -18,17 +19,39 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/", get(show))
 }
 
-#[derive(FromRow)]
-struct Request {
-    method: String,
-    path: String,
-    status_code: i32,
-    duration_ms: Option<i32>,
-    error_code: Option<String>,
-    created_at: Timestamp,
+async fn show(AdminPage(page, ..): AdminPage<resource::Dashboard, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
+    let users = async {
+        if page.can(Resource::User, Action::List) {
+            recent_users(&database).await
+        } else {
+            Ok(Html::default())
+        }
+    };
+    let logs = async {
+        if page.can(Resource::Log, Action::Read) {
+            recent_logs(&database).await
+        } else {
+            Ok(Html::default())
+        }
+    };
+    let (counts, users, logs) = tokio::try_join!(counts(&database), users, logs)?;
+    let content = html! {
+        (counts)
+        (users)
+        (logs)
+    };
+    Ok(page.show(
+        &Heading {
+            title: "Dashboard",
+            subtitle: "전체 시스템 상태 요약",
+            path: "/admin",
+            ..Heading::default()
+        },
+        &content,
+    ))
 }
 
-async fn show(AdminPage(page, ..): AdminPage<resource::Dashboard, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
+async fn counts(database: &MySqlPool) -> sqlx::Result<Html> {
     let counts = sqlx::query!(
         r#"
         SELECT (SELECT COUNT(*) FROM user) AS "users!", (SELECT COUNT(*) FROM session) AS "sessions!",
@@ -46,37 +69,9 @@ async fn show(AdminPage(page, ..): AdminPage<resource::Dashboard, action::Read>,
         JOIN (SELECT COUNT(*) AS total, CAST(COALESCE(SUM(size_bytes), 0) AS SIGNED) AS bytes FROM cloud_assets) assets
         "#
     )
-    .fetch_one(&database);
-    let users = sqlx::query!("SELECT id, email, name, role, created_at FROM user ORDER BY created_at DESC LIMIT 5").fetch_all(&database);
-    let requests = sqlx::query_as!(
-        Request,
-        "SELECT method, path, status_code, duration_ms, error_code, created_at FROM api_request_log ORDER BY created_at DESC LIMIT 10"
-    )
-    .fetch_all(&database);
-    let failures = sqlx::query_as!(
-        Request,
-        "
-        SELECT method, path, status_code, duration_ms, error_code, created_at
-        FROM api_request_log
-        WHERE error_code IS NOT NULL
-        ORDER BY created_at DESC
-        LIMIT 5
-        "
-    )
-    .fetch_all(&database);
-    let events = sqlx::query!(
-        "
-        SELECT service, error_code, severity, device_id, resolved_at, created_at
-        FROM log_events
-        WHERE severity >= 40
-        ORDER BY created_at DESC
-        LIMIT 5
-        "
-    )
-    .fetch_all(&database);
-    let (counts, users, requests, failures, events) = tokio::try_join!(counts, users, requests, failures, events)?;
-
-    let content = html! {
+    .fetch_one(database)
+    .await?;
+    Ok(html! {
         div.cards-grid {
             (stat("Users", counts.users, None))
             (stat("Active Sessions", counts.sessions, None))
@@ -93,13 +88,20 @@ async fn show(AdminPage(page, ..): AdminPage<resource::Dashboard, action::Read>,
             (stat("Resumes", counts.resumes, None))
             (stat("Drive Assets", counts.assets, Some(bytes(counts.asset_bytes))))
         }
-        @if page.can(Resource::User, Action::List) {
+    })
+}
+
+async fn recent_users(database: &MySqlPool) -> sqlx::Result<Html> {
+    let users = sqlx::query!("SELECT id, email, name, role, created_at FROM user ORDER BY created_at DESC LIMIT 5")
+        .fetch_all(database)
+        .await?;
+    Ok(html! {
         div.card {
             h2.card-title { "최근 가입 사용자" }
             (table(
                 &[column("Email"), column("Name"), column("Role"), column("Joined").class("nowrap")],
                 users.into_iter().map(|user| [
-                    html! { a href={ "/admin/users/" (user.id) } { (user.email) } },
+                    user_link(&user.id, user.email),
                     cell(user.name),
                     cell(user.role.as_deref().unwrap_or("user")),
                     cell(time(user.created_at)),
@@ -107,8 +109,36 @@ async fn show(AdminPage(page, ..): AdminPage<resource::Dashboard, action::Read>,
                 NO_DATA,
             ))
         }
-        }
-        @if page.can(Resource::Log, Action::Read) {
+    })
+}
+
+async fn recent_logs(database: &MySqlPool) -> sqlx::Result<Html> {
+    let (requests, failures, events) = tokio::try_join!(recent_requests(database), recent_failures(database), recent_events(database))?;
+    Ok(html! {
+        (requests)
+        (failures)
+        (events)
+    })
+}
+
+#[derive(FromRow)]
+struct Request {
+    method: String,
+    path: String,
+    status_code: i32,
+    duration_ms: Option<i32>,
+    error_code: Option<String>,
+    created_at: Timestamp,
+}
+
+async fn recent_requests(database: &MySqlPool) -> sqlx::Result<Html> {
+    let requests = sqlx::query_as!(
+        Request,
+        "SELECT method, path, status_code, duration_ms, error_code, created_at FROM api_request_log ORDER BY created_at DESC LIMIT 10"
+    )
+    .fetch_all(database)
+    .await?;
+    Ok(html! {
         div.card {
             h2.card-title { "최근 API 요청" }
             (table(
@@ -131,6 +161,23 @@ async fn show(AdminPage(page, ..): AdminPage<resource::Dashboard, action::Read>,
                 NO_DATA,
             ))
         }
+    })
+}
+
+async fn recent_failures(database: &MySqlPool) -> sqlx::Result<Html> {
+    let failures = sqlx::query_as!(
+        Request,
+        "
+        SELECT method, path, status_code, duration_ms, error_code, created_at
+        FROM api_request_log
+        WHERE error_code IS NOT NULL
+        ORDER BY created_at DESC
+        LIMIT 5
+        "
+    )
+    .fetch_all(database)
+    .await?;
+    Ok(html! {
         div.card {
             h2.card-title { "최근 에러" }
             (table(
@@ -151,6 +198,22 @@ async fn show(AdminPage(page, ..): AdminPage<resource::Dashboard, action::Read>,
                 "최근 에러가 없습니다.",
             ))
         }
+    })
+}
+
+async fn recent_events(database: &MySqlPool) -> sqlx::Result<Html> {
+    let events = sqlx::query!(
+        "
+        SELECT service, error_code, severity, device_id, resolved_at, created_at
+        FROM log_events
+        WHERE severity >= 40
+        ORDER BY created_at DESC
+        LIMIT 5
+        "
+    )
+    .fetch_all(database)
+    .await?;
+    Ok(html! {
         div.card {
             h2.card-title { "최근 로그 이벤트 (ERROR+)" }
             (table(
@@ -173,13 +236,5 @@ async fn show(AdminPage(page, ..): AdminPage<resource::Dashboard, action::Read>,
                 "최근 로그 이벤트가 없습니다.",
             ))
         }
-        }
-    };
-    let heading = Heading {
-        title: "Dashboard",
-        subtitle: "전체 시스템 상태 요약",
-        path: "/admin",
-        ..Heading::default()
-    };
-    Ok(page.show(&heading, &content))
+    })
 }

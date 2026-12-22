@@ -214,6 +214,7 @@ impl From<api::Playlist> for Playlist {
     }
 }
 
+#[expect(clippy::needless_pass_by_value, reason = "errors are passed on by `map_err`")]
 fn failed(reason: impl ToString) -> AppError {
     AppError::SpotifyApiError(reason.to_string())
 }

@@ -142,13 +142,11 @@ impl AppState {
             google: config.google,
             access: access::control(),
         };
-        let metrics = match &config.mongodb_uri {
-            Some(uri) => {
-                let metrics = Metrics::connect(uri, database.clone(), storage.clone(), background.clone()).await?;
-                Some(Arc::new(metrics))
-            }
-            None => None,
-        };
+        let mut metrics = None;
+        if let Some(uri) = &config.mongodb_uri {
+            let connected = Metrics::connect(uri, database.clone(), storage.clone(), background.clone()).await?;
+            metrics = Some(Arc::new(connected));
+        }
         Ok(Self {
             metrics,
             kma: Arc::new(Kma::new(config.kma_api_key.unwrap_or_default(), outbound.clone())),

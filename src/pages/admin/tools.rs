@@ -34,7 +34,7 @@ pub fn router() -> Router<AppState> {
 }
 
 fn fields(tool: Option<&ToolRow>) -> Html {
-    let value = |read: fn(&ToolRow) -> &str| tool.map(read).unwrap_or_default();
+    let value = |read: fn(&ToolRow) -> &str| tool.map_or_default(read);
     let options = |names: &[&str], chosen: Option<&str>| {
         html! {
             @for name in names { option value=(name) selected[chosen == Some(name)] { (name) } }

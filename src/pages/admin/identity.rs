@@ -239,6 +239,20 @@ async fn user(
                 button.btn.destructive type="submit" { "모든 세션 강제 만료" }
             }
         }
+        (recent_requests(requests))
+    };
+    let heading = Heading {
+        title: &user.email,
+        subtitle: "사용자 상세 정보",
+        path: USERS,
+        parents: &[("/admin", "Admin"), (USERS, "Users")],
+        ..Heading::default()
+    };
+    Ok(page.show(&heading, &content))
+}
+
+fn recent_requests(requests: Vec<RequestRow>) -> Html {
+    html! {
         div.card {
             h3.card-title-sm { "최근 API 요청 (" (RECENT_REQUESTS) "건)" }
             (table(
@@ -261,15 +275,7 @@ async fn user(
                 "API 요청 기록이 없습니다.",
             ))
         }
-    };
-    let heading = Heading {
-        title: &user.email,
-        subtitle: "사용자 상세 정보",
-        path: USERS,
-        parents: &[("/admin", "Admin"), (USERS, "Users")],
-        ..Heading::default()
-    };
-    Ok(page.show(&heading, &content))
+    }
 }
 
 fn user_settings(page: &Page, user: &UserDetail) -> Html {
@@ -322,7 +328,7 @@ fn user_settings(page: &Page, user: &UserDetail) -> Html {
                 }
                 div.field {
                     label { "Expires (YYYY-MM-DD or empty)" }
-                    input.input name="expires" value=(user.ban_expires.map(crate::pages::format::day).unwrap_or_default());
+                    input.input name="expires" value=(user.ban_expires.map_or_default(crate::pages::format::day));
                 }
                 div.hstack {
                     button.btn.destructive type="submit" name="action" value="ban" { "Ban" }
@@ -497,7 +503,7 @@ async fn sessions(AdminPage(page, ..): AdminPage<resource::Session, action::List
     };
     let (sessions, total): (Vec<SessionRow>, _) = listing
         .fetch(&database, paging, |conditions| {
-            conditions.contains(&["user.email"], filters.text("q"))
+            conditions.contains(&["user.email"], filters.text("q"));
         })
         .await?;
     let here = filters.address(SESSIONS, &["q"], paging);

@@ -49,10 +49,20 @@ pub enum MailboxError {
 impl From<async_imap::error::Error> for MailboxError {
     fn from(error: async_imap::error::Error) -> Self {
         match error {
-            async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason) => Self::Refused(reason),
+            async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason) => {
+                Self::Refused(answer_of_server(&reason).to_owned())
+            }
             error => Self::Imap(error),
         }
     }
+}
+
+/// Finds what a server said inside the description that the IMAP library makes of it.
+fn answer_of_server(description: &str) -> &str {
+    description
+        .split_once("info: Some(\"")
+        .and_then(|(_, answer)| answer.rsplit_once("\")"))
+        .map_or(description, |(answer, _)| answer)
 }
 
 /// How to reach the mailbox of an account.
@@ -177,5 +187,17 @@ impl Mailbox<'_> {
         if let Self::Imap(imap) = self {
             imap.close().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_only_what_the_server_said() {
+        let description = r#"code: None, info: Some("[AUTHENTICATIONFAILED] Authentication failed.")"#;
+        assert_eq!(answer_of_server(description), "[AUTHENTICATIONFAILED] Authentication failed.");
+        assert_eq!(answer_of_server("code: None, info: None"), "code: None, info: None");
     }
 }
