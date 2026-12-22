@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { CACHE_DIR, SIDES, type Side } from './config'
 import { createDatabaseReader, resetDatabases } from './database'
+import { createMongoReader } from './mongo'
 import { FIRST_ERROR_STATUS, compareResponses, compareTables, findChangedRows, type Difference, type TableRows } from './diff'
 import { buildOrigin, startServer } from './servers'
 import { createSessionCookie } from './session'
@@ -56,16 +57,18 @@ const waitForBackgroundWrites = async ({
 
 const createSideContext = async (side: Side, suite: CompareSuite) => {
     const upstream = createUpstreamServer(side, suite.upstream ?? [])
+    const mongo = suite.mongo ? await createMongoReader(side, suite.mongo) : undefined
     const server = await startServer(isSelfCheck ? 'origin' : side, side)
     const reader = createDatabaseReader(side)
-    const state = { saved: {} as Saved, tables: (await reader.readTables()) as TableRows, statements: await reader.readStatementCount() }
+    const readAllTables = async () => new Map([...(await reader.readTables()), ...((await mongo?.readCollections()) ?? [])])
+    const state = { saved: {} as Saved, tables: (await readAllTables()) as TableRows, statements: await reader.readStatementCount() }
 
     const run = async ({ request, save }: CompareCase) => {
         const spec = typeof request === 'function' ? request(state.saved) : request
         const response = await sendRequest(server.baseUrl, spec)
         if (save) state.saved = { ...state.saved, ...save(response) }
         const statements = await waitForBackgroundWrites(reader)
-        const tables = await reader.readTables()
+        const tables = await readAllTables()
         const statementCount = statements - state.statements
         state.statements = statements
         const changes = findChangedRows(state.tables, tables)
@@ -75,7 +78,7 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
 
     const stop = async () => {
         await server.stop()
-        await Promise.all([reader.close(), upstream.stop()])
+        await Promise.all([reader.close(), mongo?.close(), upstream.stop()])
     }
 
     return { run, stop }

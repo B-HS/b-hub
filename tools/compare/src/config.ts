@@ -9,16 +9,17 @@ export const RUST_BINARY = resolve(REPOSITORY_DIR, 'target/debug/hub')
 export const MYSQL_ROOT_PASSWORD = 'compare'
 export const SCHEMA_DATABASE = 'hub_schema'
 export const MYSQL_PORT = 23306
-export const MONGO_PORT = 27117
 export const REDIS_PORT = 26379
 
 export const SIDES = ['origin', 'rust'] as const
 export type Side = (typeof SIDES)[number]
 
 export const SIDE_CONFIG = {
-    origin: { port: 19101, upstreamPort: 19201, database: 'hub_origin', redisIndex: 1 },
-    rust: { port: 19102, upstreamPort: 19202, database: 'hub_rust', redisIndex: 2 },
-} as const satisfies Record<Side, { port: number; upstreamPort: number; database: string; redisIndex: number }>
+    origin: { port: 19101, upstreamPort: 19201, database: 'hub_origin', redisIndex: 1, mongoPort: 27117 },
+    rust: { port: 19102, upstreamPort: 19202, database: 'hub_rust', redisIndex: 2, mongoPort: 27118 },
+} as const satisfies Record<Side, { port: number; upstreamPort: number; database: string; redisIndex: number; mongoPort: number }>
+
+export const getMongoUri = (side: Side) => `mongodb://127.0.0.1:${SIDE_CONFIG[side].mongoPort}`
 
 export const PUBLIC_BASE_URL = 'https://api.gumyo.net'
 export const AUTH_SECRET = 'compare-only-auth-secret-8f1b6f0d3a7c4e52'
@@ -33,7 +34,7 @@ export const createServerEnv = (side: Side) => {
         PORT: String(port),
         BASE_URL: PUBLIC_BASE_URL,
         DATABASE_URL: `mysql://${database}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${database}`,
-        MONGODB_URI: `mongodb://127.0.0.1:${MONGO_PORT}`,
+        MONGODB_URI: getMongoUri(side),
         REDIS_URL: `redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`,
         BETTER_AUTH_SECRET: AUTH_SECRET,
         MAIL_ENCRYPTION_KEY: 'compare-only-mail-encryption-key-000',

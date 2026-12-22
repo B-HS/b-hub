@@ -2,6 +2,7 @@ mod api_tokens;
 mod blog;
 mod health;
 mod logs;
+mod metrics;
 mod resume;
 mod weather;
 
@@ -32,6 +33,7 @@ pub fn router(state: AppState) -> Router {
         )
         .nest("/blog", blog::router())
         .nest("/logs", logs::router())
+        .nest("/metrics", metrics::router())
         .nest("/resume", resume::router())
         .nest("/weather", weather::router(state.clone()))
         .fallback(async || AppError::NotFound)

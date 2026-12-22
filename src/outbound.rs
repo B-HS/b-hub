@@ -1,6 +1,8 @@
 use reqwest::{Client, IntoUrl, Method, RequestBuilder};
 use url::Url;
 
+const LOCAL_HOST: &str = "127.0.0.1";
+
 /// The client for every request to an external service.
 #[derive(Clone)]
 pub struct Outbound {
@@ -22,6 +24,7 @@ impl Outbound {
             return self.client.request(method, url);
         };
         match url.into_url() {
+            Ok(url) if url.host_str() == Some(LOCAL_HOST) => self.client.request(method, url),
             Ok(url) => self.client.request(method, redirect(stand_in, &url)),
             Err(error) => self.client.request(method, error.url().map_or("", Url::as_str)),
         }

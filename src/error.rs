@@ -8,6 +8,8 @@ use axum::{
 use better_auth_port::AuthError;
 use serde::Serialize;
 
+use crate::storage::StorageError;
+
 pub type Result<T, E = AppError> = std::result::Result<T, E>;
 
 /// Every failure an endpoint can answer with. The variant name is the `error.code` clients branch on.
@@ -38,6 +40,21 @@ pub enum AppError {
     #[error("날씨 API 일일 요청 한도를 초과했습니다")]
     WeatherKeyRateLimit,
 
+    #[error("metrics 토큰이 유효하지 않습니다")]
+    MetricsTokenInvalid,
+    #[error("metrics 토큰의 권한이 부족합니다")]
+    MetricsTokenForbidden,
+    #[error("metrics 토큰을 찾을 수 없습니다")]
+    MetricsTokenNotFound,
+    #[error("metrics 토큰의 일일 전송 한도를 초과했습니다")]
+    MetricsTokenRateLimit,
+    #[error("metrics payload 크기가 허용 한도를 초과했습니다")]
+    MetricsPayloadTooLarge,
+    #[error("metrics 배치 크기가 허용 한도를 초과했습니다")]
+    MetricsBatchTooLarge,
+    #[error("metrics 디바이스를 찾을 수 없습니다")]
+    MetricsDeviceNotFound,
+
     #[error("이력서를 찾을 수 없습니다")]
     ResumeNotFound,
 
@@ -50,6 +67,8 @@ pub enum AppError {
     #[error("디바이스 로그 전송 한도를 초과했습니다")]
     LogDeviceKeyRateLimit,
 
+    #[error("서비스가 구성되지 않았습니다")]
+    ServiceNotConfigured,
     #[error("서버 내부 오류가 발생했습니다")]
     InternalError(#[source] Box<dyn Error + Send + Sync>),
 }
@@ -77,14 +96,24 @@ impl AppError {
     fn status(&self) -> StatusCode {
         match self {
             Self::ValidationError(_) | Self::WeatherInvalidGrid => StatusCode::BAD_REQUEST,
-            Self::Unauthorized | Self::LogDeviceKeyInvalid | Self::WeatherKeyInvalid => StatusCode::UNAUTHORIZED,
-            Self::Forbidden => StatusCode::FORBIDDEN,
-            Self::NotFound | Self::ResumeNotFound | Self::LogEventNotFound | Self::WeatherDataNotFound => StatusCode::NOT_FOUND,
+            Self::Unauthorized | Self::LogDeviceKeyInvalid | Self::WeatherKeyInvalid | Self::MetricsTokenInvalid => {
+                StatusCode::UNAUTHORIZED
+            }
+            Self::Forbidden | Self::MetricsTokenForbidden => StatusCode::FORBIDDEN,
+            Self::NotFound
+            | Self::ResumeNotFound
+            | Self::LogEventNotFound
+            | Self::WeatherDataNotFound
+            | Self::MetricsTokenNotFound
+            | Self::MetricsDeviceNotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
-            Self::PayloadTooLarge | Self::LogBatchTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::LogDeviceKeyRateLimit | Self::WeatherKeyRateLimit => StatusCode::TOO_MANY_REQUESTS,
-            Self::WeatherKmaApiError(_) => StatusCode::BAD_GATEWAY,
+            Self::PayloadTooLarge | Self::LogBatchTooLarge | Self::MetricsPayloadTooLarge | Self::MetricsBatchTooLarge => {
+                StatusCode::PAYLOAD_TOO_LARGE
+            }
+            Self::LogDeviceKeyRateLimit | Self::WeatherKeyRateLimit | Self::MetricsTokenRateLimit => StatusCode::TOO_MANY_REQUESTS,
             Self::InternalError(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::WeatherKmaApiError(_) => StatusCode::BAD_GATEWAY,
+            Self::ServiceNotConfigured => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -118,14 +147,22 @@ impl IntoResponse for AppError {
     }
 }
 
-impl From<sqlx::Error> for AppError {
-    fn from(error: sqlx::Error) -> Self {
-        Self::InternalError(error.into())
-    }
+/// Failures of the infrastructure are never the client's fault, so all of them become internal errors.
+macro_rules! internal {
+    ($($error:ty),+ $(,)?) => {
+        $(impl From<$error> for AppError {
+            fn from(error: $error) -> Self {
+                Self::InternalError(error.into())
+            }
+        })+
+    };
 }
 
-impl From<AuthError> for AppError {
-    fn from(error: AuthError) -> Self {
-        Self::InternalError(error.into())
-    }
-}
+internal!(
+    AuthError,
+    StorageError,
+    mongodb::error::Error,
+    serde_json::Error,
+    sqlx::Error,
+    std::io::Error
+);

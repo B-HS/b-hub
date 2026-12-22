@@ -121,8 +121,8 @@ mod tests {
         assert!(
             locations
                 .nearest(Coordinates {
-                    latitude: 0.0,
-                    longitude: 0.0
+                    latitude: 10.0,
+                    longitude: 10.0
                 })
                 .is_none()
         );
