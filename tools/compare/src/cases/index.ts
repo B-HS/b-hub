@@ -4,5 +4,6 @@ import { blogTaxonomySuite } from './blog-taxonomy'
 import { httpSuite } from './http'
 import { logsSuite } from './logs'
 import { resumeSuite } from './resume'
+import { weatherSuite } from './weather'
 
-export const SUITES: CompareSuite[] = [httpSuite, apiTokenSuite, blogTaxonomySuite, logsSuite, resumeSuite]
+export const SUITES: CompareSuite[] = [httpSuite, apiTokenSuite, blogTaxonomySuite, logsSuite, resumeSuite, weatherSuite]

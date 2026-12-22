@@ -10,6 +10,8 @@ import { SUITES } from './cases'
 import type { CapturedResponse, CompareCase, CompareSuite, Normalizer, RequestSpec, Saved } from './types'
 
 const SELF_FLAG = '--self'
+const SETTLE_INTERVAL_MS = 10
+const MAX_PRINTED_FAILURES = 8
 const TEXT_CONTENT_TYPE_PATTERN = /^(text\/|application\/(json|xml|javascript)|image\/svg)|\+(json|xml)/
 const DATABASE_NORMALIZERS: Normalizer[] = [
     { pattern: /\\?"duration_?[mM]s\\?":\s*\d+/g, label: 'duration' },
@@ -44,6 +46,14 @@ const sendRequest = async (baseUrl: string, spec: RequestSpec): Promise<Captured
     }
 }
 
+const waitForBackgroundWrites = async ({
+    readStatementCount,
+}: Pick<ReturnType<typeof createDatabaseReader>, 'readStatementCount'>): Promise<number> => {
+    const current = await readStatementCount()
+    await Bun.sleep(SETTLE_INTERVAL_MS)
+    return (await readStatementCount()) === current ? current : waitForBackgroundWrites({ readStatementCount })
+}
+
 const createSideContext = async (side: Side, suite: CompareSuite) => {
     const upstream = createUpstreamServer(side, suite.upstream ?? [])
     const server = await startServer(isSelfCheck ? 'origin' : side, side)
@@ -54,7 +64,8 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
         const spec = typeof request === 'function' ? request(state.saved) : request
         const response = await sendRequest(server.baseUrl, spec)
         if (save) state.saved = { ...state.saved, ...save(response) }
-        const [tables, statements] = await Promise.all([reader.readTables(), reader.readStatementCount()])
+        const statements = await waitForBackgroundWrites(reader)
+        const tables = await reader.readTables()
         const statementCount = statements - state.statements
         state.statements = statements
         const changes = findChangedRows(state.tables, tables)
@@ -72,7 +83,7 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
 
 type RunResult = Awaited<ReturnType<Awaited<ReturnType<typeof createSideContext>>['run']>>
 
-const findDifferences = ({ intended, normalize = [] }: CompareCase, origin: RunResult, rust: RunResult) => {
+const findDifferences = ({ intended, normalize = [], ignoredTables = [] }: CompareCase, origin: RunResult, rust: RunResult) => {
     if (intended && !isSelfCheck) {
         const { status, reason } = intended
         return rust.response.status === status ? [] : [{ field: `status (${reason})`, origin: String(status), rust: String(rust.response.status) }]
@@ -84,7 +95,9 @@ const findDifferences = ({ intended, normalize = [] }: CompareCase, origin: RunR
     return [
         ...statementDifference,
         ...compareResponses(origin.response, rust.response, normalize, origin.method),
-        ...compareTables(origin.changes, rust.changes, [...DATABASE_NORMALIZERS, ...normalize]),
+        ...compareTables(origin.changes, rust.changes, [...DATABASE_NORMALIZERS, ...normalize]).filter(
+            ({ field }) => !ignoredTables.some((table) => field === `table ${table}`),
+        ),
         ...compareTables(new Map([['외부 요청', origin.upstreamRequests]]), new Map([['외부 요청', rust.upstreamRequests]]), normalize),
     ]
 }
@@ -125,7 +138,7 @@ for (const suite of suites) {
     process.stdout.write(
         `${suite.name}: ${suite.cases.length}건 중 차이 ${failures.length}건 (SQL ${statementTotals.origin} → ${statementTotals.rust}회)\n`,
     )
-    for (const { name, differences } of failures) {
+    for (const { name, differences } of failures.slice(0, MAX_PRINTED_FAILURES)) {
         process.stdout.write(`  [${name}]\n`)
         for (const { field, origin, rust } of differences) {
             process.stdout.write(`    ${field}\n      원본: ${JSON.stringify(origin)}\n      Rust: ${JSON.stringify(rust)}\n`)

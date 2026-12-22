@@ -24,12 +24,13 @@ export type CompareCase = {
     name: string
     request: RequestSpec | ((saved: Saved) => RequestSpec)
     normalize?: Normalizer[]
+    ignoredTables?: string[]
     intended?: { status: number; reason: string }
     save?: (response: CapturedResponse) => Saved
 }
 
 export type UpstreamFixture = {
-    match: string
+    match: RegExp
     status?: number
     headers?: Record<string, string>
     body: string

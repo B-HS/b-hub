@@ -24,6 +24,7 @@ const CONTRACT_HEADERS = [
 ]
 export const FIRST_ERROR_STATUS = 400
 const NO_CONTENT_STATUS = 204
+const NUMBER_TOLERANCE = 1e-12
 const OK_STATUS = 200
 const MAX_REPORTED_LENGTH = 300
 const MISSING = '(없음)'
@@ -59,6 +60,7 @@ export const compareValues = (path: string, origin: unknown, rust: unknown, norm
         const keys = [...new Set([...Object.keys(origin), ...Object.keys(rust)])]
         return keys.flatMap((key) => compareValues(`${path}.${key}`, origin[key], rust[key], normalizers))
     }
+    if (typeof origin === 'number' && typeof rust === 'number' && Math.abs(origin - rust) <= Math.abs(origin) * NUMBER_TOLERANCE) return []
     return normalizeLeaf(origin, normalizers) === normalizeLeaf(rust, normalizers) ? [] : [createDifference(path, origin, rust)]
 }
 
