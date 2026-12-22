@@ -8,6 +8,7 @@ use crate::{
     Config,
     background::Background,
     blog::Blog,
+    drive::{Drive, GoogleDrive},
     logs::Logs,
     metrics::Metrics,
     outbound::Outbound,
@@ -44,6 +45,7 @@ pub struct AppState {
     pub upload_server: Arc<UploadServer>,
     pub limits: Arc<RateLimits>,
     pub blog: Blog,
+    pub drive: Drive,
     pub kma: SharedKma,
     pub weather_keys: WeatherKeys,
     pub storage: Storage,
@@ -73,6 +75,15 @@ impl AppState {
                 })
             })
             .connect_lazy(&config.database_url)?;
+        let background = Background::default();
+        let outbound = Outbound::new(config.stand_in);
+        let storage = Storage::new(config.storage, config.storage_public_url, outbound.clone());
+        let google_drive = GoogleDrive::new(
+            database.clone(),
+            outbound.clone(),
+            config.google.clone(),
+            config.google_drive_root_folder_id,
+        );
         let auth_config = AuthConfig {
             base_url: config.base_url,
             secret: config.auth_secret,
@@ -82,9 +93,6 @@ impl AppState {
             github: config.github,
             google: config.google,
         };
-        let background = Background::default();
-        let outbound = Outbound::new(config.stand_in);
-        let storage = Storage::new(config.storage, config.storage_public_url, outbound.clone());
         let metrics = match &config.mongodb_uri {
             Some(uri) => {
                 let metrics = Metrics::connect(uri, database.clone(), storage.clone(), background.clone()).await?;
@@ -107,6 +115,7 @@ impl AppState {
             }),
             limits: Arc::default(),
             blog: Blog::new(database.clone(), background.clone(), storage.clone()),
+            drive: Drive::new(database.clone(), background.clone(), storage.clone(), google_drive),
             storage,
             database,
             background,

@@ -1,5 +1,6 @@
 mod api_tokens;
 mod blog;
+mod drive;
 mod health;
 mod logs;
 mod metrics;
@@ -33,6 +34,7 @@ pub fn router(state: AppState) -> Router {
             get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),
         )
         .nest("/blog", blog::router(state.clone()))
+        .nest("/drive", drive::router())
         .nest("/logs", logs::router())
         .nest("/metrics", metrics::router())
         .nest("/resume", resume::router())

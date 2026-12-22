@@ -1,0 +1,28 @@
+mod assets;
+mod folders;
+mod lifecycle;
+mod uploads;
+
+use axum::{
+    Router,
+    routing::{get, post},
+};
+
+use crate::AppState;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/assets", get(assets::list).post(uploads::upload))
+        .route("/assets/prepare", post(uploads::prepare))
+        .route("/assets/{id}", get(assets::show).patch(assets::update).delete(assets::remove))
+        .route("/assets/{id}/download", get(assets::download))
+        .route("/assets/{id}/status", post(uploads::start))
+        .route("/assets/{id}/gdrive-token", post(uploads::google_drive_token))
+        .route("/assets/{id}/complete", post(uploads::complete))
+        .route("/quota", get(assets::quota))
+        .route("/folders", get(folders::list).post(folders::create))
+        .route("/folders/{id}", get(folders::show).patch(folders::update).delete(folders::remove))
+        .route("/lifecycle/evict-r2", get(lifecycle::evict).post(lifecycle::evict))
+        .route("/lifecycle/evict-local", get(lifecycle::evict_local).post(lifecycle::evict_local))
+        .route("/lifecycle/auto-promote", get(lifecycle::promote).post(lifecycle::promote))
+}

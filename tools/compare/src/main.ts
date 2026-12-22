@@ -30,7 +30,7 @@ const sendRequest = async (baseUrl: string, spec: RequestSpec): Promise<Captured
     const response = await fetch(`${baseUrl}${spec.path}`, {
         method: spec.method ?? 'GET',
         headers,
-        body: spec.json === undefined ? spec.body : JSON.stringify(spec.json),
+        body: spec.createForm?.() ?? (spec.json === undefined ? spec.body : JSON.stringify(spec.json)),
         redirect: 'manual',
     })
     const bytes = new Uint8Array(await response.arrayBuffer())
@@ -86,7 +86,7 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
 
 type RunResult = Awaited<ReturnType<Awaited<ReturnType<typeof createSideContext>>['run']>>
 
-const findDifferences = ({ intended, normalize = [], ignoredTables = [] }: CompareCase, origin: RunResult, rust: RunResult) => {
+const findDifferences = ({ intended, normalize = [], ignoredTables = [], ignoredRequests }: CompareCase, origin: RunResult, rust: RunResult) => {
     if (intended && !isSelfCheck) {
         const { status, reason } = intended
         return rust.response.status === status ? [] : [{ field: `status (${reason})`, origin: String(status), rust: String(rust.response.status) }]
@@ -101,7 +101,11 @@ const findDifferences = ({ intended, normalize = [], ignoredTables = [] }: Compa
         ...compareTables(origin.changes, rust.changes, [...DATABASE_NORMALIZERS, ...normalize]).filter(
             ({ field }) => !ignoredTables.some((table) => field === `table ${table}`),
         ),
-        ...compareTables(new Map([['외부 요청', origin.upstreamRequests]]), new Map([['외부 요청', rust.upstreamRequests]]), normalize),
+        ...compareTables(
+            new Map([['외부 요청', origin.upstreamRequests.filter((target) => !ignoredRequests?.test(target))]]),
+            new Map([['외부 요청', rust.upstreamRequests.filter((target) => !ignoredRequests?.test(target))]]),
+            normalize,
+        ),
     ]
 }
 

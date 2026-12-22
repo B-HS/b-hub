@@ -93,6 +93,43 @@ pub enum AppError {
     #[strum(props(status = 404))]
     MetricsDeviceNotFound,
 
+    #[error("파일을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    DriveAssetNotFound,
+    #[error("파일 크기가 제한을 초과했습니다")]
+    #[strum(props(status = 413))]
+    DriveFileTooLarge,
+    #[error("허용되지 않는 파일 형식입니다")]
+    #[strum(props(status = 422))]
+    DriveInvalidMimeType,
+    #[error("동일한 파일이 이미 존재합니다")]
+    #[strum(props(status = 409))]
+    DriveDuplicateFile,
+    #[error("저장 공간 한도를 초과했습니다")]
+    #[strum(props(status = 413))]
+    DriveQuotaExceeded,
+    #[error("폴더를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    DriveFolderNotFound,
+    #[error("순환 참조가 발생하는 이동입니다")]
+    #[strum(props(status = 400))]
+    DriveFolderCircularRef,
+    #[error("같은 위치에 동일한 이름의 폴더가 존재합니다")]
+    #[strum(props(status = 409))]
+    DriveFolderNameDuplicate,
+    #[error("Google Drive 파일 업로드에 실패했습니다")]
+    #[strum(props(status = 500))]
+    DriveL3UploadFailed,
+    #[error("Google Drive 파일 다운로드에 실패했습니다")]
+    #[strum(props(status = 502))]
+    DriveL3DownloadFailed,
+    #[error("모든 스토리지 계층에서 파일을 가져올 수 없습니다")]
+    #[strum(props(status = 500))]
+    DriveAllTiersFailed,
+    #[error("업로드 이벤트 처리에 실패했습니다")]
+    #[strum(props(status = 500))]
+    DriveUploadEventFailed,
+
     #[error("이력서를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     ResumeNotFound,
