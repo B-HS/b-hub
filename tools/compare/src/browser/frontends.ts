@@ -1,8 +1,8 @@
-import { spawn } from 'bun'
-import { mkdir, rm } from 'node:fs/promises'
+import { Glob, spawn } from 'bun'
+import { exists, mkdir, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { CACHE_DIR, ORIGIN_DIR } from '../config'
-import { APPS, getAppUrl, type AppName } from './apps'
+import { getApp, getAppUrl, type AppName } from './apps'
 import { GATEWAY_PORT } from './gateway'
 
 const PROJECTS_DIR = resolve(ORIGIN_DIR, '..')
@@ -11,6 +11,7 @@ const LOGS_DIR = resolve(CACHE_DIR, 'browser')
 const BUILT_FROM = '.built-from'
 const BUILD_DIR = '.next'
 const KEPT_BUILD_DIR = '.next-built'
+const NEXT_PROGRAM = 'node_modules/next/dist/bin/next'
 const START_TIMEOUT_MS = 60_000
 const START_POLL_MS = 100
 
@@ -42,22 +43,31 @@ const createEnvironment = (name: AppName, certificate: string) => ({
     NODE_EXTRA_CA_CERTS: certificate,
     NODE_OPTIONS: `--import=${resolve(import.meta.dir, 'network-guard.ts')}`,
     GATEWAY_PORT: String(GATEWAY_PORT),
-    ...APPS[name].environment,
+    NEXT_FONT_GOOGLE_MOCKED_RESPONSES: resolve(import.meta.dir, 'google-fonts.cjs'),
+    ...getApp(name).environment,
 })
+
+const cloneDirectory = async (from: string, to: string) => {
+    await rm(to, { recursive: true, force: true })
+    await run(['cp', '-c', '-R', from, to])
+}
 
 /** Copies what is committed. Environment files stay behind, and the project itself is never changed. */
 const copyProject = async (name: AppName) => {
-    const project = resolve(PROJECTS_DIR, APPS[name].directory)
-    const copy = resolve(COPIES_DIR, APPS[name].directory)
+    const { directory, workspace } = getApp(name)
+    const project = resolve(PROJECTS_DIR, directory)
+    const copy = resolve(COPIES_DIR, directory)
     const commit = await run(['git', '-C', project, 'rev-parse', 'HEAD'])
     const marker = Bun.file(resolve(copy, BUILT_FROM))
     if ((await marker.exists()) && (await marker.text()) === commit) return { copy, commit, isBuilt: true }
     await rm(copy, { recursive: true, force: true })
     await mkdir(copy, { recursive: true })
     const archive = resolve(COPIES_DIR, `${name}.tar`)
-    await run(['git', '-C', project, 'archive', '--output', archive, 'HEAD', '--', '.', ':(exclude).env*'])
+    await run(['git', '-C', project, 'archive', '--output', archive, 'HEAD', '--', '.', ':(exclude,glob)**/.env*'])
     await run(['tar', '-x', '-f', archive, '-C', copy])
-    await run(['cp', '-c', '-R', resolve(project, 'node_modules'), resolve(copy, 'node_modules')])
+    const nested = workspace ? await Array.fromAsync(new Glob('app/*/node_modules').scan({ cwd: project, onlyFiles: false })) : []
+    const installed = ['node_modules', ...nested]
+    for (const directoryOfPackages of installed) await cloneDirectory(resolve(project, directoryOfPackages), resolve(copy, directoryOfPackages))
     return { copy, commit, isBuilt: false }
 }
 
@@ -69,24 +79,37 @@ const isServing = async (url: string) => {
     }
 }
 
+/** Finds Next.js where the package manager put it, next to the app or at the top of its repository. */
+const findNext = async (copy: string, served: string) => {
+    const local = resolve(served, NEXT_PROGRAM)
+    return (await exists(local)) ? local : resolve(copy, NEXT_PROGRAM)
+}
+
 /**
  * Builds the frontend like production does and serves it. The hub has to run already, because pages are rendered while building.
  * A running frontend renews its pages on disk, so every start begins with the untouched build.
  */
 export const startFrontend = async (name: AppName, certificate: string) => {
+    const { port, workspace = '.', preparations = [], bundle } = getApp(name)
     const { copy, commit, isBuilt } = await copyProject(name)
+    const served = resolve(copy, workspace)
     const env = createEnvironment(name, certificate)
-    const next = [...LOCAL_ONLY, 'node', resolve(copy, 'node_modules/next/dist/bin/next')]
+    const next = [...LOCAL_ONLY, 'node', await findNext(copy, served)]
+    const log = resolve(LOGS_DIR, `${name}.build.log`)
     if (!isBuilt) {
-        await run([...next, 'build'], { cwd: copy, env, log: resolve(LOGS_DIR, `${name}.build.log`) })
-        await run(['cp', '-c', '-R', resolve(copy, BUILD_DIR), resolve(copy, KEPT_BUILD_DIR)])
+        for (const command of preparations) await run([...LOCAL_ONLY, ...command], { cwd: copy, env, log })
+        if (!bundle) {
+            await run([...next, 'build'], { cwd: served, env, log })
+            await cloneDirectory(resolve(served, BUILD_DIR), resolve(served, KEPT_BUILD_DIR))
+        }
         await Bun.write(resolve(copy, BUILT_FROM), commit)
     }
-    await rm(resolve(copy, BUILD_DIR), { recursive: true, force: true })
-    await run(['cp', '-c', '-R', resolve(copy, KEPT_BUILD_DIR), resolve(copy, BUILD_DIR)])
-    const { port } = APPS[name]
-    const child = spawn([...next, 'start', '--port', String(port), '--hostname', '127.0.0.1'], {
-        cwd: copy,
+    if (!bundle) await cloneDirectory(resolve(served, KEPT_BUILD_DIR), resolve(served, BUILD_DIR))
+    const command = bundle
+        ? [...LOCAL_ONLY, 'node', resolve(import.meta.dir, 'serve-function.ts'), resolve(copy, bundle), String(port)]
+        : [...next, 'start', '--port', String(port), '--hostname', '127.0.0.1']
+    const child = spawn(command, {
+        cwd: served,
         env,
         stdout: Bun.file(resolve(LOGS_DIR, `${name}.log`)),
         stderr: Bun.file(resolve(LOGS_DIR, `${name}.error.log`)),

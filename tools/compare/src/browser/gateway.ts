@@ -1,5 +1,5 @@
 import { SIDE_CONFIG, type Side } from '../config'
-import { APPS, APP_NAMES, IMAGE_HOST, UPLOAD_URL } from './apps'
+import { APP_NAMES, IMAGE_HOST, UPLOAD_URL, getApp } from './apps'
 
 export const GATEWAY_PORT = 9443
 export const UPLOAD_PORT = 19405
@@ -12,6 +12,7 @@ const GOOGLE_HOST = 'accounts.google.com'
 const IDLE_TIMEOUT_SECONDS = 120
 /** Pictures of the seed data that nobody uploaded. */
 const PICTURE_HOSTS = ['example.test', 'lh3.googleusercontent.com', 'www.google.com']
+const STYLE_HOST = 'fonts.googleapis.com'
 const PLACEHOLDER = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 /** Browsers get signed addresses of the object store. The policies of the frontends only accept its real host. */
 const STORAGE_HOST = 'compare.r2.cloudflarestorage.com'
@@ -29,7 +30,7 @@ export const startGateway = (side: Side, { certificate, key }: { certificate: st
         [IMAGE_HOST, `http://127.0.0.1:${upstreamPort}/r2/compare-bucket`],
         [STORAGE_HOST, `http://127.0.0.1:${upstreamPort}/r2`],
         [new URL(UPLOAD_URL).host, `http://127.0.0.1:${UPLOAD_PORT}`],
-        ...APP_NAMES.map((name) => [APPS[name].host, `http://127.0.0.1:${APPS[name].port}`] as const),
+        ...APP_NAMES.map((name) => [getApp(name).host, `http://127.0.0.1:${getApp(name).port}`] as const),
     ])
 
     const grantAccess = (url: URL, code: string) => {
@@ -88,6 +89,7 @@ export const startGateway = (side: Side, { certificate, key }: { certificate: st
             const host = (request.headers.get('host') ?? url.host).replace(/:\d+$/, '')
             if (host === GITHUB_HOST) return grantAccess(url, state.githubCode)
             if (PICTURE_HOSTS.includes(host)) return createPlaceholder()
+            if (host === STYLE_HOST) return new Response('', { headers: { 'content-type': 'text/css' } })
             if (host === GOOGLE_HOST) return grantAccess(url, state.googleCode)
             return forward(request, host, url)
         },

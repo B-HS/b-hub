@@ -12,6 +12,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 - 기존 로그인 세션과 암호화된 메일·AI 자격증명이 전환 뒤에도 유효하다.
 - 모든 엔드포인트의 인증·권한을 자동으로 전수 검사한다. (사용자 결정 2026-12-23)
 - `bblog`, `Storage`, `Calendar`, `mail` 의 API 코드를 원본과 Rust 에 그대로 실행해 결과가 같다. (사용자 결정 2026-12-23)
+- 기존 프런트엔드의 화면을 Rust hub 에 연결해 조작하는 시험이 모두 통과한다. (사용자 결정 2026-12-23)
 
 ## 범위
 
@@ -138,12 +139,15 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 - 콘솔 오류, 실패한 요청, 예상하지 않은 4xx·5xx 가 하나라도 있으면 실패로 본다.
 - 실패한 화면은 `.cache/browser/failures` 에 남는다.
 
+시험하지 않은 소비자: `dashboard`(데스크톱 앱)와 ESP32 펌웨어는 브라우저 앱이 아니어서 `compare` 의 metrics·weather·logs 묶음으로만 확인했다. `hn-alert` 가 부르는 `/api/hn` 은 원본에도 없고, `nextjs-portfolio` 는 hub 를 쓰지 않는다. `Banga` 는 만화 사이트를 읽는 화면을 빼고 로그인만 확인했다.
+
 시험 중 찾은 앱 쪽 결함. hub 를 바꿔도 그대로이고, 원본에 연결해도 똑같이 나타난다.
 
 | 앱 | 증상 | 원인 |
 | --- | --- | --- |
 | Calendar | AI 가 일정을 하나도 모른 채 답한다 | 앱은 25개월을 조회하는데 hub 의 상한은 366일이라 거절된다. 상한 확대는 앱의 문맥 줄이기와 함께 다루기로 보류한 결정이다(b-hub `docs/acknowledge/2026-09-06-consumer-repos-and-compat.md` A-6) |
 | Calendar | 한 주에 두 번 있는 반복 일정이 그룹을 숨겨도 하나 남는다 | 같은 주의 반복 일정이 같은 React key 를 쓴다 |
+| Banga | 로그아웃이 되지 않는다 | 로그아웃 주소를 링크(GET)로 연다. better-auth 는 POST 만 받는다 |
 | Storage | 같은 이름의 폴더를 만들면 이유 대신 "오류가 발생했습니다" 가 나온다 | Next 가 운영에서 서버 액션의 오류 내용을 가린다 |
 
 ### 환경변수
@@ -244,7 +248,7 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
     - [x] 엔드포인트 428개 × 신분 6가지 검사
     - [x] 남의 자원에 접근하는 요청 108건 검사
 - [x] 8-2. 앱 연동 테스트: `bblog`(76), `Storage`(38), `Calendar`(38), `mail`(67). API 함수만 실행하는 시험이다
-- [x] 8-3. 브라우저 시험: 네 앱의 화면을 Rust hub 에 연결해 조작. `bblog` 12개, `Storage` 9개, `Calendar` 8개, `mail` 14개 시나리오 통과
+- [x] 8-3. 브라우저 시험: 앱 8개의 화면을 Rust hub 에 연결해 조작, 시나리오 52개 통과. `bblog` 12, `Storage` 9, `Calendar` 8, `mail` 14, `RESUME` 2, `Rirekisyo` 3, `weather` 2, `Banga` 2
 - [ ] 9. 전환
     - [ ] `api.gumyo.net` 인증서 발급, 쿠키 도메인·OAuth·DB 를 운영 값으로 교체, 비교 도구 전체 재실행
     - [ ] 운영 DB 백업 → DNS 를 Lightsail 로 변경 → 크론 이전 → 소비자별 확인
