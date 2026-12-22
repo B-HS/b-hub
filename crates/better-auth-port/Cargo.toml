@@ -5,15 +5,21 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
 base64 = "0.23.1"
 chrono.workspace = true
+getrandom = "0.4.4"
 hmac = "0.13.0"
-http.workspace = true
 percent-encoding = "2.3.2"
+reqwest = { version = "0.13.5", features = ["form", "json"] }
 serde.workspace = true
+serde_json = "1"
 sha2 = "0.11.3"
 sqlx.workspace = true
 thiserror.workspace = true
+tokio = { version = "1.55.0", default-features = false, features = ["macros"] }
+tracing = "0.1.45"
+url = { version = "2.5.9", features = ["serde"] }
 
 [lints]
 workspace = true

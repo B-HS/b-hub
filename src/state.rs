@@ -19,6 +19,9 @@ const DATABASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Connections idle for longer are checked before use, which costs an extra round trip.
 const TRUSTED_IDLE_TIME: Duration = Duration::from_secs(5);
 
+/// Sites that may keep users signed in and send them here to sign in.
+const TRUSTED_DOMAINS: [&str; 3] = ["gumyo.net", "hyns.dev", "seok.dev"];
+
 pub type SharedKma = Arc<Kma>;
 pub type SharedMetrics = Arc<Metrics>;
 
@@ -65,8 +68,13 @@ impl AppState {
             })
             .connect_lazy(&config.database_url)?;
         let auth_config = AuthConfig {
+            base_url: config.base_url,
             secret: config.auth_secret,
-            use_secure_cookies: config.base_url.scheme() == "https",
+            cookie_domain: config.cookie_domain,
+            trusted_domains: TRUSTED_DOMAINS.map(str::to_owned).to_vec(),
+            trusted_origins: config.trusted_origins,
+            github: config.github,
+            google: config.google,
         };
         let background = Background::default();
         let outbound = Outbound::new(config.stand_in);
@@ -83,7 +91,10 @@ impl AppState {
             metrics,
             kma: Arc::new(Kma::new(config.kma_api_key.unwrap_or_default(), outbound.clone())),
             weather_keys: WeatherKeys::new(database.clone(), background.clone()),
-            auth: Auth::new(auth_config, database.clone()),
+            auth: Auth::new(auth_config, database.clone(), {
+                let outbound = outbound.clone();
+                Arc::new(move |method, url| outbound.request(method, url))
+            }),
             logs: Logs::new(database.clone(), background.clone(), outbound, config.discord_webhook_url),
             secrets: Arc::new(Secrets {
                 upload_server: config.upload_server_secret,

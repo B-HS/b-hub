@@ -110,12 +110,16 @@ const runSuite = async (suite: CompareSuite) => {
     const [origin, rust] = await Promise.all([createSideContext('origin', suite), createSideContext('rust', suite)])
     const failures: { suite: string; name: string; differences: Difference[] }[] = []
     const statementTotals = { origin: 0, rust: 0 }
-    const originResponses: Record<string, CapturedResponse & { upstreamRequests: string[] }> = {}
+    const originResponses: Record<string, CapturedResponse & { upstreamRequests: string[]; changes: Record<string, string[]> }> = {}
 
     try {
         for (const compareCase of suite.cases) {
             const [originResult, rustResult] = await Promise.all([origin.run(compareCase), rust.run(compareCase)])
-            originResponses[compareCase.name] = { ...originResult.response, upstreamRequests: originResult.upstreamRequests }
+            originResponses[compareCase.name] = {
+                ...originResult.response,
+                upstreamRequests: originResult.upstreamRequests,
+                changes: Object.fromEntries([...originResult.changes].filter(([, rows]) => rows.length > 0)),
+            }
             const differences = findDifferences(compareCase, originResult, rustResult)
             statementTotals.origin += originResult.statementCount
             statementTotals.rust += rustResult.statementCount

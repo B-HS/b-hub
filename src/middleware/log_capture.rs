@@ -36,7 +36,11 @@ pub async fn log_capture(State(logs): State<Logs>, ForwardedFor(client_ip): Forw
         return response;
     }
 
-    let report = response.extensions().get::<ErrorReport>();
+    let report = response
+        .extensions()
+        .get()
+        .cloned()
+        .unwrap_or_else(|| ErrorReport::for_status(status));
     let severity = if status.is_server_error() {
         Severity::Error
     } else {
@@ -44,8 +48,8 @@ pub async fn log_capture(State(logs): State<Logs>, ForwardedFor(client_ip): Forw
     };
     let event = NewLogEvent {
         service: service_name(&path).to_owned(),
-        error_code: report.map_or_else(|| format!("HTTP_{}", status.as_u16()), |report| report.code.to_owned()),
-        error_description: report.map(|report| report.description.clone()),
+        error_code: report.code.to_owned(),
+        error_description: Some(report.description),
         severity: severity as i16,
         source: Some("server".to_owned()),
         correlation_id,

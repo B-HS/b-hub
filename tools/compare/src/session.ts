@@ -7,6 +7,8 @@ export const ACTOR_SESSION_TOKEN = {
     user: 'compare-session-token-user-00001',
     other: 'compare-session-token-other-0001',
     expired: 'compare-session-token-expired-01',
+    stale: 'compare-session-token-stale-0001',
+    banned: 'compare-session-token-banned-001',
 } as const
 
 export type Actor = keyof typeof ACTOR_SESSION_TOKEN

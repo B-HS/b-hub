@@ -8,7 +8,6 @@ publish = false
 
 [workspace.dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde", "std"] }
-http = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "json", "macros", "mysql", "runtime-tokio", "sqlx-toml"] }
 thiserror = "2.0.21"
