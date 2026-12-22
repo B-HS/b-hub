@@ -1,14 +1,14 @@
 # b-hub Rust 포팅 계획
 
-기준 원본: `/Users/hyunseokbyun/development/b-hub` `dev` 브랜치 `bd027b5` (운영 배포 2026-12-18). 작성: 2026-12-22. 상태: 계획 수립, 구현 시작 전.
+기준 원본: `/Users/hyunseokbyun/development/b-hub` `dev` 브랜치 `bd027b5` (운영 배포 2026-12-18). 작성: 2026-12-22. 상태: 0~3단계 진행 중.
 
 ## 목표와 완료 기준
 
-`api.gumyo.net` 뒤의 Bun 서버를 Rust 로 바꿔도 소비자(mail, Calendar, Storage, bblog, RESUME, Rirekisyo, weather, ESP32, dashboard, Banga)가 차이를 느끼지 못해야 한다.
+b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gumyo.net` 뒤의 서버를 바꿔도 소비자(mail, Calendar, Storage, bblog, RESUME, Rirekisyo, weather, ESP32, dashboard, Banga)가 그대로 동작해야 한다.
 
-- 같은 DB 상태에서 같은 요청을 원본과 Rust 에 보냈을 때 상태 코드, 헤더, 본문, DB 변경 결과가 같다.
-- 요청마다 달라지는 값(시각, 난수 토큰)만 비교에서 정규화한다.
-- 원본의 버그도 응답에 드러나면 그대로 옮기고 목록으로 남긴다. 고치는 일은 전환이 끝난 뒤 따로 한다.
+- 원본은 응답 모양과 동작을 확인하는 참고 자료다. JS 특유의 표기(숫자 형식, 키 순서, zod 오류 배열)는 따라 하지 않는다. (사용자 결정 2026-12-22)
+- 맞춰야 하는 계약: 상태 코드, JSON 필드와 값, 오류 봉투의 `code`·`message`, 의미 있는 헤더, DB 변경 결과. 기준은 원본 `docs/reference/consumer-contracts.md` 의 "전 소비자 공통 불변 조건" 이다.
+- 일부러 다르게 만든 동작은 비교 항목에 `intended` 로 이유와 함께 적는다.
 - 기존 로그인 세션과 암호화된 메일·AI 자격증명이 전환 뒤에도 유효하다.
 
 ## 범위
@@ -22,18 +22,19 @@
 
 범위 밖: `deploy/upload-server`, `deploy/caldav-proxy` (별도 Docker 서비스이고 hub 와 HTTP 로만 통신), `scripts/` 일회성 작업, DB 스키마 변경.
 
-## 원본에서 실측한 동작 (Rust 기본값과 다른 것)
+## 원본과 일부러 다르게 만든 동작
 
-원본 미들웨어와 `route/blog/category.ts` 를 로컬에서 `NODE_ENV=production` 으로 실행해 확인했다.
+| 동작 | 원본(운영 실측) | Rust | 이유 |
+| --- | --- | --- | --- |
+| 입력 검증 실패 본문 | `{data, error:[zod issue], success:false}` | 표준 오류 봉투 `VALIDATION_ERROR` | 소비자 계약 문서가 호환되는 개선으로 분류. 400 은 유지 |
+| 검사 순서 | 라우트에 따라 검증이 가드보다 먼저 | 항상 가드 → 검증 → 핸들러 | middleware → guard → api 구조. 비로그인 + 잘못된 본문이 400 대신 401 |
+| 없는 경로 | 평문 `404 Not Found` | 오류 봉투 `NOT_FOUND` | 일부 소비자가 항상 JSON 으로 읽는다 |
+| 메서드만 다른 요청 | 404 | 405 | HTTP 의미에 맞춤 |
+| `/docs`, `/swagger` | 운영에 공개돼 있음 | 없음 | 원본 코드의 의도는 운영 비공개 |
+| `localhost` Origin | 운영에서 허용됨 | 거부 | 원본 코드의 의도는 개발 전용 |
+| 오류 응답의 `details` | 운영에서 노출될 수 있음 | 없음 | 원본 코드의 의도는 개발 전용. 사유는 로그에만 남긴다 |
 
-- 입력 검증이 가드보다 먼저다. 세션 없이 잘못된 본문을 보내면 401 이 아니라 400 이다. 단 `weather`, `metrics` 수집, `logs` 수집은 키 가드가 먼저다. 라우트마다 원본 순서를 그대로 옮긴다.
-- 오류 본문이 세 종류다.
-    - 앱 오류: `{"success":false,"error":{"code","message"}}`
-    - 검증 실패: `{"data":<입력>,"error":[<zod issue>],"success":false}`
-    - 평문: `Malformed JSON in request body` (400, content-type 없음), `404 Not Found`, `Internal Server Error`
-- 허용되지 않은 메서드는 405 가 아니라 404 평문이다. 끝에 `/` 가 붙은 경로도 404 다.
-- CORS 거부는 오류가 아니다. `Access-Control-Allow-Origin` 만 빠진 정상 응답이고, preflight 는 항상 204 다.
-- `/api/auth/get-session` 은 봉투 없이 원시 응답이며 세션이 없으면 200 `null` 이다.
+아래 세 가지는 원본의 빌드 설정 문제다. `bun build` 가 빌드 시점의 `NODE_ENV` 를 코드에 박아 넣어 운영에서도 개발용 분기가 켜져 있다.
 
 ## 결정
 
@@ -46,9 +47,18 @@
 | 코드 위치 | 제안 | 이 폴더(`hub`)를 새 저장소로 쓴다 |
 | 이미지 렌더링 | 7단계에서 결정 | 아래 위험 참조 |
 
-### 스택 (2026-12-22 crates.io 확인 버전)
+### 코드 구조
 
-`axum` 0.8.9, `tokio` 1.55, `sqlx` 0.9.1, `mongodb` 3.11, `redis` 1.8.5, `aws-sdk-s3` 1.166, `reqwest` 0.13.5, `lettre` 0.11.26, `async-imap` 0.12, `mail-parser` 1.0.6, `rrule` 0.14, `quick-xml` 0.43, `maud` 0.28, `resvg` 0.51, `sentry` 0.49.6. ORM 대신 `sqlx` 를 쓰는 이유는 Drizzle 이 만드는 SQL 을 그대로 옮겨 정렬과 NULL 처리를 맞추기 위해서다.
+| 위치 | 역할 |
+| --- | --- |
+| `src/middleware` | CORS, 보안 헤더, 실패 요청 기록 |
+| `src/extract` | 가드(`CurrentUser`, `AdminUser`)와 입력 검증(`ValidJson`). axum extractor 라서 핸들러 인자 순서가 곧 검사 순서다 |
+| `src/routes` | 도메인별 핸들러와 SQL |
+| `src/error.rs` | `AppError`. 변형 이름이 응답의 `error.code` 가 된다 |
+| `crates/better-auth-port` | better-auth 호환 세션·쿠키 |
+| `tools/compare` | 원본과 Rust 비교 도구 |
+
+SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만든 로컬 DB(`hub_schema`)와 대조한다. 그래서 빌드 전에 `docker compose up -d --wait` 가 필요하다. 배포 이미지 빌드에는 DB 없이 쓰는 오프라인 정보(`cargo sqlx prepare`)를 0단계 배포 작업에서 추가한다.
 
 ### 배포 구성 (Lightsail)
 
@@ -108,12 +118,19 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 - [ ] 0. 비교 도구와 배포 실증
     - [ ] 빈 Rust 서버를 `api.hyns.dev` 에 올려 nginx → 컨테이너 경로 실증: 쿠키, 클라이언트 IP, SSE 스트리밍, 응답 헤더 (미검증)
     - [ ] 운영 DB 백업. 복사본 DB 를 만들 때와 전환 직전에 새로 만든다
-    - [ ] 로컬 MySQL·MongoDB·Redis 와 합성 데이터. 운영 데이터는 쓰지 않는다
-    - [ ] 같은 요청을 원본과 Rust 에 보내 상태·헤더·본문·DB 변경을 비교하는 도구. 외부 API(KMA, Gmail, Spotify, AI, IMAP/SMTP)는 녹화 응답 서버로 대체
+    - [x] 로컬 MySQL·MongoDB·Redis 와 합성 데이터. 운영 데이터는 쓰지 않는다
+    - [x] 같은 요청을 원본과 Rust 에 보내 상태·헤더·본문·DB 변경을 비교하는 도구(`cd tools/compare && bun run compare`). 외부 HTTP 요청은 가짜 서버로 돌린다. 원본끼리 비교해 헛차이 0건 확인(`--self`)
     - [ ] `b-hub-rust` 의 기능 문서 123개를 현재 원본과 대조. 작성 뒤 커밋 35개(블로그 재디자인, 메일 수정)가 빠져 있다
-- [ ] 1. DB 와 설정: 환경변수 검증, MySQL·Mongo·Redis 연결, 53개 테이블 타입, 날짜·숫자·NULL 의 JSON 표현, 자격증명 복호화(AES-256-GCM + scrypt, v1·v2)
-- [ ] 2. 공통 미들웨어: CORS → 보안 헤더 → 로그 캡처 → 오류 처리, 404 규칙, Sentry
-- [ ] 3. 인증·검증·가드: better-auth crate, zod 오류 JSON 재현, 가드(세션, 관리자, weather·device·metrics·spotify 키, 위젯·구독 토큰, 업로드 토큰, 크론 시크릿), 레이트 리밋
+- [ ] 1. DB 와 설정
+    - [x] 환경변수 검증, MySQL 연결 풀, 컴파일 시점 SQL 검사
+    - [ ] Mongo·Redis 연결, 자격증명 복호화(AES-256-GCM + scrypt, v1·v2). 쓰는 도메인을 옮길 때 추가
+- [ ] 2. 공통 미들웨어
+    - [x] CORS, 보안 헤더, 기본 캐시 헤더, 압축, 실패 요청 기록, 오류 봉투, 404·405 (비교 30건 차이 0건)
+    - [ ] Sentry, Discord 알림
+- [ ] 3. 인증·검증·가드
+    - [x] 세션 확인·만료·연장, 관리자 가드, 본문 검증. 카테고리·태그 API 로 확인 (비교 38건 차이 0건)
+    - [ ] better-auth 의 OAuth 로그인·로그아웃과 나머지 경로
+    - [ ] weather·device·metrics·spotify 키, 위젯·구독·업로드 토큰, 크론 시크릿 가드, 레이트 리밋
 
 ### API
 
@@ -136,8 +153,8 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 | 위험 | 대응 |
 | --- | --- |
 | PNG·WebP 는 바이트 단위로 같게 만든다고 보장할 수 없다. 원본이 JS 라이브러리 `satori` 와 `sharp` 로 만든다 | Rust 로 옮기고 픽셀 차이 기준으로 비교. 눈에 띄는 차이가 남으면 두 경로만 Bun 유지 여부를 사용자에게 묻는다 |
-| zod 오류 문구·순서가 검증 실패 응답에 그대로 나간다 (검증 지점 125곳) | 스키마별 실패 입력을 만들어 원본 출력과 비교 |
+| 검증 규칙이 원본보다 느슨하거나 엄격해질 수 있다 (검증 지점 125곳) | 라우트마다 경계값과 잘못된 입력을 비교 항목에 넣는다. 첫 비교에서 배열 본문을 받아들이는 문제를 이렇게 찾았다 |
 | 메일 파싱·IMAP 라이브러리 차이 | 합성 메일 원문 모음으로 `mailparser` 결과와 비교. 실제 발송은 사용자 승인 뒤 본인 계정으로만 |
-| 문자열 길이 계산이 다르다 (JS 는 UTF-16, Rust 는 바이트) | 길이 제한과 자르기를 UTF-16 기준 공용 함수로 통일 |
+| 문자열 길이 상한의 의미가 다르다 (원본은 이모지를 2로 센다) | DB 컬럼 길이와 같은 글자 수 기준을 쓴다 |
 | 한 번에 전환하므로 놓친 차이가 모든 소비자에게 동시에 나타난다 | 9단계 전에 소비자 10개의 계약 목록(`consumer-contracts.md`)을 전부 비교 도구로 통과시키고, DNS 유효 시간을 짧게 둔다 |
 | 전환 중 원본이 계속 바뀐다 | 원본 변경 시 해당 경로의 비교를 다시 돌려 차이를 확인 |
