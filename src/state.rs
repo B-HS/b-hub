@@ -8,7 +8,9 @@ use crate::{
     Config,
     background::Background,
     logs::Logs,
+    metrics::Metrics,
     outbound::Outbound,
+    storage::Storage,
     weather::{Kma, WeatherKeys},
 };
 
@@ -18,6 +20,15 @@ const DATABASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 const TRUSTED_IDLE_TIME: Duration = Duration::from_secs(5);
 
 pub type SharedKma = Arc<Kma>;
+pub type SharedMetrics = Arc<Metrics>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("the database address is invalid")]
+    Database(#[from] sqlx::Error),
+    #[error("the metrics database address is invalid")]
+    MetricsDatabase(#[from] mongodb::error::Error),
+}
 
 #[derive(Clone, FromRef)]
 pub struct AppState {
@@ -28,6 +39,9 @@ pub struct AppState {
     pub secrets: Arc<Secrets>,
     pub kma: SharedKma,
     pub weather_keys: WeatherKeys,
+    pub storage: Storage,
+    /// Missing when no metrics database is configured.
+    pub metrics: Option<SharedMetrics>,
 }
 
 pub struct Secrets {
@@ -36,7 +50,7 @@ pub struct Secrets {
 }
 
 impl AppState {
-    pub fn new(config: &Config) -> Result<Self, sqlx::Error> {
+    pub async fn new(config: Config) -> Result<Self, StartError> {
         let database = MySqlPoolOptions::new()
             .max_connections(MAX_DATABASE_CONNECTIONS)
             .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT)
@@ -51,18 +65,28 @@ impl AppState {
             })
             .connect_lazy(&config.database_url)?;
         let auth_config = AuthConfig {
-            secret: config.auth_secret.clone(),
+            secret: config.auth_secret,
             use_secure_cookies: config.base_url.scheme() == "https",
         };
         let background = Background::default();
-        let outbound = Outbound::new(config.stand_in.clone());
+        let outbound = Outbound::new(config.stand_in);
+        let storage = Storage::new(config.storage, config.storage_public_url, outbound.clone());
+        let metrics = match &config.mongodb_uri {
+            Some(uri) => {
+                let metrics = Metrics::connect(uri, database.clone(), storage.clone(), background.clone()).await?;
+                Some(Arc::new(metrics))
+            }
+            None => None,
+        };
         Ok(Self {
-            kma: Arc::new(Kma::new(config.kma_api_key.clone().unwrap_or_default(), outbound.clone())),
+            storage,
+            metrics,
+            kma: Arc::new(Kma::new(config.kma_api_key.unwrap_or_default(), outbound.clone())),
             weather_keys: WeatherKeys::new(database.clone(), background.clone()),
             auth: Auth::new(auth_config, database.clone()),
-            logs: Logs::new(database.clone(), background.clone(), outbound, config.discord_webhook_url.clone()),
+            logs: Logs::new(database.clone(), background.clone(), outbound, config.discord_webhook_url),
             secrets: Arc::new(Secrets {
-                upload_server: config.upload_server_secret.clone(),
+                upload_server: config.upload_server_secret,
             }),
             database,
             background,

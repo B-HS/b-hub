@@ -14,7 +14,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, config.port)).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
 
-    let state = AppState::new(&config)?;
+    let state = AppState::new(config).await?;
     axum::serve(listener, hub::router(state.clone()))
         .with_graceful_shutdown(shutdown_requested())
         .await?;

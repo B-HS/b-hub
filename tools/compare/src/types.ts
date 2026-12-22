@@ -36,8 +36,11 @@ export type UpstreamFixture = {
     body: string
 }
 
+export type MongoSeed = Record<string, Record<string, unknown>[]>
+
 export type CompareSuite = {
     name: string
+    mongo?: MongoSeed
     cases: CompareCase[]
     upstream?: UpstreamFixture[]
 }

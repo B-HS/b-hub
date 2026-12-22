@@ -64,3 +64,10 @@ INSERT INTO `weather_api_key` (`id`, `user_id`, `token`, `name`, `daily_limit`, 
 INSERT INTO `weather_api_log` (`id`, `key_id`, `user_id`, `endpoint`, `status_code`, `created_at`) VALUES
     (1, 2, 'compare-user-normal', '/api/weather/current', 200, '2036-01-05 00:00:00'),
     (2, 1, 'compare-user-admin', '/api/weather/current', 200, '2026-01-05 00:00:00');
+
+INSERT INTO `metrics_token` (`id`, `token`, `alias`, `scope`, `daily_limit`, `expires_at`, `last_used_at`, `revoked_at`, `created_at`) VALUES
+    (1, SHA2('metrics-admin', 256), '관리', 'admin', 20000, NULL, '2026-01-07 00:00:00.000', NULL, '2026-01-06 00:00:00.000'),
+    (2, SHA2('metrics-client', 256), '맥', 'client', 20000, '2036-01-01 00:00:00.000', NULL, NULL, '2026-01-07 00:00:00.000'),
+    (3, SHA2('metrics-revoked', 256), '폐기', 'admin', 20000, NULL, NULL, '2026-01-08 00:00:00.000', '2026-01-08 00:00:00.000'),
+    (4, SHA2('metrics-expired', 256), '만료', 'admin', 20000, '2026-01-09 00:00:00.000', NULL, NULL, '2026-01-09 00:00:00.000'),
+    (5, SHA2('metrics-exhausted', 256), '한도', 'client', 1, NULL, NULL, NULL, '2026-01-10 00:00:00.000');

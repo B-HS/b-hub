@@ -2,15 +2,61 @@ import { SIDE_CONFIG, type Side } from './config'
 import type { UpstreamFixture } from './types'
 
 const UNEXPECTED_UPSTREAM_STATUS = 599
+const STORAGE_PATH = '/r2/'
+const STORAGE_LIST_PATTERN = /^\/r2\/[^/]+\/?$/
+const GZIP_CONTENT_TYPE = 'application/gzip'
+
+type StoredObject = { body: Uint8Array<ArrayBuffer>; contentType: string }
+
+const createListXml = (keys: string[]) =>
+    `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>compare-bucket</Name><IsTruncated>false</IsTruncated><KeyCount>${keys.length}</KeyCount><MaxKeys>1000</MaxKeys>${keys
+        .map(
+            (key) =>
+                `<Contents><Key>${key}</Key><LastModified>2026-01-01T00:00:00.000Z</LastModified><ETag>&quot;e&quot;</ETag><Size>1</Size><StorageClass>STANDARD</StorageClass></Contents>`,
+        )
+        .join('')}</ListBucketResult>`
+
+const describeBody = (body: Uint8Array<ArrayBuffer>, contentType: string) => {
+    if (body.length === 0) return ''
+    if (contentType === GZIP_CONTENT_TYPE) return new TextDecoder().decode(Bun.gunzipSync(body))
+    return `${body.length}:${Bun.SHA256.hash(body, 'hex')}`
+}
 
 export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) => {
-    const state = { requests: [] as string[] }
+    const state = { requests: [] as string[], objects: new Map<string, StoredObject>() }
+
+    const handleStorage = async (request: Request, url: URL) => {
+        const body = new Uint8Array(await request.arrayBuffer())
+        const contentType = request.headers.get('content-type') ?? ''
+        const prefix = url.searchParams.get('prefix')
+        const target = [request.method, url.pathname, prefix ?? '', contentType, describeBody(body, contentType)].filter(Boolean).join(' ')
+        state.requests = [...state.requests, target]
+
+        const key = decodeURIComponent(url.pathname)
+        if (request.method === 'PUT') {
+            state.objects.set(key, { body, contentType })
+            return new Response(null, { headers: { etag: '"e"' } })
+        }
+        if (request.method === 'DELETE') {
+            state.objects.delete(key)
+            return new Response(null, { status: 204 })
+        }
+        if (STORAGE_LIST_PATTERN.test(url.pathname)) {
+            const root = key.endsWith('/') ? key : `${key}/`
+            const keys = [...state.objects.keys()].map((stored) => stored.slice(root.length)).filter((stored) => stored.startsWith(prefix ?? ''))
+            return new Response(createListXml(keys.toSorted()), { headers: { 'content-type': 'application/xml' } })
+        }
+        const stored = state.objects.get(key)
+        if (stored) return new Response(stored.body, { headers: { 'content-type': stored.contentType } })
+        return new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404, headers: { 'content-type': 'application/xml' } })
+    }
 
     const server = Bun.serve({
         hostname: '127.0.0.1',
         port: SIDE_CONFIG[side].upstreamPort,
         fetch: async (request) => {
             const url = new URL(request.url)
+            if (url.pathname.startsWith(STORAGE_PATH)) return handleStorage(request, url)
             const target = `${request.method} ${url.pathname}${url.search}`
             state.requests = [...state.requests, `${target} ${await request.text()}`.trimEnd()]
             const fixture = fixtures.find(({ match }) => match.test(target))

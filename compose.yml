@@ -23,6 +23,12 @@ services:
             - '127.0.0.1:27117:27017'
         tmpfs:
             - /data/db
+    mongo-rust:
+        image: mongo:8
+        ports:
+            - '127.0.0.1:27118:27017'
+        tmpfs:
+            - /data/db
     redis:
         image: redis:8-alpine
         ports:
