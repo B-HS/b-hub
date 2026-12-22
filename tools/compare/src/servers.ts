@@ -38,12 +38,12 @@ const isServing = async (url: string) => {
     }
 }
 
-export const startServer = async (kind: Side, side: Side = kind) => {
+export const startServer = async (kind: Side, side: Side = kind, environment: Record<string, string> = {}) => {
     const baseUrl = `http://127.0.0.1:${SIDE_CONFIG[side].port}`
     if (await isServing(baseUrl)) throw new Error(`${side} 포트에 이전 서버가 남아 있습니다: ${baseUrl}`)
     const child = spawn([...SERVER_COMMAND[kind]], {
         cwd: ORIGIN_RUN_DIR,
-        env: { ...createServerEnv(side), ORIGIN_BUNDLE },
+        env: { ...createServerEnv(side), ORIGIN_BUNDLE, ...environment },
         stdout: Bun.file(resolve(CACHE_DIR, `${side}.log`)),
         stderr: Bun.file(resolve(CACHE_DIR, `${side}.error.log`)),
     })

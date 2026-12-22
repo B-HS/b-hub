@@ -25,8 +25,9 @@ const createDatabaseSql = (database: string) => `
     GRANT ALL ON ${database}.* TO ${database};
 `
 
-export const resetDatabases = async () => {
-    const [schema, seed] = await Promise.all([readSql('schema.sql'), readSql('seed.sql')])
+export const resetDatabases = async (adjustSeed = (seed: string) => seed) => {
+    const [schema, original] = await Promise.all([readSql('schema.sql'), readSql('seed.sql')])
+    const seed = adjustSeed(original)
     await Promise.all(
         SIDES.map(async (side) => {
             const { database, redisIndex } = SIDE_CONFIG[side]
