@@ -1,8 +1,9 @@
 use axum::{
-    extract::{FromRequest, FromRequestParts, Multipart, OriginalUri, Request},
+    body::Bytes,
+    extract::{FromRequest, FromRequestParts, OriginalUri, Request},
     http::{
         HeaderMap, HeaderValue, StatusCode,
-        header::{CONTENT_TYPE, LOCATION, SET_COOKIE},
+        header::{LOCATION, SET_COOKIE},
         request::Parts,
     },
     response::{IntoResponse, Response},
@@ -302,6 +303,8 @@ pub struct Action<'a> {
     pub path: String,
     pub label: &'a str,
     pub is_destructive: bool,
+    /// Whether the button should not draw attention.
+    pub is_quiet: bool,
     /// Asked before the change. Destructive actions always ask.
     pub question: Option<&'a str>,
     pub fields: &'a [(&'a str, &'a str)],
@@ -467,6 +470,11 @@ impl Page {
 
     pub fn action(&self, action: &Action<'_>) -> Html {
         let question = action.question.or(action.is_destructive.then_some(CONFIRM_DESTRUCTIVE));
+        let variant = match action {
+            Action { is_destructive: true, .. } => "destructive",
+            Action { is_quiet: true, .. } => "ghost",
+            _ => "outline",
+        };
         html! {
             form method="post" action=(action.path) data-confirm=[question] {
                 (self.csrf_field())
@@ -476,7 +484,7 @@ impl Page {
                 @if let Some(return_to) = action.return_to {
                     input type="hidden" name="returnTo" value=(return_to);
                 }
-                button class={ "btn sm " (if action.is_destructive { "destructive" } else { "outline" }) } type="submit" { (action.label) }
+                button class={ "btn sm " (variant) } type="submit" { (action.label) }
             }
         }
     }
@@ -595,33 +603,27 @@ impl FromRequestParts<AppState> for ManagePage {
 }
 
 /// The fields of a form that was sent from one of our pages to the user who sends it.
-pub struct Form {
-    fields: Vec<(String, String)>,
-    pub files: Vec<UploadedPart>,
-}
-
-/// A file in a form.
-pub struct UploadedPart {
-    pub field: String,
-    pub name: String,
-    pub mime_type: String,
-    pub content: axum::body::Bytes,
-}
+pub struct Form(Vec<(String, String)>);
 
 impl Form {
     pub fn text(&self, name: &str) -> Option<&str> {
-        let (_, value) = self.fields.iter().find(|(key, _)| key == name)?;
+        let (_, value) = self.0.iter().find(|(key, _)| key == name)?;
         Some(value.trim()).filter(|value| !value.is_empty())
     }
 
     /// Reads a field as it was sent, including spaces around it.
     pub fn raw(&self, name: &str) -> Option<&str> {
-        let (_, value) = self.fields.iter().find(|(key, _)| key == name)?;
+        let (_, value) = self.0.iter().find(|(key, _)| key == name)?;
         Some(value)
     }
 
     pub fn number<T: std::str::FromStr>(&self, name: &str) -> Option<T> {
         self.text(name)?.parse().ok()
+    }
+
+    /// Reads the number that identifies something.
+    pub fn id(&self, name: &str) -> Option<i32> {
+        self.number(name).filter(|id| *id > 0)
     }
 
     pub fn is_checked(&self, name: &str) -> bool {
@@ -634,40 +636,8 @@ impl Form {
     }
 
     async fn read(request: Request, state: &AppState) -> Result<Self> {
-        let is_multipart = request
-            .headers()
-            .get(CONTENT_TYPE)
-            .is_some_and(|kind| kind.as_bytes().starts_with(b"multipart/form-data"));
-        if !is_multipart {
-            let body = axum::body::Bytes::from_request(request, state)
-                .await
-                .map_err(|_| AppError::PayloadTooLarge)?;
-            return Ok(Self {
-                fields: form_urlencoded::parse(&body).into_owned().collect(),
-                files: Vec::new(),
-            });
-        }
-        let invalid = |error: axum::extract::multipart::MultipartError| AppError::ValidationError(error.body_text());
-        let mut multipart = Multipart::from_request(request, state)
-            .await
-            .map_err(|rejection| AppError::ValidationError(rejection.body_text()))?;
-        let mut form = Self {
-            fields: Vec::new(),
-            files: Vec::new(),
-        };
-        while let Some(part) = multipart.next_field().await.map_err(invalid)? {
-            let field = part.name().unwrap_or_default().to_owned();
-            match part.file_name().map(str::to_owned) {
-                Some(name) => form.files.push(UploadedPart {
-                    field,
-                    name,
-                    mime_type: part.content_type().unwrap_or_default().to_owned(),
-                    content: part.bytes().await.map_err(invalid)?,
-                }),
-                None => form.fields.push((field, part.text().await.map_err(invalid)?)),
-            }
-        }
-        Ok(form)
+        let body = Bytes::from_request(request, state).await.map_err(|_| AppError::PayloadTooLarge)?;
+        Ok(Self(form_urlencoded::parse(&body).into_owned().collect()))
     }
 }
 

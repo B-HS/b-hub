@@ -1,0 +1,165 @@
+import { openPage, submitForm } from '../page-requests'
+import type { CompareCase, CompareSuite, Normalizer } from '../types'
+import { AI_UPSTREAM } from './ai'
+
+const open = (path: string, extra: Partial<CompareCase> = {}, actor: 'user' | 'other' | 'admin' = 'user') =>
+    openPage(`열기 ${path} ${actor}`, `/manage${path}`, actor, extra)
+const submit = (path: string, fields: Record<string, string> = {}, extra: Partial<CompareCase> = {}, actor: 'user' | 'other' = 'user') =>
+    submitForm(`보내기 ${path} ${JSON.stringify(fields).slice(0, 120)}`, `/manage${path}`, fields, actor, extra)
+const showSecret = (path: string): CompareCase =>
+    openPage(`비밀 값 보여 주기 ${path}`, `/manage${path}`, 'user', {
+        request: { path: `/manage${path}`, actor: 'user', headers: { cookie: 'hub_reveal=secret%20value; manage_theme=dark' } },
+    })
+
+const NEW_IDS: Normalizer[] = [
+    { pattern: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, label: 'uuid' },
+    { pattern: /(?<="ics_token":")[0-9a-f]{64}/g, label: 'token' },
+    { pattern: /(?<="credentials":")v2:[^"]+/g, label: 'credentials' },
+    { pattern: /(?<="ctag":")m[0-9a-z]{7}/g, label: 'ctag' },
+]
+const INVALID_DATA = { status: 303, reason: '잘못된 JSON 을 무시하지 않고 알린다' }
+const NUMERIC_ID = { status: 400, reason: '숫자가 아닌 ID 는 400 으로 통일' }
+const EVENT = { summary: '새 일정', dtstart: '2026-09-01T10:00', dtend: '2026-09-01T11:30' }
+const CV = JSON.stringify({ name: '이름' })
+
+const ACCOUNT = [
+    open(''),
+    open('', {}, 'other'),
+    open('/tokens'),
+    open('/tokens?flash=ok'),
+    submit('/tokens', { name: ' 새 토큰 ' }),
+    submit('/tokens', { name: '' }),
+    showSecret('/tokens'),
+    submit('/tokens/2/delete'),
+    submit('/tokens/1/delete'),
+    submit('/tokens/abc/delete', {}, { intended: NUMERIC_ID }),
+    open('/weather/keys'),
+    submit('/weather/keys', { name: '새 키' }),
+    showSecret('/weather/keys'),
+    submit('/weather/keys/2/delete'),
+    submit('/weather/keys/1/delete'),
+]
+const AI = [
+    open('/ai/providers'),
+    open('/ai/providers', {}, 'other'),
+    open('/ai/providers?flash=err&code=ai_credentials_invalid'),
+    submit('/ai/providers', { provider: 'anthropic', apiKey: '' }),
+    submit('/ai/providers', { provider: 'nothing', apiKey: 'a' }),
+    submit('/ai/providers', { provider: 'codex', accessToken: '', idToken: '', refreshToken: '' }),
+    submit('/ai/providers', { provider: 'ollama', apiKey: 'good-key', displayName: ' 새 연결 ' }),
+    submit('/ai/providers', { provider: 'ollama', apiKey: 'bad-key' }),
+    submit('/ai/providers/2/delete'),
+    submit('/ai/providers/4/delete'),
+    submit('/ai/providers/999/delete'),
+]
+const SPOTIFY = [
+    open('/spotify/accounts'),
+    open('/spotify/accounts', {}, 'other'),
+    submit('/spotify/accounts/1/update', { displayName: ' 새 이름 ' }),
+    submit('/spotify/accounts/3/update', { displayName: '', isActive: 'true' }),
+    submit('/spotify/accounts/5/update', { displayName: '남의 계정' }),
+    open('/spotify/keys'),
+    submit('/spotify/keys', { spotifyAccountId: '1', name: '새 키' }),
+    submit('/spotify/keys', { spotifyAccountId: '5' }),
+    submit('/spotify/keys', { spotifyAccountId: 'abc' }),
+    showSecret('/spotify/keys'),
+    submit('/spotify/keys/2/delete'),
+    submit('/spotify/keys/3/delete'),
+    open('/spotify/widget-tokens'),
+    submit('/spotify/widget-tokens', { spotifyAccountId: '2' }),
+    submit('/spotify/widget-tokens', {}),
+    showSecret('/spotify/widget-tokens'),
+    submit('/spotify/widget-tokens/3/toggle', { isActive: 'true', returnTo: '/manage/spotify/widget-tokens' }),
+    submit('/spotify/widget-tokens/1/toggle', { isActive: 'false' }),
+    submit('/spotify/widget-tokens/2/toggle', { isActive: 'false' }),
+    submit('/spotify/widget-tokens/4/delete'),
+    submit('/spotify/accounts/1/delete'),
+    submit('/spotify/accounts/999/delete'),
+]
+const RESUMES = [
+    open('/resume'),
+    open('/resume?type=cv&size=5'),
+    open('/resume?type=nothing'),
+    submit('/resume', { type: 'cv', title: '새 이력', data: CV, isPublic: 'true' }),
+    submit('/resume', { type: 'cv', title: '', data: CV }),
+    submit('/resume', { type: 'cv', title: '새 이력', data: '{' }),
+    submit('/resume', { type: 'cv', title: '새 이력', data: '' }),
+    open('/resume/2'),
+    open('/resume/2?flash=ok'),
+    open('/resume/999'),
+    open('/resume/abc', { intended: NUMERIC_ID }),
+    submit('/resume/2/update', { title: '고친 제목', data: '' }),
+    submit('/resume/2/update', { title: '', isPublic: 'true', data: '' }),
+    submit('/resume/2/update', { title: '고친 제목', data: '{' }, { intended: INVALID_DATA }),
+    submit('/resume/999/update', { title: '없는 이력서' }),
+    submit('/resume/3/delete'),
+    submit('/resume/999/delete'),
+]
+const CALENDAR = [
+    open('/calendar/events'),
+    open('/calendar/events', {}, 'other'),
+    submit('/calendar/events', EVENT),
+    submit('/calendar/events', { ...EVENT, isAllDay: 'true', location: ' 회의실 ', description: '설명\n둘째 줄' }),
+    submit('/calendar/events', { ...EVENT, summary: ' ' }),
+    submit('/calendar/events', { ...EVENT, dtstart: 'someday' }),
+    open('/calendar/events/nothing'),
+    open('/calendar/events/meeting-1%40b-calendar'),
+    open('/calendar/events/meeting-1?flash=ok'),
+    open('/calendar/events/weekly-3%40b-calendar'),
+    submit('/calendar/events/meeting-1%40b-calendar/update', { ...EVENT, groupId: 'compare-group-home' }),
+    submit('/calendar/events/weekly-3%40b-calendar/update', { ...EVENT, summary: '고친 반복', description: '설명' }),
+    submit('/calendar/events/weekly-3%40b-calendar/update', { ...EVENT, dtend: '' }),
+    submit('/calendar/events/nothing/update', EVENT),
+    submit('/calendar/events/holiday-2/delete'),
+    submit('/calendar/events/admin-5/delete'),
+    open('/calendar/groups'),
+    submit('/calendar/groups', { name: ' 새 그룹 ', color: '#ff0000' }),
+    submit('/calendar/groups', { name: '새 그룹' }),
+    submit('/calendar/groups/compare-group-work/update', { name: '일', color: '', isVisible: 'true' }),
+    submit('/calendar/groups/compare-group-admin/update', { name: '남의 그룹' }),
+    submit('/calendar/groups/compare-group-home/delete'),
+    submit('/calendar/groups/compare-group-work/delete'),
+    submit('/calendar/groups/nothing/update', { name: '이름' }),
+    submit('/calendar/groups/nothing/delete'),
+    open('/calendar/subscription'),
+    open('/calendar/subscription', {}, 'other'),
+    submit('/calendar/subscription', { name: ' 내 일정 ' }, {}, 'other'),
+    submit('/calendar/subscription', {}),
+    submit('/calendar/subscription/regenerate'),
+    submit('/calendar/subscription/regenerate-ics'),
+]
+const DRIVE = [
+    open('/drive/assets'),
+    open('/drive/assets?mimeType=image&folderId=compare-folder-photos&sort=name&order=asc&size=5'),
+    open('/drive/assets?sort=nothing&order=nothing'),
+    open('/drive/assets/1'),
+    open('/drive/assets/2?flash=ok'),
+    open('/drive/assets/6'),
+    submit('/drive/assets/1/update', { isPublic: 'true', returnTo: '/manage/drive/assets' }),
+    submit('/drive/assets/2/update', { originalName: '새 이름.png', folderId: '', returnTo: '/manage/drive/assets/2' }),
+    submit('/drive/assets/2/update', { originalName: '새 이름.png', folderId: 'nothing' }),
+    submit('/drive/assets/6/update', { isPublic: 'true' }),
+    submit('/drive/assets/1/delete'),
+    submit('/drive/assets/999/delete', { returnTo: 'https://evil.test' }),
+    open('/drive/folders'),
+    open('/drive/folders?parentId=compare-folder-work'),
+    open('/drive/folders?parentId=nothing'),
+    submit('/drive/folders', { name: ' 새 폴더 ', parentId: '', returnParentId: '' }),
+    submit('/drive/folders', { name: '하위', parentId: 'compare-folder-work', returnParentId: 'compare-folder-work' }),
+    submit('/drive/folders', { name: ' ', returnParentId: 'compare-folder-work' }),
+    submit('/drive/folders/compare-folder-photos/update', { name: '사진들', parentId: '' }),
+    submit('/drive/folders/compare-folder-work/update', { name: '', parentId: 'compare-folder-work' }),
+    submit('/drive/folders/nothing/update', { name: '이름' }),
+    submit('/drive/folders/compare-folder-photos/delete', { returnParentId: 'compare-folder-work' }),
+    submit('/drive/folders/nothing/delete'),
+]
+
+export const managePagesSuite: CompareSuite = {
+    name: 'manage-pages',
+    mongo: {},
+    upstream: AI_UPSTREAM,
+    cases: [...ACCOUNT, ...AI, ...SPOTIFY, ...RESUMES, ...CALENDAR, ...DRIVE].map((page) => ({
+        ...page,
+        normalize: [...(page.normalize ?? []), ...NEW_IDS],
+    })),
+}

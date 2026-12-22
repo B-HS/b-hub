@@ -21,22 +21,22 @@ pub struct NewCredential {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeySummary {
-    id: i32,
-    spotify_account_id: i32,
-    name: Option<String>,
-    expires_at: Option<Timestamp>,
-    last_used_at: Option<Timestamp>,
-    created_at: Timestamp,
+    pub id: i32,
+    pub spotify_account_id: i32,
+    pub name: Option<String>,
+    pub expires_at: Option<Timestamp>,
+    pub last_used_at: Option<Timestamp>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetTokenSummary {
-    id: i32,
-    spotify_account_id: i32,
-    name: Option<String>,
-    is_active: bool,
-    created_at: Timestamp,
+    pub id: i32,
+    pub spotify_account_id: i32,
+    pub name: Option<String>,
+    pub is_active: bool,
+    pub created_at: Timestamp,
 }
 
 impl Spotify {

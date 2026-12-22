@@ -29,7 +29,7 @@ const sse = (...events: [string, unknown][]) =>
     events.map(([event, data]) => `event: ${event}\ndata: ${typeof data === 'string' ? data : json(data)}\n\n`).join('')
 const EVENT_STREAM = { 'content-type': 'text/event-stream' }
 
-const UPSTREAM: UpstreamFixture[] = [
+export const AI_UPSTREAM: UpstreamFixture[] = [
     { match: /api\.anthropic\.com\/v1\/messages .*fail-now/, status: 529, body: json({ type: 'error', error: { message: 'overloaded' } }) },
     {
         match: /api\.anthropic\.com\/v1\/messages .*fail-later.*"stream":true/,
@@ -169,7 +169,7 @@ const CONVERSATION = {
 
 export const aiSuite: CompareSuite = {
     name: 'ai',
-    upstream: UPSTREAM,
+    upstream: AI_UPSTREAM,
     cases: [
         ...(
             [

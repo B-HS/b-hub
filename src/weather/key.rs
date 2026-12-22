@@ -32,13 +32,13 @@ pub struct WeatherKey {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WeatherKeySummary {
-    id: i32,
-    name: Option<String>,
-    daily_limit: i32,
-    today_usage: i64,
-    expires_at: Option<Timestamp>,
-    last_used_at: Option<Timestamp>,
-    created_at: Timestamp,
+    pub id: i32,
+    pub name: Option<String>,
+    pub daily_limit: i32,
+    pub today_usage: i64,
+    pub expires_at: Option<Timestamp>,
+    pub last_used_at: Option<Timestamp>,
+    pub created_at: Timestamp,
 }
 
 /// A finished request, kept for quotas and statistics.

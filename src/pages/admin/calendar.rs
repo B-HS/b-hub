@@ -15,7 +15,7 @@ use crate::{
         format::{masked, mono, or_dash, time},
         listing::Listing,
         page::{Action, AdminPage, Form, Heading, finish},
-        widgets::{Field, NO_DATA, Tone, activity, badge, cell, column, filter_bar, pagination, table},
+        widgets::{Field, NO_DATA, Tone, badge, cell, column, filter_bar, pagination, switch, table},
     },
     time::Timestamp,
 };
@@ -227,7 +227,7 @@ async fn subscriptions(AdminPage(page): AdminPage, State(database): State<MySqlP
                 owner(&subscription.user_id, subscription.user_email.as_ref()),
                 or_dash(subscription.name.as_ref()),
                 mono(masked(&subscription.token)),
-                activity(subscription.is_active, "revoked"),
+                switch(subscription.is_active, "active", "revoked"),
                 cell(time(subscription.last_accessed_at)),
                 mono(&subscription.ctag),
                 cell(time(subscription.created_at)),

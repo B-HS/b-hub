@@ -21,16 +21,16 @@ const MAX_ACCOUNTS: usize = 10;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailAccount {
-    id: i32,
-    provider: String,
-    email: String,
-    display_name: Option<String>,
-    signature: Option<String>,
-    is_active: bool,
-    last_sync_at: Option<Timestamp>,
-    last_sync_status: Option<String>,
-    created_at: Timestamp,
-    updated_at: Timestamp,
+    pub id: i32,
+    pub provider: String,
+    pub email: String,
+    pub display_name: Option<String>,
+    pub signature: Option<String>,
+    pub is_active: bool,
+    pub last_sync_at: Option<Timestamp>,
+    pub last_sync_status: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -94,9 +94,9 @@ pub struct AccountOrder {
 /// Whether the mailbox of an account can be opened.
 #[derive(Serialize)]
 pub struct TestResult {
-    success: bool,
+    pub success: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
+    pub error: Option<String>,
 }
 
 fn public_host(host: &str, _: &()) -> garde::Result {

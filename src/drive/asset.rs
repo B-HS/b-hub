@@ -116,28 +116,28 @@ struct AssetRow {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Asset {
-    id: i32,
-    original_name: String,
-    mime_type: String,
-    size_bytes: i64,
-    folder_id: Option<String>,
-    is_public: bool,
-    storage_tiers: String,
-    upload_status: String,
-    thumbnail: Option<String>,
-    created_at: Timestamp,
-    updated_at: Timestamp,
+    pub id: i32,
+    pub original_name: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub folder_id: Option<String>,
+    pub is_public: bool,
+    pub storage_tiers: String,
+    pub upload_status: String,
+    pub thumbnail: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetDetail {
     #[serde(flatten)]
-    asset: Asset,
-    file_hash: String,
+    pub asset: Asset,
+    pub file_hash: String,
     /// Works without a session, but only for a few minutes unless the file is public.
-    url: String,
-    last_viewed_at: Option<Timestamp>,
+    pub url: String,
+    pub last_viewed_at: Option<Timestamp>,
 }
 
 #[derive(Deserialize, Validate)]
@@ -165,9 +165,9 @@ pub struct ChangedAsset {
 
 #[derive(Serialize)]
 pub struct Quota {
-    used: i64,
-    total: i64,
-    remaining: i64,
+    pub used: i64,
+    pub total: i64,
+    pub remaining: i64,
 }
 
 pub struct Download {

@@ -77,15 +77,6 @@ pub fn visibility(is_hidden: bool) -> Html {
     }
 }
 
-/// Shows whether something is in use.
-pub fn activity(is_active: bool, otherwise: &str) -> Html {
-    if is_active {
-        badge(Tone::Success, "active")
-    } else {
-        badge(Tone::Muted, otherwise)
-    }
-}
-
 /// Shows how some work has ended, or that it is still going on.
 pub fn outcome(status: &str) -> Html {
     let tone = match status {
@@ -96,14 +87,18 @@ pub fn outcome(status: &str) -> Html {
     badge(tone, status)
 }
 
-/// Shows the state of a connection to a provider of AI models.
-pub fn connection_status(status: &str) -> Html {
-    let tone = match status {
+/// Shows one of two labels.
+pub fn switch(is_on: bool, on: &str, off: &str) -> Html {
+    if is_on { badge(Tone::Success, on) } else { badge(Tone::Muted, off) }
+}
+
+/// The tone for the state of a connection to a provider of AI models.
+pub fn connection_tone(status: &str) -> Tone {
+    match status {
         "active" => Tone::Success,
         "reauth_required" => Tone::Destructive,
         _ => Tone::Muted,
-    };
-    badge(tone, status)
+    }
 }
 
 /// Tells whether something applies.

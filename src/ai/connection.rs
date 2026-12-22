@@ -34,17 +34,17 @@ impl ConnectionStatus {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Connection {
-    id: i32,
-    provider: String,
-    auth_type: String,
-    status: String,
-    status_detail: Option<String>,
-    display_name: String,
-    last_used_at: Option<Timestamp>,
-    last_refreshed_at: Option<Timestamp>,
-    models_fetched_at: Option<Timestamp>,
-    created_at: Timestamp,
-    updated_at: Timestamp,
+    pub id: i32,
+    pub provider: String,
+    pub auth_type: String,
+    pub status: String,
+    pub status_detail: Option<String>,
+    pub display_name: String,
+    pub last_used_at: Option<Timestamp>,
+    pub last_refreshed_at: Option<Timestamp>,
+    pub models_fetched_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Deserialize, Validate)]

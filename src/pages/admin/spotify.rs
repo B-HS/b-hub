@@ -16,7 +16,7 @@ use crate::{
         format::{masked, mono, or_dash, time},
         listing::Listing,
         page::{Action, AdminPage, Form, Heading, finish},
-        widgets::{Field, NO_DATA, activity, cell, column, filter_bar, pagination, table},
+        widgets::{Field, NO_DATA, cell, column, filter_bar, pagination, switch, table},
     },
     time::Timestamp,
 };
@@ -75,7 +75,7 @@ async fn accounts(AdminPage(page): AdminPage, State(database): State<MySqlPool>)
                 mono(&account.spotify_user_id),
                 or_dash(account.display_name.as_ref()),
                 or_dash(account.email.as_ref()),
-                activity(account.is_active, "off"),
+                switch(account.is_active, "active", "off"),
                 cell(time(account.created_at)),
             ]),
             NO_DATA,
@@ -196,7 +196,7 @@ async fn widget_tokens(AdminPage(page): AdminPage, State(database): State<MySqlP
                 cell(token.spotify_account_id),
                 or_dash(token.name.as_ref()),
                 mono(masked(&token.token)),
-                activity(token.is_active, "off"),
+                switch(token.is_active, "active", "off"),
                 page.action(&Action {
                     path: format!("{WIDGET_TOKENS}/{}/toggle", token.id),
                     label: if token.is_active { "비활성" } else { "활성" },

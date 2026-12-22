@@ -148,6 +148,26 @@ impl CalendarEvent {
 }
 
 impl EventContent {
+    /// Describes an event with nothing but what every event needs.
+    pub fn new(summary: String, dtstart: Timestamp, dtend: Timestamp) -> Self {
+        Self {
+            summary,
+            dtstart,
+            dtend,
+            description: None,
+            location: None,
+            is_all_day: false,
+            rrule: None,
+            exdate: None,
+            status: None,
+            transp: None,
+            priority: None,
+            categories: None,
+            color: None,
+            group_id: None,
+        }
+    }
+
     /// Replaces empty values, which mean the same as missing ones, before the event is stored.
     fn normalized(self) -> Self {
         let text = |text: Option<String>| text.filter(|text| !text.is_empty());

@@ -1,27 +1,13 @@
 use axum::extract::State;
-use chrono::TimeDelta;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
-use sqlx::MySqlPool;
 
 use crate::{
+    api_token::{ApiToken, ApiTokens},
     error::Result,
     extract::{CurrentUser, ValidJson},
     response::Success,
-    time::Timestamp,
-    token,
 };
-
-const LIFETIME: TimeDelta = TimeDelta::days(90);
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiToken {
-    id: i32,
-    name: Option<String>,
-    created_at: Timestamp,
-    last_used_at: Option<Timestamp>,
-}
 
 #[derive(Deserialize, Validate)]
 #[garde(allow_unvalidated)]
@@ -47,46 +33,24 @@ pub struct Deleted {
     deleted: bool,
 }
 
-pub async fn list(CurrentUser(user): CurrentUser, State(database): State<MySqlPool>) -> Result<Success<Vec<ApiToken>>> {
-    let tokens = sqlx::query_as!(
-        ApiToken,
-        "SELECT id, name, created_at, last_used_at FROM api_token WHERE user_id = ? ORDER BY id",
-        user.id
-    )
-    .fetch_all(&database)
-    .await?;
-    Ok(Success(tokens))
+pub async fn list(CurrentUser(user): CurrentUser, State(tokens): State<ApiTokens>) -> Result<Success<Vec<ApiToken>>> {
+    Ok(Success(tokens.list(&user.id).await?))
 }
 
 pub async fn create(
     CurrentUser(user): CurrentUser,
-    State(database): State<MySqlPool>,
+    State(tokens): State<ApiTokens>,
     ValidJson(input): ValidJson<NewToken>,
 ) -> Result<Success<CreatedToken>> {
-    let token = token::generate();
-    sqlx::query!(
-        "INSERT INTO api_token (user_id, token, name, expires_at) VALUES (?, ?, ?, ?)",
-        user.id,
-        token::hash(&token),
-        input.name,
-        Timestamp::now() + LIFETIME
-    )
-    .execute(&database)
-    .await?;
+    let token = tokens.create(&user.id, input.name.as_deref()).await?;
     Ok(Success(CreatedToken { token }))
 }
 
 pub async fn revoke(
     CurrentUser(user): CurrentUser,
-    State(database): State<MySqlPool>,
+    State(tokens): State<ApiTokens>,
     ValidJson(input): ValidJson<RevokedToken>,
 ) -> Result<Success<Deleted>> {
-    sqlx::query!(
-        "DELETE FROM api_token WHERE user_id = ? AND token = ?",
-        user.id,
-        token::hash(&input.token)
-    )
-    .execute(&database)
-    .await?;
+    tokens.revoke(&user.id, &input.token).await?;
     Ok(Success(Deleted { deleted: true }))
 }

@@ -67,6 +67,11 @@ impl Ai {
         }
     }
 
+    /// Whether credentials can be stored.
+    pub fn is_configured(&self) -> bool {
+        self.cipher.is_some()
+    }
+
     fn cipher(&self) -> Result<&Cipher> {
         self.cipher.as_ref().ok_or(AppError::ServiceNotConfigured)
     }

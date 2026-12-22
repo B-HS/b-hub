@@ -16,12 +16,12 @@ const CONCURRENT_DELETIONS: usize = 8;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
-    id: String,
-    user_id: String,
-    parent_id: Option<String>,
-    name: String,
-    created_at: Timestamp,
-    updated_at: Timestamp,
+    pub id: String,
+    pub user_id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Serialize)]
