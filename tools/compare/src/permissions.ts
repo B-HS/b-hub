@@ -24,7 +24,7 @@ const LOGIN_PATTERN = /\/login\?next=/
 const BAD_REQUEST = 400
 const PAGE_PATTERN = /^\/(?:admin|manage)(?:\/|$)/
 const HOSTS_PER_SUBNET = 250
-const LEFT_OUT = new Set(['GET /swagger'])
+const LEFT_OUT = new Set(['GET /docs', 'GET /swagger'])
 /** The original meant to serve these, but better-auth answered first. */
 const REVIVED = new Set(['GET /api/auth/token', 'POST /api/auth/token'])
 

@@ -45,10 +45,12 @@ const AUTH_ENDPOINTS: Endpoint[] = [
         'admin/has-permission',
     ].map((name) => ({ method: 'POST', path: `/api/auth/${name}` })),
 ]
+const isEndpoint = (value: unknown): value is Endpoint => typeof value === 'object' && value !== null && 'method' in value && 'path' in value
 const isAuthWildcard = ({ path }: Endpoint) => path === '/api/auth/*'
 
 export const readEndpoints = async (originUrl: string) => {
-    const routes: Endpoint[] = await (await fetch(`${originUrl}${ROUTES_PATH}`)).json()
+    const listed: unknown = await (await fetch(`${originUrl}${ROUTES_PATH}`)).json()
+    const routes = Array.isArray(listed) ? listed.filter(isEndpoint) : []
     const named = routes.filter((route) => route.method !== 'ALL' && !isAuthWildcard(route))
     const unique = new Map([...named, ...AUTH_ENDPOINTS].map((endpoint) => [`${endpoint.method} ${endpoint.path}`, endpoint]))
     return [...unique.values()]
