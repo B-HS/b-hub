@@ -22,6 +22,24 @@ const describeBody = (body: Uint8Array<ArrayBuffer>, contentType: string) => {
     return `${body.length}:${Bun.SHA256.hash(body, 'hex')}`
 }
 
+const sortKeys = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(sortKeys)
+    if (typeof value !== 'object' || value === null) return value
+    return Object.fromEntries(
+        Object.entries(value)
+            .toSorted(([left], [right]) => left.localeCompare(right))
+            .map(([key, child]) => [key, sortKeys(child)]),
+    )
+}
+
+const canonicalizeText = (text: string) => {
+    try {
+        return JSON.stringify(sortKeys(JSON.parse(text)))
+    } catch {
+        return text
+    }
+}
+
 export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) => {
     const state = { requests: [] as string[], objects: new Map<string, StoredObject>() }
 
@@ -59,7 +77,7 @@ export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) =>
             if (url.pathname.startsWith(STORAGE_PATH)) return handleStorage(request, url)
             const target = `${request.method} ${url.pathname}${url.search}`
             const text = await request.text()
-            state.requests = [...state.requests, `${target} ${text}`.trimEnd()]
+            state.requests = [...state.requests, `${target} ${canonicalizeText(text)}`.trimEnd()]
             const requestLine = `${target}${text ? ` ${text}` : ''}`
             const token = request.headers.get('authorization')?.replace('Bearer ', '')
             const fixture = fixtures.find(({ match }) => match.test(token ? `${requestLine}#${token}` : requestLine))

@@ -63,6 +63,7 @@ export const compareValues = (path: string, origin: unknown, rust: unknown, norm
         const keys = [...new Set([...Object.keys(origin), ...Object.keys(rust)])]
         return keys.flatMap((key) => compareValues(`${path}.${key}`, origin[key], rust[key], normalizers))
     }
+    if (typeof origin === 'number' && typeof rust === 'number' && VOLATILE_FIELD_PATTERN.test(path)) return []
     if (typeof origin === 'number' && typeof rust === 'number' && Math.abs(origin - rust) <= Math.abs(origin) * NUMBER_TOLERANCE) return []
     return normalizeLeaf(origin, normalizers) === normalizeLeaf(rust, normalizers) ? [] : [createDifference(path, origin, rust)]
 }
@@ -102,8 +103,21 @@ const canonicalizeXml = (xml: string) => {
     return [compact.replaceAll(RESPONSE_PATTERN, ''), ...responses.toSorted()].join('\n')
 }
 
-const parseBody = ({ body }: CapturedResponse, normalizers: Normalizer[]) =>
-    MARKUP_BEGINNINGS.some((beginning) => body.startsWith(beginning)) ? canonicalizeXml(normalizeText(body, normalizers)) : (parseJson(body) ?? body)
+const EVENT_BEGINNING = 'event:'
+const VOLATILE_FIELD_PATTERN = /\.durationMs$/
+
+const parseEvents = (body: string) =>
+    body
+        .trim()
+        .split('\n\n')
+        .map((block) => Object.fromEntries(block.split('\n').map((line) => [line.split(':')[0], line.slice(line.indexOf(':') + 1).trim()])))
+        .map(({ data = '', ...event }) => ({ ...event, data: parseJson(data) ?? data }))
+
+const parseBody = ({ body }: CapturedResponse, normalizers: Normalizer[]) => {
+    if (MARKUP_BEGINNINGS.some((beginning) => body.startsWith(beginning))) return canonicalizeXml(normalizeText(body, normalizers))
+    if (body.startsWith(EVENT_BEGINNING)) return parseEvents(body)
+    return parseJson(body) ?? body
+}
 
 const compareSuccessBodies = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[]) => {
     if (origin.isBinary || rust.isBinary) return origin.body === rust.body ? [] : [createDifference('body', origin.body, rust.body)]

@@ -1,3 +1,4 @@
+mod ai;
 mod api_tokens;
 mod blog;
 mod caldav;
@@ -36,6 +37,7 @@ pub fn router(state: AppState) -> Router {
             "/auth/token",
             get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),
         )
+        .nest("/ai", ai::router(state.clone()))
         .nest("/blog", blog::router(state.clone()))
         .nest("/calendar", calendar::router())
         .nest("/drive", drive::router())
