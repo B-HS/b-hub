@@ -1,5 +1,7 @@
 mod ai;
+mod assets;
 mod background;
+mod badge;
 mod blog;
 mod calendar;
 mod cipher;
@@ -15,6 +17,8 @@ mod mail;
 mod metrics;
 mod middleware;
 mod outbound;
+mod painter;
+mod public_host;
 mod public_url;
 mod rate_limit;
 mod response;

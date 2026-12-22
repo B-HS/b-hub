@@ -1,5 +1,6 @@
 mod ai;
 mod api_tokens;
+mod badge;
 mod blog;
 mod caldav;
 mod calendar;
@@ -39,6 +40,7 @@ pub fn router(state: AppState) -> Router {
             get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),
         )
         .nest("/ai", ai::router(&state))
+        .nest("/badge", badge::router(&state))
         .nest("/blog", blog::router(state.clone()))
         .nest("/calendar", calendar::router())
         .nest("/drive", drive::router())

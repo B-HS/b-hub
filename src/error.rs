@@ -248,6 +248,10 @@ pub enum AppError {
     #[strum(props(status = 404))]
     MailUploadNotFound,
 
+    #[error("이미지 생성에 실패했습니다")]
+    #[strum(props(status = 500))]
+    ImageGenerateFailed,
+
     #[error("이력서를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     ResumeNotFound,

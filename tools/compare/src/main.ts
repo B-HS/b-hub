@@ -13,6 +13,7 @@ import { SUITES } from './cases'
 import type { CapturedResponse, CompareCase, CompareSuite, Normalizer, RequestSpec, Saved } from './types'
 
 const SELF_FLAG = '--self'
+const PICTURE_CONTENT_TYPE = 'image/png'
 const SETTLE_INTERVAL_MS = 10
 const MAX_PRINTED_FAILURES = 8
 const TEXT_CONTENT_TYPE_PATTERN = /^(text\/|application\/(json|xml|javascript)|image\/svg)|\+(json|xml)/
@@ -46,6 +47,7 @@ const sendRequest = async (baseUrl: string, spec: RequestSpec): Promise<Captured
         ),
         body: isBinary ? `${bytes.length}:${Bun.SHA256.hash(bytes, 'hex')}` : new TextDecoder().decode(bytes),
         isBinary,
+        ...(contentType === PICTURE_CONTENT_TYPE ? { picture: bytes } : {}),
     }
 }
 
@@ -99,8 +101,16 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
 
 type RunResult = Awaited<ReturnType<Awaited<ReturnType<typeof createSideContext>>['run']>>
 
+const keepPictures = async (name: string, origin: RunResult, rust: RunResult) => {
+    if (!origin.response.picture || !rust.response.picture) return
+    await Promise.all([
+        Bun.write(resolve(CACHE_DIR, 'pictures', `${name}.origin.png`), origin.response.picture),
+        Bun.write(resolve(CACHE_DIR, 'pictures', `${name}.rust.png`), rust.response.picture),
+    ])
+}
+
 const findDifferences = (
-    { intended, normalize = [], additions = [], extraStatements, ignoredTables = [], ignoredRequests }: CompareCase,
+    { intended, pictureTolerance = 0, normalize = [], additions = [], extraStatements, ignoredTables = [], ignoredRequests }: CompareCase,
     origin: RunResult,
     rust: RunResult,
 ) => {
@@ -114,7 +124,7 @@ const findDifferences = (
             : []
     return [
         ...statementDifference,
-        ...compareResponses(origin.response, rust.response, normalize, origin.method).filter(
+        ...compareResponses(origin.response, rust.response, normalize, origin.method, pictureTolerance).filter(
             ({ field, origin: value }) => !(value === MISSING && additions.includes(field)),
         ),
         ...compareTables(origin.changes, rust.changes, [...DATABASE_NORMALIZERS, ...normalize]).filter(
@@ -141,12 +151,14 @@ const runSuite = async (suite: CompareSuite) => {
             const [originResult, rustResult] = await Promise.all([origin.run(compareCase), rust.run(compareCase)])
             originResponses[compareCase.name] = {
                 ...originResult.response,
+                picture: undefined,
                 upstreamRequests: originResult.upstreamRequests,
                 changes: Object.fromEntries([...originResult.changes].filter(([, rows]) => rows.length > 0)),
             }
             const differences = findDifferences(compareCase, originResult, rustResult)
             statementTotals.origin += originResult.statementCount
             statementTotals.rust += rustResult.statementCount
+            await keepPictures(compareCase.name, originResult, rustResult)
             if (differences.length > 0) failures.push({ suite: suite.name, name: compareCase.name, differences })
         }
     } finally {

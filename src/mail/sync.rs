@@ -422,10 +422,12 @@ impl Mail {
         let known = self.folders_of(account_id, None).await?;
         let mut mailbox = access.open().await.map_err(|error| provider_error(&error))?;
         let outcome = async {
-            let (folder_id, remote_folder_id) = if let Some(id) = request.folder_id { known
-            .iter()
-            .find(|folder| folder.id == id && !folder::is_local(&folder.remote_folder_id))
-            .map(|folder| (folder.id, folder.remote_folder_id.clone())) } else {
+            let (folder_id, remote_folder_id) = if let Some(id) = request.folder_id {
+                known
+                    .iter()
+                    .find(|folder| folder.id == id && !folder::is_local(&folder.remote_folder_id))
+                    .map(|folder| (folder.id, folder.remote_folder_id.clone()))
+            } else {
                 let refreshed = self.refresh_folders(account_id, &mut mailbox, &known, true).await;
                 let folders = refreshed.map_err(|error| provider_error(&error))?;
                 let inbox = folders.iter().find(|folder| folder.kind == "inbox");

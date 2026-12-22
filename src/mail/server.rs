@@ -1,7 +1,4 @@
-use std::{
-    net::{Ipv4Addr, Ipv6Addr},
-    time::Duration,
-};
+use std::time::Duration;
 
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Tokio1Executor,
@@ -11,7 +8,6 @@ use lettre::{
     },
 };
 use serde::Deserialize;
-use url::Host;
 
 use super::{
     mailbox::Result,
@@ -21,7 +17,6 @@ use super::{
 const TIMEOUT: Duration = Duration::from_mins(1);
 /// Connections to this port are encrypted from the start, while those to others are only encrypted later.
 const ENCRYPTED_SUBMISSION_PORT: u16 = 465;
-const INTERNAL_NAMES: [&str; 4] = ["localhost", "metadata.google.internal", "metadata.google", "kubernetes.default"];
 
 /// Where users have their mailbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, strum::EnumString, strum::IntoStaticStr)]
@@ -91,71 +86,5 @@ impl MailServer {
             .await?;
         let id = message.headers().get_raw("Message-ID").unwrap_or_default();
         Ok(id.to_owned())
-    }
-}
-
-/// Whether a host belongs to the network of this server, which users must not reach through it.
-pub fn is_internal(host: &str) -> bool {
-    let host = host.trim().to_lowercase();
-    let parsed = host.parse().map_or_else(|_| Host::parse(&host), |address| Ok(Host::Ipv6(address)));
-    match parsed {
-        Ok(Host::Domain(name)) => INTERNAL_NAMES.iter().any(|internal| {
-            name.strip_suffix(internal)
-                .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-        }),
-        Ok(Host::Ipv4(address)) => is_internal_v4(address),
-        Ok(Host::Ipv6(address)) => is_internal_v6(address),
-        Err(_) => true,
-    }
-}
-
-fn is_internal_v4(address: Ipv4Addr) -> bool {
-    address.is_loopback() || address.is_private() || address.is_link_local() || address.octets()[0] == 0
-}
-
-fn is_internal_v6(address: Ipv6Addr) -> bool {
-    address.is_loopback()
-        || address.is_unspecified()
-        || address.is_unicast_link_local()
-        || address.is_unique_local()
-        || address.to_ipv4().is_some_and(is_internal_v4)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keeps_users_out_of_the_internal_network() {
-        for host in [
-            "localhost",
-            "db.localhost",
-            "metadata.google.internal",
-            "127.0.0.1",
-            "0x7f.0.0.1",
-            "0177.0.0.1",
-            "10.1.2.3",
-            "172.31.0.1",
-            "192.168.0.1",
-            "169.254.169.254",
-            "0.0.0.0",
-            "::1",
-            "[::1]",
-            "::ffff:10.0.0.1",
-            "fe80::1",
-            "fd00::1",
-            "not a host",
-        ] {
-            assert!(is_internal(host), "{host}");
-        }
-        for host in [
-            "imap.naver.com",
-            "172.32.0.1",
-            "8.8.8.8",
-            "2606:4700::1111",
-            "localhost.example.test",
-        ] {
-            assert!(!is_internal(host), "{host}");
-        }
     }
 }

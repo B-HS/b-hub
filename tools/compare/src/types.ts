@@ -17,6 +17,7 @@ export type CapturedResponse = {
     headers: [string, string][]
     body: string
     isBinary: boolean
+    picture?: Uint8Array
 }
 
 export type Normalizer = { pattern: RegExp; label: string }
@@ -30,6 +31,7 @@ export type CompareCase = {
     ignoredTables?: string[]
     ignoredRequests?: RegExp
     intended?: { status: number; reason: string }
+    pictureTolerance?: number
     save?: (response: CapturedResponse) => Saved
 }
 
@@ -37,7 +39,7 @@ export type UpstreamFixture = {
     match: RegExp
     status?: number
     headers?: Record<string, string>
-    body: string
+    body: string | Uint8Array<ArrayBuffer>
 }
 
 export type MongoSeed = Record<string, Record<string, unknown>[]>

@@ -2,8 +2,12 @@ use std::sync::Arc;
 
 use axum::{
     extract::{Request, State},
+    http::{
+        HeaderValue,
+        header::{CACHE_CONTROL, CONTENT_TYPE},
+    },
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -125,4 +129,13 @@ pub async fn unpublish(
     ValidJson(content): ValidJson<ContentRevision>,
 ) -> Result<Success<UnpublishedPost>> {
     blog.unpublish_post(id, content).await.map(Success)
+}
+
+/// The picture that other sites show next to a link to a post.
+pub async fn cover(Id(id): Id, State(blog): State<Blog>) -> Result<impl IntoResponse> {
+    let headers = [
+        (CONTENT_TYPE, HeaderValue::from_static("image/png")),
+        (CACHE_CONTROL, HeaderValue::from_static("public, max-age=3600")),
+    ];
+    Ok((headers, blog.cover(id).await?))
 }
