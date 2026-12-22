@@ -30,6 +30,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         )
         .route("/posts/feed", get(posts::feed))
         .route("/posts/{id}", get(posts::show).put(posts::update))
+        .route("/posts/{id}/thumbnail", get(posts::cover))
         .route("/posts/{id}/draft", put(posts::save_draft).delete(posts::discard_draft))
         .route("/posts/{id}/publish", post(posts::publish))
         .route("/posts/{id}/unpublish", post(posts::unpublish))

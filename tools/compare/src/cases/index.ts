@@ -8,6 +8,7 @@ import { blogTaxonomySuite } from './blog-taxonomy'
 import { calendarSuite } from './calendar'
 import { driveSuite } from './drive'
 import { httpSuite } from './http'
+import { imagesSuite } from './images'
 import { logsSuite } from './logs'
 import { mailSuite } from './mail'
 import { metricsSuite } from './metrics'
@@ -25,6 +26,7 @@ export const SUITES: CompareSuite[] = [
     blogSiteSuite,
     calendarSuite,
     driveSuite,
+    imagesSuite,
     logsSuite,
     mailSuite,
     metricsSuite,

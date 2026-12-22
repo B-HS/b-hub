@@ -6,12 +6,13 @@ use super::{
     Mail,
     gmail::{Gmail, GoogleAccount},
     mailbox::Access,
-    server::{self, Endpoint, MailServer, Provider},
+    server::{Endpoint, MailServer, Provider},
     text,
 };
 use crate::{
     error::{AppError, Result},
     extract::Patch,
+    public_host,
     time::Timestamp,
 };
 
@@ -99,7 +100,7 @@ pub struct TestResult {
 }
 
 fn public_host(host: &str, _: &()) -> garde::Result {
-    if !host.is_empty() && server::is_internal(host) {
+    if !host.is_empty() && !public_host::is_public(host) {
         return Err(garde::Error::new("hosts of internal networks are not allowed"));
     }
     Ok(())

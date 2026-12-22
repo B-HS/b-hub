@@ -1,4 +1,5 @@
 import { normalizeNumber, normalizeText } from './normalize'
+import { comparePictures } from './picture'
 import type { CapturedResponse, Normalizer } from './types'
 
 const CORS_HEADERS = ['access-control-allow-credentials', 'access-control-allow-origin']
@@ -119,7 +120,11 @@ const parseBody = ({ body }: CapturedResponse, normalizers: Normalizer[]) => {
     return parseJson(body) ?? body
 }
 
-const compareSuccessBodies = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[]) => {
+const compareSuccessBodies = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[], pictureTolerance: number) => {
+    if (origin.picture && rust.picture) {
+        const share = comparePictures(origin.picture, rust.picture)
+        return share <= pictureTolerance ? [] : [createDifference('그림에서 다른 점의 비율', pictureTolerance, share)]
+    }
     if (origin.isBinary || rust.isBinary) return origin.body === rust.body ? [] : [createDifference('body', origin.body, rust.body)]
     return compareValues('body', parseBody(origin, normalizers), parseBody(rust, normalizers), normalizers)
 }
@@ -127,7 +132,13 @@ const compareSuccessBodies = (origin: CapturedResponse, rust: CapturedResponse, 
 const isEquivalentPreflight = (origin: number, rust: number, method: string) =>
     method === 'OPTIONS' && origin === NO_CONTENT_STATUS && rust === OK_STATUS
 
-export const compareResponses = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[] = [], method = 'GET') => {
+export const compareResponses = (
+    origin: CapturedResponse,
+    rust: CapturedResponse,
+    normalizers: Normalizer[] = [],
+    method = 'GET',
+    pictureTolerance = 0,
+) => {
     const isPreflight = isEquivalentPreflight(origin.status, rust.status, method)
     if (origin.status !== rust.status && !isPreflight) return [createDifference('status', origin.status, rust.status)]
 
@@ -139,7 +150,10 @@ export const compareResponses = (origin: CapturedResponse, rust: CapturedRespons
         const rustValue = readHeader(rust, name, normalizers)
         return originValue === rustValue ? [] : [createDifference(`header ${name}`, originValue, rustValue)]
     })
-    return [...headerDifferences, ...(isFailure ? compareFailureBodies : compareSuccessBodies)(origin, rust, normalizers)]
+    return [
+        ...headerDifferences,
+        ...(isFailure ? compareFailureBodies(origin, rust, normalizers) : compareSuccessBodies(origin, rust, normalizers, pictureTolerance)),
+    ]
 }
 
 export type TableRows = ReadonlyMap<string, string[]>

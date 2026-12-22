@@ -1,5 +1,9 @@
-use reqwest::{Client, IntoUrl, Method, RequestBuilder};
+use std::sync::Arc;
+
+use reqwest::{Client, IntoUrl, Method, RequestBuilder, redirect::Policy};
 use url::Url;
+
+use crate::public_host::PublicResolver;
 
 const LOCAL_HOST: &str = "127.0.0.1";
 
@@ -7,6 +11,8 @@ const LOCAL_HOST: &str = "127.0.0.1";
 #[derive(Clone)]
 pub struct Outbound {
     client: Client,
+    /// For addresses that came from a request. It neither follows redirects nor connects to internal hosts.
+    guarded: Client,
     /// Receives all requests instead of the real services when set, so that tests never leave the machine.
     stand_in: Option<Url>,
 }
@@ -15,6 +21,12 @@ impl Outbound {
     pub fn new(stand_in: Option<Url>) -> Self {
         Self {
             client: Client::new(),
+            guarded: Client::builder()
+                .dns_resolver(Arc::new(PublicResolver))
+                .redirect(Policy::none())
+                .no_proxy()
+                .build()
+                .expect("the settings are valid"),
             stand_in,
         }
     }
@@ -27,6 +39,15 @@ impl Outbound {
             Ok(url) if url.host_str() == Some(LOCAL_HOST) => self.client.request(method, url),
             Ok(url) => self.client.request(method, redirect(stand_in, &url)),
             Err(error) => self.client.request(method, error.url().map_or("", Url::as_str)),
+        }
+    }
+
+    /// Asks for something at an address that came from a request. The caller has to check the host of the address,
+    /// because addresses that are not names are not looked up.
+    pub fn get_guarded(&self, url: &Url) -> RequestBuilder {
+        match &self.stand_in {
+            Some(stand_in) => self.guarded.get(redirect(stand_in, url)),
+            None => self.guarded.get(url.clone()),
         }
     }
 

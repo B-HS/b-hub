@@ -117,7 +117,12 @@ fn try_decode(name: &str) -> Option<String> {
             decoded.push('&');
         } else {
             let bytes = BASE64.decode(shifted).ok()?;
-            let units: Vec<_> = bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect();
+            let units: Vec<_> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                .collect();
             decoded.push_str(&String::from_utf16(&units).ok()?);
         }
         rest = after;
