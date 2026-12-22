@@ -40,7 +40,7 @@ impl Limiter {
         if usage.count >= limit {
             let remaining = WINDOW.saturating_sub(now.duration_since(usage.started_at));
             return Err(AuthError::TooManyRequests {
-                retry_after_seconds: remaining.as_secs_f64().ceil() as u64,
+                retry_after_seconds: remaining.as_millis().div_ceil(1000).try_into().unwrap_or(WINDOW.as_secs()),
             });
         }
         usage.count += 1;

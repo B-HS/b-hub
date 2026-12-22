@@ -5,7 +5,7 @@ use std::{
     sync::LazyLock,
 };
 
-const EARTH_RADIUS_KM: f64 = 6371.008_77;
+const EARTH_RADIUS_KM: f64 = 6_371.008_77;
 const CELL_KM: f64 = 5.0;
 const STANDARD_LATITUDES: (f64, f64) = (30.0, 60.0);
 const ORIGIN: Coordinates = Coordinates {

@@ -29,7 +29,8 @@ const NUMBER_TOLERANCE = 1e-12
 const OK_STATUS = 200
 const MAX_REPORTED_LENGTH = 300
 const VALIDATION_ERROR = 'VALIDATION_ERROR'
-const MISSING = '(없음)'
+export const MISSING = '(없음)'
+const XML_DECLARATION = '<?xml'
 
 export type Difference = { field: string; origin: string; rust: string }
 
@@ -88,9 +89,25 @@ const compareFailureBodies = (origin: CapturedResponse, rust: CapturedResponse, 
     return originError === undefined ? [] : compareValues('error', originError, rustError, normalizers)
 }
 
+const RESPONSE_PATTERN = /<D:response>.*?<\/D:response>/gs
+
+const canonicalizeXml = (xml: string) => {
+    const compact = xml
+        .replaceAll(/ xmlns:\w+="[^"]*"/g, '')
+        .replaceAll(/>\s+</g, '><')
+        .replaceAll(/<([\w:-]+)((?: [\w:-]+="[^"]*")*)><\/\1>/g, '<$1$2/>')
+        .replaceAll('&quot;', '"')
+        .trim()
+    const responses = compact.match(RESPONSE_PATTERN) ?? []
+    return [compact.replaceAll(RESPONSE_PATTERN, ''), ...responses.toSorted()].join('\n')
+}
+
+const parseBody = ({ body }: CapturedResponse, normalizers: Normalizer[]) =>
+    body.startsWith(XML_DECLARATION) ? canonicalizeXml(normalizeText(body, normalizers)) : (parseJson(body) ?? body)
+
 const compareSuccessBodies = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[]) => {
     if (origin.isBinary || rust.isBinary) return origin.body === rust.body ? [] : [createDifference('body', origin.body, rust.body)]
-    return compareValues('body', parseJson(origin.body) ?? origin.body, parseJson(rust.body) ?? rust.body, normalizers)
+    return compareValues('body', parseBody(origin, normalizers), parseBody(rust, normalizers), normalizers)
 }
 
 const isEquivalentPreflight = (origin: number, rust: number, method: string) =>

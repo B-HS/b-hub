@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", content = "data", rename_all = "lowercase")]
 pub enum TypedContent {
     Resume(Box<JapaneseResume>),
-    Cv(CareerHistory),
+    Cv(Box<CareerHistory>),
     Web(Box<WebResume>),
 }
 
@@ -15,7 +15,7 @@ pub enum TypedContent {
 #[serde(untagged)]
 pub enum Content {
     Resume(Box<JapaneseResume>),
-    Cv(CareerHistory),
+    Cv(Box<CareerHistory>),
     Web(Box<WebResume>),
 }
 

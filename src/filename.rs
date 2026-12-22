@@ -1,21 +1,12 @@
 use std::borrow::Cow;
 
 use axum::http::HeaderValue;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use percent_encoding::{percent_decode_str, utf8_percent_encode};
+
+use crate::uri::COMPONENT;
 
 const MAX_CHARS: usize = 255;
 const FALLBACK: &str = "file";
-/// The characters that `encodeURIComponent` escapes, which is how clients decode the name.
-const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'_')
-    .remove(b'.')
-    .remove(b'!')
-    .remove(b'~')
-    .remove(b'*')
-    .remove(b'\'')
-    .remove(b'(')
-    .remove(b')');
 
 /// Makes a file name sent by a client safe to store and to repeat in headers. Directories are dropped.
 pub fn sanitize(name: &str) -> String {

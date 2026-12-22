@@ -133,7 +133,7 @@ pub async fn list(
         "#,
         post_id
     );
-    let (_, mut comments) = tokio::try_join!(
+    let ((), mut comments) = tokio::try_join!(
         async {
             match discussion(&database, post_id, is_admin).await {
                 Err(AppError::BlogPostNotFound) if is_admin => Ok(()),

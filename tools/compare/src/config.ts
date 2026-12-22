@@ -31,6 +31,7 @@ export const createServerEnv = (side: Side) => {
         PATH: process.env.PATH ?? '',
         HOME: CACHE_DIR,
         NODE_ENV: 'production',
+        TZ: 'UTC',
         PORT: String(port),
         BASE_URL: PUBLIC_BASE_URL,
         COOKIE_DOMAIN: '.gumyo.net',
