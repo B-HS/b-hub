@@ -103,7 +103,7 @@ export const startEnvironment = async (side: Side, names: AppName[]) => {
         if (side === 'origin') await buildOrigin()
         const upstream = keep(createUpstreamServer(side, [...(authSuite.upstream ?? []), ...MAIL_UPSTREAM, ...AI_UPSTREAM]))
         keep(createSmtpServer(side, upstream.record))
-        const hub = keep(await startServer(side, side, { UPLOAD_SERVER_URL: `${UPLOAD_URL}/upload-blog-image` }))
+        const hub = keep(await startServer(side, side, { environment: { UPLOAD_SERVER_URL: `${UPLOAD_URL}/upload-blog-image` }, runner: LOCAL_ONLY }))
         const gateway = keep(startGateway(side, files))
         keep(await startUploadServer(side))
         for (const name of names) keep(await startFrontend(name, files.certificate))

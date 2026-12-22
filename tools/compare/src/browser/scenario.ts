@@ -2,6 +2,7 @@ import { SQL } from 'bun'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { CACHE_DIR, MYSQL_PORT, MYSQL_ROOT_PASSWORD, SIDE_CONFIG, type Side } from '../config'
+import { MAILBOX_TABLE, readMailbox } from '../mailbox'
 import { getAppUrl, type AppName } from './apps'
 import { openContext, type Browser, type BrowserContext, type Page } from './browser'
 import type { Environment } from './environment'
@@ -16,6 +17,8 @@ const CANCELLED = 'net::ERR_ABORTED'
 /** The browser repeats every failed response in the console. The response itself is judged instead. */
 const REPEATED_FAILURE = /^Failed to load resource: the server responded with a status of/
 
+export type StoredMail = { folder: string; flags: string[]; subject: string | null }
+
 export type Stage = {
     page: Page
     gateway: Environment['gateway']
@@ -25,6 +28,8 @@ export type Stage = {
     openAs: (actor: ActorName | undefined, path: string) => Promise<Page>
     /** Reads the database of the hub. */
     select: (sql: string, values?: unknown[]) => Promise<Record<string, unknown>[]>
+    /** Reads the mail server that the accounts of the test belong to. */
+    readMails: () => Promise<StoredMail[]>
     /** Requests to the outside that the hub made since the last call. */
     takeOutgoing: () => string[]
 }
@@ -64,14 +69,15 @@ const watch = (context: BrowserContext, report: (problem: string) => void) => {
 
 export const createStageDatabase = (side: Side) => {
     const sql = new SQL(`mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${SIDE_CONFIG[side].database}`, { max: 2 })
+    const readMails = async (): Promise<StoredMail[]> => ((await readMailbox(side)).get(MAILBOX_TABLE) ?? []).map((row) => JSON.parse(row))
     const select = async (statement: string, values: unknown[] = []): Promise<Record<string, unknown>[]> => [...(await sql.unsafe(statement, values))]
-    return { select, close: () => sql.close() }
+    return { select, readMails, close: () => sql.close() }
 }
 
 export const runScenario = async (
     browser: Browser,
     { gateway, upstream }: Environment,
-    { select }: ReturnType<typeof createStageDatabase>,
+    { select, readMails }: ReturnType<typeof createStageDatabase>,
     app: AppName,
     { name, actor, allowed = [], run }: BrowserScenario,
 ) => {
@@ -89,6 +95,7 @@ export const runScenario = async (
         return opened
     }
 
+    gateway.welcomeVisitor()
     gateway.takeCalls()
     upstream.takeRequests()
     const page = await openPage(actor)
@@ -105,6 +112,7 @@ export const runScenario = async (
                 return other
             },
             select,
+            readMails,
             takeOutgoing: upstream.takeRequests,
         })
     } catch (error) {

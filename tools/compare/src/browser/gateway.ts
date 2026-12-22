@@ -4,13 +4,14 @@ import { APPS, APP_NAMES, IMAGE_HOST, UPLOAD_URL } from './apps'
 export const GATEWAY_PORT = 9443
 export const UPLOAD_PORT = 19405
 const API_HOST = 'api.gumyo.net'
-const CLIENT_ADDRESS = '203.0.113.50'
+const VISITOR_NETWORK = '203.0.113'
+const MAX_VISITORS = 250
 const HOP_HEADERS = ['connection', 'keep-alive', 'transfer-encoding', 'upgrade']
 const GITHUB_HOST = 'github.com'
 const GOOGLE_HOST = 'accounts.google.com'
 const IDLE_TIMEOUT_SECONDS = 120
 /** Pictures of the seed data that nobody uploaded. */
-const PICTURE_HOSTS = ['example.test', 'lh3.googleusercontent.com']
+const PICTURE_HOSTS = ['example.test', 'lh3.googleusercontent.com', 'www.google.com']
 const PLACEHOLDER = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 /** Browsers get signed addresses of the object store. The policies of the frontends only accept its real host. */
 const STORAGE_HOST = 'compare.r2.cloudflarestorage.com'
@@ -22,7 +23,7 @@ export type HubCall = { method: string; path: string; status: number; from: 'bro
 /** Stands in for nginx, the image network and the sign-in pages of GitHub and Google. */
 export const startGateway = (side: Side, { certificate, key }: { certificate: string; key: string }) => {
     const { port, upstreamPort } = SIDE_CONFIG[side]
-    const state = { calls: [] as HubCall[], githubCode: 'admin', googleCode: 'google' }
+    const state = { calls: [] as HubCall[], githubCode: 'admin', googleCode: 'google', visitor: 1 }
     const targets = new Map<string, string>([
         [API_HOST, `http://127.0.0.1:${port}`],
         [IMAGE_HOST, `http://127.0.0.1:${upstreamPort}/r2/compare-bucket`],
@@ -48,7 +49,7 @@ export const startGateway = (side: Side, { certificate, key }: { certificate: st
         if (host === API_HOST) headers.set('accept-encoding', 'identity')
         headers.set('x-forwarded-host', host)
         headers.set('x-forwarded-proto', 'https')
-        headers.set('x-forwarded-for', CLIENT_ADDRESS)
+        headers.set('x-forwarded-for', `${VISITOR_NETWORK}.${state.visitor}`)
         const response = await fetch(`${target}${url.pathname}${url.search}`, {
             method: request.method,
             headers,
@@ -102,6 +103,10 @@ export const startGateway = (side: Side, { certificate, key }: { certificate: st
     return {
         takeCalls,
         hasAnswered: (pattern: RegExp) => state.calls.some(({ method, path, status }) => pattern.test(`${status} ${method} ${path}`)),
+        /** The hub counts requests per address. A test is far quicker than a person, so every scenario comes from its own address. */
+        welcomeVisitor: () => {
+            state.visitor = (state.visitor % MAX_VISITORS) + 1
+        },
         /** Chooses the account that GitHub and Google report for the next sign-in. */
         chooseAccounts: ({ github = state.githubCode, google = state.googleCode }: { github?: string; google?: string }) => {
             state.githubCode = github
