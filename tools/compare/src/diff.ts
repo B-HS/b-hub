@@ -1,56 +1,137 @@
-import { normalizeText } from './normalize'
+import { normalizeNumber, normalizeText } from './normalize'
 import type { CapturedResponse, Normalizer } from './types'
 
-const IGNORED_HEADERS = new Set(['date', 'connection', 'keep-alive', 'content-length', 'transfer-encoding', 'server'])
-const DIFF_CONTEXT_LENGTH = 80
+const CORS_HEADERS = ['access-control-allow-credentials', 'access-control-allow-origin']
+const CONTRACT_HEADERS = [
+    ...CORS_HEADERS,
+    'cache-control',
+    'cdn-cache-control',
+    'content-disposition',
+    'content-security-policy',
+    'content-type',
+    'dav',
+    'etag',
+    'location',
+    'permissions-policy',
+    'referrer-policy',
+    'set-cookie',
+    'strict-transport-security',
+    'www-authenticate',
+    'x-content-type-options',
+    'x-frame-options',
+    'x-ratelimit-limit',
+    'x-ratelimit-remaining',
+]
+const FIRST_ERROR_STATUS = 400
+const NO_CONTENT_STATUS = 204
+const OK_STATUS = 200
+const MAX_REPORTED_LENGTH = 300
+const MISSING = '(없음)'
 
 export type Difference = { field: string; origin: string; rust: string }
 
-const toHeaderMap = (headers: [string, string][], normalizers: Normalizer[]) => {
-    const entries = headers.filter(([name]) => !IGNORED_HEADERS.has(name))
-    const names = [...new Set(entries.map(([name]) => name))]
-    return new Map(
-        names.map((name) => [
-            name,
-            entries
-                .filter(([candidate]) => candidate === name)
-                .map(([, value]) => normalizeText(value, normalizers))
-                .join('\n'),
-        ]),
-    )
+const describe = (value: unknown) => (value === undefined ? MISSING : JSON.stringify(value).slice(0, MAX_REPORTED_LENGTH))
+
+const createDifference = (field: string, origin: unknown, rust: unknown): Difference => ({ field, origin: describe(origin), rust: describe(rust) })
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const parseJson = (text: string): unknown => {
+    try {
+        return JSON.parse(text)
+    } catch {
+        return undefined
+    }
 }
 
-export const sliceAroundDifference = (origin: string, rust: string) => {
-    const length = Math.min(origin.length, rust.length)
-    const index = Array.from({ length }).findIndex((_, position) => origin[position] !== rust[position])
-    const position = index === -1 ? length : index
-    const start = Math.max(0, position - DIFF_CONTEXT_LENGTH)
-    const end = position + DIFF_CONTEXT_LENGTH
-    return { origin: origin.slice(start, end), rust: rust.slice(start, end) }
+const normalizeLeaf = (value: unknown, normalizers: Normalizer[]) => {
+    if (typeof value === 'string') return normalizeText(value, normalizers)
+    if (typeof value === 'number') return normalizeNumber(value)
+    return value
 }
 
-export const compareResponses = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[] = []): Difference[] => {
-    const statusDifference = origin.status === rust.status ? [] : [{ field: 'status', origin: String(origin.status), rust: String(rust.status) }]
+export const compareValues = (path: string, origin: unknown, rust: unknown, normalizers: Normalizer[]): Difference[] => {
+    if (Array.isArray(origin) && Array.isArray(rust)) {
+        const length = Math.max(origin.length, rust.length)
+        return Array.from({ length }).flatMap((_, index) => compareValues(`${path}[${index}]`, origin[index], rust[index], normalizers))
+    }
+    if (isRecord(origin) && isRecord(rust)) {
+        const keys = [...new Set([...Object.keys(origin), ...Object.keys(rust)])]
+        return keys.flatMap((key) => compareValues(`${path}.${key}`, origin[key], rust[key], normalizers))
+    }
+    return normalizeLeaf(origin, normalizers) === normalizeLeaf(rust, normalizers) ? [] : [createDifference(path, origin, rust)]
+}
 
-    const originHeaders = toHeaderMap(origin.headers, normalizers)
-    const rustHeaders = toHeaderMap(rust.headers, normalizers)
-    const headerDifferences = [...new Set([...originHeaders.keys(), ...rustHeaders.keys()])]
-        .filter((name) => originHeaders.get(name) !== rustHeaders.get(name))
-        .map((name) => ({ field: `header ${name}`, origin: originHeaders.get(name) ?? '(없음)', rust: rustHeaders.get(name) ?? '(없음)' }))
+const readHeader = ({ headers }: CapturedResponse, name: string, normalizers: Normalizer[]) => {
+    const values = headers.filter(([candidate]) => candidate === name).map(([, value]) => normalizeText(value, normalizers))
+    if (values.length === 0) return undefined
+    return name === 'content-type' ? values[0]?.split(';')[0]?.trim().toLowerCase() : values.join('\n')
+}
 
-    const originBody = origin.isBinary ? origin.body : normalizeText(origin.body, normalizers)
-    const rustBody = rust.isBinary ? rust.body : normalizeText(rust.body, normalizers)
-    const bodyDifference = originBody === rustBody ? [] : [{ field: 'body', ...sliceAroundDifference(originBody, rustBody) }]
+const readError = ({ body }: CapturedResponse) => {
+    const parsed = parseJson(body)
+    if (!isRecord(parsed) || !isRecord(parsed.error)) return undefined
+    const { code, message } = parsed.error
+    return typeof code === 'string' ? { code, message } : undefined
+}
 
-    return [...statusDifference, ...headerDifferences, ...bodyDifference]
+const compareFailureBodies = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[]) => {
+    if (origin.body === rust.body) return []
+    const originError = readError(origin)
+    const rustError = readError(rust)
+    if (rustError === undefined) return [createDifference('오류 봉투', originError, rust.body)]
+    return originError === undefined ? [] : compareValues('error', originError, rustError, normalizers)
+}
+
+const compareSuccessBodies = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[]) => {
+    if (origin.isBinary || rust.isBinary) return origin.body === rust.body ? [] : [createDifference('body', origin.body, rust.body)]
+    return compareValues('body', parseJson(origin.body) ?? origin.body, parseJson(rust.body) ?? rust.body, normalizers)
+}
+
+const isEquivalentPreflight = (origin: number, rust: number, method: string) =>
+    method === 'OPTIONS' && origin === NO_CONTENT_STATUS && rust === OK_STATUS
+
+export const compareResponses = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[] = [], method = 'GET') => {
+    const isPreflight = isEquivalentPreflight(origin.status, rust.status, method)
+    if (origin.status !== rust.status && !isPreflight) return [createDifference('status', origin.status, rust.status)]
+
+    const isFailure = origin.status >= FIRST_ERROR_STATUS
+    const headerNames = isPreflight ? CORS_HEADERS : CONTRACT_HEADERS.filter((name) => !(isFailure && name === 'content-type'))
+    const headerDifferences = headerNames.flatMap((name) => {
+        const originValue = readHeader(origin, name, normalizers)
+        const rustValue = readHeader(rust, name, normalizers)
+        return originValue === rustValue ? [] : [createDifference(`header ${name}`, originValue, rustValue)]
+    })
+    return [...headerDifferences, ...(isFailure ? compareFailureBodies : compareSuccessBodies)(origin, rust, normalizers)]
 }
 
 export type TableRows = ReadonlyMap<string, string[]>
 
-export const compareTables = (origin: TableRows, rust: TableRows, normalizers: Normalizer[] = []): Difference[] =>
+const subtractRows = (rows: string[], removed: string[]) => {
+    const remaining = new Map<string, number>()
+    for (const row of removed) remaining.set(row, (remaining.get(row) ?? 0) + 1)
+    return rows.filter((row) => {
+        const count = remaining.get(row) ?? 0
+        if (count > 0) remaining.set(row, count - 1)
+        return count === 0
+    })
+}
+
+export const findChangedRows = (before: TableRows, after: TableRows): TableRows =>
+    new Map(
+        [...new Set([...before.keys(), ...after.keys()])].map((table) => {
+            const previous = before.get(table) ?? []
+            const current = after.get(table) ?? []
+            return [
+                table,
+                [...subtractRows(previous, current).map((row) => `삭제 ${row}`), ...subtractRows(current, previous).map((row) => `추가 ${row}`)],
+            ]
+        }),
+    )
+
+export const compareTables = (origin: TableRows, rust: TableRows, normalizers: Normalizer[] = []) =>
     [...new Set([...origin.keys(), ...rust.keys()])].flatMap((table) => {
-        const originRows = (origin.get(table) ?? []).map((row) => normalizeText(row, normalizers)).join('\n')
-        const rustRows = (rust.get(table) ?? []).map((row) => normalizeText(row, normalizers)).join('\n')
-        if (originRows === rustRows) return []
-        return [{ field: `table ${table}`, ...sliceAroundDifference(originRows, rustRows) }]
+        const originRows = (origin.get(table) ?? []).map((row) => normalizeText(row, normalizers)).toSorted()
+        const rustRows = (rust.get(table) ?? []).map((row) => normalizeText(row, normalizers)).toSorted()
+        return Bun.deepEquals(originRows, rustRows) ? [] : [createDifference(`table ${table}`, originRows, rustRows)]
     })

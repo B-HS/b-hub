@@ -1,17 +1,20 @@
 import { resolve } from 'node:path'
 import { CACHE_DIR, SIDES, type Side } from './config'
 import { createDatabaseReader, resetDatabases } from './database'
-import { compareResponses, compareTables, type Difference } from './diff'
+import { compareResponses, compareTables, findChangedRows, type Difference, type TableRows } from './diff'
 import { buildOrigin, startServer } from './servers'
 import { createSessionCookie } from './session'
 import { MISSING_CONTENT_TYPE_HEADER } from './platform'
 import { createUpstreamServer } from './upstream'
 import { SUITES } from './cases'
-import type { CapturedResponse, CompareSuite, Normalizer, RequestSpec, Saved } from './types'
+import type { CapturedResponse, CompareCase, CompareSuite, Normalizer, RequestSpec, Saved } from './types'
 
 const SELF_FLAG = '--self'
 const TEXT_CONTENT_TYPE_PATTERN = /^(text\/|application\/(json|xml|javascript)|image\/svg)|\+(json|xml)/
-const DATABASE_NORMALIZERS: Normalizer[] = [{ pattern: /\\?"duration_?[mM]s\\?":\s*\d+/g, label: 'duration' }]
+const DATABASE_NORMALIZERS: Normalizer[] = [
+    { pattern: /\\?"duration_?[mM]s\\?":\s*\d+/g, label: 'duration' },
+    { pattern: /(?<=요청 데이터가 유효하지 않습니다)(?: \(.*?\))?(?=")/g, label: 'reason' },
+]
 
 const args = process.argv.slice(2)
 const isSelfCheck = args.includes(SELF_FLAG)
@@ -45,12 +48,16 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
     const upstream = createUpstreamServer(side, suite.upstream ?? [])
     const server = await startServer(isSelfCheck ? 'origin' : side, side)
     const reader = createDatabaseReader(side)
-    const state = { saved: {} as Saved }
+    const state = { saved: {} as Saved, tables: (await reader.readTables()) as TableRows }
 
-    const run = async ({ request, save }: CompareSuite['cases'][number]) => {
-        const response = await sendRequest(server.baseUrl, typeof request === 'function' ? request(state.saved) : request)
+    const run = async ({ request, save }: CompareCase) => {
+        const spec = typeof request === 'function' ? request(state.saved) : request
+        const response = await sendRequest(server.baseUrl, spec)
         if (save) state.saved = { ...state.saved, ...save(response) }
-        return { response, tables: await reader.readTables(), upstreamRequests: upstream.takeRequests() }
+        const tables = await reader.readTables()
+        const changes = findChangedRows(state.tables, tables)
+        state.tables = tables
+        return { method: spec.method ?? 'GET', response, changes, upstreamRequests: upstream.takeRequests() }
     }
 
     const stop = async () => {
@@ -59,6 +66,20 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
     }
 
     return { run, stop }
+}
+
+type RunResult = Awaited<ReturnType<Awaited<ReturnType<typeof createSideContext>>['run']>>
+
+const findDifferences = ({ intended, normalize = [] }: CompareCase, origin: RunResult, rust: RunResult) => {
+    if (intended && !isSelfCheck) {
+        const { status, reason } = intended
+        return rust.response.status === status ? [] : [{ field: `status (${reason})`, origin: String(status), rust: String(rust.response.status) }]
+    }
+    return [
+        ...compareResponses(origin.response, rust.response, normalize, origin.method),
+        ...compareTables(origin.changes, rust.changes, [...DATABASE_NORMALIZERS, ...normalize]),
+        ...compareTables(new Map([['외부 요청', origin.upstreamRequests]]), new Map([['외부 요청', rust.upstreamRequests]]), normalize),
+    ]
 }
 
 const runSuite = async (suite: CompareSuite) => {
@@ -70,17 +91,8 @@ const runSuite = async (suite: CompareSuite) => {
     try {
         for (const compareCase of suite.cases) {
             const [originResult, rustResult] = await Promise.all([origin.run(compareCase), rust.run(compareCase)])
-            const normalizers = compareCase.normalize ?? []
             originResponses[compareCase.name] = { ...originResult.response, upstreamRequests: originResult.upstreamRequests }
-            const differences = [
-                ...compareResponses(originResult.response, rustResult.response, normalizers),
-                ...compareTables(originResult.tables, rustResult.tables, [...DATABASE_NORMALIZERS, ...normalizers]),
-                ...compareTables(
-                    new Map([['외부 요청', originResult.upstreamRequests]]),
-                    new Map([['외부 요청', rustResult.upstreamRequests]]),
-                    normalizers,
-                ),
-            ]
+            const differences = findDifferences(compareCase, originResult, rustResult)
             if (differences.length > 0) failures.push({ suite: suite.name, name: compareCase.name, differences })
         }
     } finally {

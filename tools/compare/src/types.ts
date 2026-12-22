@@ -24,6 +24,7 @@ export type CompareCase = {
     name: string
     request: RequestSpec | ((saved: Saved) => RequestSpec)
     normalize?: Normalizer[]
+    intended?: { status: number; reason: string }
     save?: (response: CapturedResponse) => Saved
 }
 
