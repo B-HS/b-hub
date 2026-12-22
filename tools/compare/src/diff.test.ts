@@ -1,67 +1,83 @@
 import { describe, expect, test } from 'bun:test'
-import { compareResponses, compareTables } from './diff'
+import { compareResponses, compareTables, findChangedRows } from './diff'
 import { normalizeText } from './normalize'
 import type { CapturedResponse } from './types'
 
 const createResponse = (overrides: Partial<CapturedResponse> = {}): CapturedResponse => ({
     status: 200,
     headers: [['content-type', 'application/json']],
-    body: '{"a":1,"b":2}',
+    body: '{"a":1,"b":{"c":[1,2]}}',
     isBinary: false,
     ...overrides,
 })
 
-describe('compareResponses', () => {
-    test('같은 응답은 차이가 없다', () => {
-        expect(compareResponses(createResponse(), createResponse())).toEqual([])
+const findFields = (origin: CapturedResponse, rust: CapturedResponse, method?: string) =>
+    compareResponses(origin, rust, [], method).map(({ field }) => field)
+
+describe('성공 응답 비교', () => {
+    test('키 순서와 charset 표기는 차이가 아니다', () => {
+        const rust = createResponse({ headers: [['content-type', 'application/json; charset=utf-8']], body: '{"b":{"c":[1,2]},"a":1}' })
+        expect(findFields(createResponse(), rust)).toEqual([])
     })
 
-    test('상태 코드, 헤더 누락, 키 순서 차이를 각각 찾는다', () => {
-        const rust = createResponse({ status: 405, headers: [], body: '{"b":2,"a":1}' })
-        expect(compareResponses(createResponse(), rust).map(({ field }) => field)).toEqual(['status', 'header content-type', 'body'])
+    test('값, 누락, 길이 차이를 경로로 알려준다', () => {
+        expect(findFields(createResponse(), createResponse({ body: '{"a":"1","b":{"c":[1]}}' }))).toEqual(['body.a', 'body.b.c[1]'])
     })
 
-    test('여러 set-cookie 의 순서와 개수를 비교한다', () => {
+    test('null 과 누락을 구분한다', () => {
+        expect(findFields(createResponse({ body: '{"a":null}' }), createResponse({ body: '{}' }))).toEqual(['body.a'])
+    })
+
+    test('여러 set-cookie 를 모두 비교한다', () => {
         const origin = createResponse({
             headers: [
+                ['content-type', 'application/json'],
                 ['set-cookie', 'a=1'],
                 ['set-cookie', 'b=2'],
             ],
         })
-        const rust = createResponse({ headers: [['set-cookie', 'a=1']] })
-        expect(compareResponses(origin, rust)).toHaveLength(1)
+        expect(findFields(origin, createResponse())).toEqual(['header set-cookie'])
     })
 
-    test('바이너리 본문은 정규화하지 않는다', () => {
-        const origin = createResponse({ isBinary: true, body: 'aa' })
-        const rust = createResponse({ isBinary: true, body: 'bb' })
-        expect(compareResponses(origin, rust, [{ pattern: /aa|bb/g, label: 'x' }])).toHaveLength(1)
+    test('바이너리 본문은 그대로 비교한다', () => {
+        expect(findFields(createResponse({ isBinary: true, body: 'aa' }), createResponse({ isBinary: true, body: 'bb' }))).toEqual(['body'])
     })
 })
 
-describe('normalizeText', () => {
+describe('실패 응답 비교', () => {
+    const envelope = createResponse({ status: 404, body: '{"success":false,"error":{"code":"NOT_FOUND","message":"없음"}}' })
+
+    test('상태 코드가 다르면 상태만 보고한다', () => {
+        expect(findFields(envelope, createResponse({ status: 405 }))).toEqual(['status'])
+    })
+
+    test('오류 코드와 메시지를 비교한다', () => {
+        expect(findFields(envelope, createResponse({ status: 404, body: '{"error":{"code":"OTHER","message":"없음"}}' }))).toEqual(['error.code'])
+    })
+
+    test('원본이 봉투가 아니면 Rust 가 봉투를 쓰는지만 본다', () => {
+        const plainText = createResponse({ status: 404, headers: [['content-type', 'text/plain']], body: '404 Not Found' })
+        expect(findFields(plainText, envelope)).toEqual([])
+        expect(findFields(plainText, createResponse({ status: 404, body: 'Not Found' }))).toEqual(['오류 봉투'])
+    })
+})
+
+test('preflight 는 204 와 200 을 같게 본다', () => {
+    const origin = createResponse({ status: 204, headers: [], body: '' })
+    const rust = createResponse({ headers: [], body: '' })
+    expect(findFields(origin, rust, 'OPTIONS')).toEqual([])
+    expect(findFields(origin, rust, 'DELETE')).toEqual(['status'])
+})
+
+test('현재에 가까운 밀리초 UTC 시각만 치환한다', () => {
     const now = Date.parse('2026-12-22T12:00:00.000Z')
-
-    test('현재에 가까운 시각만 치환한다', () => {
-        const text = '{"now":"2026-12-22T12:00:01.123Z","seed":"2026-01-01T00:00:00.000Z","ms":1797940801123}'
-        expect(normalizeText(text, [], now)).toBe('{"now":"<now>","seed":"2026-01-01T00:00:00.000Z","ms":<now-ms>}')
-    })
-
-    test('시각 형식이 다르면 치환하지 않아 차이로 남는다', () => {
-        expect(normalizeText('2026-12-22T12:00:01+00:00', [], now)).toBe('2026-12-22T12:00:01+00:00')
-    })
+    expect(normalizeText('2026-12-22T12:00:01.123Z 2026-01-01T00:00:00.000Z', [], now)).toBe('<now> 2026-01-01T00:00:00.000Z')
+    expect(normalizeText('2026-12-22T12:00:01.123456Z', [], now)).toBe('2026-12-22T12:00:01.123456Z')
 })
 
-describe('compareTables', () => {
-    test('행이 다른 테이블만 보고한다', () => {
-        const origin = new Map([
-            ['posts', ['{"id":1}']],
-            ['tags', ['{"id":1}']],
-        ])
-        const rust = new Map([
-            ['posts', ['{"id":1}']],
-            ['tags', []],
-        ])
-        expect(compareTables(origin, rust).map(({ field }) => field)).toEqual(['table tags'])
-    })
+test('요청 하나가 바꾼 행만 비교한다', () => {
+    const before = new Map([['tags', ['1', '2']]])
+    const changes = findChangedRows(before, new Map([['tags', ['2', '3']]]))
+    expect(changes.get('tags')).toEqual(['삭제 1', '추가 3'])
+    expect(compareTables(changes, findChangedRows(before, before)).map(({ field }) => field)).toEqual(['table tags'])
 })

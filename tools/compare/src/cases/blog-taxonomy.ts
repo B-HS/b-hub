@@ -1,4 +1,29 @@
-import type { CompareSuite } from '../types'
+import type { CompareCase, CompareSuite } from '../types'
+
+const GUARD_FIRST = { status: 401, reason: '가드가 본문 검증보다 먼저' }
+const JSON_HEADERS = { 'content-type': 'application/json' }
+const MAX_NAME_LENGTH = 255
+
+const createWriteCases = (path: string, field: string): CompareCase[] => [
+    { name: `${field} 비로그인`, request: { method: 'POST', path, json: { [field]: '새 항목' } } },
+    { name: `${field} 비로그인 잘못된 본문`, request: { method: 'POST', path, json: { [field]: 1 } }, intended: GUARD_FIRST },
+    { name: `${field} 만료된 세션`, request: { method: 'POST', path, json: { [field]: '새 항목' }, actor: 'expired' } },
+    { name: `${field} 일반 사용자`, request: { method: 'POST', path, json: { [field]: '새 항목' }, actor: 'user' } },
+    { name: `${field} 잘못된 타입`, request: { method: 'POST', path, json: { [field]: 1 }, actor: 'admin' } },
+    { name: `${field} 필드 누락`, request: { method: 'POST', path, json: {}, actor: 'admin' } },
+    { name: `${field} 빈 문자열`, request: { method: 'POST', path, json: { [field]: '' }, actor: 'admin' } },
+    { name: `${field} 최대 길이`, request: { method: 'POST', path, json: { [field]: '가'.repeat(MAX_NAME_LENGTH) }, actor: 'admin' } },
+    { name: `${field} 최대 길이 초과`, request: { method: 'POST', path, json: { [field]: '가'.repeat(MAX_NAME_LENGTH + 1) }, actor: 'admin' } },
+    { name: `${field} 배열 본문`, request: { method: 'POST', path, json: ['새 항목'], actor: 'admin' } },
+    { name: `${field} null 본문`, request: { method: 'POST', path, json: null, actor: 'admin' } },
+    { name: `${field} 깨진 JSON`, request: { method: 'POST', path, body: '{bad', headers: JSON_HEADERS, actor: 'admin' } },
+    { name: `${field} 빈 본문`, request: { method: 'POST', path, body: '', headers: JSON_HEADERS, actor: 'admin' } },
+    {
+        name: `${field} JSON 이 아닌 본문`,
+        request: { method: 'POST', path, body: `${field}=a`, headers: { 'content-type': 'text/plain' }, actor: 'admin' },
+    },
+    { name: `${field} 관리자 생성과 알 수 없는 키`, request: { method: 'POST', path, json: { [field]: '새 "항목" <1>', extra: 1 }, actor: 'admin' } },
+]
 
 export const blogTaxonomySuite: CompareSuite = {
     name: 'blog-taxonomy',
@@ -12,31 +37,8 @@ export const blogTaxonomySuite: CompareSuite = {
             name: '서명이 틀린 쿠키',
             request: { path: '/api/blog/tags', headers: { cookie: '__Secure-better-auth.session_token=compare-session-token-admin-0001.bad' } },
         },
-        ...['/api/blog/categories', '/api/blog/tags'].flatMap((path) => {
-            const field = path.endsWith('tags') ? 'tag' : 'category'
-            return [
-                { name: `${field} 비로그인 정상 본문`, request: { method: 'POST', path, json: { [field]: '새 항목' } } },
-                { name: `${field} 비로그인 잘못된 타입`, request: { method: 'POST', path, json: { [field]: 123 } } },
-                { name: `${field} 빈 객체`, request: { method: 'POST', path, json: {}, actor: 'admin' as const } },
-                { name: `${field} 빈 문자열`, request: { method: 'POST', path, json: { [field]: '' }, actor: 'admin' as const } },
-                { name: `${field} 너무 긴 값`, request: { method: 'POST', path, json: { [field]: '가'.repeat(300) }, actor: 'admin' as const } },
-                { name: `${field} 배열 본문`, request: { method: 'POST', path, json: [1], actor: 'admin' as const } },
-                { name: `${field} null 본문`, request: { method: 'POST', path, json: null, actor: 'admin' as const } },
-                {
-                    name: `${field} 알 수 없는 키`,
-                    request: { method: 'POST', path, json: { [field]: 1, extra: { a: [1.5, 1e21, '한'] } }, actor: 'admin' as const },
-                },
-                { name: `${field} 깨진 JSON`, request: { method: 'POST', path, body: '{bad', headers: { 'content-type': 'application/json' } } },
-                { name: `${field} 빈 본문`, request: { method: 'POST', path, body: '', headers: { 'content-type': 'application/json' } } },
-                { name: `${field} JSON 아닌 content-type`, request: { method: 'POST', path, body: '{}', headers: { 'content-type': 'text/plain' } } },
-                {
-                    name: `${field} charset 이 붙은 JSON`,
-                    request: { method: 'POST', path, body: '{"a":1}', headers: { 'content-type': 'application/json; charset=utf-8' } },
-                },
-                { name: `${field} 일반 사용자`, request: { method: 'POST', path, json: { [field]: '새 항목' }, actor: 'user' as const } },
-                { name: `${field} 관리자 생성`, request: { method: 'POST', path, json: { [field]: '새 "항목" <1>' }, actor: 'admin' as const } },
-            ]
-        }),
+        ...createWriteCases('/api/blog/categories', 'category'),
+        ...createWriteCases('/api/blog/tags', 'tag'),
         { name: '생성 뒤 카테고리 목록', request: { path: '/api/blog/categories' } },
         { name: '생성 뒤 태그 목록', request: { path: '/api/blog/tags', actor: 'admin' } },
     ],

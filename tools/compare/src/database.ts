@@ -2,6 +2,8 @@ import { SQL, RedisClient, spawn } from 'bun'
 import { resolve } from 'node:path'
 import { MYSQL_PORT, MYSQL_ROOT_PASSWORD, REDIS_PORT, REPOSITORY_DIR, SIDES, SIDE_CONFIG, type Side } from './config'
 
+const LOG_TABLE = 'log_events'
+
 const runMysql = async (sql: string, database?: string) => {
     const command = ['docker', 'compose', 'exec', '-T', 'mysql', 'mysql', '-uroot', `-p${MYSQL_ROOT_PASSWORD}`, '--default-character-set=utf8mb4']
     const child = spawn([...command, ...(database ? [database] : [])], {
@@ -39,7 +41,8 @@ export const createDatabaseReader = (side: Side) => {
         const entries = await Promise.all(
             tables.map(async ({ name }) => {
                 const rows: Record<string, unknown>[] = await sql.unsafe(`SELECT * FROM \`${name}\``)
-                return [name, rows.map((row) => JSON.stringify(row)).toSorted()] as const
+                const comparableRows = name === LOG_TABLE ? rows.map(({ id: _, ...row }) => row) : rows
+                return [name, comparableRows.map((row) => JSON.stringify(row))] as const
             }),
         )
         return new Map(entries)
