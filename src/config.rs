@@ -38,6 +38,7 @@ pub struct Config {
     pub google: Option<ProviderCredentials>,
     /// Shared with the upload server and the scheduler.
     pub upload_server_secret: Option<String>,
+    pub upload_server_url: String,
     pub discord_webhook_url: Option<Url>,
     pub kma_api_key: Option<String>,
     pub mongodb_uri: Option<String>,
@@ -59,6 +60,7 @@ impl Config {
             github: provider("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", &[])?,
             google: provider("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", &GOOGLE_SCOPES)?,
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
+            upload_server_url: optional("UPLOAD_SERVER_URL")?.unwrap_or_default(),
             discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
             kma_api_key: optional("KMA_API_KEY")?,
             mongodb_uri: optional("MONGODB_URI")?,

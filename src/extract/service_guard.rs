@@ -33,7 +33,7 @@ impl FromRequestParts<AppState> for Scheduler {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
         let provided = bearer_token(&parts.headers).or_else(|| header(&parts.headers, "x-cron-secret"));
-        let expected = state.secrets.upload_server.as_deref();
+        let expected = state.upload_server.secret.as_deref();
         match (provided, expected) {
             (Some(provided), Some(expected)) if token::is_same_secret(provided, expected) => Ok(Self),
             _ => Err(AppError::Unauthorized),

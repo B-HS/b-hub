@@ -83,3 +83,50 @@ INSERT INTO `account` (`id`, `account_id`, `provider_id`, `user_id`, `scope`, `c
 INSERT INTO `session` (`id`, `expires_at`, `token`, `created_at`, `updated_at`, `ip_address`, `user_agent`, `user_id`) VALUES
     ('compare-session-stale', DATE(NOW()) + INTERVAL 5 DAY, 'compare-session-token-stale-0001', '2026-01-05 00:00:00.000', '2026-01-05 00:00:00.000', NULL, NULL, 'compare-user-normal'),
     ('compare-session-banned', '2036-01-01 00:00:00.000', 'compare-session-token-banned-001', '2026-01-05 00:00:00.000', '2026-01-05 00:00:00.000', NULL, NULL, 'compare-user-banned');
+
+INSERT INTO `image_assets` (`id`, `r2_key`, `bucket`, `mime_type`, `size_bytes`, `width`, `height`, `uploaded_by`, `created_at`, `updated_at`) VALUES
+    ('11111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111111.webp', 'compare-bucket', 'image/webp', 1000, 640, 480, 'compare-user-admin', '2026-02-01 00:00:00', '2026-02-01 00:00:00'),
+    ('22222222-2222-4222-8222-222222222222', 'blog/22222222-2222-4222-8222-222222222222.webp', 'compare-bucket', 'image/webp', 2000, NULL, NULL, 'compare-user-admin', '2026-02-02 00:00:00', '2026-02-02 00:00:00'),
+    ('33333333-3333-4333-8333-333333333333', 'messages/33333333.webp', 'compare-bucket', 'image/webp', 3000, 100, 200, NULL, '2026-02-03 00:00:00', '2026-02-03 00:00:00'),
+    ('44444444-4444-4444-8444-444444444444', 'elsewhere/4.webp', 'compare-bucket', 'image/webp', 4000, 1, 2, 'compare-user-normal', '2026-02-04 00:00:00', '2026-02-04 00:00:00');
+
+INSERT INTO `posts` (`postId`, `categoryId`, `title`, `description`, `created_at`, `updated_at`, `published_at`, `revision`, `views`, `isPublished`, `isHide`, `isNotice`, `isComment`) VALUES
+    (6, 2, '100% 완성_글', CONCAT('![그림](https://blogimg.gumyo.net/11111111-1111-4111-8111-111111111111.webp "제목")\n<img src="https://blogimg.gumyo.net/blog/22222222-2222-4222-8222-222222222222.webp">\n![밖](https://example.test/a.png)\n\n```ts\nconst a = 1\n```\n\n| 이름 | 값 |\n| --- | :-: |\n| 가 | 1 |\n\n- [ ] 할 일\n1. 하나\n> 인용 https://example.test/b 끝 <b>굵게</b> ~~취소~~ `코드`\n\n', REPEAT('긴 본문입니다. ', 200)), '2026-02-06 00:00:00', '2026-02-06 00:00:00', '2026-02-02 00:00:00', 0, 3, 1, 0, 0, 1),
+    (7, 1, '지울 글', '지울 본문', '2026-02-07 00:00:00', '2026-02-07 00:00:00', '2026-02-07 00:00:00', 0, 0, 1, 0, 0, 1);
+
+INSERT INTO `post_tags` (`postId`, `tagId`) VALUES (6, 2), (6, 3), (7, 1);
+
+INSERT INTO `post_drafts` (`post_id`, `title`, `description`, `category_id`, `tag_ids`, `is_notice`, `is_hide`, `is_comment`, `revision`, `base_revision`, `saved_at`, `created_at`) VALUES
+    (2, '공지 수정안', '공지 수정 본문', 2, '[2, 3]', 1, 0, 1, 3, 1, '2026-02-08 00:00:00', '2026-02-07 00:00:00'),
+    (6, '', '', NULL, NULL, 0, 0, 1, 1, 0, '2026-02-09 00:00:00', '2026-02-09 00:00:00');
+
+INSERT INTO `comments` (`commentId`, `postId`, `userId`, `comment`, `created_at`, `updated_at`, `isHide`) VALUES
+    (3, 3, 'compare-user-normal', '숨긴 글의 댓글', '2026-02-12 00:00:00', '2026-02-12 00:00:00', 0),
+    (4, 7, 'compare-user-admin', '지울 글의 댓글', '2026-02-13 00:00:00', '2026-02-13 00:00:00', 0);
+
+INSERT INTO `messages` (`id`, `userId`, `body`, `replyToId`, `retweetOfId`, `created_at`, `updated_at`, `deleted_at`) VALUES
+    ('compare-message-1', 'compare-user-admin', '첫 메시지', NULL, NULL, '2026-03-01 00:00:00', '2026-03-01 00:00:00', NULL),
+    ('compare-message-2', 'compare-user-admin', '그림 메시지', 'compare-message-1', NULL, '2026-03-02 00:00:00', '2026-03-02 00:00:00', NULL),
+    ('compare-message-3', 'compare-user-admin', '지운 메시지', NULL, 'compare-message-1', '2026-03-03 00:00:00', '2026-03-03 00:00:00', '2026-03-04 00:00:00'),
+    ('compare-message-4', 'compare-user-normal', '다른 사람 메시지', NULL, NULL, '2026-03-05 00:00:00', '2026-03-05 00:00:00', NULL);
+
+INSERT INTO `message_images` (`messageId`, `imageId`, `order`, `created_at`) VALUES
+    ('compare-message-2', '33333333-3333-4333-8333-333333333333', 1, '2026-03-02 00:00:00'),
+    ('compare-message-2', '44444444-4444-4444-8444-444444444444', 0, '2026-03-02 00:00:00');
+
+INSERT INTO `follows` (`followerId`, `followingId`, `created_at`) VALUES
+    ('compare-user-normal', 'compare-user-admin', '2026-03-01 00:00:00'),
+    ('compare-user-other', 'compare-user-admin', '2026-03-01 00:00:00'),
+    ('compare-user-admin', 'compare-user-other', '2026-03-01 00:00:00');
+
+INSERT INTO `site_tools` (`id`, `slug`, `section`, `label`, `href`, `icon`, `sort_order`, `is_hide`, `created_at`, `updated_at`) VALUES
+    (1, 'tools-mail', 'tools', '메일', 'https://mail.gumyo.net', 'mail', 20, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
+    (2, 'tools-box', 'tools', '드라이브 "박스"', 'https://box.gumyo.net/a?b=1&c=2', 'box', 10, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
+    (3, 'tools-hidden', 'tools', '숨김', 'https://hidden.gumyo.net', 'link', 30, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
+    (4, 'tools-insecure', 'tools', '안전하지 않은 주소', 'http://gumyo.net', 'link', 40, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
+    (5, 'tools-icon', 'tools', '없는 아이콘', 'https://gumyo.net', 'rocket', 50, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
+    (6, 'about-mail', 'about', '연락처', 'mailto:me@example.test', 'mail', 10, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
+    (7, 'about-github', 'about', '깃허브', 'https://github.com/example', 'github', 20, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00');
+
+INSERT INTO `site_profile` (`id`, `name`, `handle`, `role_label`, `tagline`, `log_bio`, `started_on`, `location`, `created_at`, `updated_at`) VALUES
+    (1, '이름', 'handle', '개발자', '한 줄 소개', '', '2020-03-01', '서울', '2026-01-01 00:00:00', '2026-01-01 00:00:00');

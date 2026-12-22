@@ -20,6 +20,11 @@ impl Timestamp {
         Self::from(Utc::now())
     }
 
+    /// Drops the fraction of the second, which most columns cannot store.
+    pub fn whole_second(self) -> Self {
+        Self(self.0.trunc_subsecs(0))
+    }
+
     pub fn from_millis(millis: i64) -> Option<Self> {
         DateTime::from_timestamp_millis(millis).map(Self)
     }
