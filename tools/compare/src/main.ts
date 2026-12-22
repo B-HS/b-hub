@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { CACHE_DIR, SIDES, type Side } from './config'
 import { createDatabaseReader, resetDatabases } from './database'
-import { compareResponses, compareTables, findChangedRows, type Difference, type TableRows } from './diff'
+import { FIRST_ERROR_STATUS, compareResponses, compareTables, findChangedRows, type Difference, type TableRows } from './diff'
 import { buildOrigin, startServer } from './servers'
 import { createSessionCookie } from './session'
 import { MISSING_CONTENT_TYPE_HEADER } from './platform'
@@ -48,16 +48,18 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
     const upstream = createUpstreamServer(side, suite.upstream ?? [])
     const server = await startServer(isSelfCheck ? 'origin' : side, side)
     const reader = createDatabaseReader(side)
-    const state = { saved: {} as Saved, tables: (await reader.readTables()) as TableRows }
+    const state = { saved: {} as Saved, tables: (await reader.readTables()) as TableRows, statements: await reader.readStatementCount() }
 
     const run = async ({ request, save }: CompareCase) => {
         const spec = typeof request === 'function' ? request(state.saved) : request
         const response = await sendRequest(server.baseUrl, spec)
         if (save) state.saved = { ...state.saved, ...save(response) }
-        const tables = await reader.readTables()
+        const [tables, statements] = await Promise.all([reader.readTables(), reader.readStatementCount()])
+        const statementCount = statements - state.statements
+        state.statements = statements
         const changes = findChangedRows(state.tables, tables)
         state.tables = tables
-        return { method: spec.method ?? 'GET', response, changes, upstreamRequests: upstream.takeRequests() }
+        return { method: spec.method ?? 'GET', response, changes, statementCount, upstreamRequests: upstream.takeRequests() }
     }
 
     const stop = async () => {
@@ -75,7 +77,12 @@ const findDifferences = ({ intended, normalize = [] }: CompareCase, origin: RunR
         const { status, reason } = intended
         return rust.response.status === status ? [] : [{ field: `status (${reason})`, origin: String(status), rust: String(rust.response.status) }]
     }
+    const statementDifference =
+        rust.response.status < FIRST_ERROR_STATUS && rust.statementCount > origin.statementCount
+            ? [{ field: 'SQL 실행 횟수', origin: String(origin.statementCount), rust: String(rust.statementCount) }]
+            : []
     return [
+        ...statementDifference,
         ...compareResponses(origin.response, rust.response, normalize, origin.method),
         ...compareTables(origin.changes, rust.changes, [...DATABASE_NORMALIZERS, ...normalize]),
         ...compareTables(new Map([['외부 요청', origin.upstreamRequests]]), new Map([['외부 요청', rust.upstreamRequests]]), normalize),
@@ -86,6 +93,7 @@ const runSuite = async (suite: CompareSuite) => {
     await resetDatabases()
     const [origin, rust] = await Promise.all([createSideContext('origin', suite), createSideContext('rust', suite)])
     const failures: { suite: string; name: string; differences: Difference[] }[] = []
+    const statementTotals = { origin: 0, rust: 0 }
     const originResponses: Record<string, CapturedResponse & { upstreamRequests: string[] }> = {}
 
     try {
@@ -93,6 +101,8 @@ const runSuite = async (suite: CompareSuite) => {
             const [originResult, rustResult] = await Promise.all([origin.run(compareCase), rust.run(compareCase)])
             originResponses[compareCase.name] = { ...originResult.response, upstreamRequests: originResult.upstreamRequests }
             const differences = findDifferences(compareCase, originResult, rustResult)
+            statementTotals.origin += originResult.statementCount
+            statementTotals.rust += rustResult.statementCount
             if (differences.length > 0) failures.push({ suite: suite.name, name: compareCase.name, differences })
         }
     } finally {
@@ -100,7 +110,7 @@ const runSuite = async (suite: CompareSuite) => {
     }
 
     await Bun.write(resolve(CACHE_DIR, `origin-${suite.name}.json`), JSON.stringify(originResponses, null, 4))
-    return failures
+    return { failures, statementTotals }
 }
 
 const suites = SUITES.filter(({ name }) => suiteFilters.length === 0 || suiteFilters.includes(name))
@@ -110,9 +120,11 @@ await buildOrigin()
 
 const results = []
 for (const suite of suites) {
-    const failures = await runSuite(suite)
-    results.push({ suite: suite.name, total: suite.cases.length, failures })
-    process.stdout.write(`${suite.name}: ${suite.cases.length}건 중 차이 ${failures.length}건\n`)
+    const { failures, statementTotals } = await runSuite(suite)
+    results.push({ suite: suite.name, total: suite.cases.length, failures, statementTotals })
+    process.stdout.write(
+        `${suite.name}: ${suite.cases.length}건 중 차이 ${failures.length}건 (SQL ${statementTotals.origin} → ${statementTotals.rust}회)\n`,
+    )
     for (const { name, differences } of failures) {
         process.stdout.write(`  [${name}]\n`)
         for (const { field, origin, rust } of differences) {

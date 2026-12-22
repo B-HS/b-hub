@@ -1,0 +1,50 @@
+use axum::{
+    extract::FromRequestParts,
+    http::{HeaderMap, header::AUTHORIZATION, request::Parts},
+};
+
+use crate::{
+    AppState,
+    error::{AppError, Result},
+    token,
+};
+
+/// A device that authenticated with `X-Device-Key` and has quota left.
+pub struct DeviceKey {
+    /// Identifies the device in its log events.
+    pub identity: String,
+}
+
+/// A request made by the scheduler with the shared secret.
+pub struct Scheduler;
+
+impl FromRequestParts<AppState> for DeviceKey {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        let key = header(&parts.headers, "x-device-key").ok_or(AppError::LogDeviceKeyInvalid)?;
+        let identity = state.logs.authenticate_device(key).await?;
+        Ok(Self { identity })
+    }
+}
+
+impl FromRequestParts<AppState> for Scheduler {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        let provided = bearer_token(&parts.headers).or_else(|| header(&parts.headers, "x-cron-secret"));
+        let expected = state.secrets.upload_server.as_deref();
+        match (provided, expected) {
+            (Some(provided), Some(expected)) if token::is_same_secret(provided, expected) => Ok(Self),
+            _ => Err(AppError::Unauthorized),
+        }
+    }
+}
+
+fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok()
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
+}

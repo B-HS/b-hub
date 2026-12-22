@@ -1,6 +1,6 @@
 import { SQL, RedisClient, spawn } from 'bun'
 import { resolve } from 'node:path'
-import { MYSQL_PORT, MYSQL_ROOT_PASSWORD, REDIS_PORT, REPOSITORY_DIR, SIDES, SIDE_CONFIG, type Side } from './config'
+import { MYSQL_PORT, MYSQL_ROOT_PASSWORD, REDIS_PORT, REPOSITORY_DIR, SCHEMA_DATABASE, SIDES, SIDE_CONFIG, type Side } from './config'
 
 const LOG_TABLE = 'log_events'
 
@@ -18,12 +18,19 @@ const runMysql = async (sql: string, database?: string) => {
 
 const readSql = async (name: string) => Bun.file(resolve(REPOSITORY_DIR, 'database', name)).text()
 
+const createDatabaseSql = (database: string) => `
+    DROP DATABASE IF EXISTS ${database};
+    CREATE DATABASE ${database};
+    CREATE USER IF NOT EXISTS ${database} IDENTIFIED BY '${MYSQL_ROOT_PASSWORD}';
+    GRANT ALL ON ${database}.* TO ${database};
+`
+
 export const resetDatabases = async () => {
     const [schema, seed] = await Promise.all([readSql('schema.sql'), readSql('seed.sql')])
     await Promise.all(
         SIDES.map(async (side) => {
             const { database, redisIndex } = SIDE_CONFIG[side]
-            await runMysql(`DROP DATABASE IF EXISTS ${database}; CREATE DATABASE ${database};`)
+            await runMysql(createDatabaseSql(database))
             await runMysql(`SET FOREIGN_KEY_CHECKS = 0;\n${schema}\nSET FOREIGN_KEY_CHECKS = 1;\n${seed}`, database)
             const redis = new RedisClient(`redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`)
             await redis.send('FLUSHDB', [])
@@ -33,14 +40,15 @@ export const resetDatabases = async () => {
 }
 
 export const createDatabaseReader = (side: Side) => {
-    const sql = new SQL(`mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${SIDE_CONFIG[side].database}`, { max: 4 })
+    const { database } = SIDE_CONFIG[side]
+    const sql = new SQL(`mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${SCHEMA_DATABASE}`, { max: 4 })
 
     const readTables = async () => {
         const tables: { name: string }[] =
-            await sql`SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME`
+            await sql`SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = ${database} ORDER BY TABLE_NAME`
         const entries = await Promise.all(
             tables.map(async ({ name }) => {
-                const rows: Record<string, unknown>[] = await sql.unsafe(`SELECT * FROM \`${name}\``)
+                const rows: Record<string, unknown>[] = await sql.unsafe(`SELECT * FROM \`${database}\`.\`${name}\``)
                 const comparableRows = name === LOG_TABLE ? rows.map(({ id: _, ...row }) => row) : rows
                 return [name, comparableRows.map((row) => JSON.stringify(row))] as const
             }),
@@ -48,7 +56,17 @@ export const createDatabaseReader = (side: Side) => {
         return new Map(entries)
     }
 
+    const readStatementCount = async () => {
+        const [row]: { count: string | number }[] = await sql`
+            SELECT COALESCE(SUM(COUNT_STAR), 0) AS count
+            FROM performance_schema.events_statements_summary_by_user_by_event_name
+            WHERE USER = ${database}
+              AND (EVENT_NAME = 'statement/com/Execute' OR EVENT_NAME LIKE 'statement/sql/%')
+              AND EVENT_NAME NOT IN ('statement/sql/set_option', 'statement/sql/prepare_sql', 'statement/sql/execute_sql')`
+        return Number(row?.count ?? 0)
+    }
+
     const close = () => sql.close()
 
-    return { readTables, close }
+    return { readTables, readStatementCount, close }
 }

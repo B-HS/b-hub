@@ -22,7 +22,7 @@ const CONTRACT_HEADERS = [
     'x-ratelimit-limit',
     'x-ratelimit-remaining',
 ]
-const FIRST_ERROR_STATUS = 400
+export const FIRST_ERROR_STATUS = 400
 const NO_CONTENT_STATUS = 204
 const OK_STATUS = 200
 const MAX_REPORTED_LENGTH = 300
@@ -117,11 +117,13 @@ const subtractRows = (rows: string[], removed: string[]) => {
     })
 }
 
+const normalizeRows = (rows: string[] = []) => rows.map((row) => normalizeText(row))
+
 export const findChangedRows = (before: TableRows, after: TableRows): TableRows =>
     new Map(
         [...new Set([...before.keys(), ...after.keys()])].map((table) => {
-            const previous = before.get(table) ?? []
-            const current = after.get(table) ?? []
+            const previous = normalizeRows(before.get(table))
+            const current = normalizeRows(after.get(table))
             return [
                 table,
                 [...subtractRows(previous, current).map((row) => `삭제 ${row}`), ...subtractRows(current, previous).map((row) => `추가 ${row}`)],

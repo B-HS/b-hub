@@ -1,10 +1,10 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::extract::FromRef;
 use better_auth_port::{Auth, AuthConfig};
 use sqlx::{Connection, MySqlPool, mysql::MySqlPoolOptions};
 
-use crate::Config;
+use crate::{Config, logs::Logs};
 
 const MAX_DATABASE_CONNECTIONS: u32 = 20;
 const DATABASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -15,6 +15,13 @@ const TRUSTED_IDLE_TIME: Duration = Duration::from_secs(5);
 pub struct AppState {
     pub database: MySqlPool,
     pub auth: Auth,
+    pub logs: Logs,
+    pub secrets: Arc<Secrets>,
+}
+
+pub struct Secrets {
+    /// Shared with the upload server and the scheduler.
+    pub upload_server: Option<String>,
 }
 
 impl AppState {
@@ -38,6 +45,10 @@ impl AppState {
         };
         Ok(Self {
             auth: Auth::new(auth_config, database.clone()),
+            logs: Logs::new(database.clone(), config.discord_webhook_url.clone()),
+            secrets: Arc::new(Secrets {
+                upload_server: config.upload_server_secret.clone(),
+            }),
             database,
         })
     }

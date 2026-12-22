@@ -1,16 +1,17 @@
 use axum::Json;
-use chrono::{SecondsFormat, Utc};
 use serde::Serialize;
+
+use crate::time::Timestamp;
 
 #[derive(Serialize)]
 pub struct Health {
     status: &'static str,
-    timestamp: String,
+    timestamp: Timestamp,
 }
 
 pub async fn check() -> Json<Health> {
     Json(Health {
         status: "ok",
-        timestamp: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+        timestamp: Timestamp::now(),
     })
 }

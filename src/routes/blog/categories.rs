@@ -1,8 +1,8 @@
 use axum::extract::State;
 use chrono::Utc;
+use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
-use validator::Validate;
 
 use crate::{
     error::Result,
@@ -33,8 +33,9 @@ pub struct CategoryList {
 }
 
 #[derive(Deserialize, Validate)]
+#[garde(allow_unvalidated)]
 pub struct NewCategory {
-    #[validate(length(min = 1, max = 255))]
+    #[garde(length(chars, min = 1, max = 255))]
     category: String,
 }
 
