@@ -17,6 +17,9 @@ const CANCELLED = 'net::ERR_ABORTED'
 /** The browser repeats every failed response in the console. The response itself is judged instead. */
 const REPEATED_FAILURE = /^Failed to load resource: the server responded with a status of/
 
+/** Vercel serves these scripts in production. */
+const VERCEL_SCRIPT = /^404 GET \S+\/_vercel\//
+
 export type StoredMail = { folder: string; flags: string[]; subject: string | null }
 
 export type Stage = {
@@ -83,7 +86,7 @@ export const runScenario = async (
 ) => {
     const problems: string[] = []
     const report = (problem: string) => {
-        if (!allowed.some((pattern) => pattern.test(problem))) problems.push(problem)
+        if (![VERCEL_SCRIPT, ...allowed].some((pattern) => pattern.test(problem))) problems.push(problem)
     }
     const contexts: BrowserContext[] = []
     const openPage = async (as?: ActorName) => {

@@ -14,6 +14,7 @@ const NAMES = [
     'accounts.spotify.com',
     'example.test',
     'www.google.com',
+    'fonts.googleapis.com',
     'lh3.googleusercontent.com',
     '*.r2.cloudflarestorage.com',
 ]

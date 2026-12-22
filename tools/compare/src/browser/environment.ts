@@ -5,6 +5,7 @@ import { CACHE_DIR, CRON_SECRET, ORIGIN_DIR, SIDE_CONFIG, type Side } from '../c
 import { AI_UPSTREAM } from '../cases/ai'
 import { authSuite } from '../cases/auth'
 import { MAILBOX, MAIL_UPSTREAM } from '../cases/mail'
+import { weatherSuite } from '../cases/weather'
 import { connectMailAccounts, resetDatabases } from '../database'
 import { resetMailboxes } from '../mailbox'
 import { buildOrigin, startServer } from '../servers'
@@ -14,6 +15,7 @@ import { UPLOAD_URL, type AppName } from './apps'
 import { createCertificate } from './certificate'
 import { LOCAL_ONLY, run, startFrontend } from './frontends'
 import { UPLOAD_PORT, startGateway } from './gateway'
+import { WEB_RESUME } from './web-resume'
 
 const UPLOAD_SOURCE = 'deploy/upload-server'
 const UPLOAD_DIR = resolve(CACHE_DIR, 'apps/upload-server')
@@ -70,6 +72,14 @@ const SEED_ADMIN_ID = 'compare-user-admin'
 const SEED_PICTURE_ORIGIN = 'https://example.test/admin.png'
 const PICTURE_ORIGIN = 'https://lh3.googleusercontent.com/admin.png'
 
+const toSqlText = (value: unknown) => `'${JSON.stringify(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`
+
+const adjustSeed = (seed: string, ownerId: string) =>
+    [
+        seed.replaceAll(SEED_ADMIN_ID, ownerId).replaceAll(SEED_PICTURE_ORIGIN, PICTURE_ORIGIN),
+        `UPDATE resumes SET data = ${toSqlText(WEB_RESUME)} WHERE type = 'web';`,
+    ].join('\n')
+
 /** The blog only shows the log of its owner, whose id is written in its code. */
 const readOwnerId = async () => {
     const constants = await Bun.file(resolve(ORIGIN_DIR, '../bblog/lib/constants.ts')).text()
@@ -80,10 +90,7 @@ const readOwnerId = async () => {
 
 export const resetData = async () => {
     const ownerId = await readOwnerId()
-    await Promise.all([
-        resetDatabases((seed) => seed.replaceAll(SEED_ADMIN_ID, ownerId).replaceAll(SEED_PICTURE_ORIGIN, PICTURE_ORIGIN)),
-        resetMailboxes(MAILBOX),
-    ])
+    await Promise.all([resetDatabases((seed) => adjustSeed(seed, ownerId)), resetMailboxes(MAILBOX)])
     await connectMailAccounts()
 }
 
@@ -101,7 +108,9 @@ export const startEnvironment = async (side: Side, names: AppName[]) => {
         const files = await createCertificate()
         await resetData()
         if (side === 'origin') await buildOrigin()
-        const upstream = keep(createUpstreamServer(side, [...(authSuite.upstream ?? []), ...MAIL_UPSTREAM, ...AI_UPSTREAM]))
+        const upstream = keep(
+            createUpstreamServer(side, [...(authSuite.upstream ?? []), ...MAIL_UPSTREAM, ...AI_UPSTREAM, ...(weatherSuite.upstream ?? [])]),
+        )
         keep(createSmtpServer(side, upstream.record))
         const hub = keep(await startServer(side, side, { environment: { UPLOAD_SERVER_URL: `${UPLOAD_URL}/upload-blog-image` }, runner: LOCAL_ONLY }))
         const gateway = keep(startGateway(side, files))
