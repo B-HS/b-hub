@@ -1,9 +1,52 @@
+use std::{
+    borrow::Cow,
+    fmt::{self, Display, Formatter},
+};
+
 use axum::{
     Json,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
+
+/// The refusal of a request, with the code that clients of better-auth know it by.
+#[derive(Debug)]
+pub struct Refusal {
+    status: StatusCode,
+    code: &'static str,
+    message: Cow<'static, str>,
+}
+
+impl Refusal {
+    pub(crate) const fn new(status: StatusCode, code: &'static str, message: &'static str) -> Self {
+        Self {
+            status,
+            code,
+            message: Cow::Borrowed(message),
+        }
+    }
+
+    pub(crate) fn unsupported_provider(provider: &str) -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            code: "PROVIDER_NOT_SUPPORTED",
+            message: format!("Provider {provider} is not supported.").into(),
+        }
+    }
+}
+
+impl Display for Refusal {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl From<Refusal> for AuthError {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
@@ -31,6 +74,8 @@ pub enum AuthError {
     AccountNotFound,
     #[error("You can't unlink your last account")]
     LastAccount,
+    #[error("{0}")]
+    Refused(Refusal),
     #[error("Too many requests. Please try again later.")]
     TooManyRequests { retry_after_seconds: u64 },
 }
@@ -64,6 +109,7 @@ impl AuthError {
             Self::FieldNotAllowed(_) => (StatusCode::BAD_REQUEST, Some("FIELD_NOT_ALLOWED")),
             Self::AccountNotFound => (StatusCode::BAD_REQUEST, Some("ACCOUNT_NOT_FOUND")),
             Self::LastAccount => (StatusCode::BAD_REQUEST, Some("FAILED_TO_UNLINK_LAST_ACCOUNT")),
+            Self::Refused(refusal) => (refusal.status, Some(refusal.code)),
             Self::TooManyRequests { .. } => (StatusCode::TOO_MANY_REQUESTS, None),
         }
     }

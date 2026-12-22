@@ -6,9 +6,11 @@ use axum::{
 };
 use maud::{Html, html};
 use sqlx::{FromRow, MySqlPool};
+use strum::IntoEnumIterator;
 
 use crate::{
     AppState,
+    access::{Role, action, resource},
     error::{AppError, Result},
     extract::Id,
     pages::{
@@ -69,9 +71,13 @@ struct UserRow {
     created_at: Timestamp,
 }
 
-async fn users(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn users(AdminPage(page, ..): AdminPage<resource::User, action::List>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
+    let role: Option<Role> = filters.text("role").and_then(|role| role.parse().ok());
+    let role_options: Vec<_> = std::iter::once(("", "전체"))
+        .chain(Role::iter().map(|role| (role.name(), role.name())))
+        .collect();
     let listing = Listing {
         columns: "id, email, name, role, banned, timezone, storage_quota_bytes, created_at",
         from: "user",
@@ -80,8 +86,9 @@ async fn users(AdminPage(page): AdminPage, State(database): State<MySqlPool>) ->
     let (users, total): (Vec<UserRow>, _) = listing
         .fetch(&database, paging, |conditions| {
             conditions.contains(&["email", "name"], filters.text("q"));
-            conditions.when(filters.text("role") == Some("admin"), "role = 'admin'");
-            conditions.when(filters.text("role") == Some("user"), "(role = 'user' OR role IS NULL)");
+            if let Some(role) = role {
+                conditions.when(true, &format!("FIND_IN_SET('{}', COALESCE(role, 'user'))", role.name()));
+            }
             conditions.when(filters.choice("banned") == Some(true), "banned = 1");
             conditions.when(filters.choice("banned") == Some(false), "(banned = 0 OR banned IS NULL)");
         })
@@ -89,7 +96,7 @@ async fn users(AdminPage(page): AdminPage, State(database): State<MySqlPool>) ->
     let content = html! {
         (filter_bar(USERS, filters, &[
             Field::Text { name: "q", label: "검색", hint: "email or name" },
-            Field::Choice { name: "role", label: "Role", options: &[("", "전체"), ("admin", "admin"), ("user", "user/null")] },
+            Field::Choice { name: "role", label: "Role", options: &role_options },
             Field::Choice { name: "banned", label: "Banned", options: &[("", "전체"), ("y", "banned only"), ("n", "unbanned only")] },
             Field::Size(paging),
         ]))
@@ -125,9 +132,10 @@ async fn users(AdminPage(page): AdminPage, State(database): State<MySqlPool>) ->
     Ok(page.show(&heading, &content))
 }
 
-fn role_badge(role: Option<&str>) -> Html {
-    let role = role.unwrap_or("user");
-    badge(if role == "admin" { Tone::Destructive } else { Tone::Secondary }, role)
+fn role_badge(roles: Option<&str>) -> Html {
+    let roles = roles.unwrap_or(Role::User.name());
+    let is_admin = roles.split(',').any(|role| role == Role::Admin.name());
+    badge(if is_admin { Tone::Destructive } else { Tone::Secondary }, roles)
 }
 
 struct UserDetail {
@@ -143,7 +151,11 @@ struct UserDetail {
     created_at: Timestamp,
 }
 
-async fn user(AdminPage(page): AdminPage, State(database): State<MySqlPool>, Id(id): Id<String>) -> Result<Response> {
+async fn user(
+    AdminPage(page, ..): AdminPage<resource::User, action::Get>,
+    State(database): State<MySqlPool>,
+    Id(id): Id<String>,
+) -> Result<Response> {
     let user = sqlx::query_as!(
         UserDetail,
         r#"
@@ -262,7 +274,7 @@ async fn user(AdminPage(page): AdminPage, State(database): State<MySqlPool>, Id(
 
 fn user_settings(page: &Page, user: &UserDetail) -> Html {
     let path = user_path(&user.id);
-    let is_admin = user.role.as_deref() == Some("admin");
+    let roles: Vec<_> = user.role.as_deref().unwrap_or(Role::User.name()).split(',').collect();
     html! {
         div.card {
             h3.card-title-sm { "프로필" }
@@ -289,11 +301,12 @@ fn user_settings(page: &Page, user: &UserDetail) -> Html {
             h3.card-title-sm { "Role 변경" }
             form.form-inline method="post" action={ (path) "/role" } {
                 (page.csrf_field())
-                div.field {
-                    label for="role-sel" { "Role" }
-                    select #role-sel .select name="role" {
-                        option value="admin" selected[is_admin] { "admin" }
-                        option value="user" selected[!is_admin] { "user" }
+                @for role in Role::iter() {
+                    div.field {
+                        label.checkbox-row {
+                            input type="checkbox" name="role" value=(role.name()) checked[roles.contains(&role.name())];
+                            (role.name())
+                        }
                     }
                 }
                 button.btn type="submit" { "저장" }
@@ -331,15 +344,35 @@ fn user_settings(page: &Page, user: &UserDetail) -> Html {
     }
 }
 
-async fn change_role(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id<String>, form: Form) -> Result<Response> {
-    let role = if form.text("role") == Some("admin") { "admin" } else { "user" };
-    sqlx::query!("UPDATE user SET role = ?, updated_at = ? WHERE id = ?", role, Timestamp::now(), id)
+async fn change_role(
+    _: AdminPage<resource::User, action::SetRole>,
+    State(database): State<MySqlPool>,
+    Id(id): Id<String>,
+    form: Form,
+) -> Result<Response> {
+    let path = user_path(&id);
+    let return_to = form.return_to(Site::Admin, &path);
+    let Ok(roles) = form.all("role").map(str::parse).collect::<Result<Vec<Role>, _>>() else {
+        return Ok(finish(return_to, Err(Problem::Validation)));
+    };
+    let roles: Vec<_> = roles.into_iter().map(Role::name).collect();
+    let roles = if roles.is_empty() {
+        Role::User.name().to_owned()
+    } else {
+        roles.join(",")
+    };
+    sqlx::query!("UPDATE user SET role = ?, updated_at = ? WHERE id = ?", roles, Timestamp::now(), id)
         .execute(&database)
         .await?;
-    Ok(finish(form.return_to(Site::Admin, &user_path(&id)), Ok(())))
+    Ok(finish(return_to, Ok(())))
 }
 
-async fn change_ban(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id<String>, form: Form) -> Result<Response> {
+async fn change_ban(
+    _: AdminPage<resource::User, action::Ban>,
+    State(database): State<MySqlPool>,
+    Id(id): Id<String>,
+    form: Form,
+) -> Result<Response> {
     let path = user_path(&id);
     let return_to = form.return_to(Site::Admin, &path);
     let is_banned = form.text("action") == Some("ban");
@@ -367,7 +400,12 @@ async fn change_ban(AdminPage(_): AdminPage, State(database): State<MySqlPool>, 
     Ok(finish(return_to, Ok(())))
 }
 
-async fn change_quota(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id<String>, form: Form) -> Result<Response> {
+async fn change_quota(
+    _: AdminPage<resource::User, action::Update>,
+    State(database): State<MySqlPool>,
+    Id(id): Id<String>,
+    form: Form,
+) -> Result<Response> {
     let path = user_path(&id);
     let return_to = form.return_to(Site::Admin, &path);
     let quota: i64 = form.number("bytes").unwrap_or_default();
@@ -398,7 +436,7 @@ async fn end_session(database: &MySqlPool, id: &str) -> sqlx::Result<()> {
 }
 
 async fn revoke_all_sessions_of_user(
-    AdminPage(_): AdminPage,
+    _: AdminPage<resource::Session, action::Revoke>,
     State(database): State<MySqlPool>,
     Id(id): Id<String>,
     form: Form,
@@ -408,7 +446,7 @@ async fn revoke_all_sessions_of_user(
 }
 
 async fn revoke_session_of_user(
-    AdminPage(_): AdminPage,
+    _: AdminPage<resource::Session, action::Revoke>,
     State(database): State<MySqlPool>,
     Path((id, session_id)): Path<(String, String)>,
     form: Form,
@@ -418,7 +456,7 @@ async fn revoke_session_of_user(
 }
 
 async fn revoke_all_sessions(
-    AdminPage(_): AdminPage,
+    _: AdminPage<resource::Session, action::Revoke>,
     State(database): State<MySqlPool>,
     Id(user_id): Id<String>,
     form: Form,
@@ -427,7 +465,12 @@ async fn revoke_all_sessions(
     Ok(finish(form.return_to(Site::Admin, SESSIONS), Ok(())))
 }
 
-async fn revoke_session(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id<String>, form: Form) -> Result<Response> {
+async fn revoke_session(
+    _: AdminPage<resource::Session, action::Revoke>,
+    State(database): State<MySqlPool>,
+    Id(id): Id<String>,
+    form: Form,
+) -> Result<Response> {
     end_session(&database, &id).await?;
     Ok(finish(form.return_to(Site::Admin, SESSIONS), Ok(())))
 }
@@ -443,7 +486,7 @@ struct SessionRow {
     expires_at: Timestamp,
 }
 
-async fn sessions(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn sessions(AdminPage(page, ..): AdminPage<resource::Session, action::List>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -516,7 +559,7 @@ struct TokenRow {
     created_at: Timestamp,
 }
 
-async fn tokens(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn tokens(AdminPage(page, ..): AdminPage<resource::ApiToken, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -574,7 +617,12 @@ async fn tokens(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -
     Ok(page.show(&heading, &content))
 }
 
-async fn revoke_token(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, form: Form) -> Result<impl IntoResponse> {
+async fn revoke_token(
+    _: AdminPage<resource::ApiToken, action::Delete>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    form: Form,
+) -> Result<impl IntoResponse> {
     sqlx::query!("DELETE FROM api_token WHERE id = ?", id).execute(&database).await?;
     Ok(finish(form.return_to(Site::Admin, TOKENS), Ok(())))
 }
@@ -591,7 +639,7 @@ struct RequestRow {
     created_at: Timestamp,
 }
 
-async fn requests(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn requests(AdminPage(page, ..): AdminPage<resource::Log, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {

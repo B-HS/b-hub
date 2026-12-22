@@ -19,6 +19,7 @@ use super::{
 };
 use crate::{
     AppState,
+    access::{Action, Resource},
     error::{AppError, Result},
     extract::CurrentUser,
     uri::COMPONENT,
@@ -49,7 +50,10 @@ async fn show(
     RawQuery(query): RawQuery,
 ) -> Response {
     let next = next_page(site, query.as_deref());
-    if user.as_ref().is_some_and(|user| site == Site::Manage || user.is_admin()) {
+    if user
+        .as_ref()
+        .is_some_and(|user| site == Site::Manage || user.can(Resource::Dashboard, Action::Read))
+    {
         return see_other(&next);
     }
     let sign_in = |provider: &str| {

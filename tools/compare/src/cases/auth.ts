@@ -18,7 +18,7 @@ const createClientHeaders = () => {
 }
 const createBrowser = createClientHeaders()
 
-const RANDOM: Normalizer[] = [
+export const RANDOM: Normalizer[] = [
     { pattern: /^[A-Za-z0-9]{32}$/g, label: 'random-id' },
     { pattern: /(?<=[?&]state=)[A-Za-z0-9_-]{32}/g, label: 'state' },
     { pattern: /(?<=[?&]code_challenge=)[A-Za-z0-9_-]{43}/g, label: 'challenge' },
@@ -29,7 +29,7 @@ const RANDOM: Normalizer[] = [
     { pattern: /(?<="(?:id|token|user_id|userId)":")[A-Za-z0-9]{32}(?=")/g, label: 'random-id' },
 ]
 
-const createIdToken = (claims: Record<string, unknown>) =>
+export const createIdToken = (claims: Record<string, unknown>) =>
     [JSON.stringify({ alg: 'RS256' }), JSON.stringify(claims), 'signature'].map((part) => Buffer.from(part).toString('base64url')).join('.')
 
 const githubUser = (id: number, email: string | null, extra: Record<string, unknown> = {}) =>
@@ -84,12 +84,12 @@ const UPSTREAM: UpstreamFixture[] = [
     },
 ]
 
-const post = (name: string, path: string, json: unknown, extra: Omit<RequestSpec, 'path'> = {}): CompareCase => ({
+export const post = (name: string, path: string, json: unknown, extra: Omit<RequestSpec, 'path'> = {}): CompareCase => ({
     name,
     request: { method: 'POST', path: `/api/auth${path}`, json, headers: createBrowser(), ...extra },
     normalize: RANDOM,
 })
-const get = (name: string, path: string, extra: Omit<RequestSpec, 'path'> = {}): CompareCase => ({
+export const get = (name: string, path: string, extra: Omit<RequestSpec, 'path'> = {}): CompareCase => ({
     name,
     request: { path: `/api/auth${path}`, headers: createBrowser(), ...extra },
     normalize: RANDOM,
@@ -133,7 +133,7 @@ const withSignedIn = (key: string, { name, normalize }: CompareCase, createReque
         },
     }
 }
-const UNSUPPORTED = { status: 404, reason: '쓰지 않는 better-auth 기능' }
+const UNSUPPORTED = { status: 404, reason: '설정에서 꺼 둔 비밀번호·이메일 기능' }
 
 const flow = (key: string, provider = 'github', extra: Record<string, unknown> = {}) => [
     signIn(key, { provider, callbackURL: `${BLOG}/done`, ...extra }),
@@ -227,9 +227,9 @@ export const authSuite: CompareSuite = {
         get('세션 목록', '/list-sessions', { actor: 'user' }),
         post('세션 하나 끊기', '/revoke-session', { token: 'compare-session-token-stale-0001' }, { actor: 'user' }),
         post('다른 세션 끊기', '/revoke-other-sessions', {}, { actor: 'user' }),
-        { ...get('Google 액세스 토큰', '/account-info', { actor: 'admin' }), intended: UNSUPPORTED },
-        { ...post('액세스 토큰', '/get-access-token', { providerId: 'google' }, { actor: 'admin' }), intended: UNSUPPORTED },
-        { ...post('토큰 갱신', '/refresh-token', { providerId: 'google' }, { actor: 'admin' }), intended: UNSUPPORTED },
+        get('Google 액세스 토큰', '/account-info', { actor: 'admin' }),
+        post('액세스 토큰', '/get-access-token', { providerId: 'google' }, { actor: 'admin' }),
+        post('토큰 갱신', '/refresh-token', { providerId: 'google' }, { actor: 'admin' }),
         post('계정 연결 시작', '/link-social', { provider: 'google', callbackURL: BLOG }, { actor: 'user' }),
         post('오래된 세션으로 연결 해제', '/unlink-account', { accountId: 'compare-account-google' }, { actor: 'admin' }),
         ...[

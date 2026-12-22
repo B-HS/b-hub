@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
 
 use crate::{
+    access::{Action, Resource},
     error::{AppError, Result},
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
     rate_limit::RateLimits,
@@ -76,12 +77,12 @@ pub struct WrittenComment {
     post_id: i32,
 }
 
-/// Limits how fast users may write. Administrators are trusted.
+/// Limits how fast users may write. Moderators are trusted.
 pub async fn limit_writes(user: CurrentUser, State(limits): State<Arc<RateLimits>>, mut request: Request, next: Next) -> Response {
-    let is_admin = user.is_admin();
+    let is_moderator = user.can(Resource::Comment, Action::Write);
     let client = user.0.id.clone();
     request.extensions_mut().insert(user);
-    if is_admin {
+    if is_moderator {
         return next.run(request).await;
     }
     let per_minute = limits.comments_per_minute.count(&client);
@@ -95,8 +96,8 @@ struct Discussion {
     is_open: bool,
 }
 
-/// Finds the discussion of a post that is public. Administrators take part everywhere.
-async fn discussion(database: &MySqlPool, post_id: i32, is_admin: bool) -> Result<Discussion> {
+/// Finds the discussion of a post that is public. Those who may read every post take part everywhere.
+async fn discussion(database: &MySqlPool, post_id: i32, sees_all_posts: bool) -> Result<Discussion> {
     sqlx::query_as!(
         Discussion,
         r#"
@@ -105,7 +106,7 @@ async fn discussion(database: &MySqlPool, post_id: i32, is_admin: bool) -> Resul
         WHERE postId = ? AND (? OR (isPublished AND NOT isHide AND published_at <= ?))
         "#,
         post_id,
-        is_admin,
+        sees_all_posts,
         Timestamp::now()
     )
     .fetch_optional(database)
@@ -118,7 +119,7 @@ pub async fn list(
     State(database): State<MySqlPool>,
     ValidQuery(CommentQuery { post_id }): ValidQuery<CommentQuery>,
 ) -> Result<Success<CommentList>> {
-    let is_admin = user.as_ref().is_some_and(CurrentUser::is_admin);
+    let is_moderator = user.as_ref().is_some_and(|user| user.can(Resource::Comment, Action::Read));
     let user_id = user.map(|user| user.0.id);
     let comments = sqlx::query_as!(
         Comment,
@@ -135,15 +136,15 @@ pub async fn list(
     );
     let ((), mut comments) = tokio::try_join!(
         async {
-            match discussion(&database, post_id, is_admin).await {
-                Err(AppError::BlogPostNotFound) if is_admin => Ok(()),
+            match discussion(&database, post_id, is_moderator).await {
+                Err(AppError::BlogPostNotFound) if is_moderator => Ok(()),
                 result => result.map(drop),
             }
         },
         async { Ok(comments.fetch_all(&database).await?) }
     )?;
     for comment in &mut comments {
-        if comment.is_hide && !is_admin && Some(&comment.user_id) != user_id.as_ref() {
+        if comment.is_hide && !is_moderator && Some(&comment.user_id) != user_id.as_ref() {
             comment.comment.clear();
         }
     }
@@ -155,7 +156,10 @@ pub async fn create(
     State(database): State<MySqlPool>,
     ValidJson(new): ValidJson<NewComment>,
 ) -> Result<Success<CreatedComment>> {
-    if !discussion(&database, new.post_id, user.is_admin()).await?.is_open {
+    if !discussion(&database, new.post_id, user.can(Resource::Post, Action::Read))
+        .await?
+        .is_open
+    {
         return Err(AppError::Forbidden);
     }
     let now = Timestamp::now();
@@ -187,7 +191,7 @@ async fn own_comment(database: &MySqlPool, id: i32, user: &CurrentUser) -> Resul
         ",
         id,
         user.0.id,
-        user.is_admin(),
+        user.can(Resource::Post, Action::Read),
         Timestamp::now()
     )
     .fetch_optional(database)

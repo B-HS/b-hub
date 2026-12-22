@@ -9,6 +9,7 @@ use sqlx::{FromRow, MySqlPool};
 
 use crate::{
     AppState,
+    access::{action, resource},
     blog::{Blog, PostFlag, PostStatus, format_revision},
     error::{AppError, Result},
     extract::Id,
@@ -78,7 +79,7 @@ fn status_condition(status: Option<&str>) -> Option<&'static str> {
     })
 }
 
-async fn posts(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn posts(AdminPage(page, ..): AdminPage<resource::Post, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -227,23 +228,23 @@ async fn toggle(blog: &Blog, id: i32, flag: PostFlag, form: &Form) -> Response {
     finish(form.return_to(Site::Admin, POSTS), outcome)
 }
 
-async fn toggle_published(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, form: Form) -> Response {
+async fn toggle_published(_: AdminPage<resource::Post, action::Write>, State(blog): State<Blog>, Id(id): Id, form: Form) -> Response {
     toggle(&blog, id, PostFlag::Published, &form).await
 }
 
-async fn toggle_hidden(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, form: Form) -> Response {
+async fn toggle_hidden(_: AdminPage<resource::Post, action::Write>, State(blog): State<Blog>, Id(id): Id, form: Form) -> Response {
     toggle(&blog, id, PostFlag::Hidden, &form).await
 }
 
-async fn toggle_notice(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, form: Form) -> Response {
+async fn toggle_notice(_: AdminPage<resource::Post, action::Write>, State(blog): State<Blog>, Id(id): Id, form: Form) -> Response {
     toggle(&blog, id, PostFlag::Notice, &form).await
 }
 
-async fn toggle_comments(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, form: Form) -> Response {
+async fn toggle_comments(_: AdminPage<resource::Post, action::Write>, State(blog): State<Blog>, Id(id): Id, form: Form) -> Response {
     toggle(&blog, id, PostFlag::Comments, &form).await
 }
 
-async fn delete_post(AdminPage(_): AdminPage, State(blog): State<Blog>, Id(id): Id, form: Form) -> Result<Response> {
+async fn delete_post(_: AdminPage<resource::Post, action::Delete>, State(blog): State<Blog>, Id(id): Id, form: Form) -> Result<Response> {
     match blog.delete_post(id).await {
         Ok(_) | Err(AppError::BlogPostNotFound) => Ok(finish(form.return_to(Site::Admin, POSTS), Ok(()))),
         Err(error) => Err(error),
@@ -262,7 +263,7 @@ struct CommentRow {
     created_at: Timestamp,
 }
 
-async fn comments(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn comments(AdminPage(page, ..): AdminPage<resource::Comment, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {
@@ -340,7 +341,12 @@ async fn comments(AdminPage(page): AdminPage, State(database): State<MySqlPool>)
     ))
 }
 
-async fn toggle_comment(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, form: Form) -> Result<Response> {
+async fn toggle_comment(
+    _: AdminPage<resource::Comment, action::Write>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    form: Form,
+) -> Result<Response> {
     sqlx::query!(
         "UPDATE comments SET isHide = NOT isHide, updated_at = ? WHERE commentId = ?",
         Timestamp::now(),
@@ -351,7 +357,12 @@ async fn toggle_comment(AdminPage(_): AdminPage, State(database): State<MySqlPoo
     Ok(finish(form.return_to(Site::Admin, COMMENTS), Ok(())))
 }
 
-async fn delete_comment(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, form: Form) -> Result<Response> {
+async fn delete_comment(
+    _: AdminPage<resource::Comment, action::Delete>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    form: Form,
+) -> Result<Response> {
     sqlx::query!("DELETE FROM comments WHERE commentId = ?", id)
         .execute(&database)
         .await?;
@@ -383,7 +394,10 @@ fn created(outcome: Result<sqlx::mysql::MySqlQueryResult, sqlx::Error>) -> Resul
     }
 }
 
-async fn categories(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn categories(
+    AdminPage(page, ..): AdminPage<resource::Taxonomy, action::Read>,
+    State(database): State<MySqlPool>,
+) -> Result<Response> {
     let categories = sqlx::query!(r#"SELECT categoryId AS id, category, isHide AS "is_hide: bool" FROM categories ORDER BY categoryId"#)
         .fetch_all(&database)
         .await?;
@@ -416,7 +430,7 @@ async fn categories(AdminPage(page): AdminPage, State(database): State<MySqlPool
     ))
 }
 
-async fn create_category(AdminPage(_): AdminPage, State(database): State<MySqlPool>, form: Form) -> Response {
+async fn create_category(_: AdminPage<resource::Taxonomy, action::Write>, State(database): State<MySqlPool>, form: Form) -> Response {
     let Some(name) = form.text("name") else {
         return finish(CATEGORIES, Ok(()));
     };
@@ -426,14 +440,19 @@ async fn create_category(AdminPage(_): AdminPage, State(database): State<MySqlPo
     finish(CATEGORIES, created(inserted))
 }
 
-async fn toggle_category(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, _: Form) -> Result<Response> {
+async fn toggle_category(
+    _: AdminPage<resource::Taxonomy, action::Write>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    _: Form,
+) -> Result<Response> {
     sqlx::query!("UPDATE categories SET isHide = NOT isHide WHERE categoryId = ?", id)
         .execute(&database)
         .await?;
     Ok(finish(CATEGORIES, Ok(())))
 }
 
-async fn tags(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn tags(AdminPage(page, ..): AdminPage<resource::Taxonomy, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let tags = sqlx::query!("SELECT tagId AS id, tag FROM tags ORDER BY tag")
         .fetch_all(&database)
         .await?;
@@ -466,7 +485,7 @@ async fn tags(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> 
     ))
 }
 
-async fn create_tag(AdminPage(_): AdminPage, State(database): State<MySqlPool>, form: Form) -> Response {
+async fn create_tag(_: AdminPage<resource::Taxonomy, action::Write>, State(database): State<MySqlPool>, form: Form) -> Response {
     let Some(tag) = form.text("tag") else {
         return finish(TAGS, Ok(()));
     };
@@ -475,7 +494,12 @@ async fn create_tag(AdminPage(_): AdminPage, State(database): State<MySqlPool>, 
 }
 
 /// Deletes a tag. The database removes it from its posts.
-async fn delete_tag(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, _: Form) -> Result<Response> {
+async fn delete_tag(
+    _: AdminPage<resource::Taxonomy, action::Delete>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    _: Form,
+) -> Result<Response> {
     sqlx::query!("DELETE FROM tags WHERE tagId = ?", id).execute(&database).await?;
     Ok(finish(TAGS, Ok(())))
 }
@@ -494,7 +518,7 @@ struct ImageRow {
     created_at: Timestamp,
 }
 
-async fn images(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn images(AdminPage(page, ..): AdminPage<resource::Image, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -557,7 +581,7 @@ async fn images(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -
 }
 
 async fn delete_image(
-    AdminPage(_): AdminPage,
+    _: AdminPage<resource::Image, action::Delete>,
     State(database): State<MySqlPool>,
     State(storage): State<Storage>,
     Id(id): Id<String>,

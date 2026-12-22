@@ -1,11 +1,18 @@
 import { openPage, submitForm } from '../page-requests'
-import type { CompareCase, CompareSuite } from '../types'
+import type { CompareCase, CompareSuite, Normalizer } from '../types'
 
 const open = (path: string, extra: Partial<CompareCase> = {}) => openPage(`열기 ${path}`, `/admin${path}`, 'admin', extra)
 const submit = (path: string, fields: Record<string, string> = {}, extra: Partial<CompareCase> = {}) =>
     submitForm(`보내기 ${path} ${JSON.stringify(fields)}`, `/admin${path}`, fields, 'admin', extra)
 
+const KNOWN_ROLES = { status: 303, reason: '모르는 역할은 저장하지 않고 알린다' }
 const NUMERIC_ID = { status: 400, reason: '숫자가 아닌 ID 는 400 으로 통일' }
+
+/** The original only knows two roles. */
+const MORE_ROLES: Normalizer[] = [
+    { pattern: /<select[^>]*name="role"[\s\S]*?<\/select>/g, label: 'roles' },
+    { pattern: /<form[^>]*\/role"[\s\S]*?<\/form>/g, label: 'roles' },
+]
 
 const IDENTITY = [
     open(''),
@@ -22,7 +29,7 @@ const IDENTITY = [
     open('/users/compare-user-admin?flash=ok'),
     open('/users/nobody'),
     submit('/users/compare-user-other/role', { role: 'admin' }),
-    submit('/users/compare-user-other/role', { role: 'whatever', returnTo: '/admin/users' }),
+    submit('/users/nobody/role', { role: 'whatever', returnTo: '/admin/users' }, { intended: KNOWN_ROLES }),
     submit('/users/compare-user-other/role', { role: 'user', returnTo: 'https://evil.test' }),
     submit('/users/compare-user-released/ban', { action: 'ban', reason: ' 이유 ', expires: '2036-01-01' }),
     submit('/users/compare-user-released/ban', { action: 'ban', expires: 'someday' }),
@@ -62,5 +69,5 @@ const OBSERVABILITY = [
 export const adminPagesSuite: CompareSuite = {
     name: 'admin-pages',
     mongo: {},
-    cases: [...OBSERVABILITY, ...IDENTITY],
+    cases: [...OBSERVABILITY, ...IDENTITY].map((page) => ({ ...page, normalize: [...(page.normalize ?? []), ...MORE_ROLES] })),
 }

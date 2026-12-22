@@ -9,6 +9,8 @@ use crate::{Auth, AuthError, User, random};
 pub(crate) const SESSION_COOKIE: &str = "session_token";
 const SESSION_DATA_COOKIE: &str = "session_data";
 const DO_NOT_REMEMBER_COOKIE: &str = "dont_remember";
+/// Holds the session of an administrator who looks at the site as somebody else.
+const OWN_SESSION_COOKIE: &str = "admin_session";
 const SESSION_LIFETIME: Duration = Duration::from_hours(7 * 24);
 const SESSION_LIFETIME_DELTA: TimeDelta = TimeDelta::days(7);
 const SESSION_UPDATE_AGE: TimeDelta = TimeDelta::days(1);
@@ -35,6 +37,14 @@ pub struct Session {
 pub struct SessionWithUser {
     pub session: Session,
     pub user: User,
+}
+
+pub(crate) struct NewSession<'a> {
+    pub user_id: &'a str,
+    pub lifetime: TimeDelta,
+    /// The administrator who uses the session to look at the site as the user.
+    pub impersonated_by: Option<&'a str>,
+    pub headers: &'a HeaderMap,
 }
 
 /// The outcome of looking up the session of a request.
@@ -107,23 +117,92 @@ impl Auth {
 
     /// Creates a session for a user who just proved their identity.
     pub(crate) async fn create_session(&self, user_id: &str, headers: &HeaderMap) -> Result<String, AuthError> {
+        let session = self
+            .insert_session(NewSession {
+                user_id,
+                lifetime: SESSION_LIFETIME_DELTA,
+                impersonated_by: None,
+                headers,
+            })
+            .await?;
+        Ok(session.token)
+    }
+
+    pub(crate) async fn insert_session(&self, new: NewSession<'_>) -> Result<Session, AuthError> {
         let now = Utc::now();
-        let token = random::id();
+        let user_agent = new.headers.get(USER_AGENT).and_then(|agent| agent.to_str().ok());
+        let session = Session {
+            id: random::id(),
+            token: random::id(),
+            user_id: new.user_id.to_owned(),
+            expires_at: now + new.lifetime,
+            created_at: now,
+            updated_at: now,
+            ip_address: Some(client_ip(new.headers).unwrap_or_default().to_owned()),
+            user_agent: Some(user_agent.unwrap_or_default().to_owned()),
+            impersonated_by: new.impersonated_by.map(str::to_owned),
+        };
         sqlx::query!(
-            "INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at, ip_address, user_agent)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            random::id(),
-            token,
-            user_id,
-            now + SESSION_LIFETIME_DELTA,
-            now,
-            now,
-            client_ip(headers).unwrap_or_default(),
-            headers.get(USER_AGENT).and_then(|agent| agent.to_str().ok()).unwrap_or_default()
+            "INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at, ip_address, user_agent, impersonated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            session.id,
+            session.token,
+            session.user_id,
+            session.expires_at,
+            session.created_at,
+            session.updated_at,
+            session.ip_address,
+            session.user_agent,
+            session.impersonated_by
         )
         .execute(&self.pool)
         .await?;
-        Ok(token)
+        Ok(session)
+    }
+
+    /// Creates the cookies for looking at the site as somebody else. One of them remembers the own session.
+    pub(crate) fn impersonation_cookies(&self, headers: &HeaderMap, own_token: &str, token: &str) -> [HeaderValue; 4] {
+        let is_temporary = self.config.signed_cookie(headers, DO_NOT_REMEMBER_COOKIE).unwrap_or_default();
+        let own_session = format!("{own_token}:{is_temporary}");
+        [
+            self.config.expired_cookie_header(SESSION_DATA_COOKIE),
+            self.config
+                .signed_cookie_header(OWN_SESSION_COOKIE, &own_session, Some(SESSION_LIFETIME)),
+            self.config.signed_cookie_header(SESSION_COOKIE, token, None),
+            self.config.signed_cookie_header(DO_NOT_REMEMBER_COOKIE, "true", None),
+        ]
+    }
+
+    /// Finds the session that a user had before impersonating somebody else, with the cookies that restore it.
+    pub(crate) async fn own_session(
+        &self,
+        headers: &HeaderMap,
+        user_id: &str,
+    ) -> Result<Option<(SessionWithUser, [HeaderValue; 3])>, AuthError> {
+        let Some(cookie) = self.config.signed_cookie(headers, OWN_SESSION_COOKIE) else {
+            return Ok(None);
+        };
+        let (token, is_temporary) = cookie.split_once(':').unwrap_or((&cookie, ""));
+        let found = self.find_session(token).await?;
+        let Some(own) = found.filter(|own| own.user.id == user_id && own.session.expires_at > Utc::now()) else {
+            return Ok(None);
+        };
+        let restored = if is_temporary.is_empty() {
+            [
+                self.session_cookie(token),
+                self.config.expired_cookie_header(DO_NOT_REMEMBER_COOKIE),
+            ]
+        } else {
+            [
+                self.config.signed_cookie_header(SESSION_COOKIE, token, None),
+                self.config.signed_cookie_header(DO_NOT_REMEMBER_COOKIE, "true", None),
+            ]
+        };
+        let [session, temporary] = restored;
+        Ok(Some((
+            own,
+            [session, temporary, self.config.expired_cookie_header(OWN_SESSION_COOKIE)],
+        )))
     }
 
     /// Ends the session of a request and returns the cookies that make the browser forget it.
@@ -142,14 +221,13 @@ impl Auth {
         [SESSION_COOKIE, SESSION_DATA_COOKIE, DO_NOT_REMEMBER_COOKIE].map(|name| self.config.expired_cookie_header(name))
     }
 
-    /// Lists the sessions of a user that have not expired.
+    /// Lists the sessions of a user, including those that have expired.
     pub(crate) async fn sessions(&self, user_id: &str) -> Result<Vec<Session>, AuthError> {
         Ok(sqlx::query_as!(
             Session,
             "SELECT id, token, user_id, expires_at, created_at, updated_at, ip_address, user_agent, impersonated_by
-             FROM session WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC, id",
-            user_id,
-            Utc::now()
+             FROM session WHERE user_id = ? ORDER BY created_at DESC, id",
+            user_id
         )
         .fetch_all(&self.pool)
         .await?)
@@ -170,7 +248,7 @@ impl Auth {
         Ok(())
     }
 
-    async fn delete_session(&self, token: &str) -> Result<(), AuthError> {
+    pub(crate) async fn delete_session(&self, token: &str) -> Result<(), AuthError> {
         sqlx::query!("DELETE FROM session WHERE token = ?", token)
             .execute(&self.pool)
             .await?;

@@ -3,13 +3,14 @@ use axum::{
     body::Bytes,
     extract::{Path, Query, Request, State},
     http::{
-        HeaderMap, HeaderValue, Method, StatusCode,
+        HeaderMap, HeaderValue, Method, StatusCode, Uri,
         header::{CACHE_CONTROL, LOCATION, PRAGMA, SET_COOKIE},
     },
     middleware::{Next, from_fn_with_state},
     response::{AppendHeaders, IntoResponse, Response},
     routing::{get, post},
 };
+use chrono::Utc;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use url::Url;
@@ -17,8 +18,11 @@ use url::Url;
 use crate::{
     Auth, AuthError, Session, SignIn, SignInRequest,
     account::LinkedAccount,
+    admin,
+    error::Refusal,
     oauth::{Callback, Link},
     session::{Lookup, client_ip},
+    tokens,
     user::UserChanges,
 };
 
@@ -37,6 +41,9 @@ pub fn router<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
         .route("/revoke-session", post(revoke_session))
         .route("/revoke-sessions", post(revoke_sessions))
         .route("/revoke-other-sessions", post(revoke_other_sessions))
+        .route("/update-session", post(update_session))
+        .merge(tokens::router())
+        .merge(admin::router())
         .route("/ok", get(async || Json(Health { ok: true })))
         .route("/error", get(explain_error))
         .layer(from_fn_with_state(auth.clone(), protect))
@@ -76,14 +83,21 @@ struct Redirect {
 
 const DONE: Json<Done> = Json(Done { status: true });
 
-fn set_cookies(cookies: impl IntoIterator<Item = HeaderValue>) -> AppendHeaders<Vec<(axum::http::HeaderName, HeaderValue)>> {
+pub(crate) fn set_cookies(cookies: impl IntoIterator<Item = HeaderValue>) -> AppendHeaders<Vec<(axum::http::HeaderName, HeaderValue)>> {
     AppendHeaders(cookies.into_iter().map(|cookie| (SET_COOKIE, cookie)).collect())
 }
 
 /// Reads a JSON body. Clients of better-auth leave it out when there is nothing to say.
-fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, AuthError> {
+pub(crate) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, AuthError> {
     let body = if body.trim_ascii().is_empty() { b"{}" } else { body };
     serde_json::from_slice(body).map_err(|error| AuthError::InvalidInput(error.to_string()))
+}
+
+pub(crate) fn parse_query<T: DeserializeOwned>(uri: &Uri) -> Result<T, AuthError> {
+    match Query::try_from_uri(uri) {
+        Ok(Query(query)) => Ok(query),
+        Err(rejection) => Err(AuthError::InvalidInput(rejection.body_text())),
+    }
 }
 
 #[derive(Deserialize)]
@@ -206,7 +220,16 @@ async fn update_user(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) 
 
 async fn list_sessions(State(auth): State<Auth>, headers: HeaderMap) -> Result<Json<Vec<Session>>, AuthError> {
     let current = auth.require_fresh_session(&headers).await?;
-    Ok(Json(auth.sessions(&current.user.id).await?))
+    let mut sessions = auth.sessions(&current.user.id).await?;
+    let now = Utc::now();
+    sessions.retain(|session| session.impersonated_by.is_none() && session.expires_at > now);
+    Ok(Json(sessions))
+}
+
+/// Sessions have no fields that clients may change.
+async fn update_session(State(auth): State<Auth>, headers: HeaderMap) -> Result<(), AuthError> {
+    auth.require_session(&headers).await?;
+    Err(Refusal::new(StatusCode::BAD_REQUEST, "NO_FIELDS_TO_UPDATE", "No fields to update").into())
 }
 
 #[derive(Deserialize)]

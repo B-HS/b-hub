@@ -10,6 +10,7 @@ use sqlx::{FromRow, MySqlPool};
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::Result,
     extract::Id,
     logs::Logs,
@@ -59,7 +60,7 @@ fn severity_badge(severity: i32) -> Html {
     badge(tone, label)
 }
 
-async fn events(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn events(AdminPage(page, ..): AdminPage<resource::Log, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let page = page.saying("해소 처리되었습니다.");
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
@@ -137,7 +138,12 @@ async fn events(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -
     Ok(page.show(&heading, &content))
 }
 
-async fn resolve_event(AdminPage(_): AdminPage, State(logs): State<Logs>, Id(id): Id<i64>, form: Form) -> Result<Response> {
+async fn resolve_event(
+    _: AdminPage<resource::Log, action::Write>,
+    State(logs): State<Logs>,
+    Id(id): Id<i64>,
+    form: Form,
+) -> Result<Response> {
     logs.resolve(id, Timestamp::now()).await?;
     Ok(finish(form.return_to(Site::Admin, EVENTS), Ok(())))
 }
@@ -173,7 +179,10 @@ fn new_token_form(page: &Page) -> Html {
     }
 }
 
-async fn tokens(AdminPage(mut page): AdminPage, State(metrics): State<Option<SharedMetrics>>) -> Result<Response> {
+async fn tokens(
+    AdminPage(mut page, ..): AdminPage<resource::Metrics, action::Read>,
+    State(metrics): State<Option<SharedMetrics>>,
+) -> Result<Response> {
     let secret = page.take_revealed(TOKENS);
     let tokens = match &metrics {
         Some(metrics) => metrics.tokens().await?,
@@ -228,7 +237,11 @@ async fn tokens(AdminPage(mut page): AdminPage, State(metrics): State<Option<Sha
     Ok(page.show(&heading, &content))
 }
 
-async fn create_token(AdminPage(_): AdminPage, State(metrics): State<Option<SharedMetrics>>, form: Form) -> Result<Response> {
+async fn create_token(
+    _: AdminPage<resource::Metrics, action::Write>,
+    State(metrics): State<Option<SharedMetrics>>,
+    form: Form,
+) -> Result<Response> {
     let Some(metrics) = metrics else {
         return Ok(finish(TOKENS, Err(Problem::NotConfigured)));
     };
@@ -249,7 +262,12 @@ async fn create_token(AdminPage(_): AdminPage, State(metrics): State<Option<Shar
     Ok(reveal(TOKENS, &secret))
 }
 
-async fn revoke_token(AdminPage(_): AdminPage, State(metrics): State<Option<SharedMetrics>>, Id(id): Id, _: Form) -> Result<Response> {
+async fn revoke_token(
+    _: AdminPage<resource::Metrics, action::Delete>,
+    State(metrics): State<Option<SharedMetrics>>,
+    Id(id): Id,
+    _: Form,
+) -> Result<Response> {
     let Some(metrics) = metrics else {
         return Ok(finish(TOKENS, Err(Problem::NotConfigured)));
     };

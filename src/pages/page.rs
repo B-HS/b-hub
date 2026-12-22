@@ -1,3 +1,5 @@
+use std::marker::PhantomData;
+
 use axum::{
     body::Bytes,
     extract::{FromRequest, FromRequestParts, OriginalUri, Request},
@@ -16,6 +18,7 @@ use url::form_urlencoded;
 use super::{csrf, filters::Filters};
 use crate::{
     AppState,
+    access::{self, Action as Deed, Resource, Stands},
     error::{AppError, ErrorReport, Result},
     extract::CurrentUser,
     uri::COMPONENT,
@@ -29,114 +32,156 @@ const REVEAL_COOKIE: &str = "hub_reveal";
 const REVEAL_SECONDS: u32 = 60;
 const THEME_SECONDS: u32 = 365 * 24 * 60 * 60;
 
-type Navigation = &'static [(&'static str, &'static [(&'static str, &'static str)])];
+type Navigation = &'static [(&'static str, &'static [Link])];
+
+/// A page in the navigation.
+struct Link {
+    path: &'static str,
+    label: &'static str,
+    /// What the page shows. Links are hidden from those who may not see it.
+    resource: Option<Resource>,
+}
+
+impl Link {
+    const fn to(path: &'static str, label: &'static str, resource: Resource) -> Self {
+        Self {
+            path,
+            label,
+            resource: Some(resource),
+        }
+    }
+
+    /// Links to a page with what belongs to the user.
+    const fn own(path: &'static str, label: &'static str) -> Self {
+        Self {
+            path,
+            label,
+            resource: None,
+        }
+    }
+}
 
 const ADMIN_NAVIGATION: Navigation = &[
-    ("Overview", &[("/admin", "Dashboard")]),
+    ("Overview", &[Link::to("/admin", "Dashboard", Resource::Dashboard)]),
     (
         "Identity",
         &[
-            ("/admin/users", "Users"),
-            ("/admin/sessions", "Sessions"),
-            ("/admin/api/tokens", "API Tokens"),
-            ("/admin/api/logs", "Request Logs"),
+            Link::to("/admin/users", "Users", Resource::User),
+            Link::to("/admin/sessions", "Sessions", Resource::Session),
+            Link::to("/admin/api/tokens", "API Tokens", Resource::ApiToken),
+            Link::to("/admin/api/logs", "Request Logs", Resource::Log),
         ],
     ),
     (
         "Blog",
         &[
-            ("/admin/blog/posts", "Posts"),
-            ("/admin/blog/comments", "Comments"),
-            ("/admin/blog/categories", "Categories"),
-            ("/admin/blog/tags", "Tags"),
-            ("/admin/blog/images", "Images"),
-            ("/admin/blog/tools", "Tools"),
+            Link::to("/admin/blog/posts", "Posts", Resource::Post),
+            Link::to("/admin/blog/comments", "Comments", Resource::Comment),
+            Link::to("/admin/blog/categories", "Categories", Resource::Taxonomy),
+            Link::to("/admin/blog/tags", "Tags", Resource::Taxonomy),
+            Link::to("/admin/blog/images", "Images", Resource::Image),
+            Link::to("/admin/blog/tools", "Tools", Resource::Site),
         ],
     ),
-    ("Social", &[("/admin/messages", "Messages"), ("/admin/messages/follows", "Follows")]),
+    (
+        "Social",
+        &[
+            Link::to("/admin/messages", "Messages", Resource::Message),
+            Link::to("/admin/messages/follows", "Follows", Resource::Message),
+        ],
+    ),
     (
         "Weather",
         &[
-            ("/admin/weather/keys", "API Keys"),
-            ("/admin/weather/logs", "Request Logs"),
-            ("/admin/weather/cache", "Forecast Cache"),
+            Link::to("/admin/weather/keys", "API Keys", Resource::Weather),
+            Link::to("/admin/weather/logs", "Request Logs", Resource::Weather),
+            Link::to("/admin/weather/cache", "Forecast Cache", Resource::Weather),
         ],
     ),
     (
         "Mail",
         &[
-            ("/admin/mail/accounts", "Accounts"),
-            ("/admin/mail/sync-sessions", "Sync Sessions"),
-            ("/admin/mail/sync-logs", "Sync Logs"),
-            ("/admin/mail/messages", "Messages"),
-            ("/admin/mail/uploads", "Uploads"),
+            Link::to("/admin/mail/accounts", "Accounts", Resource::Mail),
+            Link::to("/admin/mail/sync-sessions", "Sync Sessions", Resource::Mail),
+            Link::to("/admin/mail/sync-logs", "Sync Logs", Resource::Mail),
+            Link::to("/admin/mail/messages", "Messages", Resource::Mail),
+            Link::to("/admin/mail/uploads", "Uploads", Resource::Mail),
         ],
     ),
     (
         "Spotify",
         &[
-            ("/admin/spotify/accounts", "Accounts"),
-            ("/admin/spotify/keys", "API Keys"),
-            ("/admin/spotify/widget-tokens", "Widget Tokens"),
+            Link::to("/admin/spotify/accounts", "Accounts", Resource::Spotify),
+            Link::to("/admin/spotify/keys", "API Keys", Resource::Spotify),
+            Link::to("/admin/spotify/widget-tokens", "Widget Tokens", Resource::Spotify),
         ],
     ),
     (
         "AI",
         &[
-            ("/admin/ai/providers", "Providers"),
-            ("/admin/ai/sessions", "Sessions"),
-            ("/admin/ai/prompts", "Prompts"),
+            Link::to("/admin/ai/providers", "Providers", Resource::Ai),
+            Link::to("/admin/ai/sessions", "Sessions", Resource::Ai),
+            Link::to("/admin/ai/prompts", "Prompts", Resource::Ai),
         ],
     ),
     (
         "Observability",
-        &[("/admin/logs", "Log Events"), ("/admin/metrics/tokens", "Metrics Tokens")],
+        &[
+            Link::to("/admin/logs", "Log Events", Resource::Log),
+            Link::to("/admin/metrics/tokens", "Metrics Tokens", Resource::Metrics),
+        ],
     ),
     (
         "Other",
         &[
-            ("/admin/resumes", "Resumes"),
-            ("/admin/calendar/events", "Calendar Events"),
-            ("/admin/calendar/groups", "Calendar Groups"),
-            ("/admin/calendar/subscriptions", "Calendar Subs"),
-            ("/admin/calendar/deleted", "Calendar Tombstones"),
-            ("/admin/drive/assets", "Drive Assets"),
-            ("/admin/drive/folders", "Drive Folders"),
-            ("/admin/drive/lifecycle-logs", "Drive Lifecycle"),
+            Link::to("/admin/resumes", "Resumes", Resource::Resume),
+            Link::to("/admin/calendar/events", "Calendar Events", Resource::Calendar),
+            Link::to("/admin/calendar/groups", "Calendar Groups", Resource::Calendar),
+            Link::to("/admin/calendar/subscriptions", "Calendar Subs", Resource::Calendar),
+            Link::to("/admin/calendar/deleted", "Calendar Tombstones", Resource::Calendar),
+            Link::to("/admin/drive/assets", "Drive Assets", Resource::Drive),
+            Link::to("/admin/drive/folders", "Drive Folders", Resource::Drive),
+            Link::to("/admin/drive/lifecycle-logs", "Drive Lifecycle", Resource::Drive),
         ],
     ),
 ];
 const MANAGE_NAVIGATION: Navigation = &[
-    ("Overview", &[("/manage", "Overview")]),
+    ("Overview", &[Link::own("/manage", "Overview")]),
     (
         "Mail",
         &[
-            ("/manage/mail/accounts", "Accounts"),
-            ("/manage/mail/messages", "Messages"),
-            ("/manage/mail/sync", "Sync"),
+            Link::own("/manage/mail/accounts", "Accounts"),
+            Link::own("/manage/mail/messages", "Messages"),
+            Link::own("/manage/mail/sync", "Sync"),
         ],
     ),
     (
         "Calendar",
         &[
-            ("/manage/calendar/events", "Events"),
-            ("/manage/calendar/groups", "Groups"),
-            ("/manage/calendar/subscription", "Subscription"),
+            Link::own("/manage/calendar/events", "Events"),
+            Link::own("/manage/calendar/groups", "Groups"),
+            Link::own("/manage/calendar/subscription", "Subscription"),
         ],
     ),
-    ("Drive", &[("/manage/drive/folders", "Folders"), ("/manage/drive/assets", "Assets")]),
-    ("Resume", &[("/manage/resume", "Resumes")]),
+    (
+        "Drive",
+        &[
+            Link::own("/manage/drive/folders", "Folders"),
+            Link::own("/manage/drive/assets", "Assets"),
+        ],
+    ),
+    ("Resume", &[Link::own("/manage/resume", "Resumes")]),
     (
         "Spotify",
         &[
-            ("/manage/spotify/accounts", "Accounts"),
-            ("/manage/spotify/keys", "API Keys"),
-            ("/manage/spotify/widget-tokens", "Widget Tokens"),
+            Link::own("/manage/spotify/accounts", "Accounts"),
+            Link::own("/manage/spotify/keys", "API Keys"),
+            Link::own("/manage/spotify/widget-tokens", "Widget Tokens"),
         ],
     ),
-    ("AI", &[("/manage/ai/providers", "Providers")]),
-    ("Access", &[("/manage/tokens", "API Tokens")]),
-    ("Weather", &[("/manage/weather/keys", "API Keys")]),
+    ("AI", &[Link::own("/manage/ai/providers", "Providers")]),
+    ("Access", &[Link::own("/manage/tokens", "API Tokens")]),
+    ("Weather", &[Link::own("/manage/weather/keys", "API Keys")]),
 ];
 
 /// The two groups of pages: one for administrators, and one where users manage what belongs to them.
@@ -279,8 +324,8 @@ pub struct Page {
     saved_message: &'static str,
 }
 
-/// A page that only administrators may see. Everyone else is sent to the login.
-pub struct AdminPage(pub Page);
+/// A page about users and their data. Only those with the permission may open it, and visitors are sent to the login.
+pub struct AdminPage<R, A>(pub Page, pub PhantomData<(R, A)>);
 
 /// A page for every signed-in user.
 pub struct ManagePage(pub Page);
@@ -418,9 +463,6 @@ impl Page {
             return Err(see_other(&format!("{}/login?next={next}", site.root())));
         };
         parts.extensions.insert(user.clone());
-        if site == Site::Admin && !user.is_admin() {
-            return Err(forbidden(&user.0));
-        }
         let theme = read_cookie(&parts.headers, site.theme_cookie());
         Ok(Self {
             site,
@@ -432,6 +474,10 @@ impl Page {
             forgets_revealed_at: None,
             saved_message: SAVED,
         })
+    }
+
+    pub fn can(&self, resource: Resource, action: Deed) -> bool {
+        access::allows(self.user.role.as_deref(), resource, action)
     }
 
     /// Changes what the page says after an action has succeeded.
@@ -532,16 +578,23 @@ impl Page {
         response
     }
 
+    fn may_open(&self, link: &Link) -> bool {
+        link.resource.is_none_or(|resource| self.can(resource, resource.viewing()))
+    }
+
     fn sidebar(&self, current: &str) -> Html {
         let root = self.site.root();
         html! {
             aside.sidebar aria-label={ (self.site.name()) " navigation" } {
                 a.sidebar-brand href=(root) { (self.site.brand()) }
                 @for (title, links) in self.site.navigation() {
-                    div {
-                        div.sidebar-group { (title) }
-                        @for (path, label) in *links {
-                            a.sidebar-link.active[is_active(current, path, root)] href=(path) { (label) }
+                    @let links: Vec<_> = links.iter().filter(|link| self.may_open(link)).collect();
+                    @if !links.is_empty() {
+                        div {
+                            div.sidebar-group { (title) }
+                            @for Link { path, label, .. } in links {
+                                a.sidebar-link.active[is_active(current, path, root)] href=(path) { (label) }
+                            }
                         }
                     }
                 }
@@ -586,11 +639,16 @@ fn parents(heading: &Heading<'_>) -> Html {
     }
 }
 
-impl FromRequestParts<AppState> for AdminPage {
+impl<R: Stands<Resource>, A: Stands<Deed>> FromRequestParts<AppState> for AdminPage<R, A> {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        Page::open(parts, state, Site::Admin).await.map(Self)
+        const { assert!(R::FOR.has(A::FOR), "nobody can do this to the resource") };
+        let page = Page::open(parts, state, Site::Admin).await?;
+        if !page.can(R::FOR, A::FOR) {
+            return Err(forbidden(&page.user));
+        }
+        Ok(Self(page, PhantomData))
     }
 }
 
@@ -615,6 +673,11 @@ impl Form {
     pub fn raw(&self, name: &str) -> Option<&str> {
         let (_, value) = self.0.iter().find(|(key, _)| key == name)?;
         Some(value)
+    }
+
+    /// Reads a field that may be sent several times, such as a group of checkboxes.
+    pub fn all(&self, name: &str) -> impl Iterator<Item = &str> {
+        self.0.iter().filter(move |(key, _)| key == name).map(|(_, value)| value.trim())
     }
 
     pub fn number<T: std::str::FromStr>(&self, name: &str) -> Option<T> {

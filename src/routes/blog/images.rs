@@ -8,9 +8,10 @@ use uuid::Uuid;
 
 use crate::{
     UploadServer,
+    access::{action, resource},
     blog::{UploadToken, UploadTokens, image_key},
     error::{AppError, Result},
-    extract::{AdminUser, CurrentUser, Id, ValidJson},
+    extract::{CurrentUser, Id, Permitted, ValidJson},
     response::Success,
     storage::Storage,
     time::Timestamp,
@@ -77,7 +78,11 @@ pub struct DeletedImage {
 }
 
 /// Lists the images that can be used in posts, which are those that no message contains.
-pub async fn list(_: AdminUser, State(database): State<MySqlPool>, State(storage): State<Storage>) -> Result<Success<ImageList>> {
+pub async fn list(
+    _: Permitted<resource::Image, action::Read>,
+    State(database): State<MySqlPool>,
+    State(storage): State<Storage>,
+) -> Result<Success<ImageList>> {
     let rows = sqlx::query!(
         "
         SELECT id, r2_key, mime_type, size_bytes, width, height, created_at
@@ -105,7 +110,7 @@ pub async fn list(_: AdminUser, State(database): State<MySqlPool>, State(storage
 }
 
 pub async fn prepare(
-    _: AdminUser,
+    _: Permitted<resource::Image, action::Write>,
     CurrentUser(user): CurrentUser,
     State(upload_server): State<Arc<UploadServer>>,
 ) -> Result<Success<Upload>> {
@@ -160,7 +165,7 @@ pub async fn complete(
 }
 
 pub async fn remove(
-    _: AdminUser,
+    _: Permitted<resource::Image, action::Delete>,
     State(database): State<MySqlPool>,
     State(storage): State<Storage>,
     Id(id): Id<String>,

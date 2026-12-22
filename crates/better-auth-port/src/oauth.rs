@@ -9,6 +9,7 @@ use url::Url;
 
 use crate::{
     Auth, AuthError, ProviderId,
+    access::DEFAULT_ROLE,
     provider::{AuthorizationRequest, Profile, Tokens},
     random,
 };
@@ -18,8 +19,8 @@ const STATE_COOKIE_LIFETIME: Duration = Duration::from_mins(5);
 const STATE_LIFETIME: TimeDelta = TimeDelta::minutes(10);
 const STATE_LENGTH: usize = 32;
 const CODE_VERIFIER_LENGTH: usize = 128;
-const DEFAULT_ROLE: &str = "user";
-const BANNED_MESSAGE: &str = "You have been banned from this application. Please contact support if you believe this is an error.";
+pub(crate) const BANNED_MESSAGE: &str =
+    "You have been banned from this application. Please contact support if you believe this is an error.";
 
 /// Asks to sign in with a provider.
 #[derive(Debug, Deserialize)]
@@ -333,16 +334,18 @@ impl Auth {
     }
 
     /// Stores new tokens. Providers do not repeat a refresh token that is still valid, so missing ones are kept.
-    async fn update_tokens(&self, account_id: &str, tokens: &Tokens) -> Result<(), AuthError> {
+    pub(crate) async fn update_tokens(&self, account_id: &str, tokens: &Tokens) -> Result<(), AuthError> {
         sqlx::query!(
             "UPDATE account
              SET access_token = COALESCE(?, access_token), refresh_token = COALESCE(?, refresh_token),
-                 id_token = COALESCE(?, id_token), access_token_expires_at = COALESCE(?, access_token_expires_at), updated_at = ?
+                 id_token = COALESCE(?, id_token), access_token_expires_at = COALESCE(?, access_token_expires_at),
+                 refresh_token_expires_at = COALESCE(?, refresh_token_expires_at), updated_at = ?
              WHERE id = ?",
             tokens.access_token,
             tokens.refresh_token,
             tokens.id_token,
             tokens.access_token_expires_at,
+            tokens.refresh_token_expires_at,
             Utc::now(),
             account_id
         )
@@ -363,7 +366,7 @@ impl Auth {
     }
 
     /// Checks whether a user is banned, lifting bans that have run out.
-    async fn is_banned(&self, user_id: &str) -> Result<bool, AuthError> {
+    pub(crate) async fn is_banned(&self, user_id: &str) -> Result<bool, AuthError> {
         let user = sqlx::query!(r#"SELECT banned AS "banned: bool", ban_expires FROM user WHERE id = ?"#, user_id)
             .fetch_one(&self.pool)
             .await?;
@@ -406,8 +409,8 @@ async fn insert_account<'e>(
     let now = Utc::now();
     sqlx::query!(
         "INSERT INTO account (id, account_id, provider_id, user_id, access_token, refresh_token, id_token, access_token_expires_at,
-                              scope, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                              refresh_token_expires_at, scope, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         random::id(),
         account_id,
         provider.as_str(),
@@ -416,6 +419,7 @@ async fn insert_account<'e>(
         tokens.refresh_token,
         tokens.id_token,
         tokens.access_token_expires_at,
+        tokens.refresh_token_expires_at,
         tokens.scope,
         now,
         now

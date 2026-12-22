@@ -1,3 +1,5 @@
+use std::marker::PhantomData;
+
 use axum::{
     extract::{FromRequestParts, OptionalFromRequestParts},
     http::request::Parts,
@@ -6,10 +8,9 @@ use better_auth_port::User;
 
 use crate::{
     AppState,
+    access::{self, Action, Resource, Stands},
     error::{AppError, Result},
 };
-
-const ADMIN_ROLE: &str = "admin";
 
 /// The signed-in user. Use `Option<CurrentUser>` where signing in is optional.
 ///
@@ -17,12 +18,12 @@ const ADMIN_ROLE: &str = "admin";
 #[derive(Clone)]
 pub struct CurrentUser(pub User);
 
-/// Proof that the request was made by an administrator.
-pub struct AdminUser;
+/// Proof that the request was made by somebody who may do something, as in `Permitted<resource::Post, action::Write>`.
+pub struct Permitted<R, A>(PhantomData<(R, A)>);
 
 impl CurrentUser {
-    pub fn is_admin(&self) -> bool {
-        self.0.role.as_deref() == Some(ADMIN_ROLE)
+    pub fn can(&self, resource: Resource, action: Action) -> bool {
+        access::allows(self.0.role.as_deref(), resource, action)
     }
 }
 
@@ -48,14 +49,15 @@ impl FromRequestParts<AppState> for CurrentUser {
     }
 }
 
-impl FromRequestParts<AppState> for AdminUser {
+impl<R: Stands<Resource>, A: Stands<Action>> FromRequestParts<AppState> for Permitted<R, A> {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        const { assert!(R::FOR.has(A::FOR), "nobody can do this to the resource") };
         let user = <CurrentUser as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
-        if !user.is_admin() {
+        if !user.can(R::FOR, A::FOR) {
             return Err(AppError::Forbidden);
         }
-        Ok(Self)
+        Ok(Self(PhantomData))
     }
 }

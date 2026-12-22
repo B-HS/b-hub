@@ -9,6 +9,7 @@ use sqlx::{FromRow, MySqlPool};
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::{AppError, Result},
     extract::Id,
     pages::{
@@ -42,7 +43,7 @@ struct ResumeRow {
     created_at: Timestamp,
 }
 
-async fn resumes(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn resumes(AdminPage(page, ..): AdminPage<resource::Resume, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(20, 100);
     let listing = Listing {
@@ -106,7 +107,11 @@ async fn resumes(AdminPage(page): AdminPage, State(database): State<MySqlPool>) 
     ))
 }
 
-async fn resume(AdminPage(page): AdminPage, State(database): State<MySqlPool>, Id(id): Id) -> Result<Response> {
+async fn resume(
+    AdminPage(page, ..): AdminPage<resource::Resume, action::Read>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+) -> Result<Response> {
     let resume = sqlx::query!(
         "
         SELECT user_id, type AS kind, title, JSON_PRETTY(data) AS `data!: String`, is_public AS `is_public: bool`,
@@ -151,7 +156,12 @@ async fn resume(AdminPage(page): AdminPage, State(database): State<MySqlPool>, I
     Ok(page.show(&heading, &content))
 }
 
-async fn toggle(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, form: Form) -> Result<Response> {
+async fn toggle(
+    _: AdminPage<resource::Resume, action::Write>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    form: Form,
+) -> Result<Response> {
     sqlx::query!(
         "UPDATE resumes SET is_public = NOT is_public, updated_at = ? WHERE id = ?",
         Timestamp::now(),
@@ -162,7 +172,12 @@ async fn toggle(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(i
     Ok(finish(form.return_to(Site::Admin, RESUMES), Ok(())))
 }
 
-async fn delete(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Id(id): Id, form: Form) -> Result<Response> {
+async fn delete(
+    _: AdminPage<resource::Resume, action::Delete>,
+    State(database): State<MySqlPool>,
+    Id(id): Id,
+    form: Form,
+) -> Result<Response> {
     sqlx::query!("DELETE FROM resumes WHERE id = ?", id).execute(&database).await?;
     Ok(finish(form.return_to(Site::Admin, RESUMES), Ok(())))
 }

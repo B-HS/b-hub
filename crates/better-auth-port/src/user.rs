@@ -2,13 +2,14 @@ use axum::http::HeaderMap;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use sqlx::FromRow;
 
 use crate::{Auth, AuthError, session::serialize_millis, session::serialize_optional_millis};
 
 /// Fields that only administrators may change.
 const PROTECTED_FIELDS: [&str; 4] = ["role", "banned", "banReason", "banExpires"];
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct User {
     pub id: String,

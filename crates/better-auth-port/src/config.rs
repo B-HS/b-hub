@@ -1,6 +1,6 @@
 use url::Url;
 
-use crate::ProviderId;
+use crate::{AccessControl, ProviderId};
 
 /// Where the endpoints are mounted below the base address.
 pub(crate) const BASE_PATH: &str = "/api/auth";
@@ -18,6 +18,8 @@ pub struct AuthConfig {
     pub trusted_origins: Vec<Url>,
     pub github: Option<ProviderCredentials>,
     pub google: Option<ProviderCredentials>,
+    /// Decides who may administrate users.
+    pub access: AccessControl,
 }
 
 #[derive(Clone)]
@@ -61,6 +63,7 @@ pub(crate) mod tests {
             trusted_origins: vec!["http://localhost:3000".parse().unwrap()],
             github: None,
             google: None,
+            access: AccessControl::default(),
         }
     }
 }

@@ -13,12 +13,13 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    access::{Action, Resource, action, resource},
     blog::{
         Audience, Blog, ContentRevision, DiscardedDraft, FeedPost, NewPost, PostChanges, PostDetail, PostFilter, PostItem, Publication,
         SavedDraft, StoredDraft, UnpublishedPost, WrittenPost,
     },
     error::Result,
-    extract::{AdminUser, CurrentUser, ForwardedFor, Id, ValidJson, ValidQuery},
+    extract::{CurrentUser, ForwardedFor, Id, Permitted, ValidJson, ValidQuery},
     rate_limit::RateLimits,
     response::{Page, Success},
 };
@@ -37,7 +38,7 @@ pub struct Feed {
 }
 
 fn audience(user: Option<&CurrentUser>) -> Audience {
-    if user.is_some_and(CurrentUser::is_admin) {
+    if user.is_some_and(|user| user.can(Resource::Post, Action::Read)) {
         Audience::Admin
     } else {
         Audience::Public
@@ -87,12 +88,16 @@ pub async fn show(user: Option<CurrentUser>, State(blog): State<Blog>, Id(id): I
     blog.post(id, audience(user.as_ref())).await.map(Success)
 }
 
-pub async fn create(_: AdminUser, State(blog): State<Blog>, ValidJson(post): ValidJson<NewPost>) -> Result<Success<WrittenPost>> {
+pub async fn create(
+    _: Permitted<resource::Post, action::Write>,
+    State(blog): State<Blog>,
+    ValidJson(post): ValidJson<NewPost>,
+) -> Result<Success<WrittenPost>> {
     blog.create_post(post).await.map(Success)
 }
 
 pub async fn update(
-    _: AdminUser,
+    _: Permitted<resource::Post, action::Write>,
     State(blog): State<Blog>,
     Id(id): Id,
     ValidJson(changes): ValidJson<PostChanges>,
@@ -101,7 +106,7 @@ pub async fn update(
 }
 
 pub async fn save_draft(
-    _: AdminUser,
+    _: Permitted<resource::Post, action::Write>,
     State(blog): State<Blog>,
     Id(id): Id,
     ValidJson(draft): ValidJson<SavedDraft>,
@@ -109,12 +114,16 @@ pub async fn save_draft(
     blog.save_draft(id, draft).await.map(Success)
 }
 
-pub async fn discard_draft(_: AdminUser, State(blog): State<Blog>, Id(id): Id) -> Result<Success<DiscardedDraft>> {
+pub async fn discard_draft(
+    _: Permitted<resource::Post, action::Write>,
+    State(blog): State<Blog>,
+    Id(id): Id,
+) -> Result<Success<DiscardedDraft>> {
     blog.discard_draft(id).await.map(Success)
 }
 
 pub async fn publish(
-    _: AdminUser,
+    _: Permitted<resource::Post, action::Write>,
     State(blog): State<Blog>,
     Id(id): Id,
     ValidJson(publication): ValidJson<Publication>,
@@ -123,7 +132,7 @@ pub async fn publish(
 }
 
 pub async fn unpublish(
-    _: AdminUser,
+    _: Permitted<resource::Post, action::Write>,
     State(blog): State<Blog>,
     Id(id): Id,
     ValidJson(content): ValidJson<ContentRevision>,

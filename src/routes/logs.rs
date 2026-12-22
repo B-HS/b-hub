@@ -9,8 +9,9 @@ use serde_json::{Map, Value};
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::{AppError, Result},
-    extract::{AdminUser, DeviceKey, ForwardedFor, Id, Scheduler, ValidJson, ValidQuery},
+    extract::{DeviceKey, ForwardedFor, Id, Permitted, Scheduler, ValidJson, ValidQuery},
     logs::{DeviceKeySummary, EventFilter, LogEvent, Logs, NewLogEvent, PurgedEvents, PurgedRecords, Severity},
     response::{Page, Success},
     time::Timestamp,
@@ -186,7 +187,11 @@ struct ListQuery {
     offset: u32,
 }
 
-async fn list(_: AdminUser, State(logs): State<Logs>, ValidQuery(query): ValidQuery<ListQuery>) -> Result<Page<LogEvent>> {
+async fn list(
+    _: Permitted<resource::Log, action::Read>,
+    State(logs): State<Logs>,
+    ValidQuery(query): ValidQuery<ListQuery>,
+) -> Result<Page<LogEvent>> {
     let limit = query.limit.unwrap_or(DEFAULT_LIST_LIMIT);
     let filter = EventFilter {
         service: query.service,
@@ -221,7 +226,7 @@ struct Resolved {
 }
 
 async fn resolve(
-    _: AdminUser,
+    _: Permitted<resource::Log, action::Write>,
     State(logs): State<Logs>,
     Id(id): Id<i64>,
     ValidJson(resolution): ValidJson<Resolution>,
@@ -233,7 +238,7 @@ async fn resolve(
     Ok(Success(Resolved { resolved: true }))
 }
 
-async fn purge(_: AdminUser, State(logs): State<Logs>) -> Result<Success<PurgedEvents>> {
+async fn purge(_: Permitted<resource::Log, action::Delete>, State(logs): State<Logs>) -> Result<Success<PurgedEvents>> {
     Ok(Success(logs.purge_events().await?))
 }
 
@@ -271,12 +276,15 @@ struct Revoked {
     revoked: bool,
 }
 
-async fn list_device_keys(_: AdminUser, State(logs): State<Logs>) -> Result<Success<Vec<DeviceKeySummary>>> {
+async fn list_device_keys(
+    _: Permitted<resource::DeviceKey, action::Read>,
+    State(logs): State<Logs>,
+) -> Result<Success<Vec<DeviceKeySummary>>> {
     Ok(Success(logs.device_keys().await?))
 }
 
 async fn create_device_key(
-    _: AdminUser,
+    _: Permitted<resource::DeviceKey, action::Write>,
     State(logs): State<Logs>,
     ValidJson(input): ValidJson<NewDeviceKey>,
 ) -> Result<Success<CreatedDeviceKey>> {
@@ -284,7 +292,11 @@ async fn create_device_key(
     Ok(Success(CreatedDeviceKey { key }))
 }
 
-async fn revoke_device_key(_: AdminUser, State(logs): State<Logs>, Id(id): Id) -> Result<Success<Revoked>> {
+async fn revoke_device_key(
+    _: Permitted<resource::DeviceKey, action::Delete>,
+    State(logs): State<Logs>,
+    Id(id): Id,
+) -> Result<Success<Revoked>> {
     logs.revoke_device_key(id).await?;
     Ok(Success(Revoked { revoked: true }))
 }

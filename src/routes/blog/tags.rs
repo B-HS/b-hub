@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
 
 use crate::{
+    access::{Action, Resource, action, resource},
     error::Result,
-    extract::{AdminUser, CurrentUser, ValidJson},
+    extract::{CurrentUser, Permitted, ValidJson},
     response::Success,
 };
 
@@ -39,7 +40,7 @@ pub struct NewTag {
 
 /// Lists tags with their number of public posts. Tags without one are visible to administrators only.
 pub async fn list(user: Option<CurrentUser>, State(database): State<MySqlPool>) -> Result<Success<TagList>> {
-    let includes_unused = user.is_some_and(|user| user.is_admin());
+    let includes_unused = user.is_some_and(|user| user.can(Resource::Taxonomy, Action::Read));
     let mut tags = sqlx::query_as!(
         TagListItem,
         r#"
@@ -59,7 +60,11 @@ pub async fn list(user: Option<CurrentUser>, State(database): State<MySqlPool>) 
     Ok(Success(TagList { tags }))
 }
 
-pub async fn create(_: AdminUser, State(database): State<MySqlPool>, ValidJson(NewTag { tag }): ValidJson<NewTag>) -> Result<Success<Tag>> {
+pub async fn create(
+    _: Permitted<resource::Taxonomy, action::Write>,
+    State(database): State<MySqlPool>,
+    ValidJson(NewTag { tag }): ValidJson<NewTag>,
+) -> Result<Success<Tag>> {
     let inserted = sqlx::query!("INSERT INTO tags (tag) VALUES (?)", tag).execute(&database).await?;
     let tag_id = i32::try_from(inserted.last_insert_id()).expect("tagId is an INT column");
     Ok(Success(Tag { tag_id, tag }))

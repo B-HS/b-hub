@@ -9,6 +9,7 @@ use sqlx::{FromRow, MySqlPool};
 
 use crate::{
     AppState,
+    access::{action, resource},
     error::Result,
     pages::{
         admin::identity::{short_id, user_link},
@@ -51,7 +52,7 @@ struct GroupRow {
     created_at: Timestamp,
 }
 
-async fn groups(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn groups(AdminPage(page, ..): AdminPage<resource::Calendar, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let paging = page.filters.paging(20, 100);
     let listing = Listing {
         columns: "calendar_group.id, calendar_group.user_id, user.email AS user_email, calendar_group.name, calendar_group.color, \
@@ -120,7 +121,7 @@ struct EventRow {
     group_name: Option<String>,
 }
 
-async fn events(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn events(AdminPage(page, ..): AdminPage<resource::Calendar, action::Read>, State(database): State<MySqlPool>) -> Result<Response> {
     let filters = &page.filters;
     let paging = filters.paging(30, 200);
     let listing = Listing {
@@ -201,7 +202,10 @@ struct SubscriptionRow {
     created_at: Timestamp,
 }
 
-async fn subscriptions(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn subscriptions(
+    AdminPage(page, ..): AdminPage<resource::Calendar, action::Read>,
+    State(database): State<MySqlPool>,
+) -> Result<Response> {
     let paging = page.filters.paging(20, 100);
     let listing = Listing {
         columns: "calendar_subscription.id, calendar_subscription.user_id, user.email AS user_email, calendar_subscription.token, \
@@ -258,7 +262,12 @@ async fn subscriptions(AdminPage(page): AdminPage, State(database): State<MySqlP
     ))
 }
 
-async fn revoke(AdminPage(_): AdminPage, State(database): State<MySqlPool>, Path(id): Path<String>, _: Form) -> Result<Response> {
+async fn revoke(
+    _: AdminPage<resource::Calendar, action::Write>,
+    State(database): State<MySqlPool>,
+    Path(id): Path<String>,
+    _: Form,
+) -> Result<Response> {
     sqlx::query!(
         "UPDATE calendar_subscription SET is_active = FALSE, updated_at = ? WHERE id = ?",
         Timestamp::now(),
@@ -278,7 +287,10 @@ struct DeletedEventRow {
     deleted_at: Timestamp,
 }
 
-async fn deleted_events(AdminPage(page): AdminPage, State(database): State<MySqlPool>) -> Result<Response> {
+async fn deleted_events(
+    AdminPage(page, ..): AdminPage<resource::Calendar, action::Read>,
+    State(database): State<MySqlPool>,
+) -> Result<Response> {
     let paging = page.filters.paging(30, 200);
     let listing = Listing {
         columns: "deleted_calendar_event.user_id, user.email AS user_email, deleted_calendar_event.uid, \
