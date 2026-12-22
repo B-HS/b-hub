@@ -238,6 +238,28 @@ export const bblogSuite: BrowserSuite = {
             },
         },
         {
+            name: '공개 글의 작업본을 저장하고 버린다',
+            actor: 'admin',
+            run: async ({ page, open, openAs, select }) => {
+                const count = async () => Number((await select('SELECT COUNT(*) AS count FROM post_drafts WHERE post_id = 7'))[0]?.count)
+                await open('/edit/7')
+                await page.getByRole('textbox', { name: '제목' }).fill('작업 중인 제목')
+                await expect(page.getByText(/^작업본 저장됨/).first()).toBeVisible()
+                expect(await count()).toBe(1)
+                const reader = await openAs(undefined, '/article/7')
+                await expect(reader.getByRole('heading', { name: '지울 글', level: 1 })).toBeVisible()
+                await open('/article?status=revising')
+                await expect(page.getByRole('main').locator('a[href*="/7"]').first()).toBeVisible()
+                await open('/edit/7')
+                await expect(page.getByRole('textbox', { name: '제목' })).toHaveValue('작업 중인 제목')
+                await page.getByRole('tab', { name: '설정' }).click()
+                await page.getByRole('button', { name: '작업본 버리기' }).click()
+                await confirm(page, '작업본 버리기')
+                await expect(page.getByRole('textbox', { name: '제목' })).toHaveValue('지울 글')
+                expect(await count()).toBe(0)
+            },
+        },
+        {
             name: '사진이 있는 로그를 남기고 지운다',
             actor: 'admin',
             run: async ({ page, open, openAs, select }) => {

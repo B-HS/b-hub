@@ -3,6 +3,7 @@ import { ImapFlow } from 'imapflow'
 import { REPOSITORY_DIR, SIDES, SIDE_CONFIG, type Side } from './config'
 import type { MailboxSeed } from './types'
 
+export const MAILBOX_TABLE = '메일 서버'
 const UNSELECTABLE_FLAGS = ['\\NonExistent', '\\Noselect']
 const START_ATTEMPTS = 50
 const START_POLL_MS = 100
@@ -59,5 +60,5 @@ export const readMailbox = async (side: Side) => {
         }
     }
     await client.logout()
-    return new Map([['메일 서버', rows]])
+    return new Map([[MAILBOX_TABLE, rows]])
 }

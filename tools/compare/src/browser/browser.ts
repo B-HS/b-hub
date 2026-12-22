@@ -9,6 +9,7 @@ const LOCAL_NAMES = [
     'accounts.google.com',
     'accounts.spotify.com',
     'example.test',
+    'www.google.com',
     'lh3.googleusercontent.com',
     '*.r2.cloudflarestorage.com',
 ]
