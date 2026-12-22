@@ -25,7 +25,7 @@ const NEW_IDS: Normalizer[] = [
 ]
 const COUNTED_LABEL = /\/labels\/SENT$/
 
-const VOLATILE: Normalizer[] = [
+export const VOLATILE_MAIL: Normalizer[] = [
     { pattern: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, label: 'uuid' },
     { pattern: /(?<=state=)[A-Za-z0-9_.-]+/g, label: 'state' },
     { pattern: /"(?:imap|smtp)_port":\d+/g, label: 'port' },
@@ -128,7 +128,7 @@ const INBOX_HISTORY_END = json({
 const LABEL_HISTORY = json({ history: [{ id: '110', labelsRemoved: [{ message: { id: 'm5' }, labelIds: ['UNREAD'] }] }], historyId: '200' })
 const NO_HISTORY = json({ historyId: '200' })
 
-const UPSTREAM: UpstreamFixture[] = [
+export const MAIL_UPSTREAM: UpstreamFixture[] = [
     { match: /\/profile#mail-(valid|renewed)-token$/, body: json({ emailAddress: 'me@gmail.test', historyId: '200' }) },
     { match: /\/profile#mail-fresh-token$/, body: json({ emailAddress: 'fresh@gmail.test', historyId: '500' }) },
     { match: /gmail\/v1.*#(mail-expired-token|mail-revoked-token|connected-known)$/, status: 401, body: json({ error: { code: 401 } }) },
@@ -309,7 +309,7 @@ const KOREAN_MESSAGE = lines(
     '--mixed--',
     '',
 )
-const MAILBOX: MailboxSeed = [
+export const MAILBOX: MailboxSeed = [
     {
         folder: 'INBOX',
         messages: [
@@ -332,7 +332,7 @@ const send = (
 ): CompareCase => ({
     name,
     request: { method, path, ...(body === undefined ? {} : { json: body }), ...(actor ? { actor } : {}) },
-    normalize: VOLATILE,
+    normalize: VOLATILE_MAIL,
     ...extra,
 })
 const get = (name: string, path: string, actor: Actor | undefined = 'user', extra: Partial<CompareCase> = {}) =>
@@ -340,7 +340,7 @@ const get = (name: string, path: string, actor: Actor | undefined = 'user', extr
 const later = (name: string, request: (saved: Saved) => RequestSpec, extra: Partial<CompareCase> = {}): CompareCase => ({
     name,
     request,
-    normalize: VOLATILE,
+    normalize: VOLATILE_MAIL,
     ...extra,
 })
 const anonymous = (method: string, path: string, body?: unknown): CompareCase => ({
@@ -360,7 +360,7 @@ const upload = (name: string, file: File | undefined, inline?: string, actor: Ac
             return form
         },
     },
-    normalize: VOLATILE,
+    normalize: VOLATILE_MAIL,
     ...extra,
 })
 
@@ -403,7 +403,7 @@ const NEW_ACCOUNT = {
 
 export const mailSuite: CompareSuite = {
     name: 'mail',
-    upstream: UPSTREAM,
+    upstream: MAIL_UPSTREAM,
     mailbox: MAILBOX,
     cases: [
         ...(
@@ -503,7 +503,7 @@ export const mailSuite: CompareSuite = {
         send('지메일 연결 확인', 'POST', `${ACCOUNTS}/1/test`),
         send('만료된 토큰으로 연결 확인', 'POST', `${ACCOUNTS}/4/test`),
         send('거절된 토큰으로 연결 확인', 'POST', `${ACCOUNTS}/5/test`, undefined, 'user', {
-            normalize: [...VOLATILE, { pattern: /(?<=OAuth token refresh failed).*?$/g, label: 'reason' }],
+            normalize: [...VOLATILE_MAIL, { pattern: /(?<=OAuth token refresh failed).*?$/g, label: 'reason' }],
         }),
         send('메일 서버 연결 확인', 'POST', `${ACCOUNTS}/2/test`),
         send('틀린 비밀번호로 연결 확인', 'POST', `${ACCOUNTS}/6/test`, undefined, 'user', { intended: SAVED_LOGIN }),
@@ -702,14 +702,14 @@ export const mailSuite: CompareSuite = {
             actor: 'user',
         })),
 
-        send('지메일 동기화', 'POST', SYNC, { accountId: GMAIL }, 'user', { normalize: [...VOLATILE, NEW_IDS[0]!] }),
+        send('지메일 동기화', 'POST', SYNC, { accountId: GMAIL }, 'user', { normalize: [...VOLATILE_MAIL, NEW_IDS[0]!] }),
         get('동기화 뒤 폴더', `${MAIL}/folders?accountId=1`),
         get('동기화 뒤 메일', `${MESSAGES}?accountId=1`),
         send('달라진 것 없는 동기화', 'POST', SYNC, { accountId: GMAIL }),
         send('폴더 하나 동기화', 'POST', SYNC, { accountId: GMAIL, folderId: 2 }),
         send('처음 하는 동기화', 'POST', SYNC, { accountId: FRESH }, 'other', {
             ignoredRequests: COUNTED_LABEL,
-            normalize: [...VOLATILE, ...NEW_IDS],
+            normalize: [...VOLATILE_MAIL, ...NEW_IDS],
         }),
         send('거절된 토큰으로 동기화', 'POST', SYNC, { accountId: 5 }),
         send('비밀번호 없이 동기화', 'POST', SYNC, { accountId: 3 }),

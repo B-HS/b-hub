@@ -22,12 +22,13 @@ pub struct Subscription {
     pub name: Option<String>,
     pub ctag: String,
     pub timezone: String,
-    last_accessed_at: Option<Timestamp>,
+    pub is_active: bool,
+    pub last_accessed_at: Option<Timestamp>,
 }
 
 #[derive(Default, Deserialize)]
 pub struct NewSubscription {
-    name: Option<String>,
+    pub name: Option<String>,
 }
 
 #[cfg(test)]
@@ -40,6 +41,7 @@ impl Subscription {
             name: Some(name.to_owned()),
             ctag: "0".to_owned(),
             timezone: "Asia/Seoul".to_owned(),
+            is_active: true,
             last_accessed_at: None,
         }
     }
@@ -50,6 +52,7 @@ macro_rules! select_subscription {
         sqlx::query_as!(
             Subscription,
             "SELECT subscription.user_id, subscription.token, subscription.ics_token, subscription.name, subscription.ctag, user.timezone,
+                    subscription.is_active AS `is_active: bool`,
                     subscription.last_accessed_at
              FROM calendar_subscription AS subscription
              JOIN user ON user.id = subscription.user_id

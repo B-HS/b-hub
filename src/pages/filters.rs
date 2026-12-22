@@ -36,11 +36,27 @@ impl Filters {
         self.text(name)?.trim().parse().ok().filter(|number| *number != 0)
     }
 
-    /// Reads `y` and `n`.
+    /// Reads the number that identifies something.
+    pub fn id(&self, name: &str) -> Option<i32> {
+        self.text(name)?.trim().parse().ok().filter(|id| *id > 0)
+    }
+
+    /// Makes sure that a parameter is one of the choices, the first of which is the default.
+    pub fn restrict(&mut self, name: &str, choices: &[&str]) {
+        if self.text(name).is_some_and(|value| choices.contains(&value)) {
+            return;
+        }
+        self.0.retain(|(key, _)| key != name);
+        if let Some(default) = choices.first() {
+            self.0.push((name.to_owned(), (*default).to_owned()));
+        }
+    }
+
+    /// Reads `y` or `true`, and `n` or `false`.
     pub fn choice(&self, name: &str) -> Option<bool> {
         match self.text(name)? {
-            "y" => Some(true),
-            "n" => Some(false),
+            "y" | "true" => Some(true),
+            "n" | "false" => Some(false),
             _ => None,
         }
     }

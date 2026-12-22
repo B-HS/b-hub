@@ -18,18 +18,18 @@ const LOCAL_PREFIX: &str = "__local_";
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
     pub id: i32,
-    account_id: i32,
+    pub account_id: i32,
     pub remote_folder_id: String,
-    name: String,
+    pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
-    parent_id: Option<i32>,
-    message_count: i32,
-    unread_count: i32,
-    uid_validity: Option<i32>,
+    pub parent_id: Option<i32>,
+    pub message_count: i32,
+    pub unread_count: i32,
+    pub uid_validity: Option<i32>,
     pub sync_cursor: Option<String>,
-    created_at: Timestamp,
-    updated_at: Timestamp,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl Folder {

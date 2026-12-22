@@ -15,7 +15,7 @@ use crate::{
         format::{mono, or_dash, time},
         listing::Listing,
         page::{Action, AdminPage, Form, Heading, Site, finish},
-        widgets::{Field, Tone, badge, cell, column, connection_status, filter_bar, pagination, table, yes_no},
+        widgets::{Field, Tone, badge, cell, column, connection_tone, filter_bar, pagination, table, yes_no},
     },
     time::Timestamp,
 };
@@ -97,7 +97,7 @@ async fn providers(AdminPage(page): AdminPage, State(database): State<MySqlPool>
                     cell(provider.user_email.as_ref().unwrap_or(&provider.user_id)),
                     mono(&provider.provider),
                     cell(&provider.auth_type),
-                    connection_status(&provider.status),
+                    badge(connection_tone(&provider.status), &provider.status),
                     or_dash(provider.status_detail.as_ref()),
                     or_dash(provider.display_name.as_ref()),
                     cell(time(provider.last_used_at)),

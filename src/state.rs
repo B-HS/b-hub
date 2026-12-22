@@ -7,6 +7,7 @@ use sqlx::{Connection, MySqlPool, mysql::MySqlPoolOptions};
 use crate::{
     Config, PublicUrl,
     ai::Ai,
+    api_token::ApiTokens,
     background::Background,
     badge::Badges,
     blog::Blog,
@@ -18,6 +19,7 @@ use crate::{
     outbound::Outbound,
     pages::Csrf,
     rate_limit::RateLimits,
+    resume::Resumes,
     spotify::Spotify,
     storage::Storage,
     weather::{Kma, WeatherKeys},
@@ -61,6 +63,8 @@ pub struct AppState {
     pub mail: Mail,
     pub kma: SharedKma,
     pub weather_keys: WeatherKeys,
+    pub api_tokens: ApiTokens,
+    pub resumes: Resumes,
     pub storage: Storage,
     /// Missing when no metrics database is configured.
     pub metrics: Option<SharedMetrics>,
@@ -148,6 +152,8 @@ impl AppState {
             metrics,
             kma: Arc::new(Kma::new(config.kma_api_key.unwrap_or_default(), outbound.clone())),
             weather_keys: WeatherKeys::new(database.clone(), background.clone()),
+            api_tokens: ApiTokens::new(database.clone()),
+            resumes: Resumes::new(database.clone()),
             auth: Auth::new(auth_config, database.clone(), {
                 let outbound = outbound.clone();
                 Arc::new(move |method, url| outbound.request(method, url))

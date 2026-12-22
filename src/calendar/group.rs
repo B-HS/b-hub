@@ -11,14 +11,14 @@ use crate::{
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
-    id: String,
-    user_id: String,
-    name: String,
-    color: String,
-    sort_order: i32,
-    is_visible: bool,
-    created_at: Timestamp,
-    updated_at: Timestamp,
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub color: String,
+    pub sort_order: i32,
+    pub is_visible: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Serialize)]

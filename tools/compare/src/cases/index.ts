@@ -14,6 +14,8 @@ import { httpSuite } from './http'
 import { imagesSuite } from './images'
 import { logsSuite } from './logs'
 import { mailSuite } from './mail'
+import { manageMailSuite } from './manage-mail'
+import { managePagesSuite } from './manage-pages'
 import { metricsSuite } from './metrics'
 import { pagesSuite } from './pages'
 import { resumeSuite } from './resume'
@@ -38,6 +40,8 @@ export const SUITES: CompareSuite[] = [
     adminPagesSuite,
     adminContentSuite,
     adminServicesSuite,
+    managePagesSuite,
+    manageMailSuite,
     resumeSuite,
     spotifySuite,
     weatherSuite,

@@ -4,6 +4,7 @@ mod files;
 mod filters;
 mod format;
 mod home;
+mod input;
 mod listing;
 mod login;
 mod manage;

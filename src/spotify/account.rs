@@ -10,13 +10,13 @@ use crate::{
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyAccount {
-    id: i32,
-    spotify_user_id: String,
-    display_name: Option<String>,
-    email: Option<String>,
-    is_active: bool,
-    created_at: Timestamp,
-    updated_at: Timestamp,
+    pub id: i32,
+    pub spotify_user_id: String,
+    pub display_name: Option<String>,
+    pub email: Option<String>,
+    pub is_active: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Deserialize, Validate)]
