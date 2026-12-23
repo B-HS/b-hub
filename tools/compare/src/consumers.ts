@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import { spawn } from 'bun'
-import { CACHE_DIR, ORIGIN_DIR, SIDES, SIDE_CONFIG, type Side } from './config'
+import { CACHE_DIR, PROJECTS_DIR, SIDES, SIDE_CONFIG, type Side } from './config'
 import { AI_UPSTREAM } from './cases/ai'
 import { MAILBOX, MAIL_UPSTREAM, VOLATILE_MAIL } from './cases/mail'
 import { SCENARIOS } from './consumers/scenarios'
@@ -18,7 +18,6 @@ const FREE_TEXTS = [/^계정 확인 실패\.value\.data\.error$/, /^AI 잘못된
 /** Hooks of better-auth, which only work inside React. The functions behind them are called directly. */
 const LIBRARY_HOOKS = /#use(?:BetterAuth)?Session$/
 const VALIDATION_ERROR = 'VALIDATION_ERROR'
-const CONSUMERS_DIR = resolve(ORIGIN_DIR, '..')
 const VOLATILE: Normalizer[] = [
     ...VOLATILE_MAIL,
     { pattern: /[0-9a-f]{64}/g, label: 'token' },
@@ -42,7 +41,7 @@ const useConsumer = async (name: string, side: Side): Promise<Report> => {
                 HOME: CACHE_DIR,
                 TZ: 'UTC',
                 CONSUMER: name,
-                CONSUMERS_DIR,
+                CONSUMERS_DIR: PROJECTS_DIR,
                 API_URL: apiUrl,
                 NEXT_PUBLIC_API_URL: apiUrl,
                 NEXT_PUBLIC_API_BASE_URL: apiUrl,

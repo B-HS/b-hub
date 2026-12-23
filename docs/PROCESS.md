@@ -9,7 +9,7 @@
 1. Rust stable, Bun, Docker 를 설치한다. 2026-12-23 에 쓴 버전은 Rust 1.100.1, Bun 1.4.5 다.
 2. `docker compose up -d --wait` 로 로컬 DB 를 띄운 뒤 `cargo build` 를 실행한다. 컴파일할 때 쓰는 `DATABASE_URL` 은 `.cargo/config.toml` 에 있어서 `.env` 가 없어도 빌드된다. 셸에 `DATABASE_URL` 을 export 해 두면 그 값이 우선하므로 운영 주소를 export 한 채로 빌드하지 않는다.
 3. `tools/compare` 에서 `bun install` 을 실행한다.
-4. 비교 도구를 쓰려면 원본(`dev` 브랜치)을 `~/development/b-hub` 에 따로 받고 의존성을 설치한다. 기준 커밋 `bd027b5` 뒤로 2026-12-23 까지 `dev` 에 추가된 변경은 의존성 업데이트뿐이다. 다른 곳에 두면 `ORIGIN_DIR` 로 경로를 알려 준다. `consumers` 와 `browser` 는 `bblog`, `Storage` 같은 앱 저장소를 원본 폴더의 옆에서 찾는다.
+4. 비교 도구를 쓰려면 원본(`dev` 브랜치)을 `~/development/b-hub` 에 따로 받고 의존성을 설치한다. 기준 커밋 `bd027b5` 뒤로 2026-12-23 까지 `dev` 에 추가된 변경은 의존성 업데이트뿐이다. 다른 곳에 두면 `ORIGIN_DIR` 로 경로를 알려 준다. `consumers` 와 `browser` 는 앱 저장소를 원본 폴더의 옆에서 찾는다. 블로그, 캘린더, 저장소, 이력서는 모노레포 `gumyo.net`(`dev` 브랜치, `bun install` 필요)에서 읽고, 나머지 `mail`, `Rirekisyo`, `weather`, `Banga` 는 각자의 저장소에서 읽는다.
 5. `.env` 는 git 에 올라가지 않으므로 값을 채운 파일은 직접 옮긴다.
 
 다음에 할 일은 아래 "단계" 의 0단계에서 체크하지 않은 항목이다. 그 가운데 MySQL 접속 문제를 먼저 처리한다.
@@ -145,6 +145,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 
 `bun run browser [앱 이름...] [--only=시나리오 이름 일부] [--origin]`. `--origin` 은 같은 시나리오를 원본 서버로 돌린다. 실패를 Rust 탓으로 볼지 앱의 원래 동작으로 볼지 이것으로 가린다.
 
+- 블로그, 캘린더, 저장소, 이력서는 모노레포 `gumyo.net` 의 `apps/*` 를 쓴다. 위치는 `browser/apps.ts` 의 `directory` 와 `workspace` 가 정한다.
 - 앱은 커밋된 코드를 `.cache/apps` 에 복사해 `next build` 로 빌드한다. 원본 폴더는 바꾸지 않고 환경 파일은 복사하지 않는다. 새 커밋이 생기면 다시 빌드한다.
 - 주소는 운영과 같은 `https://*.gumyo.net` 이다. 이름은 시험용 브라우저와 앱 서버 안에서만 이 컴퓨터를 가리킨다. 앱 서버, hub, 업로드 서버는 운영체제 수준에서 바깥 접속이 막혀 있어 운영 서버에 닿지 않는다.
 - 업로드 서버는 b-hub 의 `deploy/upload-server` 를 그대로 실행한다. 메일은 로컬 IMAP 서버와 SMTP 대역을 쓴다. GitHub·Google 로그인 화면은 게이트웨이가 대신한다.
@@ -226,7 +227,7 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 
 - [ ] 0. 비교 도구와 배포 실증
     - [ ] 빈 Rust 서버를 `api.hyns.dev` 에 올려 nginx → 컨테이너 경로 실증: 쿠키, 클라이언트 IP, SSE 스트리밍, 응답 헤더 (미검증)
-    - [ ] MySQL 접속 문제 해결 (수정 방법은 사용자 확인 대기). sqlx 가 RSA 와 TLS 없이 빌드되어 `caching_sha2_password` 계정으로 접속하지 못한다. 새로 띄운 MySQL 9.7.4 에서 DB 를 쓰는 요청이 500 으로 실패했다(2026-12-23). 다른 클라이언트가 같은 계정으로 로그인하면 인증 캐시가 생겨 접속되지만, `FLUSH PRIVILEGES` 로 캐시를 비우면 다시 실패한다. `Cargo.toml` 의 sqlx 에 `mysql-rsa` 를 추가하면 해결될 것으로 보이며 아직 시험하지 않았다. 운영 계정의 인증 방식도 확인하지 않았다
+    - [ ] MySQL 접속 문제 해결 (수정 방법은 사용자 확인 대기). sqlx 가 RSA 와 TLS 없이 빌드되어 `caching_sha2_password` 계정으로 접속하지 못한다. 새로 띄운 MySQL 9.7.4 에서 DB 를 쓰는 요청이 500 으로 실패했다(2026-12-23). 다른 클라이언트가 같은 계정으로 로그인하면 인증 캐시가 생겨 접속되지만, `FLUSH PRIVILEGES` 로 캐시를 비우면 다시 실패한다. `Cargo.toml` 의 sqlx 에 `mysql-rsa` 를 추가한 빌드는 새 계정과 `FLUSH PRIVILEGES` 직후 모두 접속됐다(크레이트 12개 추가, `rsa` 는 0.10 rc). 원본의 `mysql2` 도 같은 RSA 방식으로 접속한다. 코드를 바꾸지 않고 MySQL 컨테이너의 상태 확인이 hub 계정으로 로그인하게 해도 접속되지만, MySQL 이 재시작한 뒤 첫 확인 전까지는 실패한다. 비교 도구에서 드러나지 않은 것은 원본 서버가 `--self` 비교 때 같은 계정으로 로그인해 캐시가 남아 있었기 때문으로 보인다. 운영 계정의 인증 방식은 확인하지 않았다
     - [ ] 배포용 Dockerfile, sqlx 오프라인 정보(`cargo sqlx prepare`), 서버 compose 항목 작성
     - [x] 환경변수 예시 파일 `.env.example`. 필수 값 세 개만 채워 서버가 시작하는 것을 확인했다
     - [ ] 운영 DB 백업. 복사본 DB 를 만들 때와 전환 직전에 새로 만든다
@@ -264,6 +265,7 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
     - [x] 남의 자원에 접근하는 요청 108건 검사
 - [x] 8-2. 앱 연동 테스트: `bblog`(76), `Storage`(38), `Calendar`(38), `mail`(67). API 함수만 실행하는 시험이다
 - [x] 8-3. 브라우저 시험: 앱 8개의 화면을 Rust hub 에 연결해 조작, 시나리오 52개 통과. `bblog` 12, `Storage` 9, `Calendar` 8, `mail` 14, `RESUME` 2, `Rirekisyo` 3, `weather` 2, `Banga` 2
+- [x] 8-4. 모노레포 `gumyo.net` 의 앱으로 연동 테스트(219개 동작)와 브라우저 시험(시나리오 52개)을 다시 실행해 모두 통과. 원본 저장소와 비교하면 hub 를 부르는 코드는 import 경로와 코드 정렬만 다르다
 - [ ] 9. 전환
     - [ ] `api.gumyo.net` 인증서 발급, 쿠키 도메인·OAuth·DB 를 운영 값으로 교체, 비교 도구 전체 재실행
     - [ ] 운영 DB 백업 → DNS 를 Lightsail 로 변경 → 크론 이전 → 소비자별 확인

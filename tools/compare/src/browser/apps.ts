@@ -1,6 +1,7 @@
 export const API_URL = 'https://api.gumyo.net'
 export const UPLOAD_URL = 'https://upload.gumyo.net'
 export const IMAGE_HOST = 'blogimg.gumyo.net'
+const MONOREPO = 'gumyo.net'
 /** The plain form of a key in the seed data. */
 const WEATHER_KEY = 'weather-key-active'
 
@@ -19,16 +20,23 @@ type App = {
 
 /** The addresses are those of production. Only the resolver of the test browser and of the servers sends them to this machine. */
 export const APPS = {
-    bblog: { directory: 'bblog', host: 'blog.gumyo.net', port: 19401, environment: { NEXT_PUBLIC_API_URL: API_URL } },
+    bblog: { directory: MONOREPO, workspace: 'apps/blog', host: 'blog.gumyo.net', port: 19401, environment: { NEXT_PUBLIC_API_URL: API_URL } },
     storage: {
-        directory: 'Storage',
+        directory: MONOREPO,
+        workspace: 'apps/storage',
         host: 'storage.gumyo.net',
         port: 19402,
         environment: { NEXT_PUBLIC_API_BASE_URL: API_URL, NEXT_PUBLIC_UPLOAD_SERVER_URL: UPLOAD_URL },
     },
-    calendar: { directory: 'Calendar', host: 'calendar.gumyo.net', port: 19403, environment: { NEXT_PUBLIC_API_URL: API_URL, API_URL } },
+    calendar: {
+        directory: MONOREPO,
+        workspace: 'apps/calendar',
+        host: 'calendar.gumyo.net',
+        port: 19403,
+        environment: { NEXT_PUBLIC_API_URL: API_URL, API_URL },
+    },
     mail: { directory: 'mail', host: 'mail.gumyo.net', port: 19404, environment: { NEXT_PUBLIC_API_BASE_URL: API_URL } },
-    resume: { directory: 'RESUME', host: 'resume.gumyo.net', port: 19406, environment: { NEXT_PUBLIC_API_URL: API_URL } },
+    resume: { directory: MONOREPO, workspace: 'apps/resume', host: 'resume.gumyo.net', port: 19406, environment: { NEXT_PUBLIC_API_URL: API_URL } },
     rirekisyo: {
         directory: 'Rirekisyo',
         host: 'rirekisyo.gumyo.net',
