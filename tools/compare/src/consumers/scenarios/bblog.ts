@@ -14,7 +14,7 @@ const createFutureDay = () => new Date((Math.floor(Date.now() / DAY_MS) + 3) * D
 const PROFILE = { name: '이름', handle: 'handle', roleLabel: '개발자', tagline: '소개', logBio: '', startedOn: '2020-01-01', location: '서울' }
 
 export const bblogScenario: Scenario = {
-    directory: 'bblog',
+    directory: 'gumyo.net/apps/blog',
     origin: 'https://blog.gumyo.net',
     run: async ({ signIn, load, step }) => {
         const [post, postAdmin, postClient, postAction] = await Promise.all([

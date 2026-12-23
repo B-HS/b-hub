@@ -1,14 +1,15 @@
 import { Glob, spawn } from 'bun'
 import { exists, mkdir, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { CACHE_DIR, ORIGIN_DIR } from '../config'
+import { CACHE_DIR, PROJECTS_DIR } from '../config'
 import { getApp, getAppUrl, type AppName } from './apps'
 import { GATEWAY_PORT } from './gateway'
 
-const PROJECTS_DIR = resolve(ORIGIN_DIR, '..')
 const COPIES_DIR = resolve(CACHE_DIR, 'apps')
 const LOGS_DIR = resolve(CACHE_DIR, 'browser')
+const COPIED_FROM = '.copied-from'
 const BUILT_FROM = '.built-from'
+const WORKSPACE_PACKAGES = '{app,apps,packages}/*/node_modules'
 const BUILD_DIR = '.next'
 const KEPT_BUILD_DIR = '.next-built'
 const NEXT_PROGRAM = 'node_modules/next/dist/bin/next'
@@ -52,23 +53,26 @@ const cloneDirectory = async (from: string, to: string) => {
     await run(['cp', '-c', '-R', from, to])
 }
 
+const isFrom = async (marker: string, commit: string) => (await exists(marker)) && (await Bun.file(marker).text()) === commit
+
 /** Copies what is committed. Environment files stay behind, and the project itself is never changed. */
 const copyProject = async (name: AppName) => {
     const { directory, workspace } = getApp(name)
     const project = resolve(PROJECTS_DIR, directory)
     const copy = resolve(COPIES_DIR, directory)
     const commit = await run(['git', '-C', project, 'rev-parse', 'HEAD'])
-    const marker = Bun.file(resolve(copy, BUILT_FROM))
-    if ((await marker.exists()) && (await marker.text()) === commit) return { copy, commit, isBuilt: true }
+    const marker = resolve(copy, COPIED_FROM)
+    if (await isFrom(marker, commit)) return { copy, commit }
     await rm(copy, { recursive: true, force: true })
     await mkdir(copy, { recursive: true })
     const archive = resolve(COPIES_DIR, `${name}.tar`)
     await run(['git', '-C', project, 'archive', '--output', archive, 'HEAD', '--', '.', ':(exclude,glob)**/.env*'])
     await run(['tar', '-x', '-f', archive, '-C', copy])
-    const nested = workspace ? await Array.fromAsync(new Glob('app/*/node_modules').scan({ cwd: project, onlyFiles: false })) : []
+    const nested = workspace ? await Array.fromAsync(new Glob(WORKSPACE_PACKAGES).scan({ cwd: project, onlyFiles: false })) : []
     const installed = ['node_modules', ...nested]
     for (const directoryOfPackages of installed) await cloneDirectory(resolve(project, directoryOfPackages), resolve(copy, directoryOfPackages))
-    return { copy, commit, isBuilt: false }
+    await Bun.write(marker, commit)
+    return { copy, commit }
 }
 
 const isServing = async (url: string) => {
@@ -91,18 +95,19 @@ const findNext = async (copy: string, served: string) => {
  */
 export const startFrontend = async (name: AppName, certificate: string) => {
     const { port, workspace = '.', preparations = [], bundle } = getApp(name)
-    const { copy, commit, isBuilt } = await copyProject(name)
+    const { copy, commit } = await copyProject(name)
     const served = resolve(copy, workspace)
+    const marker = resolve(served, BUILT_FROM)
     const env = createEnvironment(name, certificate)
     const next = [...LOCAL_ONLY, 'node', await findNext(copy, served)]
     const log = resolve(LOGS_DIR, `${name}.build.log`)
-    if (!isBuilt) {
+    if (!(await isFrom(marker, commit))) {
         for (const command of preparations) await run([...LOCAL_ONLY, ...command], { cwd: copy, env, log })
         if (!bundle) {
             await run([...next, 'build'], { cwd: served, env, log })
             await cloneDirectory(resolve(served, BUILD_DIR), resolve(served, KEPT_BUILD_DIR))
         }
-        await Bun.write(resolve(copy, BUILT_FROM), commit)
+        await Bun.write(marker, commit)
     }
     if (!bundle) await cloneDirectory(resolve(served, KEPT_BUILD_DIR), resolve(served, BUILD_DIR))
     const command = bundle

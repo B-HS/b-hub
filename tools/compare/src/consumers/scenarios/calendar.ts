@@ -4,7 +4,7 @@ const EVENT = { title: '연동 일정', startDate: '2026-09-01', endDate: '2026-
 const QUESTION = { provider: 'anthropic', modelId: 'claude-1', messages: [{ role: 'user', content: '오늘 일정' }], featureKey: 'calendar' }
 
 export const calendarScenario: Scenario = {
-    directory: 'Calendar',
+    directory: 'gumyo.net/apps/calendar',
     origin: 'https://calendar.gumyo.net',
     run: async ({ signIn, load, step }) => {
         const [calendar, ai, auth] = await Promise.all([

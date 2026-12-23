@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 
 export const REPOSITORY_DIR = resolve(import.meta.dir, '../../..')
 export const ORIGIN_DIR = process.env.ORIGIN_DIR ?? resolve(homedir(), 'development/b-hub')
+/** The folder that holds the original hub and the projects that use it. */
+export const PROJECTS_DIR = resolve(ORIGIN_DIR, '..')
 export const CACHE_DIR = resolve(REPOSITORY_DIR, '.cache')
 export const RUST_BINARY = resolve(REPOSITORY_DIR, 'target/debug/hub')
 

@@ -1,7 +1,7 @@
 import { spawn } from 'bun'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { CACHE_DIR, CRON_SECRET, ORIGIN_DIR, SIDE_CONFIG, type Side } from '../config'
+import { CACHE_DIR, CRON_SECRET, ORIGIN_DIR, PROJECTS_DIR, SIDE_CONFIG, type Side } from '../config'
 import { AI_UPSTREAM } from '../cases/ai'
 import { authSuite } from '../cases/auth'
 import { MAILBOX, MAIL_UPSTREAM } from '../cases/mail'
@@ -11,7 +11,7 @@ import { resetMailboxes } from '../mailbox'
 import { buildOrigin, startServer } from '../servers'
 import { createSmtpServer } from '../smtp'
 import { createUpstreamServer } from '../upstream'
-import { UPLOAD_URL, type AppName } from './apps'
+import { APPS, UPLOAD_URL, type AppName } from './apps'
 import { createCertificate } from './certificate'
 import { LOCAL_ONLY, run, startFrontend } from './frontends'
 import { UPLOAD_PORT, startGateway } from './gateway'
@@ -82,7 +82,7 @@ const adjustSeed = (seed: string, ownerId: string) =>
 
 /** The blog only shows the log of its owner, whose id is written in its code. */
 const readOwnerId = async () => {
-    const constants = await Bun.file(resolve(ORIGIN_DIR, '../bblog/lib/constants.ts')).text()
+    const constants = await Bun.file(resolve(PROJECTS_DIR, APPS.bblog.directory, APPS.bblog.workspace, 'lib/constants.ts')).text()
     const ownerId = constants.match(/OWNER_USER_ID = '([^']+)'/)?.[1]
     if (!ownerId) throw new Error('bblog 의 소유자 ID 를 찾지 못했습니다')
     return ownerId

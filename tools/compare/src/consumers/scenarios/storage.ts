@@ -1,7 +1,7 @@
 import type { Scenario } from './types'
 
 export const storageScenario: Scenario = {
-    directory: 'Storage',
+    directory: 'gumyo.net/apps/storage',
     origin: 'https://box.gumyo.net',
     run: async ({ signIn, load, step }) => {
         const [drive, download, upload, auth, authClient] = await Promise.all([
