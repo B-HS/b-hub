@@ -12,8 +12,7 @@
 4. 비교 도구를 쓰려면 원본(`dev` 브랜치)을 `~/development/b-hub` 에 따로 받고 의존성을 설치한다. 기준 커밋 `bd027b5` 뒤로 2026-12-23 까지 `dev` 에 추가된 변경은 의존성 업데이트뿐이다. 다른 곳에 두면 `ORIGIN_DIR` 로 경로를 알려 준다. `consumers` 와 `browser` 는 앱 저장소를 원본 폴더의 옆에서 찾는다. 블로그, 캘린더, 저장소, 이력서는 모노레포 `gumyo.net`(`dev` 브랜치, `bun install` 필요)에서 읽고, 나머지 `mail`, `Rirekisyo`, `weather`, `Banga` 는 각자의 저장소에서 읽는다.
 5. `.env` 는 git 에 올라가지 않으므로 값을 채운 파일은 직접 옮긴다.
 
-다음에 할 일은 아래 "단계" 의 0단계에서 체크하지 않은 항목이다. 그 가운데 MySQL 접속 문제를 먼저 처리한다.
-
+다음에 할 일은 아래 "단계" 의 0단계에서 체크하지 않은 항목이다.
 ## 목표와 완료 기준
 
 b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gumyo.net` 뒤의 서버를 바꿔도 소비자(mail, Calendar, Storage, bblog, RESUME, Rirekisyo, weather, ESP32, dashboard, Banga)가 그대로 동작해야 한다.
@@ -227,7 +226,7 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 
 - [ ] 0. 비교 도구와 배포 실증
     - [ ] 빈 Rust 서버를 `api.hyns.dev` 에 올려 nginx → 컨테이너 경로 실증: 쿠키, 클라이언트 IP, SSE 스트리밍, 응답 헤더 (미검증)
-    - [ ] MySQL 접속 문제 해결 (수정 방법은 사용자 확인 대기). sqlx 가 RSA 와 TLS 없이 빌드되어 `caching_sha2_password` 계정으로 접속하지 못한다. 새로 띄운 MySQL 9.7.4 에서 DB 를 쓰는 요청이 500 으로 실패했다(2026-12-23). 다른 클라이언트가 같은 계정으로 로그인하면 인증 캐시가 생겨 접속되지만, `FLUSH PRIVILEGES` 로 캐시를 비우면 다시 실패한다. `Cargo.toml` 의 sqlx 에 `mysql-rsa` 를 추가한 빌드는 새 계정과 `FLUSH PRIVILEGES` 직후 모두 접속됐다(크레이트 12개 추가, `rsa` 는 0.10 rc). 원본의 `mysql2` 도 같은 RSA 방식으로 접속한다. 코드를 바꾸지 않고 MySQL 컨테이너의 상태 확인이 hub 계정으로 로그인하게 해도 접속되지만, MySQL 이 재시작한 뒤 첫 확인 전까지는 실패한다. 비교 도구에서 드러나지 않은 것은 원본 서버가 `--self` 비교 때 같은 계정으로 로그인해 캐시가 남아 있었기 때문으로 보인다. 운영 계정의 인증 방식은 확인하지 않았다
+    - [x] MySQL 접속 문제. 인증 캐시가 비어 있으면 `caching_sha2_password` 계정으로 접속하지 못했다. sqlx 에 `mysql-rsa` 를 추가해 해결했다(사용자 결정 2026-12-23). 원본의 `mysql2` 와 같은 방식이다. 비교 도구는 시작할 때마다 캐시를 비워 이 경우를 함께 검사한다. 운영 계정의 인증 방식은 확인하지 않았다
     - [ ] 배포용 Dockerfile, sqlx 오프라인 정보(`cargo sqlx prepare`), 서버 compose 항목 작성
     - [x] 환경변수 예시 파일 `.env.example`. 필수 값 세 개만 채워 서버가 시작하는 것을 확인했다
     - [ ] 운영 DB 백업. 복사본 DB 를 만들 때와 전환 직전에 새로 만든다
