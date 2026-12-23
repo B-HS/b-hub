@@ -5,8 +5,21 @@ services:
         image: hub:latest
         container_name: hub
         restart: unless-stopped
+        # Later sources win: .env holds the values of production, database.env and environment those of the test server.
         env_file:
-            - .env
+            - path: .env
+              format: raw
+            - path: database.env
+              format: raw
+        environment:
+            PORT: 9999
+            BASE_URL: https://api.hyns.dev
+            COOKIE_DOMAIN: .hyns.dev
+            DISCORD_WEBHOOK_URL: ''
+            MONGODB_URI: ''
+            R2_END_POINT: ''
+            UPLOAD_SERVER_URL: ''
+            UPSTREAM_ORIGIN: ''
         mem_limit: 512m
         logging:
             driver: json-file

@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# Copies the database of the hub for api.hyns.dev and points the .env next to this script to the copy.
+# Copies the database of the hub for api.hyns.dev and writes the address of the copy to database.env next to this script.
 # Usage: prepare-test.sh [MySQL container]
 set -euo pipefail
 
 CONTAINER=${1:-mysql}
 TARGET=hub_test
-ENV_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.env"
-UNWANTED=(DISCORD_WEBHOOK_URL MONGODB_URI R2_END_POINT UPLOAD_SERVER_URL UPSTREAM_ORIGIN)
+DATABASE_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/database.env"
 
-[[ -f $ENV_FILE ]] || { echo "$ENV_FILE 이 없습니다. 먼저 복사해 주세요."; exit 1; }
 read -rsp 'MySQL root 비밀번호: ' MYSQL_PWD
 echo
 export MYSQL_PWD
@@ -53,9 +51,7 @@ percent_encode() {
 }
 encoded=$(percent_encode "$MYSQL_PWD")
 umask 077
-rest=$(grep -v '^DATABASE_URL=' "$ENV_FILE" || true)
-printf '%s\nDATABASE_URL=mysql://root:%s@%s:3306/%s\n' "$rest" "$encoded" "$CONTAINER" "$TARGET" > "$ENV_FILE"
-chmod 600 "$ENV_FILE"
+printf 'DATABASE_URL=mysql://root:%s@%s:3306/%s\n' "$encoded" "$CONTAINER" "$TARGET" > "$DATABASE_FILE"
 
 echo
 for table in user posts calendar_event mail_messages cloud_assets; do
@@ -63,7 +59,4 @@ for table in user posts calendar_event mail_messages cloud_assets; do
 done
 echo "메일 전문 검색 색인: $(query "SELECT IF(COUNT(*) > 0, '있음', '없음') FROM information_schema.statistics WHERE table_schema = '$SOURCE' AND index_name = 'ft_mail_messages_subject_body'")"
 echo "root 의 인증 방식: $(query "SELECT GROUP_CONCAT(host, ' ', plugin SEPARATOR ', ') FROM mysql.user WHERE user = 'root'")"
-for name in "${UNWANTED[@]}"; do
-    if grep -qE "^$name=.+" "$ENV_FILE"; then echo "확인 필요: .env 의 $name 에 값이 있습니다. 시험 서버에서는 비워 두기로 한 항목입니다."; fi
-done
 echo '준비가 끝났습니다.'
