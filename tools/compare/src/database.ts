@@ -18,10 +18,12 @@ export const runMysql = async (sql: string, database?: string) => {
 
 const readSql = async (name: string) => Bun.file(resolve(REPOSITORY_DIR, 'database', name)).text()
 
+/** Changing a password, even to the same one, makes MySQL forget earlier logins. Every server then has to log in like after a restart. */
 const createDatabaseSql = (database: string) => `
     DROP DATABASE IF EXISTS ${database};
     CREATE DATABASE ${database};
-    CREATE USER IF NOT EXISTS ${database} IDENTIFIED BY '${MYSQL_ROOT_PASSWORD}';
+    CREATE USER IF NOT EXISTS ${database};
+    ALTER USER ${database} IDENTIFIED BY '${MYSQL_ROOT_PASSWORD}';
     GRANT ALL ON ${database}.* TO ${database};
 `
 
