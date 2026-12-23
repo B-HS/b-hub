@@ -111,7 +111,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | `src/auth` | better-auth 호환 로그인·세션·연결 계정·사용자 관리 |
 | `tools/compare` | 원본과 Rust 비교 도구 |
 
-SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만든 로컬 DB(`hub_schema`)와 대조한다. 그래서 빌드 전에 `docker compose up -d --wait` 가 필요하다. 배포 이미지 빌드에는 DB 없이 쓰는 오프라인 정보(`cargo sqlx prepare`)를 0단계 배포 작업에서 추가한다.
+SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만든 로컬 DB(`hub_schema`)와 대조한다. 그래서 빌드 전에 `docker compose up -d --wait` 가 필요하다. GitHub Actions 도 같은 DB 를 띄워 빌드하므로 `cargo sqlx prepare` 로 만드는 `.sqlx` 는 쓰지 않는다.
 
 ### 권한
 
@@ -181,12 +181,14 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 
 ### 배포 방법
 
-서버의 `~/server/hub` 에 `deploy/compose.yml` 과 값을 채운 `.env` 를 두고, nginx 의 `conf.d` 에 `deploy/nginx/hub.conf` 를 둔다.
+`rust-migration` 에 push 하면 GitHub Actions(`.github/workflows/hub.yml`)가 시험 DB 를 띄워 검사하고 이미지를 만든다. 서버의 secret 이 등록돼 있으면 이어서 배포한다. 문서만 바꾼 push 는 건너뛴다.
 
-1. SQL 을 바꿨으면 `cargo sqlx prepare` 로 `.sqlx` 를 갱신하고 함께 커밋한다. 이미지는 DB 없이 이 정보로 빌드한다. `sqlx-cli` 는 `cargo install sqlx-cli --version 0.9.1 --no-default-features --features mysql,rustls,sqlx-toml` 로 설치한다.
-2. `docker buildx build --platform linux/amd64 --load -t hub:latest .` 로 이미지를 만든다. 다른 구조의 컴퓨터에서도 교차 컴파일한다.
-3. `docker save hub:latest | gzip | ssh <서버> 'gunzip | docker load'` 로 옮긴다.
-4. 서버에서 `docker compose up -d` 를 실행한다. nginx 는 컨테이너 주소를 요청할 때 조회하므로 reload 하지 않아도 되고, hub 가 꺼져 있어도 다른 사이트는 영향을 받지 않는다.
+서버의 `~/server/hub` 에 값을 채운 `.env` 를 두고, nginx 의 `conf.d` 에 `deploy/nginx/hub.conf` 를 둔다. 이 둘은 자동으로 옮기지 않는다.
+
+1. `build`: 형식 검사, clippy, 단위 테스트, 릴리스 빌드, 이미지 생성. 컴파일에 쓰는 `DATABASE_URL` 은 워크플로에 적힌 시험 DB 주소다. 이미지는 실행 파일만 담고 7일 동안 산출물로 남는다.
+2. `deploy`: 이미지를 서버로 보내고 `deploy/activate.sh` 가 컨테이너를 교체한다. DB 를 읽는 주소가 응답하지 않으면 직전 이미지로 되돌리고 실패로 끝난다. 컴파일하는 동안 실행되는 코드가 서버 키를 읽지 못하게 작업을 나눴다.
+3. 필요한 secret: `HOST_IP`, `HOST_PORT`, `HOST_CREDENTIAL`(SSH 개인 키), `HOST_KNOWN_HOSTS`(`ssh-keyscan -p <포트> <주소>` 의 결과), `TARGET_ROOT_FOLDER`(서버의 hub 폴더). 없으면 배포를 건너뛴다. 사용자 이름은 변수 `HOST_USER` 로 바꾸고 기본값은 `hs` 다.
+4. nginx 는 컨테이너 주소를 요청할 때 조회하므로 reload 하지 않아도 되고, hub 가 꺼져 있어도 다른 사이트는 영향을 받지 않는다.
 
 시험용 DB 는 `deploy/prepare-test.sh` 가 만든다. 운영 DB 를 읽어 `hub_test` 로 복사하고, 복사본에서 세션과 외부 계정의 자격증명을 지운 뒤 `.env` 의 `DATABASE_URL` 을 채운다. MySQL root 비밀번호를 물으므로 사용자가 실행한다.
 
@@ -240,7 +242,7 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
     - [x] DB 를 연결하지 않은 서버를 `api.hyns.dev` 에 올려 nginx → 컨테이너 경로 확인: HTTP/2, 압축, 응답 헤더, CORS, 정적 파일, 배지 이미지
     - [ ] `api.hyns.dev` 에 복사본 DB 를 연결하고 로그인 쿠키, 클라이언트 IP, SSE 스트리밍 확인. `deploy/prepare-test.sh` 를 사용자가 서버에서 실행한 뒤 진행한다
     - [x] MySQL 접속 문제. 인증 캐시가 비어 있으면 `caching_sha2_password` 계정으로 접속하지 못했다. sqlx 에 `mysql-rsa` 를 추가해 해결했다(사용자 결정 2026-12-23). 원본의 `mysql2` 와 같은 방식이다. 비교 도구는 시작할 때마다 캐시를 비워 이 경우를 함께 검사한다. 운영 계정의 인증 방식은 확인하지 않았다
-    - [x] 배포용 Dockerfile, sqlx 오프라인 정보(`cargo sqlx prepare`), 서버 compose 와 nginx 설정 작성. 아래 "배포 방법" 참고
+    - [x] 배포용 Dockerfile, GitHub Actions, 서버 compose 와 nginx 설정 작성. 아래 "배포 방법" 참고
     - [x] 환경변수 예시 파일 `.env.example`. 필수 값 세 개만 채워 서버가 시작하는 것을 확인했다
     - [ ] 운영 DB 백업. 전환 직전에 새로 만든다
     - [x] 로컬 MySQL·MongoDB·Redis 와 합성 데이터. 운영 데이터는 쓰지 않는다
