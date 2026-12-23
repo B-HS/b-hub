@@ -23,6 +23,13 @@ const RANDOM: Normalizer[] = [
     },
     { pattern: /(?<=-)[0-9a-f]{8}(?=")/g, label: 'uid' },
 ]
+/** The original writes the end of a rule as the clock reading of the user but calls it UTC, and drops the timezone of exceptions. */
+const REPEATING: Normalizer[] = [
+    { pattern: /(?<=UNTIL=)\d{8}T\d{6}(?=Z)/g, label: 'until' },
+    { pattern: /EXDATE(?:;TZID=[\w/]+)?:\d{8}T\d{6}(?!Z)/g, label: 'exception' },
+    { pattern: /(?<=")\d{8}T\d{6}(?=\\?")/g, label: 'exception' },
+    { pattern: /(?<=W\/\\*")[0-9a-f]{32}/g, label: 'version' },
+]
 const COMPLETE_EVENT = ['created', 'lastModified', 'sequence', 'groupId'].map((field) => `body.data.${field}`)
 
 const send = (
@@ -46,7 +53,7 @@ const anonymous = (method: string, path: string, json?: unknown): CompareCase =>
 const dav = (name: string, method: string, path: string, body?: string, headers: Record<string, string> = {}): CompareCase => ({
     name,
     request: { method, path, ...(body === undefined ? {} : { body }), headers },
-    normalize: RANDOM,
+    normalize: [...RANDOM, ...REPEATING],
 })
 
 const NEW_EVENT = { summary: '새 일정', dtstart: '2026-07-01T10:00:00Z', dtend: '2026-07-01T11:00:00Z' }
