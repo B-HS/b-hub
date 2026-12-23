@@ -127,6 +127,13 @@ pub fn write_calendar(events: &[CalendarEvent], name: &str, domain: &str, timezo
     lines.0
 }
 
+/// Finds the instant at which the clocks of a timezone show a time. Times that the clocks skip are taken as UTC.
+fn instant_of(clock_reading: Timestamp, zone: Tz) -> Timestamp {
+    zone.from_local_datetime(&clock_reading.utc().naive_utc())
+        .latest()
+        .map_or(clock_reading, |instant| instant.to_utc().into())
+}
+
 fn write_event(lines: &mut Lines, event: &CalendarEvent, timezone: &str) {
     let content = &event.content;
     lines.push("BEGIN:VEVENT");
@@ -142,11 +149,17 @@ fn write_event(lines: &mut Lines, event: &CalendarEvent, timezone: &str) {
     lines.text("DESCRIPTION", content.description.as_deref());
     lines.text("LOCATION", content.location.as_deref());
     if let Some(rule) = &content.rrule {
-        lines.property("RRULE", rule.to_ics(content.is_all_day));
+        let zone = timezone.parse().unwrap_or(Tz::UTC);
+        let until = rule
+            .until
+            .map(|until| if content.is_all_day { until } else { instant_of(until, zone) });
+        lines.property("RRULE", Recurrence { until, ..rule.clone() }.to_ics(content.is_all_day));
     }
     for date in content.exdate.iter().flatten() {
         if content.is_all_day {
             lines.push(format_args!("EXDATE;VALUE=DATE:{}", date.split('T').next().unwrap_or_default()));
+        } else if NaiveDateTime::parse_from_str(date, DATE_TIME).is_ok() {
+            lines.push(format_args!("EXDATE;TZID={timezone}:{date}"));
         } else {
             lines.property("EXDATE", date);
         }
@@ -283,7 +296,9 @@ impl EventFields {
             "TRANSP" => self.transp = value.parse().ok(),
             "PRIORITY" => self.priority = value.parse().ok(),
             "CATEGORIES" => self.categories = Some(split_list(value)),
-            "EXDATE" => self.exdate.push(value.to_owned()),
+            "EXDATE" => self
+                .exdate
+                .extend(value.split(',').map(|date| parse_exception(date, parameters, zone))),
             _ => {}
         }
     }
@@ -341,6 +356,14 @@ fn parse_date_time(value: &str, parameters: &str, zone: Tz) -> Option<(Timestamp
     }
     let instant = source.from_local_datetime(&local).earliest()?;
     Some((instant.with_timezone(&zone).naive_local().and_utc().into(), false))
+}
+
+/// Reads when a repetition is left out, as a clock reading like the start of the event. Dates and instants stay as they are.
+fn parse_exception(value: &str, parameters: &str, zone: Tz) -> String {
+    match parse_date_time(value, parameters, zone) {
+        Some((time, false)) if !value.ends_with('Z') => time.utc().format(DATE_TIME).to_string(),
+        _ => value.to_owned(),
+    }
 }
 
 fn parse_rule(value: &str, zone: Tz) -> Option<Recurrence> {
@@ -433,11 +456,7 @@ mod tests {
         assert!(zone_component("Nowhere").is_none());
     }
 
-    #[test]
-    fn reads_what_it_writes() {
-        let event =
-            parse("UID:a\r\nSUMMARY:제목\\, 둘\r\nDTSTART:20260101T000000Z\r\nDTEND:20260101T013000Z\r\nSTATUS:TENTATIVE\r\nPRIORITY:5")
-                .unwrap();
+    fn write(event: &ParsedEvent, timezone: &str) -> String {
         let now = Timestamp::now();
         let stored = CalendarEvent {
             uid: event.uid.clone(),
@@ -446,7 +465,55 @@ mod tests {
             created_at: now,
             updated_at: now,
         };
-        let ics = write_calendar(&[stored], "이름", "example.test", SEOUL);
+        write_calendar(&[stored], "이름", "example.test", timezone)
+    }
+
+    #[test]
+    fn keeps_the_end_and_the_exceptions_of_a_repeating_event() {
+        let event = parse(
+            "UID:a\r\nSUMMARY:b\r\nDTSTART;TZID=Asia/Seoul:20260505T090000\r\nRRULE:FREQ=WEEKLY;UNTIL=20260629T150000Z\r\nEXDATE;TZID=Asia/Seoul:20260512T090000,20260519T090000\r\nEXDATE;TZID=America/New_York:20260525T200000\r\nEXDATE:20260602T000000Z",
+        )
+        .unwrap();
+        assert_eq!(
+            event.content.rrule.as_ref().unwrap().until.unwrap().to_string(),
+            "2026-06-30T00:00:00.000Z"
+        );
+        let ics = write(&event, SEOUL);
+        for line in [
+            "RRULE:FREQ=WEEKLY;UNTIL=20260629T150000Z",
+            "EXDATE;TZID=Asia/Seoul:20260512T090000",
+            "EXDATE;TZID=Asia/Seoul:20260519T090000",
+            "EXDATE;TZID=Asia/Seoul:20260526T090000",
+            "EXDATE:20260602T000000Z",
+        ] {
+            assert!(ics.contains(&format!("\r\n{line}\r\n")), "{line}\n{ics}");
+        }
+        assert_eq!(
+            write(&ParsedEvent::parse(&ics, SEOUL).unwrap(), SEOUL)
+                .matches("UNTIL=20260629T150000Z")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn keeps_the_dates_of_all_day_events() {
+        let event =
+            parse("UID:a\r\nSUMMARY:b\r\nDTSTART;VALUE=DATE:20260505\r\nRRULE:FREQ=DAILY;UNTIL=20260510\r\nEXDATE;VALUE=DATE:20260507")
+                .unwrap();
+        let ics = write(&event, SEOUL);
+        assert!(
+            ics.contains("\r\nRRULE:FREQ=DAILY;UNTIL=20260510\r\nEXDATE;VALUE=DATE:20260507\r\n"),
+            "{ics}"
+        );
+    }
+
+    #[test]
+    fn reads_what_it_writes() {
+        let event =
+            parse("UID:a\r\nSUMMARY:제목\\, 둘\r\nDTSTART:20260101T000000Z\r\nDTEND:20260101T013000Z\r\nSTATUS:TENTATIVE\r\nPRIORITY:5")
+                .unwrap();
+        let ics = write(&event, SEOUL);
         assert!(ics.contains("\r\nDTSTART;TZID=Asia/Seoul:20260101T090000\r\n"));
         assert!(ics.contains("\r\nSEQUENCE:3\r\nSTATUS:TENTATIVE\r\nPRIORITY:5\r\n"));
         let read = ParsedEvent::parse(&ics, SEOUL).unwrap();
