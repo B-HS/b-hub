@@ -12,24 +12,41 @@ concurrency:
     group: hub
     cancel-in-progress: false
 
+env:
+    # Queries are checked against this database while compiling. It only exists during the build.
+    DATABASE_URL: mysql://root:compare@127.0.0.1:23306/hub_schema
+    RUST_VERSION: 1.100.0
+
 jobs:
-    build:
-        # The image runs on Debian 13, whose C library has to be at least as new as the one here.
+    check:
         runs-on: ubuntu-24.04
-        timeout-minutes: 60
-        env:
-            # Queries are checked against this database while compiling. It only exists during the build.
-            DATABASE_URL: mysql://root:compare@127.0.0.1:23306/hub_schema
+        timeout-minutes: 30
         steps:
             - uses: actions/checkout@v7
-            - run: docker compose up -d --wait mysql
-            - run: |
-                  rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt
-                  rustup default 1.100.0
+            - name: Start the database and install Rust
+              run: |
+                  docker compose up -d --wait mysql &
+                  rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --component rustfmt
+                  rustup default "$RUST_VERSION"
+                  wait $!
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
             - run: cargo fmt --check
             - run: cargo clippy --all-targets --locked -- -D warnings
             - run: cargo test --locked
+
+    image:
+        # The image runs on Debian 13, whose C library has to be at least as new as the one here.
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@v7
+            - name: Start the database and install Rust
+              run: |
+                  docker compose up -d --wait mysql &
+                  rustup toolchain install "$RUST_VERSION" --profile minimal
+                  rustup default "$RUST_VERSION"
+                  wait $!
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
             - run: cargo build --release --locked
             - run: |
                   docker build --tag hub:latest .
@@ -43,7 +60,7 @@ jobs:
 
     deploy:
         # A job of its own, so that nothing that runs while compiling can read the key of the server.
-        needs: build
+        needs: [check, image]
         runs-on: ubuntu-24.04
         timeout-minutes: 15
         env:
