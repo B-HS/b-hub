@@ -2,6 +2,18 @@
 
 기준 원본: `/Users/hyunseokbyun/development/b-hub` `dev` 브랜치 `bd027b5` (운영 배포 2026-12-18). 작성: 2026-12-22. 상태: 1~8단계 완료(API, 이미지, 화면, 권한, 앱 연동 테스트). 남은 것은 0단계의 배포 실증과 9단계 전환이다. 배포는 아직 하지 않았다.
 
+## 다른 컴퓨터에서 이어서 하기
+
+`rust-migration` 브랜치를 받으면 코드와 진행 기록이 모두 있다. 아래는 git 에 없어서 따로 준비해야 하는 것이다.
+
+1. Rust stable, Bun, Docker 를 설치한다. 2026-12-23 에 쓴 버전은 Rust 1.100.1, Bun 1.4.5 다.
+2. `docker compose up -d --wait` 로 로컬 DB 를 띄운 뒤 `cargo build` 를 실행한다. 컴파일할 때 쓰는 `DATABASE_URL` 은 `.cargo/config.toml` 에 있어서 `.env` 가 없어도 빌드된다. 셸에 `DATABASE_URL` 을 export 해 두면 그 값이 우선하므로 운영 주소를 export 한 채로 빌드하지 않는다.
+3. `tools/compare` 에서 `bun install` 을 실행한다.
+4. 비교 도구를 쓰려면 원본(`dev` 브랜치)을 `~/development/b-hub` 에 따로 받고 의존성을 설치한다. 기준 커밋 `bd027b5` 뒤로 2026-12-23 까지 `dev` 에 추가된 변경은 의존성 업데이트뿐이다. 다른 곳에 두면 `ORIGIN_DIR` 로 경로를 알려 준다. `consumers` 와 `browser` 는 `bblog`, `Storage` 같은 앱 저장소를 원본 폴더의 옆에서 찾는다.
+5. `.env` 는 git 에 올라가지 않으므로 값을 채운 파일은 직접 옮긴다.
+
+다음에 할 일은 아래 "단계" 의 0단계에서 체크하지 않은 항목이다. 그 가운데 MySQL 접속 문제를 먼저 처리한다.
+
 ## 목표와 완료 기준
 
 b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gumyo.net` 뒤의 서버를 바꿔도 소비자(mail, Calendar, Storage, bblog, RESUME, Rirekisyo, weather, ESP32, dashboard, Banga)가 그대로 동작해야 한다.
@@ -152,7 +164,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 
 ### 환경변수
 
-값은 배포할 때 사용자가 넣는다. 이름은 `src/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
+값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
 
 `AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KMA_API_KEY`, `MAIL_ENCRYPTION_KEY`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
 
@@ -214,6 +226,9 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 
 - [ ] 0. 비교 도구와 배포 실증
     - [ ] 빈 Rust 서버를 `api.hyns.dev` 에 올려 nginx → 컨테이너 경로 실증: 쿠키, 클라이언트 IP, SSE 스트리밍, 응답 헤더 (미검증)
+    - [ ] MySQL 접속 문제 해결 (수정 방법은 사용자 확인 대기). sqlx 가 RSA 와 TLS 없이 빌드되어 `caching_sha2_password` 계정으로 접속하지 못한다. 새로 띄운 MySQL 9.7.4 에서 DB 를 쓰는 요청이 500 으로 실패했다(2026-12-23). 다른 클라이언트가 같은 계정으로 로그인하면 인증 캐시가 생겨 접속되지만, `FLUSH PRIVILEGES` 로 캐시를 비우면 다시 실패한다. `Cargo.toml` 의 sqlx 에 `mysql-rsa` 를 추가하면 해결될 것으로 보이며 아직 시험하지 않았다. 운영 계정의 인증 방식도 확인하지 않았다
+    - [ ] 배포용 Dockerfile, sqlx 오프라인 정보(`cargo sqlx prepare`), 서버 compose 항목 작성
+    - [x] 환경변수 예시 파일 `.env.example`. 필수 값 세 개만 채워 서버가 시작하는 것을 확인했다
     - [ ] 운영 DB 백업. 복사본 DB 를 만들 때와 전환 직전에 새로 만든다
     - [x] 로컬 MySQL·MongoDB·Redis 와 합성 데이터. 운영 데이터는 쓰지 않는다
     - [x] 같은 요청을 원본과 Rust 에 보내 상태·헤더·본문·DB 변경을 비교하는 도구(`cd tools/compare && bun run compare`). 외부 HTTP 요청은 가짜 서버로 돌린다. 원본끼리 비교해 헛차이 0건 확인(`--self`)
