@@ -243,6 +243,7 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
     - [ ] `api.hyns.dev` 에 복사본 DB 를 연결하고 로그인 쿠키, 클라이언트 IP, SSE 스트리밍 확인. `deploy/prepare-test.sh` 를 사용자가 서버에서 실행한 뒤 진행한다
     - [x] MySQL 접속 문제. 인증 캐시가 비어 있으면 `caching_sha2_password` 계정으로 접속하지 못했다. sqlx 에 `mysql-rsa` 를 추가해 해결했다(사용자 결정 2026-12-23). 원본의 `mysql2` 와 같은 방식이다. 비교 도구는 시작할 때마다 캐시를 비워 이 경우를 함께 검사한다. 운영 계정의 인증 방식은 확인하지 않았다
     - [x] 배포용 Dockerfile, GitHub Actions, 서버 compose 와 nginx 설정 작성. 아래 "배포 방법" 참고
+    - [x] push 하면 `api.hyns.dev` 까지 자동 배포. 2026-12-23 첫 배포 확인(교체 약 10초). 되돌리기는 로컬에서만 시험했다
     - [x] 환경변수 예시 파일 `.env.example`. 필수 값 세 개만 채워 서버가 시작하는 것을 확인했다
     - [ ] 운영 DB 백업. 전환 직전에 새로 만든다
     - [x] 로컬 MySQL·MongoDB·Redis 와 합성 데이터. 운영 데이터는 쓰지 않는다
