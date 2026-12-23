@@ -10,7 +10,6 @@ use axum::{
     },
     response::{IntoResponse, Response},
 };
-use better_auth_port::User;
 use maud::{DOCTYPE, Html, html};
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use url::form_urlencoded;
@@ -19,6 +18,7 @@ use super::{csrf, filters::Filters};
 use crate::{
     AppState,
     access::{self, Action as Deed, Resource, Stands},
+    auth::User,
     error::{AppError, ErrorReport, Result},
     extract::CurrentUser,
     uri::COMPONENT,

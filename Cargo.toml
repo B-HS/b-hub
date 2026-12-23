@@ -1,21 +1,13 @@
-[workspace]
-members = ["crates/*"]
-
-[workspace.package]
+[package]
+name = "hub"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
-[workspace.dependencies]
-chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde", "std"] }
-serde = { version = "1.0.229", features = ["derive"] }
-sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "json", "macros", "mysql", "mysql-rsa", "runtime-tokio", "sqlx-toml"] }
-thiserror = "2.0.21"
-
-[workspace.lints.rust]
+[lints.rust]
 unsafe_code = "forbid"
 
-[workspace.lints.clippy]
+[lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 missing_errors_doc = "allow"
 module_name_repetitions = "allow"
@@ -26,20 +18,13 @@ struct_excessive_bools = "allow"
 trivially_copy_pass_by_ref = "allow"
 unused_async_trait_impl = "allow"
 
-[package]
-name = "hub"
-version.workspace = true
-edition.workspace = true
-publish.workspace = true
-
 [dependencies]
 aes-gcm = "0.11.1"
 async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 async-stream = "0.3.6"
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
 base64 = "0.23.1"
-better-auth-port = { path = "crates/better-auth-port" }
-chrono.workspace = true
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde", "std"] }
 chrono-tz = "0.10.4"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -61,27 +46,24 @@ roxmltree = "0.21.3"
 rrule = "0.14.0"
 rusty-s3 = "0.12"
 scrypt = { version = "0.12.0", default-features = false }
-serde.workspace = true
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11.3"
-sqlx.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "json", "macros", "mysql", "mysql-rsa", "runtime-tokio", "sqlx-toml"] }
 strum = { version = "0.27", features = ["derive"] }
 subtle = "2.6.1"
 takumi = { version = "2.23.2", default-features = false, features = ["image-decoding", "raster-backend", "svg-source", "woff", "woff2"] }
-thiserror.workspace = true
+thiserror = "2.0.21"
 tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt-multi-thread", "signal"] }
 tokio-rustls = "0.26.6"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 tower-http = { version = "0.7.1", features = ["compression-br", "compression-gzip", "cors", "set-header"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-url = "2.5.9"
+url = { version = "2.5.9", features = ["serde"] }
 uuid = { version = "1.29.3", features = ["serde", "v4"] }
 webpki-roots = "1.0.12"
 sentry = { version = "0.49.6", default-features = false, features = ["backtrace", "contexts", "panic", "tracing", "reqwest", "rustls"] }
-
-[lints]
-workspace = true
 
 [profile.release]
 codegen-units = 1

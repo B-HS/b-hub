@@ -5,11 +5,10 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use better_auth_port::AuthError;
 use serde::Serialize;
 use strum::EnumProperty;
 
-use crate::storage::StorageError;
+use crate::{auth::AuthError, storage::StorageError};
 
 pub type Result<T, E = AppError> = std::result::Result<T, E>;
 

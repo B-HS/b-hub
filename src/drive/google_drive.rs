@@ -1,12 +1,12 @@
 use std::{sync::Arc, time::Duration};
 
-use better_auth_port::ProviderCredentials;
 use reqwest::{Method, Response, StatusCode};
 use serde::Serialize;
 use sqlx::MySqlPool;
 use tokio::{sync::Mutex, time::Instant};
 
 use crate::{
+    auth::ProviderCredentials,
     error::{AppError, Result},
     google,
     outbound::Outbound,

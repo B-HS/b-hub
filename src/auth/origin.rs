@@ -4,11 +4,11 @@ use axum::http::{
 };
 use url::Url;
 
-use crate::{AuthConfig, AuthError};
+use super::{AuthConfig, AuthError};
 
 impl AuthConfig {
     /// Protects requests that carry cookies from being made by foreign sites.
-    pub(crate) fn check_origin(&self, headers: &HeaderMap) -> Result<(), AuthError> {
+    pub fn check_origin(&self, headers: &HeaderMap) -> Result<(), AuthError> {
         if !headers.contains_key(COOKIE) {
             return Ok(());
         }
@@ -24,7 +24,7 @@ impl AuthConfig {
     }
 
     /// Makes sure that users are only ever sent to trusted sites. `field` names the parameter in the error.
-    pub(crate) fn check_redirect(&self, target: Option<&str>, field: &'static str) -> Result<(), AuthError> {
+    pub fn check_redirect(&self, target: Option<&str>, field: &'static str) -> Result<(), AuthError> {
         match target {
             Some(target) if !is_local_path(target) && !self.is_trusted_url(target) => Err(AuthError::InvalidRedirect(field)),
             _ => Ok(()),
@@ -62,7 +62,7 @@ fn is_local_path(target: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::tests::config;
+    use crate::auth::config::tests::config;
 
     #[test]
     fn trusts_only_configured_sites() {

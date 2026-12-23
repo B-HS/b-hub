@@ -87,7 +87,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 항목 | 상태 | 내용 |
 | --- | --- | --- |
 | 구현 주체 | 전제 | 이번에는 Claude 가 구현한다. 2026-09 `b-hub-rust` 의 "사용자가 직접 학습하며 구현" 합의(ADR-001)와 다르다 |
-| 인증 | 사용자 결정 | better-auth 소스를 분석해 전용 Rust crate 로 구현한다 |
+| 인증 | 사용자 결정 (2026-12-23) | better-auth 소스를 분석해 Rust 로 구현한다. 처음에는 별도 crate 였으나 hub 만 쓰므로 `src/auth` 로 합쳤다 |
 | 배포 위치 | 사용자 결정 (2026-12-22) | MySQL 이 있는 Lightsail(서울)에 컨테이너로 함께 둔다. RAM 이 모자라면 사용자가 인스턴스를 올린다 |
 | 전환 방식 | 사용자 결정 (2026-12-22) | `api.hyns.dev` 에서 전체를 시험한 뒤 `api.gumyo.net` 을 Lightsail 로 한 번에 옮긴다. 경로별 Vercel rewrite 는 쓰지 않는다 |
 | 코드 위치 | 사용자 결정 (2026-12-23) | `B-HS/b-hub` 의 `rust-migration` 브랜치에 올린다 |
@@ -108,7 +108,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | `src/pages` | 서버가 그리는 화면. 틀·양식·표는 공용이고 `admin/`, `manage/` 에 화면별 파일이 있다 |
 | `src/{ai,blog,calendar,drive,logs,mail,metrics,resume,spotify,weather}` | 도메인 로직과 SQL |
 | `src/error.rs` | `AppError`. 변형 이름이 응답의 `error.code` 가 된다 |
-| `crates/better-auth-port` | better-auth 호환 세션·쿠키 |
+| `src/auth` | better-auth 호환 로그인·세션·연결 계정·사용자 관리 |
 | `tools/compare` | 원본과 Rust 비교 도구 |
 
 SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만든 로컬 DB(`hub_schema`)와 대조한다. 그래서 빌드 전에 `docker compose up -d --wait` 가 필요하다. 배포 이미지 빌드에는 DB 없이 쓰는 오프라인 정보(`cargo sqlx prepare`)를 0단계 배포 작업에서 추가한다.
@@ -208,9 +208,9 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 - 메일 동기화, 크론, Discord 알림은 끄고 시작한다.
 - 업로드 서버와 CalDAV 프록시는 `api.gumyo.net` 을 가리킨다. 시험용은 hub 주소를 바꾼 별도 컨테이너로 띄운다.
 
-## better-auth crate
+## better-auth 호환 모듈 (`src/auth`)
 
-이름은 가칭 `better-auth-port`, 워크스페이스 내부 crate. better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고지를 crate 에 포함한다.
+better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고지를 `src/auth/LICENSE` 에 둔다. 권한은 `src/access.rs`, 외부 요청은 `src/outbound.rs`, 날짜 형식은 `src/time.rs` 를 함께 쓴다.
 
 - 호환 대상은 HTTP 응답, 쿠키, DB 행이다. better-auth 전체(29,205줄)가 아니라 b-hub 설정에서 도달하는 부분만 옮긴다. 관련 디렉터리는 약 10,800줄이고 꺼진 기능의 분기도 섞여 있다.
 - b-hub 설정: github·google 소셜 로그인, admin 플러그인, 이메일 로그인 꺼짐, 쿠키 캐시 꺼짐, OAuth state 는 DB(`verification`) + 서명 쿠키, 세션 7일·1일마다 갱신, 인스턴스 메모리 레이트 리밋 10초 100회.

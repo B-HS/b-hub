@@ -1,13 +1,13 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::extract::FromRef;
-use better_auth_port::{Auth, AuthConfig};
 use sqlx::{Connection, MySqlPool, mysql::MySqlPoolOptions};
 
 use crate::{
-    Config, PublicUrl, access,
+    Config, PublicUrl,
     ai::Ai,
     api_token::ApiTokens,
+    auth::{Auth, AuthConfig},
     background::Background,
     badge::Badges,
     blog::Blog,
@@ -140,7 +140,6 @@ impl AppState {
             trusted_origins: config.trusted_origins,
             github: config.github,
             google: config.google,
-            access: access::control(),
         };
         let mut metrics = None;
         if let Some(uri) = &config.mongodb_uri {
@@ -153,10 +152,7 @@ impl AppState {
             weather_keys: WeatherKeys::new(database.clone(), background.clone()),
             api_tokens: ApiTokens::new(database.clone()),
             resumes: Resumes::new(database.clone()),
-            auth: Auth::new(auth_config, database.clone(), {
-                let outbound = outbound.clone();
-                Arc::new(move |method, url| outbound.request(method, url))
-            }),
+            auth: Auth::new(auth_config, database.clone(), outbound.clone()),
             logs,
             ai,
             mail,

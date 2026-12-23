@@ -1,11 +1,12 @@
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use chrono::{DateTime, TimeDelta, Utc};
-use reqwest::{Method, header::ACCEPT};
+use chrono::TimeDelta;
+use reqwest::header::ACCEPT;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use url::Url;
 
-use crate::{Auth, ProviderCredentials};
+use super::{Auth, ProviderCredentials};
+use crate::time::Timestamp;
 
 const GITHUB_SCOPES: [&str; 2] = ["read:user", "user:email"];
 const GOOGLE_SCOPES: [&str; 3] = ["email", "profile", "openid"];
@@ -20,19 +21,19 @@ pub enum ProviderId {
 
 /// What a provider hands out for an authorization code.
 #[derive(Debug, Default)]
-pub(crate) struct Tokens {
+pub struct Tokens {
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
     pub id_token: Option<String>,
-    pub access_token_expires_at: Option<DateTime<Utc>>,
-    pub refresh_token_expires_at: Option<DateTime<Utc>>,
+    pub access_token_expires_at: Option<Timestamp>,
+    pub refresh_token_expires_at: Option<Timestamp>,
     /// Granted permissions, separated by commas.
     pub scope: Option<String>,
 }
 
 /// Who a provider says the user is.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Profile {
+pub struct Profile {
     pub account_id: String,
     pub name: String,
     pub email: Option<String>,
@@ -41,7 +42,7 @@ pub(crate) struct Profile {
 }
 
 /// Details of the page on which the user grants access.
-pub(crate) struct AuthorizationRequest<'a> {
+pub struct AuthorizationRequest<'a> {
     pub state: &'a str,
     pub code_challenge: &'a str,
     pub redirect_uri: &'a Url,
@@ -50,7 +51,7 @@ pub(crate) struct AuthorizationRequest<'a> {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ProviderError {
+pub enum ProviderError {
     #[error("the request failed: {0}")]
     Request(#[from] reqwest::Error),
     #[error("the provider refused: {0}")]
@@ -106,7 +107,7 @@ impl ProviderId {
         }
     }
 
-    pub(crate) fn parse(name: &str) -> Option<Self> {
+    pub fn parse(name: &str) -> Option<Self> {
         [Self::Github, Self::Google].into_iter().find(|provider| provider.as_str() == name)
     }
 
@@ -117,7 +118,7 @@ impl ProviderId {
         }
     }
 
-    pub(crate) fn authorization_url(self, credentials: &ProviderCredentials, request: &AuthorizationRequest) -> Url {
+    pub fn authorization_url(self, credentials: &ProviderCredentials, request: &AuthorizationRequest) -> Url {
         let (endpoint, scopes): (_, &[&str]) = match self {
             Self::Github => ("https://github.com/login/oauth/authorize", &GITHUB_SCOPES),
             Self::Google => ("https://accounts.google.com/o/oauth2/v2/auth", &GOOGLE_SCOPES),
@@ -156,7 +157,7 @@ impl ProviderId {
 
 impl From<TokenResponse> for Tokens {
     fn from(response: TokenResponse) -> Self {
-        let in_seconds = |seconds: i64| Utc::now() + TimeDelta::seconds(seconds);
+        let in_seconds = |seconds: i64| Timestamp::now() + TimeDelta::seconds(seconds);
         Self {
             access_token: response.access_token,
             refresh_token: response.refresh_token,
@@ -198,7 +199,7 @@ impl GithubUser {
 }
 
 impl Auth {
-    pub(crate) async fn exchange_code(
+    pub async fn exchange_code(
         &self,
         provider: ProviderId,
         credentials: &ProviderCredentials,
@@ -217,7 +218,7 @@ impl Auth {
         self.request_tokens(provider, &form).await
     }
 
-    pub(crate) async fn refresh_tokens(
+    pub async fn refresh_tokens(
         &self,
         provider: ProviderId,
         credentials: &ProviderCredentials,
@@ -237,8 +238,9 @@ impl Auth {
     }
 
     async fn request_tokens(&self, provider: ProviderId, form: &[(&str, &str)]) -> Result<Tokens, ProviderError> {
-        let endpoint = Url::parse(provider.token_endpoint()).expect("the endpoints are valid addresses");
-        let response = (self.request)(Method::POST, endpoint)
+        let response = self
+            .outbound
+            .post(provider.token_endpoint())
             .header(ACCEPT, "application/json")
             .form(form)
             .send()
@@ -250,13 +252,13 @@ impl Auth {
         }
     }
 
-    pub(crate) async fn fetch_profile(&self, provider: ProviderId, tokens: &Tokens) -> Result<Profile, ProviderError> {
+    pub async fn fetch_profile(&self, provider: ProviderId, tokens: &Tokens) -> Result<Profile, ProviderError> {
         let (profile, _) = self.fetch_identity(provider, tokens).await?;
         Ok(profile)
     }
 
     /// Returns who a user is, together with everything the provider says about them.
-    pub(crate) async fn fetch_identity(&self, provider: ProviderId, tokens: &Tokens) -> Result<(Profile, Value), ProviderError> {
+    pub async fn fetch_identity(&self, provider: ProviderId, tokens: &Tokens) -> Result<(Profile, Value), ProviderError> {
         match provider {
             ProviderId::Github => {
                 let token = tokens.access_token.as_deref().unwrap_or_default();
@@ -279,8 +281,9 @@ impl Auth {
     }
 
     async fn fetch_github<T: DeserializeOwned>(&self, url: &str, token: &str) -> Result<T, ProviderError> {
-        let url = Url::parse(url).expect("the endpoints are valid addresses");
-        let response = (self.request)(Method::GET, url)
+        let response = self
+            .outbound
+            .get(url)
             .bearer_auth(token)
             .header(reqwest::header::USER_AGENT, USER_AGENT)
             .send()

@@ -1,12 +1,13 @@
 use std::time::Duration;
 
 use axum::http::{HeaderMap, HeaderValue, header::USER_AGENT};
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
-use serde::{Serialize, Serializer};
+use chrono::TimeDelta;
+use serde::Serialize;
 
-use crate::{Auth, AuthError, User, random};
+use super::{Auth, AuthError, User, random};
+use crate::time::Timestamp;
 
-pub(crate) const SESSION_COOKIE: &str = "session_token";
+pub const SESSION_COOKIE: &str = "session_token";
 const SESSION_DATA_COOKIE: &str = "session_data";
 const DO_NOT_REMEMBER_COOKIE: &str = "dont_remember";
 /// Holds the session of an administrator who looks at the site as somebody else.
@@ -22,12 +23,9 @@ pub struct Session {
     pub id: String,
     pub token: String,
     pub user_id: String,
-    #[serde(serialize_with = "serialize_millis")]
-    pub expires_at: DateTime<Utc>,
-    #[serde(serialize_with = "serialize_millis")]
-    pub created_at: DateTime<Utc>,
-    #[serde(serialize_with = "serialize_millis")]
-    pub updated_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub ip_address: Option<String>,
     pub user_agent: Option<String>,
     pub impersonated_by: Option<String>,
@@ -39,7 +37,7 @@ pub struct SessionWithUser {
     pub user: User,
 }
 
-pub(crate) struct NewSession<'a> {
+pub struct NewSession<'a> {
     pub user_id: &'a str,
     pub lifetime: TimeDelta,
     /// The administrator who uses the session to look at the site as the user.
@@ -48,7 +46,7 @@ pub(crate) struct NewSession<'a> {
 }
 
 /// The outcome of looking up the session of a request.
-pub(crate) enum Lookup {
+pub enum Lookup {
     /// The request has no session cookie.
     Anonymous,
     /// The cookie belongs to a session that no longer exists.
@@ -68,20 +66,20 @@ impl Auth {
         }
     }
 
-    pub(crate) async fn require_session(&self, headers: &HeaderMap) -> Result<SessionWithUser, AuthError> {
+    pub async fn require_session(&self, headers: &HeaderMap) -> Result<SessionWithUser, AuthError> {
         self.session(headers).await?.ok_or(AuthError::Unauthorized)
     }
 
     /// Resolves the session of a request that is only allowed shortly after signing in.
-    pub(crate) async fn require_fresh_session(&self, headers: &HeaderMap) -> Result<SessionWithUser, AuthError> {
+    pub async fn require_fresh_session(&self, headers: &HeaderMap) -> Result<SessionWithUser, AuthError> {
         let current = self.require_session(headers).await?;
-        if Utc::now() - current.session.created_at >= FRESH_SESSION_AGE {
+        if Timestamp::now() - current.session.created_at >= FRESH_SESSION_AGE {
             return Err(AuthError::SessionNotFresh);
         }
         Ok(current)
     }
 
-    pub(crate) async fn look_up_session(&self, headers: &HeaderMap, may_extend: bool) -> Result<Lookup, AuthError> {
+    pub async fn look_up_session(&self, headers: &HeaderMap, may_extend: bool) -> Result<Lookup, AuthError> {
         let Some(token) = self.config.signed_cookie(headers, SESSION_COOKIE) else {
             return Ok(Lookup::Anonymous);
         };
@@ -89,7 +87,7 @@ impl Auth {
             return Ok(Lookup::Ended);
         };
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         if found.session.expires_at < now {
             self.delete_session(&token).await?;
             return Ok(Lookup::Ended);
@@ -116,7 +114,7 @@ impl Auth {
     }
 
     /// Creates a session for a user who just proved their identity.
-    pub(crate) async fn create_session(&self, user_id: &str, headers: &HeaderMap) -> Result<String, AuthError> {
+    pub async fn create_session(&self, user_id: &str, headers: &HeaderMap) -> Result<String, AuthError> {
         let session = self
             .insert_session(NewSession {
                 user_id,
@@ -128,8 +126,8 @@ impl Auth {
         Ok(session.token)
     }
 
-    pub(crate) async fn insert_session(&self, new: NewSession<'_>) -> Result<Session, AuthError> {
-        let now = Utc::now();
+    pub async fn insert_session(&self, new: NewSession<'_>) -> Result<Session, AuthError> {
+        let now = Timestamp::now();
         let user_agent = new.headers.get(USER_AGENT).and_then(|agent| agent.to_str().ok());
         let session = Session {
             id: random::id(),
@@ -161,7 +159,7 @@ impl Auth {
     }
 
     /// Creates the cookies for looking at the site as somebody else. One of them remembers the own session.
-    pub(crate) fn impersonation_cookies(&self, headers: &HeaderMap, own_token: &str, token: &str) -> [HeaderValue; 4] {
+    pub fn impersonation_cookies(&self, headers: &HeaderMap, own_token: &str, token: &str) -> [HeaderValue; 4] {
         let is_temporary = self.config.signed_cookie(headers, DO_NOT_REMEMBER_COOKIE).unwrap_or_default();
         let own_session = format!("{own_token}:{is_temporary}");
         [
@@ -174,17 +172,13 @@ impl Auth {
     }
 
     /// Finds the session that a user had before impersonating somebody else, with the cookies that restore it.
-    pub(crate) async fn own_session(
-        &self,
-        headers: &HeaderMap,
-        user_id: &str,
-    ) -> Result<Option<(SessionWithUser, [HeaderValue; 3])>, AuthError> {
+    pub async fn own_session(&self, headers: &HeaderMap, user_id: &str) -> Result<Option<(SessionWithUser, [HeaderValue; 3])>, AuthError> {
         let Some(cookie) = self.config.signed_cookie(headers, OWN_SESSION_COOKIE) else {
             return Ok(None);
         };
         let (token, is_temporary) = cookie.split_once(':').unwrap_or((&cookie, ""));
         let found = self.find_session(token).await?;
-        let Some(own) = found.filter(|own| own.user.id == user_id && own.session.expires_at > Utc::now()) else {
+        let Some(own) = found.filter(|own| own.user.id == user_id && own.session.expires_at > Timestamp::now()) else {
             return Ok(None);
         };
         let restored = if is_temporary.is_empty() {
@@ -213,16 +207,16 @@ impl Auth {
         Ok(self.expired_session_cookies())
     }
 
-    pub(crate) fn session_cookie(&self, token: &str) -> HeaderValue {
+    pub fn session_cookie(&self, token: &str) -> HeaderValue {
         self.config.signed_cookie_header(SESSION_COOKIE, token, Some(SESSION_LIFETIME))
     }
 
-    pub(crate) fn expired_session_cookies(&self) -> [HeaderValue; 3] {
+    pub fn expired_session_cookies(&self) -> [HeaderValue; 3] {
         [SESSION_COOKIE, SESSION_DATA_COOKIE, DO_NOT_REMEMBER_COOKIE].map(|name| self.config.expired_cookie_header(name))
     }
 
     /// Lists the sessions of a user, including those that have expired.
-    pub(crate) async fn sessions(&self, user_id: &str) -> Result<Vec<Session>, AuthError> {
+    pub async fn sessions(&self, user_id: &str) -> Result<Vec<Session>, AuthError> {
         Ok(sqlx::query_as!(
             Session,
             "SELECT id, token, user_id, expires_at, created_at, updated_at, ip_address, user_agent, impersonated_by
@@ -233,7 +227,7 @@ impl Auth {
         .await?)
     }
 
-    pub(crate) async fn revoke_session(&self, user_id: &str, token: &str) -> Result<(), AuthError> {
+    pub async fn revoke_session(&self, user_id: &str, token: &str) -> Result<(), AuthError> {
         sqlx::query!("DELETE FROM session WHERE user_id = ? AND token = ?", user_id, token)
             .execute(&self.pool)
             .await?;
@@ -241,14 +235,14 @@ impl Auth {
     }
 
     /// Ends all sessions of a user, except for the one to keep.
-    pub(crate) async fn revoke_sessions(&self, user_id: &str, kept_token: Option<&str>) -> Result<(), AuthError> {
+    pub async fn revoke_sessions(&self, user_id: &str, kept_token: Option<&str>) -> Result<(), AuthError> {
         sqlx::query!("DELETE FROM session WHERE user_id = ? AND NOT token <=> ?", user_id, kept_token)
             .execute(&self.pool)
             .await?;
         Ok(())
     }
 
-    pub(crate) async fn delete_session(&self, token: &str) -> Result<(), AuthError> {
+    pub async fn delete_session(&self, token: &str) -> Result<(), AuthError> {
         sqlx::query!("DELETE FROM session WHERE token = ?", token)
             .execute(&self.pool)
             .await?;
@@ -302,7 +296,7 @@ impl Auth {
 }
 
 /// The client is the first address a chain of proxies reports.
-pub(crate) fn client_ip(headers: &HeaderMap) -> Option<&str> {
+pub fn client_ip(headers: &HeaderMap) -> Option<&str> {
     headers
         .get("x-forwarded-for")?
         .to_str()
@@ -311,17 +305,4 @@ pub(crate) fn client_ip(headers: &HeaderMap) -> Option<&str> {
         .next()
         .map(str::trim)
         .filter(|address| !address.is_empty())
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)]
-pub(crate) fn serialize_millis<S: Serializer>(date: &DateTime<Utc>, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&date.to_rfc3339_opts(SecondsFormat::Millis, true))
-}
-
-#[allow(clippy::ref_option)]
-pub(crate) fn serialize_optional_millis<S: Serializer>(date: &Option<DateTime<Utc>>, serializer: S) -> Result<S::Ok, S::Error> {
-    match date {
-        Some(date) => serialize_millis(date, serializer),
-        None => serializer.serialize_none(),
-    }
 }

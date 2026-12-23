@@ -19,11 +19,11 @@ mod upload;
 
 use std::sync::Arc;
 
-use better_auth_port::ProviderCredentials;
 use sqlx::MySqlPool;
 
 use crate::{
     PublicUrl,
+    auth::ProviderCredentials,
     background::Background,
     cipher::Cipher,
     error::{AppError, Result},

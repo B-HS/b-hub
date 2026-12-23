@@ -19,7 +19,7 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    pub(crate) const fn new(status: StatusCode, code: &'static str, message: &'static str) -> Self {
+    pub const fn new(status: StatusCode, code: &'static str, message: &'static str) -> Self {
         Self {
             status,
             code,
@@ -27,7 +27,7 @@ impl Refusal {
         }
     }
 
-    pub(crate) fn unsupported_provider(provider: &str) -> Self {
+    pub fn unsupported_provider(provider: &str) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
             code: "PROVIDER_NOT_SUPPORTED",

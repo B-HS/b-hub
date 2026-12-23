@@ -23,7 +23,7 @@ use axum::{
 use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLayer};
 
 use crate::{
-    AppState,
+    AppState, auth,
     error::AppError,
     middleware::{cors, log_capture, security_headers},
     pages,
@@ -37,7 +37,7 @@ const REVALIDATE: HeaderValue = HeaderValue::from_static("public, max-age=0, mus
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::check))
-        .nest("/auth", better_auth_port::router(state.auth.clone()))
+        .nest("/auth", auth::router(state.auth.clone()))
         .route(
             "/auth/token",
             get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),

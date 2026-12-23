@@ -3,28 +3,18 @@ use std::time::Duration;
 use axum::http::{HeaderMap, HeaderValue, header::COOKIE};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use sha2::Sha256;
 
-use crate::AuthConfig;
+use super::AuthConfig;
+use crate::uri::COMPONENT;
 
 const COOKIE_PREFIX: &str = "better-auth";
 const SECURE_PREFIX: &str = "__Secure-";
-/// The characters that `encodeURIComponent` escapes.
-const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'_')
-    .remove(b'.')
-    .remove(b'!')
-    .remove(b'~')
-    .remove(b'*')
-    .remove(b'\'')
-    .remove(b'(')
-    .remove(b')');
 
 impl AuthConfig {
     /// Returns the value of a signed cookie when its signature is valid.
-    pub(crate) fn signed_cookie(&self, headers: &HeaderMap, name: &str) -> Option<String> {
+    pub fn signed_cookie(&self, headers: &HeaderMap, name: &str) -> Option<String> {
         let cookie = find_cookie(headers, &self.cookie_name(name))?;
         let (value, signature) = cookie.rsplit_once('.')?;
         let signature = BASE64_STANDARD.decode(signature).ok()?;
@@ -33,14 +23,14 @@ impl AuthConfig {
     }
 
     /// Creates a `Set-Cookie` value. Without a lifetime the cookie ends with the browser session.
-    pub(crate) fn signed_cookie_header(&self, name: &str, value: &str, lifetime: Option<Duration>) -> HeaderValue {
+    pub fn signed_cookie_header(&self, name: &str, value: &str, lifetime: Option<Duration>) -> HeaderValue {
         let signature = BASE64_STANDARD.encode(self.mac(value).finalize().into_bytes());
         let signed = format!("{value}.{signature}");
         self.cookie_header(name, &utf8_percent_encode(&signed, COMPONENT).to_string(), lifetime)
     }
 
     /// Creates a `Set-Cookie` value that makes browsers forget the cookie.
-    pub(crate) fn expired_cookie_header(&self, name: &str) -> HeaderValue {
+    pub fn expired_cookie_header(&self, name: &str) -> HeaderValue {
         self.cookie_header(name, "", Some(Duration::ZERO))
     }
 
@@ -84,7 +74,7 @@ fn find_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::tests::config;
+    use crate::auth::config::tests::config;
 
     const SIGNED_BY_BETTER_AUTH: &str = "token-1.z6Q6o7%2B3LOuJwFYbE2adCa92l8eK4cPKIBGm1lF3fqU%3D";
 

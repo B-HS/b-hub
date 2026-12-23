@@ -1,4 +1,4 @@
-better-auth-port is a Rust port of better-auth (https://github.com/better-auth/better-auth).
+This directory is a Rust port of parts of better-auth (https://github.com/better-auth/better-auth).
 
 The MIT License (MIT)
 Copyright (c) 2024 - present, Bereket Engida

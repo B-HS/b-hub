@@ -1,5 +1,5 @@
-use better_auth_port::AccessControl;
-use strum::{EnumString, IntoEnumIterator};
+use serde_json::{Map, Value};
+use strum::EnumString;
 
 /// Connects a type to the value it stands for, so that handlers can name permissions in their signatures.
 pub trait Stands<T> {
@@ -11,7 +11,7 @@ macro_rules! named_by_types {
         $($(#[$note:meta])* $name:ident),+ $(,)?
     }) => {
         $(#[$attribute])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter, strum::IntoStaticStr)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter, strum::IntoStaticStr, EnumString)]
         #[strum(serialize_all = "kebab-case")]
         pub enum $kind {
             $($(#[$note])* $name),+
@@ -167,21 +167,42 @@ pub fn allows(roles: Option<&str>, resource: Resource, action: Action) -> bool {
         .any(|role| role.allows(resource, action))
 }
 
-/// The same rules for the endpoints that administrate users.
-pub fn control() -> AccessControl {
-    Role::iter().fold(AccessControl::default(), |control, role| {
-        let permissions = Resource::iter().flat_map(|resource| resource.actions().iter().map(move |action| (resource, *action)));
-        permissions
-            .filter(|(resource, action)| role.allows(*resource, *action))
-            .fold(control.with_role(role.name()), |control, (resource, action)| {
-                control.grant(role.name(), resource.into(), action.into())
-            })
-    })
+/// Checks several permissions that a client names, as lists of actions by resource. Asking for nothing is refused.
+pub fn allows_all(roles: Option<&str>, permissions: &Map<String, Value>) -> bool {
+    let mut requested = permissions
+        .iter()
+        .flat_map(|(resource, actions)| actions.as_array().into_iter().flatten().map(move |action| (resource, action)))
+        .peekable();
+    requested.peek().is_some()
+        && requested.all(|(resource, action)| {
+            let action = action.as_str().and_then(|action| action.parse().ok());
+            resource
+                .parse()
+                .ok()
+                .zip(action)
+                .is_some_and(|(resource, action)| allows(roles, resource, action))
+        })
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+    use strum::IntoEnumIterator;
+
     use super::*;
+
+    #[test]
+    fn requires_every_permission_that_is_named() {
+        let check = |roles, permissions: Value| allows_all(Some(roles), permissions.as_object().unwrap());
+        assert!(check("editor,operator", json!({ "post": ["write"], "device-key": ["read"] })));
+        assert!(check("admin", json!({ "user": ["set-role", "ban"] })));
+        assert!(!check("editor", json!({ "post": ["write"], "log": ["read"] })));
+        assert!(!check("admin", json!({ "post": ["write", "unknown"] })));
+        assert!(!check("admin", json!({ "unknown": ["read"] })));
+        for nothing in [json!({}), json!({ "post": [] }), json!({ "post": [1] }), json!({ "post": "write" })] {
+            assert!(!check("admin", nothing));
+        }
+    }
 
     #[test]
     fn gives_every_role_what_it_needs() {

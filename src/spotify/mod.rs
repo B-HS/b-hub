@@ -7,11 +7,10 @@ mod widget;
 use std::{sync::Arc, time::Duration};
 
 use axum::body::Bytes;
-use better_auth_port::ProviderCredentials;
 use moka::future::Cache;
 use sqlx::MySqlPool;
 
-use crate::{PublicUrl, background::Background, outbound::Outbound};
+use crate::{PublicUrl, auth::ProviderCredentials, background::Background, outbound::Outbound};
 
 pub use account::{AccountChanges, SpotifyAccount};
 pub use key::{KeySummary, NewCredential, WidgetTokenSummary};

@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::AuthError;
+use super::AuthError;
 
 const WINDOW: Duration = Duration::from_secs(10);
 const MAX_REQUESTS: u32 = 100;

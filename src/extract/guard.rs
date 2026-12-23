@@ -4,11 +4,11 @@ use axum::{
     extract::{FromRequestParts, OptionalFromRequestParts},
     http::request::Parts,
 };
-use better_auth_port::User;
 
 use crate::{
     AppState,
     access::{self, Action, Resource, Stands},
+    auth::User,
     error::{AppError, Result},
 };
 
