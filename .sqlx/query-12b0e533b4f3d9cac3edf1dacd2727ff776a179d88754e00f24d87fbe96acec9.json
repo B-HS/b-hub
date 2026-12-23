@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE posts SET views = views + 1 WHERE postId = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "12b0e533b4f3d9cac3edf1dacd2727ff776a179d88754e00f24d87fbe96acec9"
+}

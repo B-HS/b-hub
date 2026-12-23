@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM mail_sync_sessions WHERE completed_at < ? LIMIT ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "5f0cb14bc664d89fddae01f4224cad58232f0ea47bc07382df890f17405b3d05"
+}

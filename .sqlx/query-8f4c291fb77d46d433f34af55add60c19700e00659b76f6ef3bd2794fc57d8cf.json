@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO user (id, name, email, email_verified, image, role, banned, ban_reason, ban_expires, created_at, updated_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "8f4c291fb77d46d433f34af55add60c19700e00659b76f6ef3bd2794fc57d8cf"
+}

@@ -1,0 +1,99 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            SELECT id, s3_key, gdrive_file_id AS \"google_drive_id!\", storage_tiers, mime_type\n            FROM cloud_assets\n            WHERE storage_tiers NOT LIKE '%L1%' AND gdrive_file_id IS NOT NULL AND access_count >= ? AND size_bytes <= ?\n              AND last_viewed_at >= ?\n            LIMIT ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | PRIMARY_KEY | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.cloud_assets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "s3_key",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | UNIQUE_KEY | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 2000
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.cloud_assets",
+            "name": "s3_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "google_drive_id!",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 400
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.cloud_assets",
+            "name": "gdrive_file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "storage_tiers",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | MULTIPLE_KEY",
+          "collation": 255,
+          "max_size": 80
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.cloud_assets",
+            "name": "storage_tiers"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "mime_type",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 400
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.cloud_assets",
+            "name": "mime_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "ef7f98967c1edc3cb44f2e3338508a8aa4a82835ee7a5dad423f7161ed0155b6"
+}

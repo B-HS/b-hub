@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO weather_api_key (user_id, token, name) VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "d7345272d797c0dc71ac8f62a89d6263f0523179f0608d2cc0d07a84593473f1"
+}

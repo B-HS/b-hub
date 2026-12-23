@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT r2_key FROM mail_uploads WHERE id = ? AND user_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "r2_key",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | UNIQUE_KEY | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_uploads",
+            "name": "r2_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9ddfb9675ce9875e853f7bdc5fbda04605c41a7f75e9470eda9637441968e055"
+}

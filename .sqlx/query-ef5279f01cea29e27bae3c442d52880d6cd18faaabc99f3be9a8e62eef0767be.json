@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE IGNORE mail_messages message\n        JOIN JSON_TABLE(?, '$[*]' COLUMNS (id VARCHAR(500) PATH '$.id', folder_id INT PATH '$.folder_id')) relocated\n          ON relocated.id = message.remote_message_id\n        SET message.folder_id = relocated.folder_id, message.updated_at = ?\n        WHERE message.account_id = ? AND message.folder_id = ? AND relocated.folder_id IS NOT NULL\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "ef5279f01cea29e27bae3c442d52880d6cd18faaabc99f3be9a8e62eef0767be"
+}

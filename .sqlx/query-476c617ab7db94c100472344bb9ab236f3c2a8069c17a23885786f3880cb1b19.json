@@ -1,0 +1,65 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        SELECT message_bookmarks.userId AS user_id, user.email AS `user_email?`, message_bookmarks.created_at AS `created_at: Timestamp`\n        FROM message_bookmarks\n        LEFT JOIN user ON user.id = message_bookmarks.userId\n        WHERE message_bookmarks.messageId = ?\n        ORDER BY message_bookmarks.created_at DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | PRIMARY_KEY | MULTIPLE_KEY | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 144
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.message_bookmarks",
+            "name": "userId"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_email?",
+        "type_info": {
+          "type": "VarString",
+          "flags": "UNIQUE_KEY | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.user",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at: Timestamp",
+        "type_info": {
+          "type": "Datetime",
+          "flags": "NOT_NULL | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 19
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.message_bookmarks",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "476c617ab7db94c100472344bb9ab236f3c2a8069c17a23885786f3880cb1b19"
+}

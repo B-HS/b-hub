@@ -1,0 +1,26 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            WITH RECURSIVE tree AS (\n                SELECT id FROM drive_folders WHERE id = ? AND user_id = ?\n                UNION\n                SELECT child.id FROM drive_folders AS child JOIN tree ON child.parent_id = tree.id AND child.user_id = ?\n            )\n            SELECT id AS \"id!\" FROM tree\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 144
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "7623fd150cee8ab763ec3181e24c748b088c8a06d908a52b60b3f0cf9d714acd"
+}

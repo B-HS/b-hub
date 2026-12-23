@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE mail_accounts\n            SET last_sync_status = 'running', last_sync_at = ?, updated_at = ?\n            WHERE id = ? AND (last_sync_status IS NULL OR last_sync_status <> 'running' OR last_sync_at IS NULL OR last_sync_at < ?)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "f7d6e8fbf9a57b19fcd73deee9c51931997006c72092296bcc0921f669397782"
+}

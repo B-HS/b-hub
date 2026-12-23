@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE spotify_widget_tokens SET is_active = NOT is_active, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b5abc00b9829dd5d09f448470a26932704918177a03dbd8f9ad62d2819143f7a"
+}

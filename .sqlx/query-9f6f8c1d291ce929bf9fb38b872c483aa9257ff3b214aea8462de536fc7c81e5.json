@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM verification WHERE identifier = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "9f6f8c1d291ce929bf9fb38b872c483aa9257ff3b214aea8462de536fc7c81e5"
+}

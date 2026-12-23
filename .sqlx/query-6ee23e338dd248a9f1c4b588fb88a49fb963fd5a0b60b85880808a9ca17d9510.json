@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO post_tags (postId, tagId)\n        SELECT DISTINCT ?, tags.tagId\n        FROM JSON_TABLE(?, '$[*]' COLUMNS (tag_id INT PATH '$')) AS wanted\n        JOIN tags ON tags.tagId = wanted.tag_id\n        LEFT JOIN post_tags AS present ON present.postId = ? AND present.tagId = tags.tagId\n        WHERE present.tagId IS NULL\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "6ee23e338dd248a9f1c4b588fb88a49fb963fd5a0b60b85880808a9ca17d9510"
+}

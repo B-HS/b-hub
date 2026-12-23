@@ -1,0 +1,38 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            WITH RECURSIVE path (id, name, parent_id, depth) AS (\n                SELECT id, name, parent_id, 0 FROM drive_folders WHERE id = ?\n                UNION ALL\n                SELECT parent.id, parent.name, parent.parent_id, path.depth + 1\n                FROM drive_folders AS parent\n                JOIN path ON parent.id = path.parent_id\n                WHERE path.depth < 49\n            )\n            SELECT id AS \"id!\", name AS \"name!\" FROM path ORDER BY depth DESC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 144
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "af71766a7a665a1e4af5aa6a2ee90f829cee7a7918e4f22013186458910b32f2"
+}

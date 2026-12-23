@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            INSERT INTO calendar_event (id, user_id, uid, summary, description, location, dtstart, dtend, is_all_day, rrule, exdate,\n                                        status, transp, priority, categories, color, group_id, dtstamp, created_at, updated_at)\n            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 20
+    },
+    "nullable": []
+  },
+  "hash": "c92c64b82881cc257019c49c0ce82ab86f9c20eee71dc7a591e31f920ae4ba82"
+}

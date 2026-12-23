@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE mail_messages message\n        JOIN JSON_TABLE(?, '$[*]' COLUMNS (\n            id INT PATH '$.id', is_read TINYINT PATH '$.is_read', is_starred TINYINT PATH '$.is_starred', is_draft TINYINT PATH '$.is_draft'\n        )) state ON state.id = message.id\n        SET message.is_read = state.is_read, message.is_starred = state.is_starred, message.is_draft = state.is_draft,\n            message.updated_at = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f6c6800d1082ac0fb17987138c2d2aba902309eb54c4179d4ed5b2e35cc79f59"
+}

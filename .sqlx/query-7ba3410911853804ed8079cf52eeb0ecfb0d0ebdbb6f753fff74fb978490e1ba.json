@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE cloud_assets SET storage_tiers = ?, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "7ba3410911853804ed8079cf52eeb0ecfb0d0ebdbb6f753fff74fb978490e1ba"
+}

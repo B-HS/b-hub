@@ -1,0 +1,77 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        SELECT categories.categoryId AS category_id, categories.category, categories.isHide AS \"is_hide: bool\",\n               COUNT(posts.postId) AS post_count\n        FROM categories\n        LEFT JOIN posts ON posts.categoryId = categories.categoryId\n                       AND posts.isPublished AND NOT posts.isHide AND posts.published_at <= ?\n        WHERE NOT categories.isHide\n        GROUP BY categories.categoryId\n        ORDER BY categories.categoryId\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "category_id",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | PRIMARY_KEY | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.categories",
+            "name": "categoryId"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "category",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.categories",
+            "name": "category"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_hide: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.categories",
+            "name": "isHide"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "post_count",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | BINARY",
+          "collation": 63,
+          "max_size": 21
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0970a51c4158188945e289ca2b76533266fdd85d9c997875abdc2123c7478b54"
+}

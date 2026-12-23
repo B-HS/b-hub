@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT uid FROM deleted_calendar_event WHERE user_id = ? AND sync_token >= ? ORDER BY sync_token, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "uid",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.deleted_calendar_event",
+            "name": "uid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f5242986445f5e21e9f451a04137cf619d1dfd511c42d8616765221e52231b57"
+}

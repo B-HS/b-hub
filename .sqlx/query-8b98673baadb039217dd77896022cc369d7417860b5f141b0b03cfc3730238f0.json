@@ -1,0 +1,89 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            SELECT id, COALESCE(device_id, CONCAT('key:', id)) AS \"identity!\", daily_limit AS \"daily_limit!\", last_used_at,\n                   (SELECT COUNT(*) FROM log_events\n                    WHERE log_events.device_id = COALESCE(device_key.device_id, CONCAT('key:', device_key.id))\n                      AND log_events.created_at >= ?) AS \"used!: i64\"\n            FROM device_key\n            WHERE token = ? AND revoked_at IS NULL\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": {
+          "type": "Long",
+          "flags": "PRIMARY_KEY | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.device_key",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "identity!",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 256
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "daily_limit!",
+        "type_info": {
+          "type": "Long",
+          "flags": "",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.device_key",
+            "name": "daily_limit"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "last_used_at",
+        "type_info": {
+          "type": "Timestamp",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 23
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.device_key",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "used!: i64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 21
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "8b98673baadb039217dd77896022cc369d7417860b5f141b0b03cfc3730238f0"
+}

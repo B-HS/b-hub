@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE cloud_assets SET last_viewed_at = ?, access_count = access_count + 1, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "4f63abb9bd7cc6cfebe1fc42fc8cb4876e6f80a7e53a2ab88db0e4aec5baaca1"
+}

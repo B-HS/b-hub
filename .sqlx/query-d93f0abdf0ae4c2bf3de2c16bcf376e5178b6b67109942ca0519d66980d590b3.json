@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE mail_accounts account\n            JOIN JSON_TABLE(?, '$[*]' COLUMNS (position FOR ORDINALITY, id INT PATH '$')) requested ON requested.id = account.id\n            SET account.sort_order = requested.position - 1, account.updated_at = ?\n            WHERE account.sort_order <> requested.position - 1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d93f0abdf0ae4c2bf3de2c16bcf376e5178b6b67109942ca0519d66980d590b3"
+}

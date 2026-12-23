@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        SELECT tags.tagId\n        FROM JSON_TABLE(?, '$[*]' COLUMNS (position FOR ORDINALITY, tag_id INT PATH '$')) AS wanted\n        JOIN tags ON tags.tagId = wanted.tag_id\n        GROUP BY tags.tagId\n        ORDER BY MIN(wanted.position)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tagId",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | PRIMARY_KEY | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.tags",
+            "name": "tagId"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8f1dfd468a791e448731026acfa60781b90f8482d4ab53324a772751f98aa67f"
+}

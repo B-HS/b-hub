@@ -1,0 +1,48 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT resumes.data AS web_resume, resumes.updated_at\n             FROM resumes JOIN user ON user.id = resumes.user_id\n             WHERE resumes.type = 'web'\n             ORDER BY user.role <=> 'admin' DESC, resumes.updated_at DESC\n             LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "web_resume",
+        "type_info": {
+          "type": "Json",
+          "flags": "NOT_NULL | BLOB | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 4294967295
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.resumes",
+            "name": "data"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "updated_at",
+        "type_info": {
+          "type": "Timestamp",
+          "flags": "NOT_NULL | BINARY",
+          "collation": 63,
+          "max_size": 23
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.resumes",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "d92aa0136ff744e921064a5f64b120a37cc14d2a038dd737ca3f8a024eb8925f"
+}

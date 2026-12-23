@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO verification (id, identifier, value, expires_at) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "720d784e1ffba3630ed5a43cac5ef96f9ea45e371a1494928a37598e86f19f4c"
+}

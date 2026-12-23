@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO metrics_token (token, alias, scope, daily_limit, expires_at) VALUES (?, ?, ?, COALESCE(?, DEFAULT(daily_limit)), ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "f2b6c08cb96c1b49c2d0c571065692ead6c812642caaba57783640e131c1d1d4"
+}

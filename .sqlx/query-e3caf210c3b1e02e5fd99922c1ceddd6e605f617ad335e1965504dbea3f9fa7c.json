@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            INSERT INTO cloud_assets (user_id, s3_key, original_name, mime_type, size_bytes, file_hash, folder_id, upload_status,\n                                      upload_token, storage_tiers)\n            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '')\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "e3caf210c3b1e02e5fd99922c1ceddd6e605f617ad335e1965504dbea3f9fa7c"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM api_token WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "450eb94afd6e09ac6738b35582dc13c7133dbf8d69e02da9f48cc45916a39d4a"
+}

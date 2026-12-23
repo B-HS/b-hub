@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE resumes SET is_public = NOT is_public, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "77762c092f35c2f71819dd891391458a59eeefa342d8b0c43546a58fbcd603e5"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO resumes (user_id, type, title, data, is_public) VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "c1ce68318e690d2b92070e14ce912f45233fe26ab0b2f29eca5ea8eb5ace609f"
+}

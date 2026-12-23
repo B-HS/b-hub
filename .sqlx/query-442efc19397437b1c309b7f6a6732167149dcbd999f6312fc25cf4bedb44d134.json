@@ -1,0 +1,86 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            (SELECT posts.postId AS \"post_id!\", posts.title AS \"title!\", posts.categoryId AS category_id,\n                    categories.category AS \"category_name?\", posts.published_at AS \"published_at!\", FALSE AS \"is_next!: bool\"\n             FROM posts\n             LEFT JOIN categories ON categories.categoryId = posts.categoryId\n             WHERE posts.isPublished = TRUE AND posts.isHide = FALSE AND posts.published_at <= ?\n               AND (posts.published_at < ? OR posts.postId < ?)\n             ORDER BY posts.published_at DESC, posts.postId DESC\n             LIMIT 1)\n            UNION ALL\n            (SELECT posts.postId, posts.title, posts.categoryId, categories.category, posts.published_at, TRUE\n             FROM posts\n             LEFT JOIN categories ON categories.categoryId = posts.categoryId\n             WHERE posts.isPublished = TRUE AND posts.isHide = FALSE AND posts.published_at BETWEEN ? AND ?\n               AND (posts.published_at > ? OR posts.postId > ?)\n             ORDER BY posts.published_at, posts.postId\n             LIMIT 1)\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "post_id!",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | BINARY",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "title!",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "category_id",
+        "type_info": {
+          "type": "Long",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "category_name?",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "published_at!",
+        "type_info": {
+          "type": "Datetime",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 19
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "is_next!: bool",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | BINARY",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "442efc19397437b1c309b7f6a6732167149dcbd999f6312fc25cf4bedb44d134"
+}

@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT is_active AS \"is_active: bool\" FROM spotify_widget_tokens WHERE token = ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_active: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.spotify_widget_tokens",
+            "name": "is_active"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1b46fe8493db34d48edd95103351aedbc3d4df29537cd90f52adcfe3c3f35f2c"
+}

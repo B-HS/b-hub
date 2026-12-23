@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE account\n             SET access_token = COALESCE(?, access_token), refresh_token = COALESCE(?, refresh_token),\n                 id_token = COALESCE(?, id_token), access_token_expires_at = COALESCE(?, access_token_expires_at),\n                 refresh_token_expires_at = COALESCE(?, refresh_token_expires_at), updated_at = ?\n             WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "eeef99eb9b1a5dd184781463599b503c7f38109fea281c492b26f7bd95d3b03d"
+}

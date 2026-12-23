@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE posts\n            SET title = ?, description = ?, categoryId = ?, isPublished = ?, isHide = ?, isNotice = ?, isComment = ?,\n                published_at = ?, updated_at = ?, revision = ?\n            WHERE postId = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "c19ca28db000cb4cfddc94b2224fac2499c04b8aa2dde98ed68683fdb146fd1f"
+}

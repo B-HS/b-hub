@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM weather_api_key WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "f9bbf25a67f2ade2d4e650032082f353cfa24a8db9d90ee11f906bda95e6d0ff"
+}

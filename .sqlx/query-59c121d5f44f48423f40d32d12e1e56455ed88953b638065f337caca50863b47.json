@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT r2_key FROM image_assets WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "r2_key",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | UNIQUE_KEY | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.image_assets",
+            "name": "r2_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "59c121d5f44f48423f40d32d12e1e56455ed88953b638065f337caca50863b47"
+}

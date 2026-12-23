@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE site_tools tool\n            JOIN JSON_TABLE(?, '$[*]' COLUMNS (position FOR ORDINALITY, id INT PATH '$')) wanted ON wanted.id = tool.id\n            SET tool.sort_order = wanted.position * ?, tool.updated_at = ?\n            WHERE tool.sort_order <> wanted.position * ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "75931c76362e2f39017f1826055b610fc49d6451913f910ad6bb230bb69bb092"
+}

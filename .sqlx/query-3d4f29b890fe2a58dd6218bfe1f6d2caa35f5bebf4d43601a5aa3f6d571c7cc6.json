@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO comments (postId, userId, comment, isHide, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "3d4f29b890fe2a58dd6218bfe1f6d2caa35f5bebf4d43601a5aa3f6d571c7cc6"
+}

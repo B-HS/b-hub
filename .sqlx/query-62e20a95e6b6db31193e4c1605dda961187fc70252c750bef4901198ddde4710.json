@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            INSERT INTO post_drafts (post_id, title, description, category_id, tag_ids, is_notice, is_hide, is_comment,\n                                     revision, base_revision, saved_at, created_at)\n            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS saved\n            ON DUPLICATE KEY UPDATE title = saved.title, description = saved.description, category_id = saved.category_id,\n                                    tag_ids = saved.tag_ids, is_notice = saved.is_notice, is_hide = saved.is_hide,\n                                    is_comment = saved.is_comment, revision = saved.revision, saved_at = saved.saved_at\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 12
+    },
+    "nullable": []
+  },
+  "hash": "62e20a95e6b6db31193e4c1605dda961187fc70252c750bef4901198ddde4710"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            INSERT INTO spotify_widget_tokens (user_id, spotify_account_id, token, name)\n            SELECT user_id, id, ?, ? FROM spotify_accounts WHERE id = ? AND user_id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "d3863374830cea3246a01b92b33cb03b86641ec07075fb2ef846eaece6a24452"
+}

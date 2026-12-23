@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE user SET banned = FALSE, ban_reason = NULL, ban_expires = NULL, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2d101beb31b2c5dd6fb962bee2ad3663d681d0732e67877721f7ff61f40d9339"
+}

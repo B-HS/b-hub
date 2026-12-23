@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE ai_providers SET status = ?, status_detail = NULL, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "5d251a78fc7223724019973b7b3a15a5097adf942d3582d8d1ae3bc216603db3"
+}
