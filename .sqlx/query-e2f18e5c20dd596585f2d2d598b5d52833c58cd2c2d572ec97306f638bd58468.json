@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE calendar_subscription SET ics_token = ?, updated_at = ? WHERE user_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "e2f18e5c20dd596585f2d2d598b5d52833c58cd2c2d572ec97306f638bd58468"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM cloud_assets WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "4499b79a91a5665c0a21749d9fc9907f7dce3a323a556ec48472a8a8c61cd621"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM calendar_event WHERE user_id = ? AND uid = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "684d19fd834e9f1ba5f81de97d20cc9a3c835a43bce6a124c4e339a24ab0afdc"
+}

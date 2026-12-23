@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE spotify_api_keys SET last_used_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c79c02a647ed54b5d62ec491aea8bc3e22bf0f8c6c0302433d3b7bf2a1bff1b9"
+}

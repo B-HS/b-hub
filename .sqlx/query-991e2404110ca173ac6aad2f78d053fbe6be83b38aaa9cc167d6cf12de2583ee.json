@@ -1,0 +1,60 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            SELECT dtstart AS start, dtend AS end, COALESCE(status = 'TENTATIVE', FALSE) AS \"is_tentative!: bool\"\n            FROM calendar_event\n            WHERE user_id = ? AND transp = 'OPAQUE' AND dtend >= ? AND dtstart <= ?\n            ORDER BY created_at, id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "start",
+        "type_info": {
+          "type": "Datetime",
+          "flags": "NOT_NULL | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 19
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.calendar_event",
+            "name": "dtstart"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "end",
+        "type_info": {
+          "type": "Datetime",
+          "flags": "NOT_NULL | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 19
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.calendar_event",
+            "name": "dtend"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_tentative!: bool",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | BINARY",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "991e2404110ca173ac6aad2f78d053fbe6be83b38aaa9cc167d6cf12de2583ee"
+}

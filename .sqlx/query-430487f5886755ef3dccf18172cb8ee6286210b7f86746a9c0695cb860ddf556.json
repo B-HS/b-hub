@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO calendar_group (id, user_id, name, color) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "430487f5886755ef3dccf18172cb8ee6286210b7f86746a9c0695cb860ddf556"
+}

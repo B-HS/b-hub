@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM session WHERE user_id = ? AND token = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1d98ad16bcd86d85b59048b5bb6b30ff004f0976252b9e6ed13e9b41f72acecf"
+}

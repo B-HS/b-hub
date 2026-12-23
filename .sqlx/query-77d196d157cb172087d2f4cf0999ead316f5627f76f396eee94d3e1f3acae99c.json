@@ -1,0 +1,60 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        SELECT tags.tagId AS tag_id, tags.tag, COUNT(posts.postId) AS post_count\n        FROM tags\n        LEFT JOIN post_tags ON post_tags.tagId = tags.tagId\n        LEFT JOIN posts ON posts.postId = post_tags.postId\n                       AND posts.isPublished AND NOT posts.isHide AND posts.published_at <= ?\n        GROUP BY tags.tagId\n        ORDER BY tags.tagId\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tag_id",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | PRIMARY_KEY | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.tags",
+            "name": "tagId"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tag",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.tags",
+            "name": "tag"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "post_count",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | BINARY",
+          "collation": 63,
+          "max_size": 21
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "77d196d157cb172087d2f4cf0999ead316f5627f76f396eee94d3e1f3acae99c"
+}

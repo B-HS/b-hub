@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE ai_prompts\n            SET name = COALESCE(?, name), description = COALESCE(?, description), stage = COALESCE(?, stage),\n                content = COALESCE(?, content), feature_key = COALESCE(?, feature_key), sort_order = COALESCE(?, sort_order),\n                is_active = COALESCE(?, is_active), updated_at = ?\n            WHERE id = ? AND user_id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "3cb94fd233e3b35660cbba63721408b3574e3a48a779c681bd03a8d8cf22e31a"
+}

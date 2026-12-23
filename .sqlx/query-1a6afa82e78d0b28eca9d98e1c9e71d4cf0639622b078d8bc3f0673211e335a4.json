@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE user SET name = COALESCE(?, name), image = IF(?, ?, image), updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "1a6afa82e78d0b28eca9d98e1c9e71d4cf0639622b078d8bc3f0673211e335a4"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM comments WHERE commentId = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "092289a4430270cce37014ab6f58a4726b783a9cfcdd9b172e91c0db3cc05afa"
+}

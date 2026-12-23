@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE weather_api_key SET daily_limit = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1ec4cff90cababcd60ffb0f195108263e6ad2f2afc9dca7b66fd9868f8115848"
+}

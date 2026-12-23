@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE mail_sync_sessions\n            SET synced_count = ?, `cursor` = COALESCE(?, `cursor`), total_estimate = ?, last_batch_at = ?, status = ?, completed_at = ?\n            WHERE id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "6e552f6947a1dba13fa702b098cb872250d904b1490a4a3a8631fca4d591c9b6"
+}

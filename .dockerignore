@@ -1,0 +1,9 @@
+*
+!.sqlx
+!assets
+!public
+!src
+!Cargo.lock
+!Cargo.toml
+!sqlx.toml
+**/.DS_Store

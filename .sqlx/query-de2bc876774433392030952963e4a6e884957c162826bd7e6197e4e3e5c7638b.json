@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            INSERT INTO mail_accounts (user_id, provider, email, display_name, signature, credentials, imap_host, imap_port, imap_tls,\n                                       smtp_host, smtp_port, smtp_tls, better_auth_account_id, sort_order)\n            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 14
+    },
+    "nullable": []
+  },
+  "hash": "de2bc876774433392030952963e4a6e884957c162826bd7e6197e4e3e5c7638b"
+}

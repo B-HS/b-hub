@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE site_tools SET is_hide = NOT is_hide, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "eed4b1113b275df917278551693e89f21d4b2ad962a150abb78bc0f433984651"
+}

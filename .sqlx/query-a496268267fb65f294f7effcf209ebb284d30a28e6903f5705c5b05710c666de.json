@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            INSERT INTO ai_providers (user_id, provider, auth_type, credentials, display_name)\n            VALUES (?, ?, ?, ?, ?) AS new\n            ON DUPLICATE KEY UPDATE auth_type = new.auth_type, credentials = new.credentials, status = 'active', status_detail = NULL,\n                                    display_name = COALESCE(new.display_name, ai_providers.display_name), updated_at = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "a496268267fb65f294f7effcf209ebb284d30a28e6903f5705c5b05710c666de"
+}

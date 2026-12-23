@@ -1,0 +1,99 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            SELECT spotify_accounts.is_active AS \"is_active: bool\", account.id AS \"oauth_account_id?\",\n                   account.access_token AS \"access_token?\", account.refresh_token AS \"refresh_token?\",\n                   account.access_token_expires_at AS \"expires_at?: Timestamp\"\n            FROM spotify_accounts\n            LEFT JOIN account ON account.id = spotify_accounts.better_auth_account_id\n            WHERE spotify_accounts.id = ? AND spotify_accounts.user_id = ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_active: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.spotify_accounts",
+            "name": "is_active"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "oauth_account_id?",
+        "type_info": {
+          "type": "VarString",
+          "flags": "PRIMARY_KEY | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 144
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.account",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "access_token?",
+        "type_info": {
+          "type": "Blob",
+          "flags": "BLOB",
+          "collation": 255,
+          "max_size": 262140
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.account",
+            "name": "access_token"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "refresh_token?",
+        "type_info": {
+          "type": "Blob",
+          "flags": "BLOB",
+          "collation": 255,
+          "max_size": 262140
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.account",
+            "name": "refresh_token"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "expires_at?: Timestamp",
+        "type_info": {
+          "type": "Timestamp",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 23
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.account",
+            "name": "access_token_expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "212335aa2338c7788208aa1d19a865070f1bd5025aa28c3b4995098cc1f722be"
+}

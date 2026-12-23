@@ -1,0 +1,26 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            SELECT EXISTS (SELECT 1 FROM calendar_event WHERE group_id = calendar_group.id) AS \"has_events!: bool\"\n            FROM calendar_group\n            WHERE id = ? AND user_id = ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "has_events!: bool",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | BINARY",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9abc01b6bfd69e52cc3c48bbdc4aa007333cea5b8ad7c44f27f81104dcb21278"
+}

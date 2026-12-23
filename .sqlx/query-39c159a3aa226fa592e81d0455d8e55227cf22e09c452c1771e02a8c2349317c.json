@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE session SET expires_at = ?, updated_at = ? WHERE token = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "39c159a3aa226fa592e81d0455d8e55227cf22e09c452c1771e02a8c2349317c"
+}

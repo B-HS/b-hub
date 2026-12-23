@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE site_tools SET slug = ?, section = ?, label = ?, href = ?, icon = ?, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "30858c103f52db651b99e2ed90f3a0f5aad3ed9124b889de753e860ccf8b6f0b"
+}

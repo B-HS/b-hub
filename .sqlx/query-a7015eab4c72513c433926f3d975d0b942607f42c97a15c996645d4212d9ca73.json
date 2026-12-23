@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE calendar_group\n            SET name = COALESCE(?, name), color = COALESCE(?, color), sort_order = COALESCE(?, sort_order),\n                is_visible = COALESCE(?, is_visible), updated_at = ?\n            WHERE id = ? AND user_id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "a7015eab4c72513c433926f3d975d0b942607f42c97a15c996645d4212d9ca73"
+}

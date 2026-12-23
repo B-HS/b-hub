@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE mail_sync_logs\n            SET status = ?, messages_added = ?, messages_updated = ?, messages_deleted = ?, duration_ms = ?, error_message = ?,\n                completed_at = ?\n            WHERE id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "bc0b7945538d133ad6d19ab79f128a98c0d694f61ffc505ed945b5ed6c48a7d3"
+}

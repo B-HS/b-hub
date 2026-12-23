@@ -1,0 +1,337 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            SELECT message.account_id, message.folder_id, message.subject, message.snippet,\n                   message.from_address AS \"from_address: Json<EmailAddress>\",\n                   message.to_addresses AS \"to_addresses: Json<Vec<EmailAddress>>\",\n                   message.cc_addresses AS \"cc_addresses: Json<Vec<EmailAddress>>\",\n                   message.bcc_addresses AS \"bcc_addresses: Json<Vec<EmailAddress>>\",\n                   message.body_html, message.body_text, message.is_read AS \"is_read: bool\", message.is_starred AS \"is_starred: bool\",\n                   message.has_attachments AS \"has_attachments: bool\", message.thread_id, message.message_id_header,\n                   message.in_reply_to, message.references_header, message.sent_at, message.received_at\n            FROM mail_messages message\n            JOIN mail_accounts account ON account.id = message.account_id\n            WHERE message.id = ? AND message.is_draft = 1 AND account.user_id = ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | MULTIPLE_KEY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "folder_id",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | MULTIPLE_KEY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "folder_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "subject",
+        "type_info": {
+          "type": "Blob",
+          "flags": "MULTIPLE_KEY | BLOB",
+          "collation": 255,
+          "max_size": 262140
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "snippet",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 2000
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "snippet"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "from_address: Json<EmailAddress>",
+        "type_info": {
+          "type": "Json",
+          "flags": "BLOB | BINARY",
+          "collation": 63,
+          "max_size": 4294967295
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "from_address"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "to_addresses: Json<Vec<EmailAddress>>",
+        "type_info": {
+          "type": "Json",
+          "flags": "BLOB | BINARY",
+          "collation": 63,
+          "max_size": 4294967295
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "to_addresses"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "cc_addresses: Json<Vec<EmailAddress>>",
+        "type_info": {
+          "type": "Json",
+          "flags": "BLOB | BINARY",
+          "collation": 63,
+          "max_size": 4294967295
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "cc_addresses"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "bcc_addresses: Json<Vec<EmailAddress>>",
+        "type_info": {
+          "type": "Json",
+          "flags": "BLOB | BINARY",
+          "collation": 63,
+          "max_size": 4294967295
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "bcc_addresses"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "body_html",
+        "type_info": {
+          "type": "Blob",
+          "flags": "BLOB",
+          "collation": 255,
+          "max_size": 4294967295
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "body_html"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "body_text",
+        "type_info": {
+          "type": "Blob",
+          "flags": "BLOB",
+          "collation": 255,
+          "max_size": 4294967295
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "body_text"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "is_read: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "is_read"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "is_starred: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "is_starred"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "has_attachments: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "has_attachments"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "thread_id",
+        "type_info": {
+          "type": "VarString",
+          "flags": "MULTIPLE_KEY",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "thread_id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "message_id_header",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 2000
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "message_id_header"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "in_reply_to",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 2000
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "in_reply_to"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "references_header",
+        "type_info": {
+          "type": "Blob",
+          "flags": "BLOB",
+          "collation": 255,
+          "max_size": 262140
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "references_header"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "sent_at",
+        "type_info": {
+          "type": "Timestamp",
+          "flags": "MULTIPLE_KEY | BINARY",
+          "collation": 63,
+          "max_size": 23
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "sent_at"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "received_at",
+        "type_info": {
+          "type": "Timestamp",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 23
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.mail_messages",
+            "name": "received_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "44e8efe8dca14f7a14d34053568d14597cc4bf7e81b253dd995ffc41a70b6e31"
+}

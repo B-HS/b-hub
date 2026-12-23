@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE cloud_assets\n            SET original_name = COALESCE(?, original_name), is_public = COALESCE(?, is_public),\n                folder_id = IF(?, folder_id, ?), updated_at = ?\n            WHERE id = ? AND user_id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "2beb8990ecac7f13d042973a3fef3ad2f53d4682d5d87c00fc00877855326d99"
+}

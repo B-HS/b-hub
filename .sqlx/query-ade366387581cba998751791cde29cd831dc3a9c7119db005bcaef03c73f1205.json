@@ -1,0 +1,128 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            SELECT asset.user_id, asset.s3_key, asset.size_bytes, asset.upload_token, asset.upload_status AS \"status: UploadStatus\",\n                   user.storage_quota_bytes AS \"quota!\",\n                   (SELECT CAST(COALESCE(SUM(size_bytes), 0) AS SIGNED) FROM cloud_assets WHERE user_id = user.id) AS \"used!: i64\"\n            FROM cloud_assets AS asset\n            JOIN user ON user.id = asset.user_id\n            WHERE asset.id = ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | MULTIPLE_KEY | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 144
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.cloud_assets",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "s3_key",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | UNIQUE_KEY | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 2000
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.cloud_assets",
+            "name": "s3_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "size_bytes",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.cloud_assets",
+            "name": "size_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "upload_token",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 256
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.cloud_assets",
+            "name": "upload_token"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status: UploadStatus",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL",
+          "collation": 255,
+          "max_size": 80
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.cloud_assets",
+            "name": "upload_status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "quota!",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.user",
+            "name": "storage_quota_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "used!: i64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 21
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "ade366387581cba998751791cde29cd831dc3a9c7119db005bcaef03c73f1205"
+}

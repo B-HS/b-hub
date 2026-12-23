@@ -1,0 +1,133 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT name, handle, role_label, tagline, log_bio, started_on, location FROM site_profile WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 400
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.site_profile",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "handle",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 200
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.site_profile",
+            "name": "handle"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role_label",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 400
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.site_profile",
+            "name": "role_label"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "tagline",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 800
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.site_profile",
+            "name": "tagline"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "log_bio",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 800
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.site_profile",
+            "name": "log_bio"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "started_on",
+        "type_info": {
+          "type": "Date",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 10
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.site_profile",
+            "name": "started_on"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "location",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 400
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.site_profile",
+            "name": "location"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "e097def39fccfc6535f566b0bf920d5fffc7e406ebcdd45a84934fffac464ab9"
+}

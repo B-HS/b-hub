@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM weather_short WHERE nx = ? AND ny = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7a1eeebd6ec436fa3ce646c696a74d7e854ff42010ffa9b9aac7c2f2d19f21e5"
+}

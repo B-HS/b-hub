@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at, ip_address, user_agent, impersonated_by)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "caac918fb03ef8311732d26b8fa78da08d364b7e99303eb0ac28635d93974634"
+}

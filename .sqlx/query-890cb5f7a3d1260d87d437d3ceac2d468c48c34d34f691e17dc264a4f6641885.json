@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO mail_sync_logs (account_id, sync_type, status, folder_id, started_at) VALUES (?, ?, 'running', ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "890cb5f7a3d1260d87d437d3ceac2d468c48c34d34f691e17dc264a4f6641885"
+}

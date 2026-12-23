@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO drive_folders (id, user_id, parent_id, name) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "6669d13047f7279d0d0ba285a02564330a10b0dbf759a8dec685f101ec9ccd67"
+}

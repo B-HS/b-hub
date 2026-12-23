@@ -179,6 +179,17 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 - 메모리 실측: 원본은 운영에서 평균 344MB(최대 372MB). Rust 뼈대 시험 서버는 20~28MB, 완성본 추정 30~100MB.
 - MongoDB 는 Atlas 에 그대로 둔다.
 
+### 배포 방법
+
+서버의 `~/server/hub` 에 `deploy/compose.yml` 과 값을 채운 `.env` 를 두고, nginx 의 `conf.d` 에 `deploy/nginx/hub.conf` 를 둔다.
+
+1. SQL 을 바꿨으면 `cargo sqlx prepare` 로 `.sqlx` 를 갱신하고 함께 커밋한다. 이미지는 DB 없이 이 정보로 빌드한다. `sqlx-cli` 는 `cargo install sqlx-cli --version 0.9.1 --no-default-features --features mysql,rustls,sqlx-toml` 로 설치한다.
+2. `docker buildx build --platform linux/amd64 --load -t hub:latest .` 로 이미지를 만든다. 다른 구조의 컴퓨터에서도 교차 컴파일한다.
+3. `docker save hub:latest | gzip | ssh <서버> 'gunzip | docker load'` 로 옮긴다.
+4. 서버에서 `docker compose up -d` 를 실행한다. nginx 는 컨테이너 주소를 요청할 때 조회하므로 reload 하지 않아도 되고, hub 가 꺼져 있어도 다른 사이트는 영향을 받지 않는다.
+
+시험용 DB 는 `deploy/prepare-test.sh` 가 만든다. 운영 DB 를 읽어 `hub_test` 로 복사하고, 복사본에서 세션과 외부 계정의 자격증명을 지운 뒤 `.env` 의 `DATABASE_URL` 을 채운다. MySQL root 비밀번호를 물으므로 사용자가 실행한다.
+
 Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 
 - 앱이 지정하지 않은 응답에 붙는 `Cache-Control: public, max-age=0, must-revalidate`
@@ -186,7 +197,7 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 - 신뢰할 수 있는 `x-forwarded-for` (IP 레이트 리밋이 첫 값을 쓴다). nginx 가 외부에서 온 값을 덮어써야 한다
 - `api.gumyo.net` TLS 인증서. 현재 서버 인증서는 `*.hyns.dev` 만 포함하므로 시험에는 충분하고, 전환 전에 `api.gumyo.net` 용을 DNS 검증 방식으로 미리 발급한다
 - 크론 4개. 원본 인수 문서에는 비활성으로 적혀 있어 실제 상태를 먼저 확인한다
-- 무중단 배포와 되돌리기. nginx 가 upstream IP 를 설정 읽을 때만 조회하므로 컨테이너 교체 뒤 reload 가 필요하다
+- 무중단 배포와 되돌리기. 지금은 컨테이너를 교체하는 몇 초 동안 502 가 난다
 
 ### 응답 시간 실측 (2026-12-22, 한국의 사용자 맥에서 health 요청, 연결 재사용 시 첫 바이트)
 
@@ -226,11 +237,12 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
 ### 기반
 
 - [ ] 0. 비교 도구와 배포 실증
-    - [ ] 빈 Rust 서버를 `api.hyns.dev` 에 올려 nginx → 컨테이너 경로 실증: 쿠키, 클라이언트 IP, SSE 스트리밍, 응답 헤더 (미검증)
+    - [x] DB 를 연결하지 않은 서버를 `api.hyns.dev` 에 올려 nginx → 컨테이너 경로 확인: HTTP/2, 압축, 응답 헤더, CORS, 정적 파일, 배지 이미지
+    - [ ] `api.hyns.dev` 에 복사본 DB 를 연결하고 로그인 쿠키, 클라이언트 IP, SSE 스트리밍 확인. `deploy/prepare-test.sh` 를 사용자가 서버에서 실행한 뒤 진행한다
     - [x] MySQL 접속 문제. 인증 캐시가 비어 있으면 `caching_sha2_password` 계정으로 접속하지 못했다. sqlx 에 `mysql-rsa` 를 추가해 해결했다(사용자 결정 2026-12-23). 원본의 `mysql2` 와 같은 방식이다. 비교 도구는 시작할 때마다 캐시를 비워 이 경우를 함께 검사한다. 운영 계정의 인증 방식은 확인하지 않았다
-    - [ ] 배포용 Dockerfile, sqlx 오프라인 정보(`cargo sqlx prepare`), 서버 compose 항목 작성
+    - [x] 배포용 Dockerfile, sqlx 오프라인 정보(`cargo sqlx prepare`), 서버 compose 와 nginx 설정 작성. 아래 "배포 방법" 참고
     - [x] 환경변수 예시 파일 `.env.example`. 필수 값 세 개만 채워 서버가 시작하는 것을 확인했다
-    - [ ] 운영 DB 백업. 복사본 DB 를 만들 때와 전환 직전에 새로 만든다
+    - [ ] 운영 DB 백업. 전환 직전에 새로 만든다
     - [x] 로컬 MySQL·MongoDB·Redis 와 합성 데이터. 운영 데이터는 쓰지 않는다
     - [x] 같은 요청을 원본과 Rust 에 보내 상태·헤더·본문·DB 변경을 비교하는 도구(`cd tools/compare && bun run compare`). 외부 HTTP 요청은 가짜 서버로 돌린다. 원본끼리 비교해 헛차이 0건 확인(`--self`)
     - [x] 원본의 경로 목록 전수 대조(`bun run routes`). `b-hub-rust` 의 기능 문서 123개는 오래돼 쓰지 않았고 따로 대조하지 않았다

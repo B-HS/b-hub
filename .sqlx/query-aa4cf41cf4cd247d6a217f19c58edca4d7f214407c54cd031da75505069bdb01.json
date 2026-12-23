@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            INSERT INTO posts (title, description, categoryId, isNotice, isHide, isComment, isPublished, published_at, created_at, updated_at)\n            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "aa4cf41cf4cd247d6a217f19c58edca4d7f214407c54cd031da75505069bdb01"
+}

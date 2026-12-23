@@ -1,0 +1,133 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            SELECT spotify_api_keys.id, spotify_api_keys.last_used_at, spotify_accounts.is_active AS \"is_active: bool\",\n                   account.id AS \"oauth_account_id?\", account.access_token AS \"access_token?\",\n                   account.refresh_token AS \"refresh_token?\", account.access_token_expires_at AS \"expires_at?: Timestamp\"\n            FROM spotify_api_keys\n            JOIN spotify_accounts ON spotify_accounts.id = spotify_api_keys.spotify_account_id\n            LEFT JOIN account ON account.id = spotify_accounts.better_auth_account_id\n            WHERE spotify_api_keys.token = ? AND (spotify_api_keys.expires_at IS NULL OR spotify_api_keys.expires_at >= ?)\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | PRIMARY_KEY | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.spotify_api_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "last_used_at",
+        "type_info": {
+          "type": "Timestamp",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 23
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.spotify_api_keys",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_active: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.spotify_accounts",
+            "name": "is_active"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "oauth_account_id?",
+        "type_info": {
+          "type": "VarString",
+          "flags": "PRIMARY_KEY | NO_DEFAULT_VALUE",
+          "collation": 255,
+          "max_size": 144
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.account",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "access_token?",
+        "type_info": {
+          "type": "Blob",
+          "flags": "BLOB",
+          "collation": 255,
+          "max_size": 262140
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.account",
+            "name": "access_token"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "refresh_token?",
+        "type_info": {
+          "type": "Blob",
+          "flags": "BLOB",
+          "collation": 255,
+          "max_size": 262140
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.account",
+            "name": "refresh_token"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "expires_at?: Timestamp",
+        "type_info": {
+          "type": "Timestamp",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 23
+        },
+        "origin": {
+          "Table": {
+            "table": "hub_schema.account",
+            "name": "access_token_expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "caf4ed8ac1044e003defda27d907ef0f94ece34e5f0c148c194fdf3a670e0e02"
+}
