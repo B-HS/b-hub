@@ -183,14 +183,16 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 
 `rust-migration` 에 push 하면 GitHub Actions(`.github/workflows/hub.yml`)가 시험 DB 를 띄워 검사하고 이미지를 만든다. 서버의 secret 이 등록돼 있으면 이어서 배포한다. 문서만 바꾼 push 는 건너뛴다.
 
-서버의 `~/server/hub` 에 값을 채운 `.env` 를 두고, nginx 의 `conf.d` 에 `deploy/nginx/hub.conf` 를 둔다. 이 둘은 자동으로 옮기지 않는다.
+nginx 의 `conf.d` 에 `deploy/nginx/hub.conf` 를 둔다. 이 파일은 자동으로 옮기지 않는다.
+
+`HUB_ENV` 는 운영 값이므로 시험 서버에서 달라야 하는 값은 `deploy/compose.yml` 의 `environment` 와 서버의 `database.env` 가 덮어쓴다. `database.env` 가 `hub_test` 를 가리키지 않으면 배포를 멈춘다. 9단계에서 운영으로 전환할 때 이 두 가지를 함께 없앤다.
 
 1. `check` 와 `image` 를 동시에 실행한다. `check` 는 형식 검사, clippy, 단위 테스트이고 `image` 는 릴리스 빌드와 이미지 생성이다. 컴파일에 쓰는 `DATABASE_URL` 은 워크플로에 적힌 시험 DB 주소다. 이미지는 실행 파일만 담고 7일 동안 산출물로 남는다. 릴리스는 `lto = "thin"` 으로 빌드한다. `fat` 보다 요청당 CPU 를 5% 안팎 더 쓰지만 hub 코드만 바꾼 빌드가 절반 이하로 줄었다(코어 4개 기준 291초 → 130초).
 2. 둘 다 통과하면 `deploy` 가 이미지를 서버로 보내고 `deploy/activate.sh` 가 컨테이너를 교체한다. DB 를 읽는 주소가 응답하지 않으면 직전 이미지로 되돌리고 실패로 끝난다. 컴파일하는 동안 실행되는 코드가 서버 키를 읽지 못하게 작업을 나눴다.
-3. 필요한 secret: `HOST_IP`, `HOST_PORT`, `HOST_CREDENTIAL`(SSH 개인 키), `HOST_KNOWN_HOSTS`(`ssh-keyscan -p <포트> <주소>` 의 결과), `TARGET_ROOT_FOLDER`(서버의 hub 폴더). 없으면 배포를 건너뛴다. 사용자 이름은 변수 `HOST_USER` 로 바꾸고 기본값은 `hs` 다.
+3. 필요한 secret: `HOST_IP`, `HOST_PORT`, `HOST_CREDENTIAL`(SSH 개인 키), `HOST_KNOWN_HOSTS`(`ssh-keyscan -p <포트> <주소>` 의 결과), `TARGET_ROOT_FOLDER`(서버의 hub 폴더). 없으면 배포를 건너뛴다. 사용자 이름은 변수 `HOST_USER` 로 바꾸고 기본값은 `hs` 다. `HUB_ENV` 에는 운영용 `.env` 전체를 넣는다. 배포할 때마다 서버의 `.env` 로 옮기고, 내용이 달라졌으면 이전 것을 `.env.previous` 로 남긴다.
 4. nginx 는 컨테이너 주소를 요청할 때 조회하므로 reload 하지 않아도 되고, hub 가 꺼져 있어도 다른 사이트는 영향을 받지 않는다.
 
-시험용 DB 는 `deploy/prepare-test.sh` 가 만든다. 운영 DB 를 읽어 `hub_test` 로 복사하고, 복사본에서 세션과 외부 계정의 자격증명을 지운 뒤 `.env` 의 `DATABASE_URL` 을 채운다. MySQL root 비밀번호를 물으므로 사용자가 실행한다.
+시험용 DB 는 `deploy/prepare-test.sh` 가 만든다. 운영 DB 를 읽어 `hub_test` 로 복사하고, 복사본에서 세션과 외부 계정의 자격증명을 지운 뒤 주소를 `database.env` 에 쓴다. MySQL root 비밀번호를 물으므로 사용자가 실행한다.
 
 Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 

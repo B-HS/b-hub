@@ -90,8 +90,13 @@ jobs:
                   printf 'Host server\n  HostName %s\n  Port %s\n  User %s\n  IdentityFile ~/.ssh/server\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
                       "$HOST_IP" "$HOST_PORT" "$HOST_USER" > ~/.ssh/config
             - if: env.HOST_IP != ''
+              env:
+                  HUB_ENV: ${{ secrets.HUB_ENV }}
               run: |
                   scp -q deploy/compose.yml deploy/activate.sh "server:$TARGET_ROOT_FOLDER/"
+                  if [[ -n $HUB_ENV ]]; then
+                      printf '%s\n' "$HUB_ENV" | ssh server "bash '$TARGET_ROOT_FOLDER/activate.sh' configure"
+                  fi
                   ssh server "bash '$TARGET_ROOT_FOLDER/activate.sh' load" < hub.tar.gz
                   if ! curl -fsS -o /dev/null --retry 10 --retry-delay 3 --retry-all-errors "$HEALTH_URL"; then
                       ssh server "bash '$TARGET_ROOT_FOLDER/activate.sh' rollback"
