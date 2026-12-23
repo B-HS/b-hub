@@ -1,10 +1,9 @@
 use std::{env, str::FromStr};
 
-use better_auth_port::ProviderCredentials;
 use sentry::types::Dsn;
 use url::Url;
 
-use crate::storage::StorageConfig;
+use crate::{auth::ProviderCredentials, storage::StorageConfig};
 
 const DEFAULT_PORT: u16 = 9999;
 /// Google sign-in also grants access to the mailbox and the files that this server manages for the user.

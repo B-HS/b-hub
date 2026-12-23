@@ -1,7 +1,6 @@
-use better_auth_port::ProviderCredentials;
 use serde::Deserialize;
 
-use crate::outbound::Outbound;
+use crate::{auth::ProviderCredentials, outbound::Outbound};
 
 pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 

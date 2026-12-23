@@ -1,10 +1,10 @@
 use axum::http::HeaderMap;
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use sqlx::FromRow;
 
-use crate::{Auth, AuthError, session::serialize_millis, session::serialize_optional_millis};
+use super::{Auth, AuthError};
+use crate::time::Timestamp;
 
 /// Fields that only administrators may change.
 const PROTECTED_FIELDS: [&str; 4] = ["role", "banned", "banReason", "banExpires"];
@@ -17,20 +17,17 @@ pub struct User {
     pub email: String,
     pub email_verified: bool,
     pub image: Option<String>,
-    #[serde(serialize_with = "serialize_millis")]
-    pub created_at: DateTime<Utc>,
-    #[serde(serialize_with = "serialize_millis")]
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub role: Option<String>,
     pub banned: Option<bool>,
     pub ban_reason: Option<String>,
-    #[serde(serialize_with = "serialize_optional_millis")]
-    pub ban_expires: Option<DateTime<Utc>>,
+    pub ban_expires: Option<Timestamp>,
 }
 
 /// What users may change about themselves. `None` leaves a field as it is.
 #[derive(Debug, PartialEq)]
-pub(crate) struct UserChanges {
+pub struct UserChanges {
     name: Option<String>,
     image: Option<ProfileImage>,
 }
@@ -42,7 +39,7 @@ enum ProfileImage {
 }
 
 impl UserChanges {
-    pub(crate) fn parse(body: &Map<String, Value>) -> Result<Self, AuthError> {
+    pub fn parse(body: &Map<String, Value>) -> Result<Self, AuthError> {
         if body.contains_key("email") {
             return Err(AuthError::EmailNotUpdatable);
         }
@@ -69,7 +66,7 @@ impl UserChanges {
 
 impl Auth {
     /// Changes the signed-in user and returns the token of their session.
-    pub(crate) async fn update_user(&self, headers: &HeaderMap, changes: UserChanges) -> Result<String, AuthError> {
+    pub async fn update_user(&self, headers: &HeaderMap, changes: UserChanges) -> Result<String, AuthError> {
         let current = self.require_session(headers).await?;
         let is_image_changed = changes.image.is_some();
         let image = match changes.image {
@@ -81,7 +78,7 @@ impl Auth {
             changes.name,
             is_image_changed,
             image,
-            Utc::now(),
+            Timestamp::now(),
             current.user.id
         )
         .execute(&self.pool)

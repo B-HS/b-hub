@@ -1,25 +1,23 @@
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use crate::{Auth, AuthError, session::serialize_millis};
+use super::{Auth, AuthError};
+use crate::time::Timestamp;
 
 /// An identity at a provider that signs in to a user of this server.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct LinkedAccount {
+pub struct LinkedAccount {
     id: String,
     provider_id: String,
     account_id: String,
     user_id: String,
     scopes: Vec<String>,
-    #[serde(serialize_with = "serialize_millis")]
-    created_at: DateTime<Utc>,
-    #[serde(serialize_with = "serialize_millis")]
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl Auth {
-    pub(crate) async fn linked_accounts(&self, user_id: &str) -> Result<Vec<LinkedAccount>, AuthError> {
+    pub async fn linked_accounts(&self, user_id: &str) -> Result<Vec<LinkedAccount>, AuthError> {
         let rows = sqlx::query!(
             "SELECT id, provider_id, account_id, user_id, scope, created_at, updated_at FROM account WHERE user_id = ? ORDER BY id",
             user_id
@@ -39,7 +37,7 @@ impl Auth {
     }
 
     /// Unlinks an account, unless it is the only one left to sign in with.
-    pub(crate) async fn unlink_account(&self, user_id: &str, id: &str) -> Result<(), AuthError> {
+    pub async fn unlink_account(&self, user_id: &str, id: &str) -> Result<(), AuthError> {
         let accounts = self.linked_accounts(user_id).await?;
         if accounts.len() == 1 {
             return Err(AuthError::LastAccount);

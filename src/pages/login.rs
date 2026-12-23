@@ -8,7 +8,6 @@ use axum::{
     response::{AppendHeaders, IntoResponse, Response},
     routing::get,
 };
-use better_auth_port::{Auth, ProviderId, SignInRequest};
 use maud::html;
 use percent_encoding::utf8_percent_encode;
 
@@ -20,6 +19,7 @@ use super::{
 use crate::{
     AppState,
     access::{Action, Resource},
+    auth::{Auth, ProviderId, SignInRequest},
     error::{AppError, Result},
     extract::CurrentUser,
     uri::COMPONENT,

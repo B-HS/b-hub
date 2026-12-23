@@ -9,7 +9,6 @@ use base64::{
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
     prelude::BASE64_URL_SAFE_NO_PAD,
 };
-use better_auth_port::ProviderCredentials;
 use chrono::TimeDelta;
 use futures_util::{StreamExt, TryStreamExt, future::try_join_all, stream};
 use reqwest::{RequestBuilder, Response, StatusCode};
@@ -26,7 +25,7 @@ use super::{
     },
     text, upload,
 };
-use crate::{google, outbound::Outbound, time::Timestamp};
+use crate::{auth::ProviderCredentials, google, outbound::Outbound, time::Timestamp};
 
 const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 const RENEWAL_MARGIN: TimeDelta = TimeDelta::minutes(5);

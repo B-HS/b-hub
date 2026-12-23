@@ -6,19 +6,22 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::TimeDelta;
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 use serde_json::{Map, Value};
 use sqlx::{MySql, QueryBuilder};
 use url::form_urlencoded;
 
-use crate::{
+use super::{
     Auth, AuthError, Session, SessionWithUser, User,
-    access::{AccessControl, DEFAULT_ROLE},
     error::Refusal,
     random,
     router::{parse, parse_query, set_cookies},
     session::NewSession,
+};
+use crate::{
+    access::{self, Action, Resource, Role},
+    time::Timestamp,
 };
 
 const DEFAULT_BAN_REASON: &str = "No reason";
@@ -27,17 +30,17 @@ const DEFAULT_LIST_LIMIT: u32 = 100;
 
 /// A permission, and what those hear who do not have it.
 struct Guard {
-    resource: &'static str,
-    action: &'static str,
+    resource: Resource,
+    action: Action,
     code: &'static str,
     message: &'static str,
 }
 
 macro_rules! guards {
-    ($($name:ident = $resource:literal, $action:literal, $code:literal, $message:literal;)+) => {
+    ($($name:ident = $resource:ident, $action:ident, $code:literal, $message:literal;)+) => {
         $(const $name: Guard = Guard {
-            resource: $resource,
-            action: $action,
+            resource: Resource::$resource,
+            action: Action::$action,
             code: $code,
             message: $message,
         };)+
@@ -45,18 +48,18 @@ macro_rules! guards {
 }
 
 guards! {
-    GET_USER = "user", "get", "YOU_ARE_NOT_ALLOWED_TO_GET_USER", "You are not allowed to get user";
-    LIST_USERS = "user", "list", "YOU_ARE_NOT_ALLOWED_TO_LIST_USERS", "You are not allowed to list users";
-    CREATE_USER = "user", "create", "YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS", "You are not allowed to create users";
-    UPDATE_USER = "user", "update", "YOU_ARE_NOT_ALLOWED_TO_UPDATE_USERS", "You are not allowed to update users";
-    SET_ROLE = "user", "set-role", "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE", "You are not allowed to change users role";
-    SET_EMAIL = "user", "set-email", "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_EMAIL", "You are not allowed to update users email";
-    SET_PASSWORD = "user", "update", "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_PASSWORD", "You are not allowed to set users password";
-    BAN = "user", "ban", "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS", "You are not allowed to ban users";
-    DELETE_USER = "user", "delete", "YOU_ARE_NOT_ALLOWED_TO_DELETE_USERS", "You are not allowed to delete users";
-    IMPERSONATE = "user", "impersonate", "YOU_ARE_NOT_ALLOWED_TO_IMPERSONATE_USERS", "You are not allowed to impersonate users";
-    LIST_SESSIONS = "session", "list", "YOU_ARE_NOT_ALLOWED_TO_LIST_USERS_SESSIONS", "You are not allowed to list users sessions";
-    REVOKE_SESSIONS = "session", "revoke", "YOU_ARE_NOT_ALLOWED_TO_REVOKE_USERS_SESSIONS", "You are not allowed to revoke users sessions";
+    GET_USER = User, Get, "YOU_ARE_NOT_ALLOWED_TO_GET_USER", "You are not allowed to get user";
+    LIST_USERS = User, List, "YOU_ARE_NOT_ALLOWED_TO_LIST_USERS", "You are not allowed to list users";
+    CREATE_USER = User, Create, "YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS", "You are not allowed to create users";
+    UPDATE_USER = User, Update, "YOU_ARE_NOT_ALLOWED_TO_UPDATE_USERS", "You are not allowed to update users";
+    SET_ROLE = User, SetRole, "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE", "You are not allowed to change users role";
+    SET_EMAIL = User, SetEmail, "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_EMAIL", "You are not allowed to update users email";
+    SET_PASSWORD = User, Update, "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_PASSWORD", "You are not allowed to set users password";
+    BAN = User, Ban, "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS", "You are not allowed to ban users";
+    DELETE_USER = User, Delete, "YOU_ARE_NOT_ALLOWED_TO_DELETE_USERS", "You are not allowed to delete users";
+    IMPERSONATE = User, Impersonate, "YOU_ARE_NOT_ALLOWED_TO_IMPERSONATE_USERS", "You are not allowed to impersonate users";
+    LIST_SESSIONS = Session, List, "YOU_ARE_NOT_ALLOWED_TO_LIST_USERS_SESSIONS", "You are not allowed to list users sessions";
+    REVOKE_SESSIONS = Session, Revoke, "YOU_ARE_NOT_ALLOWED_TO_REVOKE_USERS_SESSIONS", "You are not allowed to revoke users sessions";
 }
 
 const USER_NOT_FOUND: Refusal = Refusal::new(StatusCode::NOT_FOUND, "USER_NOT_FOUND", "User not found");
@@ -72,7 +75,7 @@ const PASSWORDS_DISABLED: Refusal = Refusal::new(
     "Email and password is not enabled",
 );
 
-pub(crate) fn router() -> Router<Auth> {
+pub fn router() -> Router<Auth> {
     Router::new()
         .route("/admin/get-user", get(show_user))
         .route("/admin/list-users", get(list_users))
@@ -138,14 +141,14 @@ enum Roles {
 
 impl Roles {
     /// Writes the roles as they are stored. All of them have to exist.
-    fn joined(self, access: &AccessControl) -> Result<String, Refusal> {
+    fn joined(self) -> Result<String, Refusal> {
         let refuse = |code, message| Err(Refusal::new(StatusCode::BAD_REQUEST, code, message));
         let roles = match self {
             Self::One(role) => role,
             Self::Many(roles) => roles.join(","),
             Self::Invalid(_) => return refuse("INVALID_ROLE_TYPE", "Invalid role type"),
         };
-        if !roles.split(',').all(|role| access.has_role(role)) {
+        if roles.split(',').any(|role| role.parse::<Role>().is_err()) {
             return refuse(
                 "YOU_ARE_NOT_ALLOWED_TO_SET_NON_EXISTENT_VALUE",
                 "You are not allowed to set a non-existent role value",
@@ -170,7 +173,7 @@ struct UserFields {
     #[serde(default, deserialize_with = "present")]
     ban_reason: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
-    ban_expires: Option<Option<DateTime<Utc>>>,
+    ban_expires: Option<Option<Timestamp>>,
 }
 
 #[derive(Deserialize)]
@@ -192,19 +195,30 @@ struct Succeeded {
 
 const SUCCEEDED: Json<Succeeded> = Json(Succeeded { success: true });
 
-impl Auth {
-    fn check_permission(&self, user: &User, guard: &Guard) -> Result<(), AuthError> {
-        if self.config.access.allows(user.role.as_deref(), guard.resource, guard.action) {
-            Ok(())
-        } else {
-            Err(Refusal::new(StatusCode::FORBIDDEN, guard.code, guard.message).into())
-        }
+fn check_permission(user: &User, guard: &Guard) -> Result<(), AuthError> {
+    if access::allows(user.role.as_deref(), guard.resource, guard.action) {
+        Ok(())
+    } else {
+        Err(Refusal::new(StatusCode::FORBIDDEN, guard.code, guard.message).into())
     }
+}
 
+/// Some fields need a permission of their own.
+fn check_fields(user: &User, fields: &UserFields) -> Result<(), AuthError> {
+    if fields.role.is_some() {
+        check_permission(user, &SET_ROLE)?;
+    }
+    if fields.banned.is_some() || fields.ban_reason.is_some() || fields.ban_expires.is_some() {
+        check_permission(user, &BAN)?;
+    }
+    Ok(())
+}
+
+impl Auth {
     /// Resolves the session of someone with a permission. Everyone else is told what they are not allowed to do.
     async fn require_permission(&self, headers: &HeaderMap, guard: &Guard) -> Result<SessionWithUser, AuthError> {
         let current = self.require_session(headers).await?;
-        self.check_permission(&current.user, guard)?;
+        check_permission(&current.user, guard)?;
         Ok(current)
     }
 
@@ -239,20 +253,9 @@ impl Auth {
         if is_taken { Err(EMAIL_TAKEN.into()) } else { Ok(()) }
     }
 
-    /// Some fields need a permission of their own.
-    fn check_fields(&self, user: &User, fields: &UserFields) -> Result<(), AuthError> {
-        if fields.role.is_some() {
-            self.check_permission(user, &SET_ROLE)?;
-        }
-        if fields.banned.is_some() || fields.ban_reason.is_some() || fields.ban_expires.is_some() {
-            self.check_permission(user, &BAN)?;
-        }
-        Ok(())
-    }
-
     async fn change_user(&self, id: &str, fields: UserFields) -> Result<User, AuthError> {
         let mut query = QueryBuilder::new("UPDATE user SET updated_at = ");
-        query.push_bind(Utc::now());
+        query.push_bind(Timestamp::now());
         if let Some(name) = fields.name {
             query.push(", name = ").push_bind(name);
         }
@@ -266,7 +269,7 @@ impl Auth {
             query.push(", image = ").push_bind(image);
         }
         if let Some(role) = fields.role {
-            query.push(", role = ").push_bind(role.joined(&self.config.access)?);
+            query.push(", role = ").push_bind(role.joined()?);
         }
         if let Some(is_banned) = fields.banned {
             query.push(", banned = ").push_bind(is_banned);
@@ -326,15 +329,15 @@ async fn create_user(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) 
     let new: NewUser = parse(&body)?;
     let mut data = new.data.unwrap_or_default();
     data.role = new.role.or(data.role);
-    auth.check_fields(&current.user, &data)?;
-    let role = data.role.unwrap_or_else(|| Roles::One(DEFAULT_ROLE.to_owned()));
-    let role = role.joined(&auth.config.access)?;
+    check_fields(&current.user, &data)?;
+    let role = data.role.unwrap_or_else(|| Roles::One(Role::User.name().to_owned()));
+    let role = role.joined()?;
     let email = new.email.to_lowercase();
     if new.password.is_some_and(|password| !password.is_empty()) {
         return Err(PASSWORDS_DISABLED.into());
     }
     auth.check_email(&email, None).await?;
-    let (id, now) = (random::id(), Utc::now());
+    let (id, now) = (random::id(), Timestamp::now());
     sqlx::query!(
         "INSERT INTO user (id, name, email, email_verified, image, role, banned, ban_reason, ban_expires, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -383,9 +386,9 @@ async fn update_user(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) 
         return refuse("USER_ID_CANNOT_BE_UPDATED", "User id cannot be updated");
     }
     let mut fields: UserFields = serde_json::from_value(Value::Object(data)).map_err(|error| AuthError::InvalidInput(error.to_string()))?;
-    auth.check_fields(&current.user, &fields)?;
+    check_fields(&current.user, &fields)?;
     if fields.email.is_some() || fields.email_verified.is_some() {
-        auth.check_permission(&current.user, &SET_EMAIL)?;
+        check_permission(&current.user, &SET_EMAIL)?;
     }
     let is_banned = fields.banned == Some(true);
     if is_banned && user_id == current.user.id {
@@ -551,7 +554,7 @@ impl Condition {
             match self.kind {
                 Kind::Text => query.push_bind(value.clone()),
                 Kind::Flag => query.push_bind(value == "true"),
-                Kind::Time => query.push_bind(value.parse::<DateTime<Utc>>().ok()),
+                Kind::Time => query.push_bind(value.parse::<Timestamp>().ok()),
             };
         }
         if self.operator.ends_with("('%', ") || self.operator.ends_with("('', ") {
@@ -633,7 +636,11 @@ async fn ban(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) -> Resul
     let fields = UserFields {
         banned: Some(true),
         ban_reason: Some(Some(reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()))),
-        ban_expires: Some(lifetime.and_then(TimeDelta::try_seconds).map(|lifetime| Utc::now() + lifetime)),
+        ban_expires: Some(
+            lifetime
+                .and_then(TimeDelta::try_seconds)
+                .map(|lifetime| Timestamp::now() + lifetime),
+        ),
         ..UserFields::default()
     };
     let user = auth.change_user(&ban.user_id, fields).await?;
@@ -714,7 +721,7 @@ async fn impersonate(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) 
     let current = auth.require_permission(&headers, &IMPERSONATE).await?;
     let target: Target = parse(&body)?;
     let user = auth.find_user(&target.user_id).await?;
-    if auth.check_permission(&user, &IMPERSONATE).is_ok() {
+    if check_permission(&user, &IMPERSONATE).is_ok() {
         return Err(Refusal::new(
             StatusCode::FORBIDDEN,
             "YOU_CANNOT_IMPERSONATE_ADMINS",
@@ -723,7 +730,7 @@ async fn impersonate(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) 
         .into());
     }
     if auth.is_banned(&user.id).await? {
-        return Err(Refusal::new(StatusCode::FORBIDDEN, "BANNED_USER", crate::oauth::BANNED_MESSAGE).into());
+        return Err(Refusal::new(StatusCode::FORBIDDEN, "BANNED_USER", super::oauth::BANNED_MESSAGE).into());
     }
     let session = auth
         .insert_session(NewSession {
@@ -777,7 +784,7 @@ async fn has_permission(State(auth): State<Auth>, headers: HeaderMap, body: Byte
     let current = auth.require_session(&headers).await?;
     Ok(Json(Permission {
         error: None,
-        success: auth.config.access.allows_all(current.user.role.as_deref(), &permissions),
+        success: access::allows_all(current.user.role.as_deref(), &permissions),
     }))
 }
 

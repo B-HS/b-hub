@@ -361,27 +361,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "better-auth-port"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.23.1",
- "chrono",
- "getrandom 0.4.4",
- "hmac",
- "percent-encoding",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1640,7 +1619,6 @@ dependencies = [
  "async-stream",
  "axum",
  "base64 0.23.1",
- "better-auth-port",
  "chrono",
  "chrono-tz",
  "flate2",

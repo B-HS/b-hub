@@ -5,17 +5,17 @@ use axum::{
     http::{HeaderMap, StatusCode, Uri},
     routing::{get, post},
 };
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::TimeDelta;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::Value;
 
-use crate::{
+use super::{
     Auth, AuthError, ProviderId,
     error::Refusal,
     provider::Tokens,
     router::{parse, parse_query},
-    session::serialize_optional_millis,
 };
+use crate::time::Timestamp;
 
 /// Tokens that end sooner are renewed before they are handed out.
 const MIN_REMAINING_LIFETIME: TimeDelta = TimeDelta::seconds(5);
@@ -25,7 +25,7 @@ const fn refusal(code: &'static str, message: &'static str) -> Refusal {
 }
 
 /// The endpoints with which users get at the tokens of their linked accounts.
-pub(crate) fn router() -> Router<Auth> {
+pub fn router() -> Router<Auth> {
     Router::new()
         .route("/get-access-token", post(show_token))
         .route("/refresh-token", post(renew_token))
@@ -48,8 +48,8 @@ struct Account {
     access_token: Option<String>,
     refresh_token: Option<String>,
     id_token: Option<String>,
-    access_token_expires_at: Option<DateTime<Utc>>,
-    refresh_token_expires_at: Option<DateTime<Utc>>,
+    access_token_expires_at: Option<Timestamp>,
+    refresh_token_expires_at: Option<Timestamp>,
     scope: Option<String>,
 }
 
@@ -57,8 +57,8 @@ struct Account {
 #[serde(rename_all = "camelCase")]
 struct AccessToken {
     access_token: String,
-    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "serialize_optional_millis")]
-    access_token_expires_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    access_token_expires_at: Option<Timestamp>,
     scopes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     id_token: Option<String>,
@@ -69,10 +69,9 @@ struct AccessToken {
 struct RenewedTokens {
     access_token: Option<String>,
     refresh_token: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "serialize_optional_millis")]
-    access_token_expires_at: Option<DateTime<Utc>>,
-    #[serde(serialize_with = "serialize_optional_millis")]
-    refresh_token_expires_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    access_token_expires_at: Option<Timestamp>,
+    refresh_token_expires_at: Option<Timestamp>,
     scope: Option<String>,
     id_token: Option<String>,
     provider_id: String,
@@ -114,7 +113,7 @@ impl Account {
         self.refresh_token.is_some()
             && self
                 .access_token_expires_at
-                .is_some_and(|expires_at| expires_at - Utc::now() < MIN_REMAINING_LIFETIME)
+                .is_some_and(|expires_at| expires_at - Timestamp::now() < MIN_REMAINING_LIFETIME)
     }
 }
 

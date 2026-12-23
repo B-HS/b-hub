@@ -2,6 +2,7 @@ mod access;
 mod ai;
 mod api_token;
 mod assets;
+mod auth;
 mod background;
 mod badge;
 mod blog;

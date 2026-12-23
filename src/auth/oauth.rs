@@ -2,25 +2,24 @@ use std::time::Duration;
 
 use axum::http::{HeaderMap, HeaderValue};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use chrono::{TimeDelta, Utc};
+use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use crate::{
+use super::{
     Auth, AuthError, ProviderId,
-    access::DEFAULT_ROLE,
     provider::{AuthorizationRequest, Profile, Tokens},
     random,
 };
+use crate::{access::Role, time::Timestamp};
 
 const STATE_COOKIE: &str = "state";
 const STATE_COOKIE_LIFETIME: Duration = Duration::from_mins(5);
 const STATE_LIFETIME: TimeDelta = TimeDelta::minutes(10);
 const STATE_LENGTH: usize = 32;
 const CODE_VERIFIER_LENGTH: usize = 128;
-pub(crate) const BANNED_MESSAGE: &str =
-    "You have been banned from this application. Please contact support if you believe this is an error.";
+pub const BANNED_MESSAGE: &str = "You have been banned from this application. Please contact support if you believe this is an error.";
 
 /// Asks to sign in with a provider.
 #[derive(Debug, Deserialize)]
@@ -64,14 +63,14 @@ struct State {
 /// The user to whom the account is added instead of signing in with it.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Link {
+pub struct Link {
     pub email: String,
     pub user_id: String,
 }
 
 /// The parameters with which a provider sends users back.
 #[derive(Debug, Default, Deserialize)]
-pub(crate) struct Callback {
+pub struct Callback {
     code: Option<String>,
     state: Option<String>,
     error: Option<String>,
@@ -79,7 +78,7 @@ pub(crate) struct Callback {
 }
 
 /// Where users go after returning from a provider, and the cookies to set on the way.
-pub(crate) struct Arrival {
+pub struct Arrival {
     pub location: String,
     pub cookies: Vec<HeaderValue>,
 }
@@ -109,7 +108,7 @@ impl Auth {
         self.begin(request, None).await
     }
 
-    pub(crate) async fn begin(&self, request: SignInRequest, link: Option<Link>) -> Result<SignIn, AuthError> {
+    pub async fn begin(&self, request: SignInRequest, link: Option<Link>) -> Result<SignIn, AuthError> {
         self.config.check_redirect(request.callback_url.as_deref(), "callbackURL")?;
         self.config
             .check_redirect(request.error_callback_url.as_deref(), "errorCallbackURL")?;
@@ -117,7 +116,7 @@ impl Auth {
             .check_redirect(request.new_user_callback_url.as_deref(), "newUserCallbackURL")?;
         let credentials = self.config.credentials(request.provider).ok_or(AuthError::ProviderNotFound)?;
 
-        let expires_at = Utc::now() + STATE_LIFETIME;
+        let expires_at = Timestamp::now() + STATE_LIFETIME;
         let state = random::url_safe(STATE_LENGTH);
         let data = State {
             callback_url: request.callback_url.unwrap_or_else(|| self.config.base_url.to_string()),
@@ -125,7 +124,7 @@ impl Auth {
             error_url: request.error_callback_url,
             new_user_url: request.new_user_callback_url,
             link,
-            expires_at: expires_at.timestamp_millis(),
+            expires_at: expires_at.millis(),
         };
         sqlx::query!(
             "INSERT INTO verification (id, identifier, value, expires_at) VALUES (?, ?, ?, ?)",
@@ -152,7 +151,7 @@ impl Auth {
     }
 
     /// Finishes what [`Auth::begin`] started once the provider sends the user back.
-    pub(crate) async fn finish(&self, provider: &str, callback: Callback, headers: &HeaderMap) -> Result<Arrival, AuthError> {
+    pub async fn finish(&self, provider: &str, callback: Callback, headers: &HeaderMap) -> Result<Arrival, AuthError> {
         let default_error_url = self.config.endpoint("/error").to_string();
         let Some(state) = callback.state.as_deref() else {
             return Ok(Arrival::failed(&default_error_url, &"state_not_found".into(), Vec::new()));
@@ -186,7 +185,7 @@ impl Auth {
         state: State,
         headers: &HeaderMap,
     ) -> Result<Result<(String, Option<String>), Failure>, AuthError> {
-        if state.expires_at < Utc::now().timestamp_millis() {
+        if state.expires_at < Timestamp::now().millis() {
             return Ok(Err("state_mismatch".into()));
         }
         if let Some(error) = callback.error {
@@ -290,7 +289,7 @@ impl Auth {
             email,
             profile.is_email_verified,
             profile.image,
-            DEFAULT_ROLE
+            Role::User.name()
         )
         .execute(&mut *transaction)
         .await?;
@@ -334,7 +333,7 @@ impl Auth {
     }
 
     /// Stores new tokens. Providers do not repeat a refresh token that is still valid, so missing ones are kept.
-    pub(crate) async fn update_tokens(&self, account_id: &str, tokens: &Tokens) -> Result<(), AuthError> {
+    pub async fn update_tokens(&self, account_id: &str, tokens: &Tokens) -> Result<(), AuthError> {
         sqlx::query!(
             "UPDATE account
              SET access_token = COALESCE(?, access_token), refresh_token = COALESCE(?, refresh_token),
@@ -346,7 +345,7 @@ impl Auth {
             tokens.id_token,
             tokens.access_token_expires_at,
             tokens.refresh_token_expires_at,
-            Utc::now(),
+            Timestamp::now(),
             account_id
         )
         .execute(&self.pool)
@@ -357,7 +356,7 @@ impl Auth {
     async fn mark_email_verified(&self, user_id: &str) -> Result<(), AuthError> {
         sqlx::query!(
             "UPDATE user SET email_verified = TRUE, updated_at = ? WHERE id = ?",
-            Utc::now(),
+            Timestamp::now(),
             user_id
         )
         .execute(&self.pool)
@@ -366,14 +365,14 @@ impl Auth {
     }
 
     /// Checks whether a user is banned, lifting bans that have run out.
-    pub(crate) async fn is_banned(&self, user_id: &str) -> Result<bool, AuthError> {
+    pub async fn is_banned(&self, user_id: &str) -> Result<bool, AuthError> {
         let user = sqlx::query!(r#"SELECT banned AS "banned: bool", ban_expires FROM user WHERE id = ?"#, user_id)
             .fetch_one(&self.pool)
             .await?;
         if user.banned != Some(true) {
             return Ok(false);
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         if user.ban_expires.is_none_or(|ends_at| ends_at >= now) {
             return Ok(true);
         }
@@ -406,7 +405,7 @@ async fn insert_account<'e>(
     account_id: &str,
     tokens: &Tokens,
 ) -> Result<(), AuthError> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     sqlx::query!(
         "INSERT INTO account (id, account_id, provider_id, user_id, access_token, refresh_token, id_token, access_token_expires_at,
                               refresh_token_expires_at, scope, created_at, updated_at)
