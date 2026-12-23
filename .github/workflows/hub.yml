@@ -1,0 +1,82 @@
+name: Hub
+
+on:
+    push:
+        branches: [rust-migration]
+        paths-ignore: ['docs/**']
+
+permissions:
+    contents: read
+
+concurrency:
+    group: hub
+    cancel-in-progress: false
+
+jobs:
+    build:
+        # The image runs on Debian 13, whose C library has to be at least as new as the one here.
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
+        env:
+            # Queries are checked against this database while compiling. It only exists during the build.
+            DATABASE_URL: mysql://root:compare@127.0.0.1:23306/hub_schema
+        steps:
+            - uses: actions/checkout@v7
+            - run: docker compose up -d --wait mysql
+            - run: |
+                  rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt
+                  rustup default 1.100.0
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+            - run: cargo fmt --check
+            - run: cargo clippy --all-targets --locked -- -D warnings
+            - run: cargo test --locked
+            - run: cargo build --release --locked
+            - run: |
+                  docker build --tag hub:latest .
+                  docker save hub:latest | gzip > hub.tar.gz
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: hub-image
+                  path: hub.tar.gz
+                  compression-level: 0
+                  retention-days: 7
+
+    deploy:
+        # A job of its own, so that nothing that runs while compiling can read the key of the server.
+        needs: build
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
+        env:
+            HOST_IP: ${{ secrets.HOST_IP }}
+            HOST_PORT: ${{ secrets.HOST_PORT }}
+            HOST_USER: ${{ vars.HOST_USER || 'hs' }}
+            HOST_KNOWN_HOSTS: ${{ secrets.HOST_KNOWN_HOSTS }}
+            TARGET_ROOT_FOLDER: ${{ secrets.TARGET_ROOT_FOLDER }}
+            HEALTH_URL: https://api.hyns.dev/api/blog/categories
+        steps:
+            - if: env.HOST_IP == ''
+              run: echo "::notice::The secrets of the server are not set, so nothing is deployed."
+            - if: env.HOST_IP != ''
+              uses: actions/checkout@v7
+            - if: env.HOST_IP != ''
+              uses: actions/download-artifact@v8
+              with:
+                  name: hub-image
+            - if: env.HOST_IP != ''
+              env:
+                  HOST_CREDENTIAL: ${{ secrets.HOST_CREDENTIAL }}
+              run: |
+                  install -d -m 700 ~/.ssh
+                  printf '%s\n' "$HOST_CREDENTIAL" > ~/.ssh/server
+                  printf '%s\n' "$HOST_KNOWN_HOSTS" > ~/.ssh/known_hosts
+                  chmod 600 ~/.ssh/server
+                  printf 'Host server\n  HostName %s\n  Port %s\n  User %s\n  IdentityFile ~/.ssh/server\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
+                      "$HOST_IP" "$HOST_PORT" "$HOST_USER" > ~/.ssh/config
+            - if: env.HOST_IP != ''
+              run: |
+                  scp -q deploy/compose.yml deploy/activate.sh "server:$TARGET_ROOT_FOLDER/"
+                  ssh server "bash '$TARGET_ROOT_FOLDER/activate.sh' load" < hub.tar.gz
+                  if ! curl -fsS -o /dev/null --retry 10 --retry-delay 3 --retry-all-errors "$HEALTH_URL"; then
+                      ssh server "bash '$TARGET_ROOT_FOLDER/activate.sh' rollback"
+                      exit 1
+                  fi
