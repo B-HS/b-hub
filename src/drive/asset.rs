@@ -1,41 +1,50 @@
-use std::time::Duration;
+use std::{collections::HashMap, sync::LazyLock, time::Duration};
 
 use axum::body::Body;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, MySql, QueryBuilder};
+use sqlx::{FromRow, QueryBuilder};
+use uuid::Uuid;
 
-use super::{Drive, tiers::Tiers};
+use super::{
+    Drive, ROOT_FOLDER,
+    folder::{Ancestor, check_place},
+    kind::{KIND, Kind},
+    push_list,
+    status::{LISTED, UploadStatus},
+    tiers::{StoredFile, Tiers},
+};
 use crate::{
     error::{AppError, Result},
-    extract::Patch,
+    extract::{Patch, Reason},
     filename,
+    listing::{Conditions, Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
+    public_url::PublicUrl,
     time::Timestamp,
 };
 
 const URL_LIFETIME: Duration = Duration::from_mins(5);
-/// Uploads that never finished disappear from lists after this many minutes.
-const STALE_UPLOAD_MINUTES: i64 = 10;
-/// Clients ask for files outside of any folder by this name.
-const ROOT_FOLDER: &str = "root";
-const DEFAULT_LIMIT: u32 = 20;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum SortKey {
     #[default]
     Created,
+    Updated,
     Name,
     Size,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum SortOrder {
-    Asc,
-    #[default]
-    Desc,
+impl SortKey {
+    fn column(self) -> &'static str {
+        match self {
+            Self::Created => "created_at",
+            Self::Updated => "updated_at",
+            Self::Name => "original_name",
+            Self::Size => "size_bytes",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -44,65 +53,93 @@ enum SortOrder {
 pub struct AssetFilter {
     #[serde(default = "first_page")]
     #[garde(range(min = 1))]
-    pub page: u32,
+    page: u32,
     #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = 100))]
-    pub limit: u32,
+    #[garde(range(min = 1, max = MAX_LIMIT))]
+    limit: u32,
     mime_type: Option<String>,
+    kind: Option<Kind>,
+    /// Searches all folders unless one is named.
+    #[garde(inner(length(chars, max = 100)))]
+    q: Option<String>,
     folder_id: Option<String>,
+    upload_status: Option<UploadStatus>,
+    is_public: Option<bool>,
+    /// Previews make up most of an answer, so clients that do not show them can do without.
+    #[serde(default = "included")]
+    thumbnail: bool,
     #[serde(default)]
     sort: SortKey,
     #[serde(default)]
-    order: SortOrder,
+    order: Order,
 }
 
-fn first_page() -> u32 {
-    1
-}
-
-fn default_limit() -> u32 {
-    DEFAULT_LIMIT
+fn included() -> bool {
+    true
 }
 
 impl AssetFilter {
-    fn push_conditions(&self, query: &mut QueryBuilder<MySql>, user_id: &str) {
-        query
-            .push(" WHERE user_id = ")
-            .push_bind(user_id.to_owned())
-            .push(" AND (upload_status NOT IN ('preparing', 'failed') OR created_at >= ")
-            .push_bind(Timestamp::now() - chrono::TimeDelta::minutes(STALE_UPLOAD_MINUTES))
-            .push(")");
-        if let Some(mime_type) = self.mime_type.as_ref().filter(|mime_type| !mime_type.is_empty()) {
-            query.push(" AND mime_type LIKE ").push_bind(format!("{mime_type}%"));
-        }
-        match self.folder_id.as_deref() {
-            None => {}
-            Some(ROOT_FOLDER) => {
-                query.push(" AND folder_id IS NULL");
-            }
-            Some(folder_id) => {
-                query.push(" AND folder_id = ").push_bind(folder_id.to_owned());
-            }
-        }
+    pub fn paging(&self) -> Paging {
+        Paging::new(self.page, self.limit)
     }
 
-    fn order(&self) -> &'static str {
-        match (&self.sort, &self.order) {
-            (SortKey::Created, SortOrder::Asc) => " ORDER BY created_at, id",
-            (SortKey::Created, SortOrder::Desc) => " ORDER BY created_at DESC, id DESC",
-            (SortKey::Name, SortOrder::Asc) => " ORDER BY original_name, id",
-            (SortKey::Name, SortOrder::Desc) => " ORDER BY original_name DESC, id DESC",
-            (SortKey::Size, SortOrder::Asc) => " ORDER BY size_bytes, id",
-            (SortKey::Size, SortOrder::Desc) => " ORDER BY size_bytes DESC, id DESC",
-        }
+    fn apply(&self, user_id: &str, files: &mut Conditions<'_>) {
+        files.equals("user_id", Some(user_id.to_owned()));
+        files.when(true, LISTED);
+        has_type(files, "mime_type", self.mime_type.as_deref());
+        files.equals(&KIND, self.kind.map(Kind::name));
+        has_name(files, "original_name", self.q.as_deref());
+        is_in_folder(files, "folder_id", self.folder_id.as_deref());
+        files.equals("upload_status", self.upload_status);
+        files.equals("is_public", self.is_public);
     }
+}
+
+/// Keeps the files whose type begins like this, as in `image/`.
+pub(super) fn has_type(files: &mut Conditions<'_>, column: &str, beginning: Option<&str>) {
+    let beginning = beginning.filter(|beginning| !beginning.is_empty()).map(str::to_owned);
+    let length = beginning.as_deref().map_or(0, |beginning| beginning.chars().count());
+    files.equals(&format!("LEFT({column}, {length})"), beginning);
+}
+
+/// Finds a part of a name. Names that come from a Mac may have the letters of every Hangul syllable apart.
+pub(super) fn has_name(rows: &mut Conditions<'_>, column: &str, part: Option<&str>) {
+    let Some(part) = part else { return };
+    let (composed, decomposed) = (filename::compose(part), filename::decompose(part));
+    let spellings: &[&str] = if composed == decomposed {
+        &[&composed]
+    } else {
+        &[&composed, &decomposed]
+    };
+    rows.contains_any(&[column], spellings);
+}
+
+pub(super) fn is_in_folder(files: &mut Conditions<'_>, column: &str, folder_id: Option<&str>) {
+    if folder_id == Some(ROOT_FOLDER) {
+        files.when(true, &format!("{column} IS NULL"));
+    } else {
+        files.equals(column, folder_id.map(str::to_owned));
+    }
+}
+
+static COLUMNS: LazyLock<String> = LazyLock::new(|| columns("thumbnail_blob"));
+static COLUMNS_WITHOUT_THUMBNAIL: LazyLock<String> = LazyLock::new(|| columns("NULL"));
+
+fn columns(thumbnail: &str) -> String {
+    format!(
+        "id, s3_key, original_name, mime_type, {} AS kind, size_bytes, folder_id, is_public, storage_tiers, upload_status, \
+         {thumbnail} AS thumbnail_blob, created_at, updated_at",
+        *KIND
+    )
 }
 
 #[derive(FromRow)]
 struct AssetRow {
     id: i32,
+    s3_key: String,
     original_name: String,
     mime_type: String,
+    kind: String,
     size_bytes: i64,
     folder_id: Option<String>,
     is_public: bool,
@@ -113,15 +150,30 @@ struct AssetRow {
     updated_at: Timestamp,
 }
 
+#[derive(FromRow)]
+struct DetailRow {
+    #[sqlx(flatten)]
+    asset: AssetRow,
+    file_hash: String,
+    access_count: i32,
+    last_viewed_at: Option<Timestamp>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Asset {
     pub id: i32,
     pub original_name: String,
     pub mime_type: String,
+    pub kind: String,
     pub size_bytes: i64,
     pub folder_id: Option<String>,
+    /// The folders that lead to the file, from the top. Only searches tell, because their results come from everywhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_path: Option<Vec<Ancestor>>,
     pub is_public: bool,
+    /// Where everybody can open the file, as long as it is public.
+    pub public_url: Option<String>,
     pub storage_tiers: String,
     pub upload_status: String,
     pub thumbnail: Option<String>,
@@ -137,6 +189,7 @@ pub struct AssetDetail {
     pub file_hash: String,
     /// Works without a session, but only for a few minutes unless the file is public.
     pub url: String,
+    pub access_count: i32,
     pub last_viewed_at: Option<Timestamp>,
 }
 
@@ -153,21 +206,11 @@ pub struct AssetChanges {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChangedAsset {
-    id: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    original_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    is_public: Option<bool>,
-    #[serde(skip_serializing_if = "Patch::is_keep")]
-    folder_id: Patch<String>,
-}
-
-#[derive(Serialize)]
-pub struct Quota {
-    pub used: i64,
-    pub total: i64,
-    pub remaining: i64,
+pub struct DownloadUrl {
+    url: String,
+    name: String,
+    /// Missing when the address needs a session, because that is what limits it then.
+    expires_at: Option<Timestamp>,
 }
 
 pub struct Download {
@@ -177,16 +220,77 @@ pub struct Download {
     pub content: Body,
 }
 
-impl From<AssetRow> for Asset {
-    fn from(row: AssetRow) -> Self {
+impl Drive {
+    pub async fn assets(&self, user_id: &str, filter: &AssetFilter) -> Result<(Vec<Asset>, i64)> {
+        let listing = Listing {
+            columns: if filter.thumbnail { &COLUMNS } else { &COLUMNS_WITHOUT_THUMBNAIL },
+            from: "cloud_assets",
+            order: &filter.order.by(filter.sort.column(), "id"),
+        };
+        let (rows, total): (Vec<AssetRow>, _) = listing
+            .fetch(&self.database, filter.paging(), |files| filter.apply(user_id, files))
+            .await?;
+        let is_search = filter.q.as_deref().is_some_and(|text| !text.is_empty());
+        let paths = if is_search {
+            self.folder_paths(rows.iter().filter_map(|row| row.folder_id.as_deref())).await?
+        } else {
+            HashMap::new()
+        };
+        let assets = rows.into_iter().map(|row| {
+            let path = row.folder_id.as_ref().and_then(|id| paths.get(id)).cloned();
+            Asset {
+                folder_path: is_search.then(|| path.unwrap_or_default()),
+                ..self.present(row)
+            }
+        });
+        Ok((assets.collect(), total))
+    }
+
+    /// Shows a file. Opening it counts for how fast its storage has to be, unless it is only managed.
+    pub async fn asset(&self, id: i32, user_id: &str, is_opened: bool) -> Result<AssetDetail> {
+        let mut query = QueryBuilder::new("SELECT ");
+        query
+            .push(&*COLUMNS)
+            .push(", file_hash, access_count, last_viewed_at FROM cloud_assets WHERE id = ")
+            .push_bind(id)
+            .push(" AND upload_status != 'deleted' AND user_id = ")
+            .push_bind(user_id);
+        let row: Option<DetailRow> = query.build_query_as().fetch_optional(&self.database).await?;
+        let row = row.ok_or(AppError::DriveAssetNotFound)?;
+        if is_opened {
+            self.record_access(id);
+        }
+
+        let asset = &row.asset;
+        let url = if !Tiers::parse(&asset.storage_tiers).object_storage {
+            download_path(id)
+        } else if asset.is_public {
+            self.storage.public_url(&asset.s3_key)
+        } else {
+            self.storage.temporary_url(&asset.s3_key, URL_LIFETIME)?.into()
+        };
+        Ok(AssetDetail {
+            asset: self.present(row.asset),
+            file_hash: row.file_hash,
+            url,
+            access_count: row.access_count,
+            last_viewed_at: row.last_viewed_at,
+        })
+    }
+
+    fn present(&self, row: AssetRow) -> Asset {
         let thumbnail = row.thumbnail_blob.filter(|image| !image.is_empty());
-        Self {
+        let has_address = row.is_public && Tiers::parse(&row.storage_tiers).object_storage;
+        Asset {
             id: row.id,
             original_name: row.original_name,
             mime_type: row.mime_type,
+            kind: row.kind,
             size_bytes: row.size_bytes,
             folder_id: row.folder_id,
+            folder_path: None,
             is_public: row.is_public,
+            public_url: has_address.then(|| self.storage.public_url(&row.s3_key)),
             storage_tiers: row.storage_tiers,
             upload_status: row.upload_status,
             thumbnail: thumbnail.map(|image| format!("data:image/webp;base64,{}", BASE64_STANDARD.encode(image))),
@@ -194,77 +298,15 @@ impl From<AssetRow> for Asset {
             updated_at: row.updated_at,
         }
     }
-}
 
-impl Drive {
-    pub async fn assets(&self, user_id: &str, filter: &AssetFilter) -> Result<(Vec<Asset>, i64)> {
-        let mut rows = QueryBuilder::new(
-            "SELECT id, original_name, mime_type, size_bytes, folder_id, is_public, storage_tiers, upload_status, thumbnail_blob, \
-             created_at, updated_at FROM cloud_assets",
-        );
-        filter.push_conditions(&mut rows, user_id);
-        rows.push(filter.order())
-            .push(" LIMIT ")
-            .push_bind(filter.limit)
-            .push(" OFFSET ")
-            .push_bind(u64::from(filter.page - 1) * u64::from(filter.limit));
-        let mut total = QueryBuilder::new("SELECT COUNT(*) FROM cloud_assets");
-        filter.push_conditions(&mut total, user_id);
-        let (rows, total) = tokio::try_join!(
-            rows.build_query_as::<AssetRow>().fetch_all(&self.database),
-            total.build_query_scalar().fetch_one(&self.database)
-        )?;
-        Ok((rows.into_iter().map(Asset::from).collect(), total))
-    }
-
-    pub async fn asset(&self, id: i32, user_id: &str) -> Result<AssetDetail> {
-        let row = sqlx::query!(
-            r#"
-            SELECT id, s3_key, original_name, mime_type, size_bytes, file_hash, folder_id, thumbnail_blob, is_public AS "is_public: bool",
-                   upload_status, storage_tiers, last_viewed_at, created_at, updated_at
-            FROM cloud_assets
-            WHERE id = ? AND user_id = ?
-            "#,
-            id,
-            user_id
-        )
-        .fetch_optional(&self.database)
-        .await?
-        .ok_or(AppError::DriveAssetNotFound)?;
-        self.record_access(id);
-
-        let url = if !Tiers::parse(&row.storage_tiers).object_storage {
-            format!("/api/drive/assets/{id}/download")
-        } else if row.is_public {
-            self.storage.public_url(&row.s3_key)
-        } else {
-            self.storage.temporary_url(&row.s3_key, URL_LIFETIME)?.into()
-        };
-        Ok(AssetDetail {
-            asset: AssetRow {
-                id: row.id,
-                original_name: row.original_name,
-                mime_type: row.mime_type,
-                size_bytes: row.size_bytes,
-                folder_id: row.folder_id,
-                is_public: row.is_public,
-                storage_tiers: row.storage_tiers,
-                upload_status: row.upload_status,
-                thumbnail_blob: row.thumbnail_blob,
-                created_at: row.created_at,
-                updated_at: row.updated_at,
-            }
-            .into(),
-            file_hash: row.file_hash,
-            url,
-            last_viewed_at: row.last_viewed_at,
-        })
-    }
-
-    /// Opens a file for downloading, from Google Drive when it is there.
+    /// Opens a file for downloading, from object storage when it is there.
     pub async fn download(&self, id: i32, user_id: &str) -> Result<Download> {
         let row = sqlx::query!(
-            "SELECT s3_key, original_name, mime_type, storage_tiers, gdrive_file_id FROM cloud_assets WHERE id = ? AND user_id = ?",
+            "
+            SELECT s3_key, original_name, mime_type, storage_tiers, gdrive_file_id
+            FROM cloud_assets
+            WHERE id = ? AND user_id = ? AND upload_status != 'deleted'
+            ",
             id,
             user_id
         )
@@ -275,13 +317,17 @@ impl Drive {
 
         let tiers = Tiers::parse(&row.storage_tiers);
         let mut file = None;
+        if tiers.object_storage {
+            file = self.storage.open(&row.s3_key).await.unwrap_or_else(|error| {
+                tracing::error!(%error, id, "object storage did not send a file");
+                None
+            });
+        }
         if tiers.google_drive
+            && file.is_none()
             && let Some(google_drive_id) = &row.gdrive_file_id
         {
             file = self.google_drive.open(google_drive_id).await?;
-        }
-        if tiers.object_storage && file.is_none() {
-            file = self.storage.open(&row.s3_key).await?;
         }
         let file = file.ok_or(AppError::DriveAllTiersFailed)?;
         Ok(Download {
@@ -292,96 +338,192 @@ impl Drive {
         })
     }
 
-    pub async fn change_asset(&self, id: i32, user_id: &str, changes: AssetChanges) -> Result<ChangedAsset> {
-        if let Patch::Set(folder_id) = &changes.folder_id {
-            self.check_folder(folder_id, user_id).await?;
-        }
-        let original_name = changes.original_name.as_deref().map(filename::sanitize);
-        let changed = sqlx::query!(
-            "
-            UPDATE cloud_assets
-            SET original_name = COALESCE(?, original_name), is_public = COALESCE(?, is_public),
-                folder_id = IF(?, folder_id, ?), updated_at = ?
-            WHERE id = ? AND user_id = ?
-            ",
-            original_name,
-            changes.is_public,
-            changes.folder_id.is_keep(),
-            changes.folder_id.value(),
-            Timestamp::now(),
-            id,
-            user_id
-        )
-        .execute(&self.database)
-        .await?;
-        if changed.rows_affected() == 0 {
-            return Err(AppError::DriveAssetNotFound);
-        }
-        Ok(ChangedAsset {
-            id,
-            original_name,
-            is_public: changes.is_public,
-            folder_id: changes.folder_id,
-        })
-    }
-
-    pub async fn delete_asset(&self, id: i32, user_id: &str) -> Result<()> {
+    /// Finds an address at which browsers save a file under its name. Files that are only on Google Drive go through this server.
+    pub async fn download_url(&self, id: i32, user_id: &str, public_url: &PublicUrl) -> Result<DownloadUrl> {
         let row = sqlx::query!(
-            "SELECT s3_key, storage_tiers, gdrive_file_id FROM cloud_assets WHERE id = ? AND user_id = ?",
+            "
+            SELECT s3_key, original_name, storage_tiers, gdrive_file_id
+            FROM cloud_assets
+            WHERE id = ? AND user_id = ? AND upload_status != 'deleted'
+            ",
             id,
             user_id
         )
         .fetch_optional(&self.database)
         .await?
         .ok_or(AppError::DriveAssetNotFound)?;
-        self.delete_stored(&row.s3_key, Tiers::parse(&row.storage_tiers), row.gdrive_file_id.as_deref())
-            .await;
-        sqlx::query!("DELETE FROM cloud_assets WHERE id = ?", id)
-            .execute(&self.database)
-            .await?;
-        Ok(())
-    }
-
-    /// Deletes a file whoever owns it, together with its history.
-    pub async fn delete_asset_of_anyone(&self, id: i32) -> Result<()> {
-        let owner = sqlx::query_scalar!("SELECT user_id FROM cloud_assets WHERE id = ?", id)
-            .fetch_optional(&self.database)
-            .await?;
-        if let Some(owner) = owner {
-            sqlx::query!("DELETE FROM storage_lifecycle_logs WHERE asset_id = ?", id)
-                .execute(&self.database)
-                .await?;
-            self.delete_asset(id, &owner).await?;
+        let tiers = Tiers::parse(&row.storage_tiers);
+        if tiers.object_storage {
+            self.record_access(id);
+            let expires_at = Timestamp::now() + chrono::TimeDelta::from_std(URL_LIFETIME).expect("addresses are short-lived");
+            let url = self.storage.download_url(&row.s3_key, &row.original_name, URL_LIFETIME)?;
+            return Ok(DownloadUrl {
+                url: url.into(),
+                name: row.original_name,
+                expires_at: Some(expires_at),
+            });
         }
-        Ok(())
-    }
-
-    pub async fn quota(&self, user_id: &str) -> Result<Quota> {
-        let row = sqlx::query!(
-            r#"
-            SELECT storage_quota_bytes AS "total!",
-                   (SELECT CAST(COALESCE(SUM(size_bytes), 0) AS SIGNED) FROM cloud_assets WHERE user_id = user.id) AS "used!: i64"
-            FROM user
-            WHERE id = ?
-            "#,
-            user_id
-        )
-        .fetch_one(&self.database)
-        .await?;
-        Ok(Quota {
-            used: row.used,
-            total: row.total,
-            remaining: row.total - row.used,
+        // The download itself is what counts as opening the file here.
+        if !tiers.google_drive || row.gdrive_file_id.is_none() || !self.google_drive.is_readable().await? {
+            return Err(AppError::DriveAllTiersFailed);
+        }
+        Ok(DownloadUrl {
+            url: public_url.to(&download_path(id)),
+            name: row.original_name,
+            expires_at: None,
         })
     }
 
+    /// Renames, moves, publishes or hides a file. Returns it as lists show it.
+    pub async fn change_asset(&self, id: i32, user_id: &str, changes: AssetChanges) -> Result<Asset> {
+        let original_name = changes.original_name.as_deref().map(readable_name).transpose()?;
+        let folder_id = changes.folder_id.value().map(String::as_str);
+        check_place(&self.database, folder_id, user_id).await?;
+        // This is the only part that can fail halfway, so it comes first.
+        if let Some(is_public) = changes.is_public {
+            self.change_visibility(id, user_id, is_public, Self::visibility_deadline()).await?;
+        }
+        let mut transaction = self.begin_change(user_id).await?;
+        let folder_id = check_place(&mut *transaction, folder_id, user_id).await?;
+        let changed = sqlx::query!(
+            "
+            UPDATE cloud_assets
+            SET original_name = COALESCE(?, original_name), folder_id = IF(?, folder_id, ?), updated_at = ?
+            WHERE id = ? AND user_id = ? AND upload_status != 'deleted'
+            ",
+            original_name,
+            changes.folder_id.is_keep(),
+            folder_id,
+            Timestamp::now(),
+            id,
+            user_id
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        if changed.rows_affected() == 0 {
+            return Err(AppError::DriveAssetNotFound);
+        }
+        let mut query = QueryBuilder::new("SELECT ");
+        query.push(&*COLUMNS).push(" FROM cloud_assets WHERE id = ").push_bind(id);
+        let row = query.build_query_as().fetch_optional(&self.database).await?;
+        row.map(|row| self.present(row)).ok_or(AppError::DriveAssetNotFound)
+    }
+
+    /// Finds which of the files a user has, with the folders they are in.
+    pub(super) async fn homes(&self, ids: &[i32], user_id: &str) -> sqlx::Result<HashMap<i32, Option<String>>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut query = QueryBuilder::new("SELECT id, folder_id FROM cloud_assets WHERE user_id = ");
+        query.push_bind(user_id).push(" AND upload_status != 'deleted' AND id IN ");
+        push_list(&mut query, ids);
+        let rows: Vec<(i32, Option<String>)> = query.build_query_as().fetch_all(&self.database).await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Moves files into a folder of the same user, or to the top.
+    pub(super) async fn move_assets(&self, ids: &[i32], user_id: &str, folder_id: Option<&str>) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut transaction = self.begin_change(user_id).await?;
+        let folder_id = check_place(&mut *transaction, folder_id, user_id).await?;
+        let mut query = QueryBuilder::new("UPDATE cloud_assets SET folder_id = ");
+        query.push_bind(folder_id).push(", updated_at = ").push_bind(Timestamp::now());
+        query
+            .push(" WHERE user_id = ")
+            .push_bind(user_id)
+            .push(" AND upload_status != 'deleted' AND id IN ");
+        push_list(&mut query, ids);
+        query.build().execute(&mut *transaction).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    pub async fn delete_asset(&self, id: i32, user_id: &str) -> Result<()> {
+        let file = self.stored_file(id, user_id).await?;
+        self.delete_file(file).await
+    }
+
+    /// Deletes a file from everywhere, and then its record. When the file changes meanwhile, as when somebody publishes it, there
+    /// may be something new to delete.
+    pub(super) async fn delete_file(&self, mut file: StoredFile) -> Result<()> {
+        loop {
+            let google_drive_id = file.google_drive_id.as_deref();
+            if file.is_public {
+                // Everybody could still open the file, but its owner could not do anything about it any more. So its record stays
+                // when this fails, and then Google Drive must still have the file as well.
+                self.delete_object(&file.s3_key).await?;
+                self.delete_from_google_drive(google_drive_id).await;
+            } else {
+                drop(self.delete_stored(&file.s3_key, google_drive_id).await);
+            }
+            if self.forget(&file).await? {
+                return Ok(());
+            }
+            file = match self.stored_file(file.id, &file.user_id).await {
+                // Another request has deleted it.
+                Err(AppError::DriveAssetNotFound) => return Ok(()),
+                file => file?,
+            };
+        }
+    }
+
+    /// Deletes the record of a file. Returns `false` when it has changed and needs another look.
+    ///
+    /// A file that is still on its way arrives after this. So its record stays, although nobody sees it, until the upload server
+    /// tells where the file went. Without that, nothing would know what is left to delete.
+    async fn forget(&self, file: &StoredFile) -> sqlx::Result<bool> {
+        let forgotten = if file.upload_token.is_some() {
+            sqlx::query!(
+                "
+                UPDATE cloud_assets
+                SET upload_status = ?, upload_token = NULL, file_hash = ?, folder_id = NULL, is_public = FALSE, size_bytes = 0, updated_at = ?
+                WHERE id = ? AND s3_key = ? AND storage_tiers = ? AND is_public = ? AND upload_token = ?
+                ",
+                UploadStatus::Deleted,
+                // The same file can be uploaded again.
+                format!("deleted_{}", Uuid::new_v4()),
+                Timestamp::now(),
+                file.id,
+                file.s3_key,
+                file.storage_tiers,
+                file.is_public,
+                file.upload_token
+            )
+            .execute(&self.database)
+            .await?
+        } else {
+            sqlx::query!(
+                "DELETE FROM cloud_assets WHERE id = ? AND s3_key = ? AND storage_tiers = ? AND is_public = ? AND upload_token IS NULL",
+                file.id,
+                file.s3_key,
+                file.storage_tiers,
+                file.is_public
+            )
+            .execute(&self.database)
+            .await?
+        };
+        Ok(forgotten.rows_affected() > 0)
+    }
+
+    /// Deletes a file whoever owns it. Its history goes with it.
+    pub async fn delete_asset_of_anyone(&self, id: i32) -> Result<()> {
+        let owner = sqlx::query_scalar!("SELECT user_id FROM cloud_assets WHERE id = ?", id)
+            .fetch_optional(&self.database)
+            .await?
+            .ok_or(AppError::DriveAssetNotFound)?;
+        self.delete_asset(id, &owner).await
+    }
+
+    /// Keeps track of when and how often files are opened. That is no change of the file.
     fn record_access(&self, id: i32) {
         let database = self.database.clone();
         let now = Timestamp::now();
         self.background.write("file access", async move {
             sqlx::query!(
-                "UPDATE cloud_assets SET last_viewed_at = ?, access_count = access_count + 1, updated_at = ? WHERE id = ?",
-                now,
+                "UPDATE cloud_assets SET last_viewed_at = ?, access_count = access_count + 1 WHERE id = ?",
                 now,
                 id
             )
@@ -390,4 +532,20 @@ impl Drive {
             .map(drop)
         });
     }
+}
+
+fn download_path(id: i32) -> String {
+    format!("/api/drive/assets/{id}/download")
+}
+
+/// Only uploads are named after nothing. Somebody who renames a file has to hear that the name is of no use.
+fn readable_name(name: &str) -> Result<String> {
+    filename::clean(name).ok_or_else(|| {
+        let reason = if name.trim().is_empty() {
+            Reason::Required
+        } else {
+            Reason::InvalidValue
+        };
+        AppError::invalid_field("originalName", reason)
+    })
 }
