@@ -11,6 +11,8 @@ const ATTACHMENT_KEY = 'attachmentId'
 const GUARD_FIRST = { status: 401, reason: '가드가 본문 검증보다 먼저' }
 const RENEWAL_RECHECK = { count: 1, reason: '토큰을 갱신하기 전에 다른 요청이 갱신했는지 다시 읽음' }
 const COUNTED_BEFORE_VALIDATION = ['header x-ratelimit-limit', 'header x-ratelimit-remaining']
+const COUNTED = { additions: COUNTED_BEFORE_VALIDATION }
+const STORES_MODELS = { status: 200, reason: '연결하면서 받은 모델을 함께 저장하고 modelsFetchedAt 을 채운다' }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 
 const RANDOM: Normalizer[] = [
@@ -139,6 +141,15 @@ const uploadImage = (name: string, file: File | null, actor: Actor = 'user'): Co
 })
 const ask = (name: string, session: string, body: Record<string, unknown>, actor: Actor = 'user', isStreamed = false): CompareCase =>
     send(name, 'POST', `${SESSIONS}/${session}/messages${isStreamed ? '/stream' : ''}`, body, actor)
+const refresh = (name: string, provider: string, actor: Actor = 'user'): CompareCase => ({
+    ...send(name, 'POST', `${AI}/${provider}/models/refresh`, undefined, actor),
+    ...COUNTED,
+})
+const connect = (name: string, body: Record<string, unknown>, actor: Actor = 'user'): CompareCase => ({
+    ...send(name, 'POST', PROVIDERS, body, actor),
+    intended: STORES_MODELS,
+})
+const failToConnect = (name: string, body: Record<string, unknown>): CompareCase => ({ ...send(name, 'POST', PROVIDERS, body), ...COUNTED })
 const askWithAttachment = (name: string, isStreamed: boolean): CompareCase => ({
     name,
     request: (saved) => ({
@@ -204,11 +215,11 @@ export const aiSuite: CompareSuite = {
         get('모델 목록 재인증 필요', `${AI}/anthropic/models`, 'admin'),
         get('모델 목록 꺼진 연결', `${AI}/ollama/models`, 'admin'),
         get('모델 목록 모르는 제공자', `${AI}/openai/models`),
-        send('모델 새로고침', 'POST', `${AI}/anthropic/models/refresh`),
-        send('모델 새로고침 올라마', 'POST', `${AI}/ollama/models/refresh`),
-        { ...send('모델 새로고침 토큰 갱신', 'POST', `${AI}/codex/models/refresh`), extraStatements: RENEWAL_RECHECK },
-        send('모델 새로고침 갱신된 토큰', 'POST', `${AI}/codex/models/refresh`),
-        send('모델 새로고침 토큰만', 'POST', `${AI}/codex/models/refresh`, undefined, 'admin'),
+        refresh('모델 새로고침', 'anthropic'),
+        refresh('모델 새로고침 올라마', 'ollama'),
+        { ...refresh('모델 새로고침 토큰 갱신', 'codex'), extraStatements: RENEWAL_RECHECK },
+        refresh('모델 새로고침 갱신된 토큰', 'codex'),
+        refresh('모델 새로고침 토큰만', 'codex', 'admin'),
         ...['', '?featureKey=mail', '?stage=system', '?featureKey=mail&stage=user', '?stage=other'].map((query) =>
             get(`프롬프트 목록 ${query}`, `${PROMPTS}${query}`),
         ),
@@ -280,25 +291,25 @@ export const aiSuite: CompareSuite = {
         { ...ask('질문 빈 내용', 'compare-ai-anthropic', { content: '' }), additions: COUNTED_BEFORE_VALIDATION },
         { ...complete('완성 메시지 없음', { ...QUESTION, messages: [] }), additions: COUNTED_BEFORE_VALIDATION },
         { ...complete('완성 모르는 역할', { ...QUESTION, messages: [{ role: 'tool', content: 'a' }] }), additions: COUNTED_BEFORE_VALIDATION },
-        send('연결 만들기', 'POST', PROVIDERS, { provider: 'anthropic', credentials: { apiKey: 'new-key' } }, 'other'),
-        send('연결 바꾸기', 'POST', PROVIDERS, { provider: 'ollama', displayName: '새 이름', credentials: { apiKey: 'new-key' } }),
-        send('연결 다시 만들기 이름 유지', 'POST', PROVIDERS, { provider: 'anthropic', credentials: { apiKey: 'new-key' } }),
-        send('연결 잘못된 키', 'POST', PROVIDERS, { provider: 'ollama', credentials: { apiKey: 'bad-key' } }),
-        send('연결 코덱스', 'POST', PROVIDERS, {
+        connect('연결 만들기', { provider: 'anthropic', credentials: { apiKey: 'new-key' } }, 'other'),
+        connect('연결 바꾸기', { provider: 'ollama', displayName: '새 이름', credentials: { apiKey: 'new-key' } }),
+        connect('연결 다시 만들기 이름 유지', { provider: 'anthropic', credentials: { apiKey: 'new-key' } }),
+        failToConnect('연결 잘못된 키', { provider: 'ollama', credentials: { apiKey: 'bad-key' } }),
+        connect('연결 코덱스', {
             provider: 'codex',
             credentials: { idToken: NEW_TOKEN, accessToken: NEW_TOKEN, refreshToken: 'r', lastRefresh: '2026-01-01T00:00:00Z' },
         }),
-        send('연결 코덱스 토큰만', 'POST', PROVIDERS, { provider: 'codex', credentials: { accessToken: 'at-known' } }),
-        send('연결 코덱스 모르는 토큰', 'POST', PROVIDERS, { provider: 'codex', credentials: { accessToken: 'at-unknown' } }),
-        send('연결 코덱스 계정 없음', 'POST', PROVIDERS, { provider: 'codex', credentials: { accessToken: 'opaque' } }),
-        send('연결 코덱스 거절된 토큰', 'POST', PROVIDERS, { provider: 'codex', credentials: { accessToken: REJECTED_TOKEN } }),
-        send('연결 빈 키', 'POST', PROVIDERS, { provider: 'ollama', credentials: { apiKey: '' } }),
-        send('연결 모르는 제공자', 'POST', PROVIDERS, { provider: 'openai', credentials: { apiKey: 'a' } }),
+        connect('연결 코덱스 토큰만', { provider: 'codex', credentials: { accessToken: 'at-known' } }),
+        failToConnect('연결 코덱스 모르는 토큰', { provider: 'codex', credentials: { accessToken: 'at-unknown' } }),
+        failToConnect('연결 코덱스 계정 없음', { provider: 'codex', credentials: { accessToken: 'opaque' } }),
+        failToConnect('연결 코덱스 거절된 토큰', { provider: 'codex', credentials: { accessToken: REJECTED_TOKEN } }),
+        failToConnect('연결 빈 키', { provider: 'ollama', credentials: { apiKey: '' } }),
+        failToConnect('연결 모르는 제공자', { provider: 'openai', credentials: { apiKey: 'a' } }),
         send('연결 끄기', 'PATCH', `${PROVIDERS}/1`, { status: 'disabled', displayName: '꺼 둔 것' }),
         send('연결 다시 켜기', 'PATCH', `${PROVIDERS}/5`, { status: 'active' }, 'admin'),
         send('연결 잘못된 상태', 'PATCH', `${PROVIDERS}/1`, { status: 'reauth_required' }),
         send('연결 바꾸기 남의 것', 'PATCH', `${PROVIDERS}/5`, { displayName: 'a' }),
-        send('연결 지우기', 'DELETE', `${PROVIDERS}/2`),
+        { ...send('연결 지우기', 'DELETE', `${PROVIDERS}/2`), ignoredTables: ['ai_models'] },
         send('연결 지우기 남의 것', 'DELETE', `${PROVIDERS}/5`),
         get('연결 지운 뒤 세션 목록', `${SESSIONS}?featureKey=mail`),
         send('첨부 지우기', 'DELETE', `${ATTACHMENTS}/1`),

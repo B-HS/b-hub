@@ -1,12 +1,14 @@
 use std::{ops::RangeInclusive, str::FromStr};
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SecondsFormat, SubsecRound, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SecondsFormat, SubsecRound, TimeDelta, Timelike, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 const MILLISECOND_DIGITS: u16 = 3;
 /// The years that the database understands. It fails on all others.
 const YEARS: RangeInclusive<i32> = 0..=9999;
 const LOCAL_FORMATS: [&str; 3] = ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M"];
+/// Leap seconds have this many nanoseconds and more.
+const NANOSECONDS: u32 = 1_000_000_000;
 
 /// A UTC instant with millisecond precision, written as `2026-01-01T00:00:00.000Z` in every response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]
@@ -27,9 +29,9 @@ impl Timestamp {
         Self(self.0.trunc_subsecs(0))
     }
 
-    /// Refuses years that the database does not understand. Everything that a request names has to be checked.
+    /// Refuses years and leap seconds that the database does not understand. Everything that a request names has to be checked.
     pub fn checked(instant: DateTime<Utc>) -> Result<Self, InvalidTimestamp> {
-        if YEARS.contains(&instant.year()) {
+        if YEARS.contains(&instant.year()) && instant.nanosecond() < NANOSECONDS {
             Ok(instant.into())
         } else {
             Err(InvalidTimestamp)
@@ -79,7 +81,8 @@ impl std::ops::Sub for Timestamp {
     }
 }
 
-/// Accepts RFC 3339 instants. Dates and times without an offset are read as UTC.
+/// Accepts RFC 3339 instants. Dates and times without an offset are read as UTC. Years and leap seconds that the database does not know
+/// are refused.
 impl FromStr for Timestamp {
     type Err = InvalidTimestamp;
 
@@ -164,6 +167,8 @@ mod tests {
             "-62167219200001",
             "253402300800000",
             "9223372036854775807",
+            r#""2026-12-31T23:59:60Z""#,
+            r#""2026-12-31 23:59:60.999""#,
         ] {
             assert!(serde_json::from_str::<Timestamp>(text).is_err(), "{text}");
         }

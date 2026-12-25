@@ -283,15 +283,23 @@ impl Ai {
         if !stored.is_expiring(now) {
             return Ok(stored);
         }
+        let ai = self.clone();
+        self.background
+            .complete(async move { ai.renew_once(connection_id, &stored, now).await })
+            .await
+    }
 
+    /// Renews credentials, unless another request has just done so. A refresh token works only once, so this has to run until the
+    /// next one is stored.
+    async fn renew_once(&self, connection_id: i32, stored: &CodexCredentials, now: Timestamp) -> Result<CodexCredentials> {
         let lock = self.renewals.get_with(connection_id, Default::default);
         let _guard = lock.lock().await;
-        let current = self.codex_credentials(connection_id).await?;
+        let (encrypted, current) = self.codex_credentials(connection_id).await?;
         if current.access_token != stored.access_token && !current.is_expiring(now) {
             return Ok(current);
         }
         let renewed = self.renew_codex_credentials(current).await?;
-        self.store_codex_credentials(connection_id, &renewed).await;
+        self.replace_codex_credentials(connection_id, &encrypted, &renewed).await;
         Ok(renewed)
     }
 
@@ -324,17 +332,19 @@ impl Ai {
         })
     }
 
-    /// Losing renewed credentials locks the user out, so failures are recorded with the connection.
-    async fn store_codex_credentials(&self, connection_id: i32, credentials: &CodexCredentials) {
+    /// Stores renewed credentials in place of the ones they were made from, unless the user has connected again in the meantime. Losing
+    /// them locks the user out, so failures are recorded with the connection.
+    async fn replace_codex_credentials(&self, connection_id: i32, replaced: &str, renewed: &CodexCredentials) {
         let stored = async {
-            let encrypted = self.encrypt(credentials).await?;
+            let encrypted = self.encrypt(renewed).await?;
             let now = Timestamp::now();
             sqlx::query!(
-                "UPDATE ai_providers SET credentials = ?, last_refreshed_at = ?, updated_at = ? WHERE id = ?",
+                "UPDATE ai_providers SET credentials = ?, last_refreshed_at = ?, updated_at = ? WHERE id = ? AND credentials = ?",
                 encrypted,
                 now,
                 now,
-                connection_id
+                connection_id,
+                replaced
             )
             .execute(&self.database)
             .await?;
@@ -342,16 +352,19 @@ impl Ai {
         };
         if let Err(error) = stored.await {
             tracing::error!(%error, connection_id, "renewed credentials could not be stored");
-            self.require_reconnecting(connection_id, "token rotated but persist failed").await;
+            self.require_reconnecting(connection_id, replaced, "token rotated but persist failed")
+                .await;
         }
     }
 
-    async fn codex_credentials(&self, connection_id: i32) -> Result<CodexCredentials> {
+    /// Reads the credentials of a connection, both as they are stored and decrypted.
+    async fn codex_credentials(&self, connection_id: i32) -> Result<(String, CodexCredentials)> {
         let encrypted = sqlx::query_scalar!("SELECT credentials FROM ai_providers WHERE id = ?", connection_id)
             .fetch_optional(&self.database)
             .await?
             .ok_or(AppError::AiProviderNotFound)?;
-        self.decrypt(&encrypted).await
+        let credentials = self.decrypt(&encrypted).await?;
+        Ok((encrypted, credentials))
     }
 }
 

@@ -19,6 +19,8 @@ const LAST_USED_PRECISION: TimeDelta = TimeDelta::minutes(5);
 const MAX_RETRIES: usize = 3;
 const MAX_WAIT: Duration = Duration::from_secs(3);
 const DEFAULT_WAIT: Duration = Duration::from_secs(1);
+/// What Spotify calls a refresh token that it will never accept again, for example because the user has withdrawn the permission.
+const REVOKED: &str = "invalid_grant";
 
 /// Permission to use the Spotify account of a user.
 pub struct Access {
@@ -61,6 +63,30 @@ struct RenewedToken {
     access_token: String,
     expires_in: i64,
     refresh_token: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct Refusal {
+    error: String,
+}
+
+/// Why an access token could not be renewed.
+#[derive(Debug, thiserror::Error)]
+enum RenewalError {
+    /// Spotify will not accept the refresh token again either.
+    #[error("Spotify does not accept the refresh token any more")]
+    Revoked,
+    #[error(transparent)]
+    Failed(#[from] AppError),
+}
+
+impl From<RenewalError> for AppError {
+    fn from(error: RenewalError) -> Self {
+        match error {
+            RenewalError::Revoked => failed(error),
+            RenewalError::Failed(error) => error,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -378,7 +404,13 @@ impl Spotify {
         for _ in 0..MAX_RETRIES {
             let response = self.send(access, path).await?;
             match response.status() {
-                StatusCode::UNAUTHORIZED => self.renew(access).await?,
+                StatusCode::UNAUTHORIZED => {
+                    let renewed = self.renew(access).await;
+                    if matches!(renewed, Err(RenewalError::Revoked)) {
+                        self.unlink(access).await?;
+                    }
+                    renewed?;
+                }
                 StatusCode::TOO_MANY_REQUESTS => {
                     let requested = response
                         .headers()
@@ -406,7 +438,7 @@ impl Spotify {
             .map_err(failed)
     }
 
-    async fn renew(&self, access: &mut Access) -> Result<()> {
+    async fn renew(&self, access: &mut Access) -> Result<(), RenewalError> {
         let refresh_token = access
             .refresh_token
             .as_deref()
@@ -420,6 +452,15 @@ impl Spotify {
             .send()
             .await
             .map_err(failed)?;
+        let status = response.status();
+        if status == StatusCode::BAD_REQUEST {
+            let Refusal { error } = response.json().await.unwrap_or_default();
+            return Err(if error == REVOKED {
+                RenewalError::Revoked
+            } else {
+                failed(format!("Spotify answered {status}: {error}")).into()
+            });
+        }
         let renewed: RenewedToken = read(response).await?;
         let now = Timestamp::now();
         let expires_at = now + TimeDelta::seconds(renewed.expires_in);
@@ -436,12 +477,27 @@ impl Spotify {
             access.oauth_account_id
         )
         .execute(&self.database)
-        .await?;
+        .await
+        .map_err(AppError::from)?;
         access.access_token = renewed.access_token;
         access.expires_at = Some(expires_at);
         if renewed.refresh_token.is_some() {
             access.refresh_token = renewed.refresh_token;
         }
         Ok(())
+    }
+
+    /// Forgets an access token that Spotify accepts no more and that cannot be renewed either, so that the account is shown as not
+    /// connected. The user may have connected it again in the meantime, in which case it has another refresh token.
+    async fn unlink(&self, access: &Access) -> sqlx::Result<()> {
+        sqlx::query!(
+            "UPDATE account SET access_token = NULL, updated_at = ? WHERE id = ? AND refresh_token = ?",
+            Timestamp::now(),
+            access.oauth_account_id,
+            access.refresh_token
+        )
+        .execute(&self.database)
+        .await
+        .map(drop)
     }
 }
