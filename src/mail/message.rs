@@ -7,6 +7,7 @@ use sqlx::{FromRow, MySql, QueryBuilder, types::Json};
 use super::{Mail, action::FlagChange, remote::EmailAddress};
 use crate::{
     error::{AppError, Result},
+    like,
     time::Timestamp,
 };
 
@@ -137,12 +138,6 @@ fn default_limit() -> u32 {
     DEFAULT_LIMIT
 }
 
-/// Finds a text anywhere in a column.
-fn containing(text: &str) -> String {
-    let escaped = text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_");
-    format!("%{escaped}%")
-}
-
 impl MessageFilter {
     /// The filter for a plain list, which knows fewer criteria than the search.
     pub fn for_list(self) -> Self {
@@ -181,7 +176,7 @@ impl MessageFilter {
             push_match(query, text);
         }
         if let Some(text) = &self.from_address {
-            let text = containing(text);
+            let text = like::containing(text);
             query
                 .push(" AND (message.from_address->>'$.address' LIKE ")
                 .push_bind(text.clone())
@@ -192,7 +187,7 @@ impl MessageFilter {
         if let Some(text) = &self.to_address {
             query
                 .push(" AND JSON_SEARCH(message.to_addresses, 'one', ")
-                .push_bind(containing(text))
+                .push_bind(like::containing(text))
                 .push(", NULL, '$[*].address', '$[*].name') IS NOT NULL");
         }
         for (column, value) in [
@@ -335,15 +330,5 @@ impl Mail {
             }),
             Err(error) => tracing::error!(%error, "an opened message could not be marked as read"),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn searches_for_special_characters_literally() {
-        assert_eq!(containing(r"50%_\"), r"%50\%\_\\%");
     }
 }

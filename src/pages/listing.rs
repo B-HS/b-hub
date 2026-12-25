@@ -1,7 +1,7 @@
 use sqlx::{Encode, FromRow, MySql, MySqlPool, QueryBuilder, Type, mysql::MySqlRow};
 
 use super::filters::Paging;
-use crate::time::Timestamp;
+use crate::{like, time::Timestamp};
 
 /// The conditions that rows of a list have to meet.
 pub struct Conditions<'a> {
@@ -33,13 +33,13 @@ impl Conditions<'_> {
         let Some(text) = text else {
             return;
         };
-        let escaped = text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_");
+        let pattern = like::containing(text);
         let query = self.begin().push("(");
         for (index, column) in columns.iter().enumerate() {
             if index > 0 {
                 query.push(" OR ");
             }
-            query.push(*column).push(" LIKE ").push_bind(format!("%{escaped}%"));
+            query.push(*column).push(" LIKE ").push_bind(pattern.clone());
         }
         query.push(")");
     }
