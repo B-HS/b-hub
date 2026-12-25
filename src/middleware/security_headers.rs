@@ -19,11 +19,15 @@ const PAGE_POLICY: HeaderValue = HeaderValue::from_static(
 /// Safari does not save a download from a frame that these headers forbid.
 const DOWNLOAD_POLICY: HeaderValue =
     HeaderValue::from_static("default-src 'none'; frame-ancestors https://gumyo.net https://storage.gumyo.net");
+/// GitHub shows pictures under the same rules. The styles in a badge make parts of it transparent.
+const BADGE_POLICY: HeaderValue =
+    HeaderValue::from_static("default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'");
 const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
 
 const EMBEDDABLE_PATHS: [&str; 2] = ["/", "/policy"];
 const EMBEDDABLE_PREFIXES: [&str; 3] = ["/api/spotify/playing", "/caldav/", "/.well-known/caldav"];
 const PAGE_PREFIXES: [&str; 2] = ["/admin", "/manage"];
+const BADGE_PATHS: [&str; 2] = ["/api/badge/image", "/api/image"];
 
 pub async fn security_headers(request: Request, next: Next) -> Response {
     let policy = content_security_policy(request.uri().path());
@@ -56,6 +60,9 @@ fn content_security_policy(path: &str) -> Option<HeaderValue> {
     }
     if is_drive_download(path) {
         return Some(DOWNLOAD_POLICY);
+    }
+    if BADGE_PATHS.contains(&path) {
+        return Some(BADGE_POLICY);
     }
     Some(if starts_with_any(&PAGE_PREFIXES) { PAGE_POLICY } else { API_POLICY })
 }

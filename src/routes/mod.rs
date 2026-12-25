@@ -48,7 +48,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/token/{id}", delete(api_tokens::delete))
         .nest("/admin", admin::router())
         .nest("/ai", ai::router(&state))
-        .nest("/badge", badge::router(&state))
+        .merge(badge::router(&state))
         .nest("/blog", blog::router(state.clone()))
         .nest("/calendar", calendar::router())
         .nest("/drive", drive::router())

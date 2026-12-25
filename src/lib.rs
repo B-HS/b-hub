@@ -14,6 +14,7 @@ mod drive;
 mod error;
 mod extract;
 mod filename;
+mod fingerprint;
 mod google;
 mod image_type;
 mod like;

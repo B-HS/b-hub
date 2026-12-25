@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use reqwest::{Client, IntoUrl, Method, RequestBuilder, redirect::Policy};
+use axum::body::Bytes;
+use futures_util::TryStreamExt;
+use reqwest::{Client, IntoUrl, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
 use url::Url;
 
 use crate::public_host::PublicResolver;
@@ -68,9 +70,63 @@ fn redirect(stand_in: &Url, url: &Url) -> Url {
     redirected
 }
 
+/// Reads the content of a successful answer, unless it is larger than expected.
+pub async fn read(response: Response, max_bytes: usize) -> Option<Bytes> {
+    let is_larger = |length: u64| length > max_bytes as u64;
+    if response.status() != StatusCode::OK || response.content_length().is_some_and(is_larger) {
+        return None;
+    }
+    let mut content = Vec::new();
+    let mut chunks = std::pin::pin!(response.bytes_stream());
+    while let Some(chunk) = chunks.try_next().await.ok()? {
+        content.extend_from_slice(&chunk);
+        if content.len() > max_bytes {
+            return None;
+        }
+    }
+    Some(content.into_boxed_slice().into())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use tokio::{io::AsyncWriteExt, net::TcpListener, time::timeout};
+
     use super::*;
+
+    /// Reads up to four bytes of an answer from a server that never closes the connection.
+    async fn read_from(answer: &'static str) -> Option<Bytes> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            connection.write_all(answer.as_bytes()).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let response = Client::new().get(address).send().await.unwrap();
+        timeout(Duration::from_secs(5), read(response, 4))
+            .await
+            .expect("this needs no more of the answer")
+    }
+
+    #[tokio::test]
+    async fn reads_only_what_was_expected() {
+        for (answer, expected) in [
+            ("HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\nfour", Some("four")),
+            ("HTTP/1.1 404 Not Found\r\ncontent-length: 4\r\n\r\nfour", None),
+            // The announced length is enough to refuse the rest.
+            ("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n", None),
+            // Without one, the content is only read until there is too much.
+            ("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nfives\r\n", None),
+            (
+                "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\r\nfour\r\n0\r\n\r\n",
+                Some("four"),
+            ),
+        ] {
+            assert_eq!(read_from(answer).await.as_deref(), expected.map(str::as_bytes), "{answer}");
+        }
+    }
 
     #[test]
     fn keeps_the_original_target_in_the_path() {

@@ -44,13 +44,25 @@ fn is_public_address(address: IpAddr) -> bool {
 fn is_public_v4(address: Ipv4Addr) -> bool {
     let [first, second, ..] = address.octets();
     let is_shared_by_carriers = first == 100 && (64..128).contains(&second);
+    let is_for_benchmarks = first == 198 && matches!(second, 18 | 19);
+    let is_reserved = first >= 240;
     !(address.is_loopback()
         || address.is_private()
         || address.is_link_local()
         || address.is_multicast()
-        || address.is_broadcast()
         || is_shared_by_carriers
+        || is_for_benchmarks
+        || is_reserved
         || first == 0)
+}
+
+/// Some networks reach IPv4 addresses through IPv6 addresses that end in them.
+fn translated(address: Ipv6Addr) -> Option<Ipv4Addr> {
+    let [0x64, 0xff9b, 0, 0, 0, 0, ..] = address.segments() else {
+        return None;
+    };
+    let [.., a, b, c, d] = address.octets();
+    Some(Ipv4Addr::new(a, b, c, d))
 }
 
 fn is_public_v6(address: Ipv6Addr) -> bool {
@@ -59,7 +71,10 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
         || address.is_unicast_link_local()
         || address.is_unique_local()
         || address.is_multicast()
-        || address.to_ipv4().is_some_and(|address| !is_public_v4(address)))
+        || address
+            .to_ipv4()
+            .or_else(|| translated(address))
+            .is_some_and(|address| !is_public_v4(address)))
 }
 
 /// Looks up a host, but refuses names that lead into the network of this server. Connections have to use exactly the addresses
@@ -119,9 +134,12 @@ mod tests {
             "169.254.169.254",
             "224.0.0.1",
             "0.0.0.0",
+            "198.18.0.1",
+            "255.255.255.255",
             "::1",
             "[::1]",
             "::ffff:10.0.0.1",
+            "64:ff9b::10.0.0.1",
             "fe80::1",
             "fd00::1",
             "not a host",
@@ -135,6 +153,7 @@ mod tests {
             "172.32.0.1",
             "8.8.8.8",
             "2606:4700::1111",
+            "64:ff9b::8.8.8.8",
             "localhost.example.test",
         ] {
             assert!(is_public(host), "{host}");
