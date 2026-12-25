@@ -15,6 +15,7 @@ mod extract;
 mod filename;
 mod google;
 mod image_type;
+mod like;
 mod logs;
 mod mail;
 mod metrics;

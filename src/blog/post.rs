@@ -1,13 +1,15 @@
 use std::collections::HashMap;
 
 use garde::Validate;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, MySql, QueryBuilder, types::Json};
 use url::Url;
 
 use super::{Blog, text};
 use crate::{
     error::{AppError, Result},
+    extract::comma_separated,
+    like,
     time::Timestamp,
 };
 
@@ -125,15 +127,6 @@ fn default_limit() -> u32 {
     DEFAULT_LIMIT
 }
 
-fn comma_separated<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<i32>, D::Error> {
-    String::deserialize(deserializer)?
-        .split(',')
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(|id| id.parse().map_err(serde::de::Error::custom))
-        .collect()
-}
-
 impl PostFilter {
     pub fn keyword(&self) -> Option<&str> {
         self.keyword.as_deref().map(str::trim).filter(|keyword| !keyword.is_empty())
@@ -158,7 +151,7 @@ impl PostFilter {
             }
         }
         if let Some(keyword) = self.keyword() {
-            let pattern = format!("%{}%", escape_like(keyword));
+            let pattern = like::containing(keyword);
             query
                 .push(" AND (posts.title LIKE ")
                 .push_bind(pattern.clone())
@@ -233,10 +226,6 @@ fn push_status(query: &mut QueryBuilder<MySql>, status: StatusFilter, now: Times
             query.push(" AND EXISTS (SELECT 1 FROM post_drafts WHERE post_drafts.post_id = posts.postId)");
         }
     }
-}
-
-fn escape_like(text: &str) -> String {
-    text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -731,10 +720,5 @@ mod tests {
         for url in ["https://img.example.test/", "https://other.example.test/a.webp", "/a.webp", ""] {
             assert_eq!(storage_key(url, public_url), None, "{url}");
         }
-    }
-
-    #[test]
-    fn escapes_wildcards_in_keywords() {
-        assert_eq!(escape_like(r"100%_\"), r"100\%\_\\");
     }
 }
