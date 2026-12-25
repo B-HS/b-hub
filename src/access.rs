@@ -54,6 +54,8 @@ named_by_types! {
         Drive,
         Spotify,
         Ai,
+        /// Whether articles still arrive. Reading them needs no permission.
+        Trender,
     }
 }
 
@@ -90,7 +92,7 @@ impl Resource {
                 Action::Impersonate,
             ],
             Self::Session => &[Action::List, Action::Revoke, Action::Delete],
-            Self::Dashboard => &[Action::Read],
+            Self::Dashboard | Self::Trender => &[Action::Read],
             _ => &[Action::Read, Action::Write, Action::Delete],
         }
     }
@@ -151,7 +153,7 @@ impl Role {
                 ),
                 Self::Operator => matches!(
                     resource,
-                    Resource::Dashboard | Resource::Log | Resource::DeviceKey | Resource::Metrics | Resource::Weather
+                    Resource::Dashboard | Resource::Log | Resource::DeviceKey | Resource::Metrics | Resource::Weather | Resource::Trender
                 ),
                 Self::User => false,
             }
@@ -215,8 +217,11 @@ mod tests {
             ("operator", Resource::Log, Action::Delete, true),
             ("operator", Resource::Mail, Action::Read, false),
             ("operator", Resource::Session, Action::List, false),
+            ("operator", Resource::Trender, Action::Read, true),
+            ("editor", Resource::Trender, Action::Read, false),
             ("editor,operator", Resource::Log, Action::Read, true),
             ("user", Resource::Post, Action::Read, false),
+            ("user", Resource::Trender, Action::Read, false),
             ("Admin", Resource::Post, Action::Read, false),
             ("", Resource::Post, Action::Read, false),
         ] {
@@ -238,5 +243,6 @@ mod tests {
     fn has_no_actions_that_make_no_sense() {
         assert!(!allows(Some("admin"), Resource::Post, Action::Ban));
         assert!(!allows(Some("admin"), Resource::Dashboard, Action::Write));
+        assert!(!allows(Some("admin"), Resource::Trender, Action::Write));
     }
 }

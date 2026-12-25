@@ -79,6 +79,7 @@ fn service_name(path: &str) -> &'static str {
         (Some("api"), Some("badge")) => "b-hub-badge",
         (Some("api"), Some("auth")) => "b-hub-auth",
         (Some("api"), Some("ai")) => "b-hub-ai",
+        (Some("api"), Some("trender")) => "b-hub-trender",
         (Some("caldav" | ".well-known"), _) => "b-hub-caldav",
         (Some("api"), _) => "b-hub-api",
         _ => "b-hub-web",
@@ -117,5 +118,11 @@ mod tests {
         assert_eq!(mask_token("/api/calendar/secret.ics"), "/api/calendar/[REDACTED]");
         assert_eq!(mask_token("/api/calendar/events/1"), "/api/calendar/events/1");
         assert_eq!(mask_token("/api/blog/posts/1"), "/api/blog/posts/1");
+    }
+
+    #[test]
+    fn names_the_service_after_the_domain() {
+        assert_eq!(service_name("/api/trender/sources/status"), "b-hub-trender");
+        assert_eq!(service_name("/api/health"), "b-hub-api");
     }
 }

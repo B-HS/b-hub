@@ -35,6 +35,7 @@ mod state;
 mod storage;
 mod time;
 mod token;
+mod trender;
 mod uri;
 mod weather;
 
@@ -42,3 +43,4 @@ pub use config::{Config, ConfigError};
 pub use public_url::PublicUrl;
 pub use routes::router;
 pub use state::{AppState, StartError, UploadServer};
+pub use trender::link_previous_users;

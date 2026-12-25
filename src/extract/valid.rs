@@ -25,14 +25,8 @@ where
     type Rejection = AppError;
 
     async fn from_request(request: Request, state: &S) -> Result<Self> {
-        let body = Bytes::from_request(request, state).await.map_err(|rejection| {
-            if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                AppError::PayloadTooLarge
-            } else {
-                AppError::ValidationError(rejection.body_text())
-            }
-        })?;
-        parse(&body).map(Self)
+        let body = read_body(request, state).await?;
+        parse_json(&body).map(Self)
     }
 }
 
@@ -64,8 +58,20 @@ where
     }
 }
 
-/// Derived `Deserialize` implementations also accept arrays in place of objects, so those are rejected first.
-fn parse<T: DeserializeOwned + Validate<Context = ()>>(body: &[u8]) -> Result<T> {
+/// Reads a whole body, up to the limit that applies to the route.
+pub async fn read_body<S: Send + Sync>(request: Request, state: &S) -> Result<Bytes> {
+    Bytes::from_request(request, state).await.map_err(|rejection| {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            AppError::PayloadTooLarge
+        } else {
+            AppError::ValidationError(rejection.body_text())
+        }
+    })
+}
+
+/// Reads a JSON object and checks its `Validate` rules. Derived `Deserialize` implementations also accept arrays in
+/// place of objects, so those are rejected first.
+pub fn parse_json<T: DeserializeOwned + Validate<Context = ()>>(body: &[u8]) -> Result<T> {
     if !body.trim_ascii_start().starts_with(b"{") {
         return Err(AppError::ValidationError("the body must be a JSON object".to_owned()));
     }
@@ -93,7 +99,10 @@ mod tests {
 
     #[test]
     fn accepts_a_valid_object() {
-        assert_eq!(parse::<Named>(r#" {"name":"가나","extra":1}"#.as_bytes()).unwrap().name, "가나");
+        assert_eq!(
+            parse_json::<Named>(r#" {"name":"가나","extra":1}"#.as_bytes()).unwrap().name,
+            "가나"
+        );
     }
 
     #[test]
@@ -109,7 +118,7 @@ mod tests {
             "{bad",
         ] {
             assert!(
-                matches!(parse::<Named>(body.as_bytes()), Err(AppError::ValidationError(_))),
+                matches!(parse_json::<Named>(body.as_bytes()), Err(AppError::ValidationError(_))),
                 "{body}"
             );
         }
