@@ -16,6 +16,9 @@ const API_POLICY: HeaderValue = HeaderValue::from_static(
 const PAGE_POLICY: HeaderValue = HeaderValue::from_static(
     "default-src 'none'; script-src 'sha256-d/h63esA6Zy4JDK7V/PydEU0eF9eucbYR8fZvugUP80='; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 );
+/// Safari does not save a download from a frame that these headers forbid.
+const DOWNLOAD_POLICY: HeaderValue =
+    HeaderValue::from_static("default-src 'none'; frame-ancestors https://gumyo.net https://storage.gumyo.net");
 const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
 
 const EMBEDDABLE_PATHS: [&str; 2] = ["/", "/policy"];
@@ -38,7 +41,9 @@ pub async fn security_headers(request: Request, next: Next) -> Response {
         HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=()"),
     );
     if let Some(policy) = policy {
-        headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        if policy != DOWNLOAD_POLICY {
+            headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        }
         headers.insert(CONTENT_SECURITY_POLICY, policy);
     }
     response
@@ -49,5 +54,34 @@ fn content_security_policy(path: &str) -> Option<HeaderValue> {
     if EMBEDDABLE_PATHS.contains(&path) || starts_with_any(&EMBEDDABLE_PREFIXES) {
         return None;
     }
+    if is_drive_download(path) {
+        return Some(DOWNLOAD_POLICY);
+    }
     Some(if starts_with_any(&PAGE_PREFIXES) { PAGE_POLICY } else { API_POLICY })
+}
+
+/// The files of the drive, which are always attachments. The sites of the drive open them in a hidden frame.
+fn is_drive_download(path: &str) -> bool {
+    path.strip_prefix("/api/drive/assets/")
+        .and_then(|rest| rest.strip_suffix("/download"))
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lets_only_the_sites_of_the_drive_frame_downloads() {
+        assert_eq!(content_security_policy("/api/drive/assets/12/download"), Some(DOWNLOAD_POLICY));
+        for path in [
+            "/api/drive/assets/12",
+            "/api/drive/assets/12/download-url",
+            "/api/drive/assets/12/x/download",
+            "/api/drive/assets//download",
+            "/api/mail/assets/12/download",
+        ] {
+            assert_eq!(content_security_policy(path), Some(API_POLICY), "{path}");
+        }
+    }
 }
