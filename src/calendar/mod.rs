@@ -1,22 +1,46 @@
+mod admin;
+mod change;
 pub mod dav;
 mod event;
 mod group;
 mod ics;
+mod occurrence;
 mod recurrence;
+mod search;
 mod subscription;
 
+use std::ops::RangeInclusive;
+
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
+use chrono_tz::Tz;
 use sqlx::{MySqlConnection, MySqlPool};
 
-use crate::{background::Background, time::Timestamp};
+use crate::{background::Background, extract::Reason, time::Timestamp};
 
-pub use event::{CalendarEvent, EventContent, EventStatus, Transparency};
-pub use group::{CreatedGroup, Group, GroupChanges, NewGroup};
+pub use admin::{
+    DeletedEvent, DeletedEventFilter, EventFilter, EventOverview, GroupFilter, GroupOverview, SubscriptionFilter, SubscriptionOverview,
+};
+pub use event::{CalendarEvent, EventContent, EventStatus, Schedule, Transparency};
+pub use group::{CreatedGroup, Group, GroupChanges, GroupChoice, GroupOrder, NewGroup};
 pub use ics::{ParsedEvent, free_busy_calendar, parse_time, write_calendar, zone_component};
+pub use occurrence::{Scope, Selection};
 pub use recurrence::Recurrence;
-pub use subscription::{NewSubscription, Subscription};
+pub use search::{EventSearch, FoundEvent};
+pub use subscription::{NewSubscription, Subscription, SubscriptionChanges};
 
 const BASE36_DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 const BASE36: u32 = 36;
+/// What the columns for dates can hold. Requests may name any other year as well.
+const YEARS: RangeInclusive<i32> = 0..=9999;
+const FIRST_TIME: DateTime<Utc> = NaiveDate::from_ymd_opt(*YEARS.start(), 1, 1)
+    .expect("every year begins")
+    .and_time(NaiveTime::MIN)
+    .and_utc();
+const LAST_TIME: DateTime<Utc> = NaiveDate::from_ymd_opt(*YEARS.end(), 12, 31)
+    .expect("every year ends")
+    .and_hms_opt(23, 59, 59)
+    .expect("every day has this time")
+    .and_utc();
 
 /// Stores the calendars of users.
 ///
@@ -31,6 +55,31 @@ impl Calendar {
     pub fn new(database: MySqlPool, background: Background) -> Self {
         Self { database, background }
     }
+}
+
+/// A rule for dates that go to the database.
+pub fn is_storable_date(date: &NaiveDate, (): &()) -> garde::Result {
+    if YEARS.contains(&date.year()) {
+        Ok(())
+    } else {
+        Err(Reason::OutOfRange.into())
+    }
+}
+
+/// The same rule for times.
+fn is_storable<T: Copy + Into<Timestamp>>(time: &T, (): &()) -> garde::Result {
+    let time: Timestamp = (*time).into();
+    is_storable_date(&time.utc().date_naive(), &())
+}
+
+/// The closest time that can be stored, for the ends of rules. No event can take place beyond it either.
+fn closest_storable(time: Timestamp) -> Timestamp {
+    time.clamp(FIRST_TIME.into(), LAST_TIME.into())
+}
+
+/// What the clocks of a timezone show at an instant.
+fn clock_reading(instant: Timestamp, zone: Tz) -> Timestamp {
+    instant.utc().with_timezone(&zone).naive_local().and_utc().into()
 }
 
 /// Writes an instant in the compact form that calendar clients use to detect changes.
@@ -67,6 +116,20 @@ async fn mark_changed(connection: &mut MySqlConnection, user_id: &str, tag: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_closest_time_that_can_be_stored() {
+        let at = |text: &str| text.parse::<Timestamp>().unwrap();
+        for (time, closest) in [
+            ("+10000-01-01", "9999-12-31T23:59:59Z"),
+            ("9999-12-31T23:59:59Z", "9999-12-31T23:59:59Z"),
+            ("2026-05-04T09:00:00Z", "2026-05-04T09:00:00Z"),
+            ("0000-01-01", "0000-01-01"),
+            ("-0001-12-31", "0000-01-01"),
+        ] {
+            assert_eq!(closest_storable(at(time)), at(closest), "{time}");
+        }
+    }
 
     #[test]
     fn change_tags_keep_the_instant() {

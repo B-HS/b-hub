@@ -196,7 +196,7 @@ async fn update_event(ManagePage(page): ManagePage, State(calendar): State<Calen
         if content.group_id != event.content.group_id {
             calendar.check_group(&page.user.id, content.group_id.as_deref()).await?;
         }
-        calendar.update_event(&page.user.id, event, content).await?;
+        calendar.update_event(&page.user.id, &event.uid, |_| Ok(content)).await?;
         Ok(())
     };
     finish(&event_path(&uid), update.await)
@@ -286,7 +286,7 @@ async fn update_group(ManagePage(page): ManagePage, State(calendar): State<Calen
 }
 
 async fn delete_group(ManagePage(page): ManagePage, State(calendar): State<Calendar>, Path(id): Path<String>, _: Form) -> Response {
-    finish(GROUPS, calendar.delete_group(&page.user.id, &id).await.map_err(Problem::from))
+    finish(GROUPS, calendar.delete_group(&page.user.id, &id, None).await.map_err(Problem::from))
 }
 
 async fn subscription(

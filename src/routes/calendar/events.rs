@@ -4,10 +4,13 @@ use garde::Validate;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
-    calendar::{Calendar, CalendarEvent, EventContent, EventStatus, Recurrence, Transparency},
+    calendar::{
+        Calendar, CalendarEvent, EventContent, EventSearch, EventStatus, FoundEvent, Recurrence, Schedule, Scope, Selection, Transparency,
+        is_storable_date,
+    },
     error::{AppError, Result},
     extract::{CurrentUser, Id, Patch, Reason, ValidJson, ValidQuery},
-    response::Success,
+    response::{Page, Success},
     time::Timestamp,
 };
 
@@ -118,9 +121,15 @@ pub struct EventForm {
 #[serde(rename_all = "camelCase", default)]
 #[garde(allow_unvalidated)]
 pub struct EventFormChanges {
+    /// Leaves the other repetitions of the event as they are.
+    scope: Option<Scope>,
+    #[garde(inner(custom(is_storable_date)))]
+    occurrence_date: Option<NaiveDate>,
     #[garde(inner(length(chars, min = 1, max = 500)))]
     title: Option<String>,
+    #[garde(inner(custom(is_storable_date)))]
     start_date: Option<NaiveDate>,
+    #[garde(inner(custom(is_storable_date)))]
     end_date: Option<NaiveDate>,
     #[serde(deserialize_with = "clock_time")]
     start_time: Option<NaiveTime>,
@@ -138,6 +147,25 @@ pub struct EventFormChanges {
     color: Patch<String>,
     #[garde(dive)]
     rrule: Patch<Recurrence>,
+}
+
+/// Which repetitions to delete. Without a scope the event goes with all of them.
+#[derive(Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct Removal {
+    scope: Option<Scope>,
+    #[garde(inner(custom(is_storable_date)))]
+    occurrence_date: Option<NaiveDate>,
+}
+
+/// A scope needs one of the repetitions to start from.
+fn selection(scope: Option<Scope>, date: Option<NaiveDate>) -> Result<Option<Selection>> {
+    let select = |scope| match date {
+        Some(date) => Ok(Selection { scope, date }),
+        None => Err(AppError::invalid_field("occurrenceDate", Reason::Required)),
+    };
+    scope.map(select).transpose()
 }
 
 fn clock_time<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<NaiveTime>, D::Error> {
@@ -207,8 +235,10 @@ impl From<EventForm> for EventContent {
 }
 
 impl EventReplacement {
-    fn apply_to(self, current: EventContent) -> EventContent {
-        EventContent {
+    /// Checks the order only when the times change, so that events can still be edited that were stored the wrong way round.
+    fn apply_to(self, current: EventContent) -> Result<EventContent> {
+        let changes_times = self.dtstart.is_some() || self.dtend.is_some() || self.is_all_day.is_some();
+        let content = EventContent {
             summary: self.summary.unwrap_or(current.summary),
             description: self.description.or_keep(current.description),
             location: self.location.or_keep(current.location),
@@ -223,7 +253,11 @@ impl EventReplacement {
             categories: self.categories.or_keep(current.categories),
             color: self.color.or_keep(current.color),
             group_id: self.group_id.or_keep(current.group_id),
+        };
+        if changes_times {
+            check_order("dtend", content.dtstart, content.dtend)?;
         }
+        Ok(content)
     }
 }
 
@@ -237,9 +271,12 @@ fn move_to(current: Timestamp, date: Option<NaiveDate>, time: Option<NaiveTime>,
 }
 
 impl EventFormChanges {
-    fn apply_to(self, current: EventContent) -> EventContent {
+    /// Checks the order only when the times change, so that events can still be edited that were stored the wrong way round.
+    fn apply_to(self, current: EventContent) -> Result<EventContent> {
+        let changes_dates = self.start_date.is_some() || self.end_date.is_some();
+        let changes_times = self.start_time.is_some() || self.end_time.is_some() || self.is_all_day.is_some();
         let is_all_day = self.is_all_day.unwrap_or(current.is_all_day);
-        EventContent {
+        let content = EventContent {
             summary: self.title.unwrap_or(current.summary),
             description: self.description.or_keep(current.description),
             location: self.location.or_keep(current.location),
@@ -254,7 +291,13 @@ impl EventFormChanges {
             categories: self.categories.or_keep(current.categories),
             color: self.color.or_keep(current.color),
             group_id: self.group_id.or_keep(current.group_id),
+        };
+        if changes_dates || changes_times {
+            let start = content.dtstart.utc().naive_utc();
+            // What lasts all day may end on the day on which it starts, even if it is stored with a time.
+            check_order("endDate", combine(start.date(), Some(start.time()), is_all_day), content.dtend)?;
         }
+        Ok(content)
     }
 }
 
@@ -283,16 +326,33 @@ pub struct EventView {
     id: String,
     uid: String,
     title: String,
-    start_date: String,
-    end_date: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    start_time: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    end_time: Option<String>,
+    #[serde(flatten)]
+    schedule: Schedule,
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
     #[serde(flatten)]
     details: Details,
+}
+
+/// One repetition of an event. All of them have the identifier of the event.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Occurrence<T> {
+    occurrence_id: String,
+    occurrence_date: NaiveDate,
+    #[serde(flatten)]
+    event: T,
+}
+
+/// An event in a list of those that match a search.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventMatch {
+    #[serde(flatten)]
+    event: EventView,
+    next_occurrence: Option<NaiveDate>,
 }
 
 /// What both notations have in common.
@@ -349,17 +409,14 @@ impl From<CalendarEvent> for EventDetail {
 impl From<CalendarEvent> for EventView {
     fn from(event: CalendarEvent) -> Self {
         let content = event.content;
-        let date = |at: Timestamp| at.utc().format("%Y-%m-%d").to_string();
-        let time = |at: Timestamp| (!content.is_all_day).then(|| at.utc().format(TIME_FORMAT).to_string());
         Self {
             id: event.uid.clone(),
             uid: event.uid,
             title: content.summary,
-            start_date: date(content.dtstart),
-            end_date: date(content.dtend),
-            start_time: time(content.dtstart),
-            end_time: time(content.dtend),
-            status: content.status.map(|status| <&str>::from(status).to_lowercase()),
+            schedule: Schedule::new(content.dtstart, content.dtend, content.is_all_day),
+            status: content.status.map(EventStatus::in_lowercase),
+            created_at: event.created_at,
+            updated_at: event.updated_at,
             details: Details {
                 is_all_day: content.is_all_day,
                 group_id: content.group_id,
@@ -376,23 +433,43 @@ impl From<CalendarEvent> for EventView {
     }
 }
 
+impl<T: From<CalendarEvent>> From<CalendarEvent> for Occurrence<T> {
+    fn from(event: CalendarEvent) -> Self {
+        let date = event.content.dtstart.utc().date_naive();
+        Self {
+            occurrence_id: format!("{}:{date}", event.uid),
+            occurrence_date: date,
+            event: event.into(),
+        }
+    }
+}
+
+impl From<FoundEvent> for EventMatch {
+    fn from(FoundEvent { event, next_occurrence }: FoundEvent) -> Self {
+        Self {
+            next_occurrence,
+            event: event.into(),
+        }
+    }
+}
+
 pub async fn month(
     CurrentUser(user): CurrentUser,
     State(calendar): State<Calendar>,
     ValidQuery(MonthQuery { year, month }): ValidQuery<MonthQuery>,
-) -> Result<Success<Vec<EventDetail>>> {
+) -> Result<Success<Vec<Occurrence<EventDetail>>>> {
     let first = NaiveDate::from_ymd_opt(year, month + 1, 1).ok_or(AppError::CalendarInvalidDateRange)?;
     let from = combine(first, None, true);
     let to = combine(first + Months::new(1), None, true) - TimeDelta::seconds(1);
     let events = calendar.events_between(&user.id, from, to, None).await?;
-    Ok(Success(events.into_iter().map(EventDetail::from).collect()))
+    Ok(Success(events.into_iter().map(Occurrence::from).collect()))
 }
 
 pub async fn range(
     CurrentUser(user): CurrentUser,
     State(calendar): State<Calendar>,
     ValidQuery(query): ValidQuery<RangeQuery>,
-) -> Result<Success<Vec<EventView>>> {
+) -> Result<Success<Vec<Occurrence<EventView>>>> {
     let from = combine(query.start_date, None, true);
     let to = combine(query.end_date, None, true) + LAST_SECOND;
     if from > to || to - from > MAX_RANGE {
@@ -401,7 +478,21 @@ pub async fn range(
     let group_id = query.group_id.as_deref();
     calendar.check_group(&user.id, group_id).await?;
     let events = calendar.events_between(&user.id, from, to, group_id).await?;
-    Ok(Success(events.into_iter().map(EventView::from).collect()))
+    Ok(Success(events.into_iter().map(Occurrence::from).collect()))
+}
+
+pub async fn search(
+    CurrentUser(user): CurrentUser,
+    State(calendar): State<Calendar>,
+    ValidQuery(search): ValidQuery<EventSearch>,
+) -> Result<Page<EventMatch>> {
+    let found = calendar.search_events(&user.id, search).await?;
+    Ok(Page {
+        items: found.items.into_iter().map(EventMatch::from).collect(),
+        page: found.page,
+        limit: found.limit,
+        total: found.total,
+    })
 }
 
 pub async fn show(CurrentUser(user): CurrentUser, State(calendar): State<Calendar>, Id(uid): Id<String>) -> Result<Success<EventView>> {
@@ -414,7 +505,6 @@ pub async fn create(
     ValidJson(event): ValidJson<NewEvent>,
 ) -> Result<(StatusCode, Success<EventDetail>)> {
     check_order("dtend", event.dtstart, event.dtend)?;
-    calendar.check_group(&user.id, event.group_id.as_deref()).await?;
     let event = calendar.create_event(&user.id, event.into()).await?;
     Ok((StatusCode::CREATED, Success(event.into())))
 }
@@ -426,7 +516,6 @@ pub async fn create_from_form(
 ) -> Result<(StatusCode, Success<EventView>)> {
     let content = EventContent::from(form);
     check_order("endDate", content.dtstart, content.dtend)?;
-    calendar.check_group(&user.id, content.group_id.as_deref()).await?;
     let event = calendar.create_event(&user.id, content).await?;
     Ok((StatusCode::CREATED, Success(event.into())))
 }
@@ -437,15 +526,10 @@ pub async fn replace(
     Id(uid): Id<String>,
     ValidJson(replacement): ValidJson<EventReplacement>,
 ) -> Result<Success<EventDetail>> {
-    if let Some((start, end)) = replacement.dtstart.zip(replacement.dtend) {
-        check_order("dtend", start, end)?;
-    }
-    let current = calendar.event(&user.id, &uid).await?;
-    calendar
-        .check_group(&user.id, replacement.group_id.value().map(String::as_str))
+    let event = calendar
+        .update_event(&user.id, &uid, |current| replacement.apply_to(current))
         .await?;
-    let content = replacement.apply_to(current.content.clone());
-    Ok(Success(calendar.update_event(&user.id, current, content).await?.into()))
+    Ok(Success(event.into()))
 }
 
 pub async fn update(
@@ -454,18 +538,25 @@ pub async fn update(
     Id(uid): Id<String>,
     ValidJson(changes): ValidJson<EventFormChanges>,
 ) -> Result<Success<EventView>> {
-    let current = calendar.event(&user.id, &uid).await?;
-    calendar.check_group(&user.id, changes.group_id.value().map(String::as_str)).await?;
-    let has_both_dates = changes.start_date.is_some() && changes.end_date.is_some();
-    let content = changes.apply_to(current.content.clone());
-    if has_both_dates {
-        check_order("endDate", content.dtstart, content.dtend)?;
-    }
-    Ok(Success(calendar.update_event(&user.id, current, content).await?.into()))
+    let selection = selection(changes.scope, changes.occurrence_date)?;
+    let change = |current| changes.apply_to(current);
+    let event = match selection {
+        Some(selection) => calendar.update_occurrences(&user.id, &uid, selection, change).await?,
+        None => calendar.update_event(&user.id, &uid, change).await?,
+    };
+    Ok(Success(event.into()))
 }
 
 /// Succeeds without a body even when the event is already gone.
-pub async fn remove(CurrentUser(user): CurrentUser, State(calendar): State<Calendar>, Id(uid): Id<String>) -> Result<StatusCode> {
-    calendar.delete_event(&user.id, &uid).await?;
+pub async fn remove(
+    CurrentUser(user): CurrentUser,
+    State(calendar): State<Calendar>,
+    Id(uid): Id<String>,
+    ValidQuery(Removal { scope, occurrence_date }): ValidQuery<Removal>,
+) -> Result<StatusCode> {
+    match selection(scope, occurrence_date)? {
+        Some(selection) => calendar.delete_occurrences(&user.id, &uid, selection).await?,
+        None => calendar.delete_event(&user.id, &uid).await?,
+    }
     Ok(StatusCode::NO_CONTENT)
 }

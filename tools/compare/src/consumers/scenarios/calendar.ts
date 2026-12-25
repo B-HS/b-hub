@@ -3,10 +3,13 @@ import { SESSION_ADDITIONS, type Scenario } from './types'
 const EVENT = { title: '연동 일정', startDate: '2026-09-01', endDate: '2026-09-01', startTime: '10:00', endTime: '11:30', isAllDay: false }
 const QUESTION = { provider: 'anthropic', modelId: 'claude-1', messages: [{ role: 'user', content: '오늘 일정' }], featureKey: 'calendar' }
 
+/** Every answer about a subscription has all of these in the new hub. */
+const SUBSCRIPTION_ADDITIONS = /(?:구독|토큰).*\.value\.(?:token|icsToken|name|caldavUrl|icsUrl|isActive|lastAccessedAt|createdAt)$/
+
 export const calendarScenario: Scenario = {
     directory: 'gumyo.net/apps/calendar',
     origin: 'https://calendar.gumyo.net',
-    additions: [SESSION_ADDITIONS],
+    additions: [SESSION_ADDITIONS, SUBSCRIPTION_ADDITIONS],
     run: async ({ signIn, load, step }) => {
         const [calendar, ai, auth] = await Promise.all([
             load(
@@ -44,7 +47,9 @@ export const calendarScenario: Scenario = {
         )
 
         signIn('user')
-        await step('일정', () => calendar.getEventsAction('2026-05-01', '2026-05-31'))
+        // Only the original lists the repetition of 7 May, which is left out of the event.
+        await step('일정', () => calendar.getEventsAction('2026-05-08', '2026-05-31'))
+        await step('첫 주 일정', () => calendar.getEventsAction('2026-05-01', '2026-05-06'))
         await step('일정 없는 달', () => calendar.getEventsAction('2019-01-01', '2019-01-31'))
         await step('그룹', () => calendar.getGroupsAction())
         const created = await step('일정 만들기', () =>
