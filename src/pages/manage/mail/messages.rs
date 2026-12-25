@@ -15,7 +15,7 @@ use crate::{
     AppState,
     error::{AppError, Result},
     extract::Id,
-    mail::{EmailAddress, FlagChange, Folder, Mail, MailAccount, Message, MessageFilter, MessageSummary},
+    mail::{EmailAddress, FlagChange, Folder, Mail, MailAccount, Message, MessageFilter, MessageSummary, Outcome},
     pages::{
         format::{or_dash, shortened, time},
         input::Input,
@@ -411,9 +411,22 @@ fn selected(form: &Form) -> Input {
     Input::default().with("messageIds", ids)
 }
 
+/// The page still shows a message that the mail server kept, so it does not say that all went well.
+fn changed(outcome: Result<Outcome>) -> Result<(), Problem> {
+    match outcome {
+        Ok(outcome) if outcome.is_nothing() => Err(Problem::Unknown),
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 async fn flag(page: Page, mail: &Mail, form: &Form, change: FlagChange) -> Response {
     let outcome = match selected(form).check() {
-        Ok(selection) => mail.flag_messages(&page.user.id, selection, change).await.map_err(Problem::from),
+        Ok(selection) => mail
+            .flag_messages(&page.user.id, selection, change)
+            .await
+            .map(drop)
+            .map_err(Problem::from),
         Err(problem) => Err(problem),
     };
     finish(form.return_to(Site::Manage, MESSAGES), outcome)
@@ -437,7 +450,7 @@ async fn unstar(ManagePage(page): ManagePage, State(mail): State<Mail>, form: Fo
 
 async fn delete(ManagePage(page): ManagePage, State(mail): State<Mail>, form: Form) -> Response {
     let outcome = match selected(&form).check() {
-        Ok(selection) => mail.delete_messages(page.user.id, selection).await.map_err(Problem::from),
+        Ok(selection) => changed(mail.delete_messages(page.user.id, selection).await),
         Err(problem) => Err(problem),
     };
     finish(form.return_to(Site::Manage, MESSAGES), outcome)
@@ -457,7 +470,7 @@ async fn mark_all_read(ManagePage(page): ManagePage, State(mail): State<Mail>, f
 
 async fn move_to_folder(ManagePage(page): ManagePage, State(mail): State<Mail>, form: Form) -> Response {
     let outcome = match selected(&form).with("targetFolderId", form.id("targetFolderId")).check() {
-        Ok(request) => mail.move_messages(page.user.id, request).await.map_err(Problem::from),
+        Ok(request) => changed(mail.move_messages(page.user.id, request).await),
         Err(problem) => Err(problem),
     };
     finish(form.return_to(Site::Manage, MESSAGES), outcome)

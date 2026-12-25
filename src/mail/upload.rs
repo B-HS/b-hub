@@ -2,15 +2,19 @@ use std::{collections::HashSet, sync::LazyLock};
 
 use axum::body::Bytes;
 use futures_util::future::try_join_all;
+use garde::Validate;
 use regex::Regex;
-use serde::Serialize;
-use sqlx::QueryBuilder;
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, QueryBuilder};
 use uuid::Uuid;
 
 use super::{Mail, folder::push_ids, outgoing::OutgoingFile};
 use crate::{
     error::{AppError, Result},
     filename, image_type,
+    listing::{Conditions, Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
+    response::Page,
+    time::Timestamp,
 };
 
 pub const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
@@ -48,6 +52,43 @@ pub struct StoredUpload {
     mime_type: String,
     size_bytes: usize,
     is_inline: bool,
+}
+
+/// The columns of an [`Upload`].
+pub const UPLOAD_COLUMNS: &str =
+    "upload.id, upload.filename, upload.mime_type, upload.size_bytes, upload.is_inline, upload.created_at, upload.r2_key";
+
+/// A file that was uploaded before, and may be part of messages that are still being written.
+#[derive(FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Upload {
+    id: i32,
+    filename: String,
+    mime_type: String,
+    size_bytes: i32,
+    is_inline: bool,
+    created_at: Timestamp,
+    #[serde(skip)]
+    r2_key: String,
+}
+
+/// An upload as its owner sees it, who may also open it.
+#[derive(Serialize)]
+pub struct OwnUpload {
+    #[serde(flatten)]
+    upload: Upload,
+    url: String,
+}
+
+/// Which part of the own uploads to list.
+#[derive(Deserialize, Validate)]
+pub struct UploadPage {
+    #[serde(default = "first_page")]
+    #[garde(range(min = 1))]
+    page: u32,
+    #[serde(default = "default_limit")]
+    #[garde(range(min = 1, max = MAX_LIMIT))]
+    limit: u32,
 }
 
 fn is_mime_type(text: &str) -> bool {
@@ -123,11 +164,42 @@ impl Mail {
         }
     }
 
+    /// Lists what a user has uploaded, the latest first.
+    pub async fn own_uploads(&self, user_id: &str, UploadPage { page, limit }: UploadPage) -> sqlx::Result<Page<OwnUpload>> {
+        let listing = Listing {
+            columns: UPLOAD_COLUMNS,
+            from: "mail_uploads upload",
+            order: &Order::Desc.by("upload.created_at", "upload.id"),
+        };
+        let of_user = |uploads: &mut Conditions<'_>| uploads.equals("upload.user_id", Some(user_id.to_owned()));
+        let found: Page<Upload> = listing.page(&self.database, Paging::new(page, limit), of_user).await?;
+        let own = |upload: Upload| OwnUpload {
+            url: self.storage.public_url(&upload.r2_key),
+            upload,
+        };
+        Ok(Page {
+            items: found.items.into_iter().map(own).collect(),
+            page: found.page,
+            limit: found.limit,
+            total: found.total,
+        })
+    }
+
     pub async fn delete_upload(&self, user_id: &str, id: i32) -> Result<()> {
-        let key = sqlx::query_scalar!("SELECT r2_key FROM mail_uploads WHERE id = ? AND user_id = ?", id, user_id)
-            .fetch_optional(&self.database)
-            .await?
-            .ok_or(AppError::MailUploadNotFound)?;
+        self.delete_upload_of(Some(user_id), id).await
+    }
+
+    /// Deletes a file together with its record, which stays when the storage does not delete the file. Without a user, the file may
+    /// be anybody's.
+    pub(super) async fn delete_upload_of(&self, user_id: Option<&str>, id: i32) -> Result<()> {
+        let key = sqlx::query_scalar!(
+            "SELECT r2_key FROM mail_uploads WHERE id = ? AND user_id = COALESCE(?, user_id)",
+            id,
+            user_id
+        )
+        .fetch_optional(&self.database)
+        .await?
+        .ok_or(AppError::MailUploadNotFound)?;
         self.storage.delete(&key).await?;
         sqlx::query!("DELETE FROM mail_uploads WHERE id = ?", id)
             .execute(&self.database)
