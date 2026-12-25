@@ -2,22 +2,21 @@ use axum::{
     extract::State,
     http::{
         HeaderMap, HeaderValue, StatusCode,
-        header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, HOST, IF_NONE_MATCH},
+        header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, HOST},
     },
     response::{IntoResponse, Response},
 };
-use sha2::{Digest, Sha256};
 
 use crate::{
     calendar::{Calendar, write_calendar},
     error::Result,
-    extract::{Id, header},
+    extract::Id,
     filename,
+    fingerprint::{etag, fingerprint, is_unchanged},
 };
 
 const DEFAULT_NAME: &str = "My Calendar";
 const DEFAULT_DOMAIN: &str = "b-calendar";
-const ETAG_LENGTH: usize = 32;
 const NEVER_STORE: HeaderValue = HeaderValue::from_static("no-cache, no-store, must-revalidate");
 const ICS: HeaderValue = HeaderValue::from_static("text/calendar; charset=utf-8");
 
@@ -27,20 +26,10 @@ pub fn requested_domain(headers: &HeaderMap) -> &str {
     host.split(':').next().filter(|domain| !domain.is_empty()).unwrap_or(DEFAULT_DOMAIN)
 }
 
-/// Identifies the content of a calendar, ignoring the time at which it was written.
-fn fingerprint(ics: &str) -> String {
+/// Leaves out the time at which a calendar was written.
+fn without_stamps(ics: &str) -> String {
     let content: Vec<_> = ics.split("\r\n").filter(|line| !line.starts_with("DTSTAMP:")).collect();
-    let mut fingerprint = hex::encode(Sha256::digest(content.join("\r\n")));
-    fingerprint.truncate(ETAG_LENGTH);
-    fingerprint
-}
-
-fn is_unchanged(headers: &HeaderMap, fingerprint: &str) -> bool {
-    let known = header(headers, IF_NONE_MATCH.as_str()).unwrap_or_default();
-    known
-        .split(',')
-        .map(str::trim)
-        .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag).trim_matches('"') == fingerprint)
+    content.join("\r\n")
 }
 
 /// Names that cannot be written in a header as they are get escaped.
@@ -56,9 +45,8 @@ pub async fn feed(State(calendar): State<Calendar>, Id(token): Id<String>, heade
     let name = subscription.name.as_deref().unwrap_or(DEFAULT_NAME);
     let ics = write_calendar(&events, name, requested_domain(&headers), &subscription.timezone);
 
-    let fingerprint = fingerprint(&ics);
-    let etag = HeaderValue::from_str(&format!("W/\"{fingerprint}\"")).expect("hashes are valid header values");
-    let caching = [(ETAG, etag), (CACHE_CONTROL, NEVER_STORE)];
+    let fingerprint = fingerprint(without_stamps(&ics));
+    let caching = [etag(&fingerprint), (CACHE_CONTROL, NEVER_STORE)];
     if is_unchanged(&headers, &fingerprint) {
         return Ok((StatusCode::NOT_MODIFIED, caching).into_response());
     }
@@ -73,18 +61,8 @@ mod tests {
     #[test]
     fn ignores_when_a_calendar_was_written() {
         let ics = |stamp| format!("BEGIN:VCALENDAR\r\nDTSTAMP:{stamp}\r\nEND:VCALENDAR");
-        assert_eq!(fingerprint(&ics("1")), fingerprint(&ics("2")));
-        assert_ne!(fingerprint("a"), fingerprint("b"));
-    }
-
-    #[test]
-    fn recognizes_known_versions() {
-        let headers = |tags: &'static str| HeaderMap::from_iter([(IF_NONE_MATCH, HeaderValue::from_static(tags))]);
-        for tags in [r#""abc""#, r#"W/"abc""#, r#""x", W/"abc""#, "*"] {
-            assert!(is_unchanged(&headers(tags), "abc"), "{tags}");
-        }
-        assert!(!is_unchanged(&headers(r#""x""#), "abc"));
-        assert!(!is_unchanged(&HeaderMap::new(), "abc"));
+        assert_eq!(without_stamps(&ics("1")), without_stamps(&ics("2")));
+        assert_eq!(without_stamps("a\r\nb"), "a\r\nb");
     }
 
     #[test]

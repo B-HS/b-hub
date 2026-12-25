@@ -3,8 +3,16 @@ use std::{env, error::Error, io, net::Ipv4Addr};
 use hub::{AppState, Config};
 use sentry::{ClientOptions, integrations::tracing::ErrorLayer};
 use sqlx::MySqlPool;
-use tokio::{net::TcpListener, runtime::Runtime, signal};
+use tokio::{
+    net::TcpListener,
+    runtime::{self, Runtime},
+    signal,
+};
 use tracing_subscriber::{EnvFilter, Layer, filter::LevelFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
+
+/// Parts of an icon can be nested hundreds of times, and the painter visits them by calling itself.
+/// An overflow would end the whole server.
+const STACK_BYTES: usize = 8 * 1024 * 1024;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = env::args().skip(1).collect();
@@ -32,7 +40,11 @@ fn start_server() -> Result<(), Box<dyn Error>> {
         .with(fmt::layer().with_filter(shown))
         .with(ErrorLayer::new().with_filter(LevelFilter::ERROR))
         .init();
-    Runtime::new()?.block_on(serve(config))
+    let runtime = runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(STACK_BYTES)
+        .build()?;
+    runtime.block_on(serve(config))
 }
 
 async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
@@ -40,9 +52,9 @@ async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     tracing::info!(address = %listener.local_addr()?, "listening");
 
     let state = AppState::new(config).await?;
-    axum::serve(listener, hub::router(state.clone()))
-        .with_graceful_shutdown(shutdown_requested())
-        .await?;
+    // Given the router itself, axum would prepare every route again for each connection.
+    let service = hub::router(state.clone()).into_make_service();
+    axum::serve(listener, service).with_graceful_shutdown(shutdown_requested()).await?;
     state.background.finish().await;
     Ok(())
 }

@@ -200,6 +200,7 @@ fn config(database_url: String) -> Config {
         mongodb_uri: None,
         storage: None,
         storage_public_url: UNREACHABLE.to_owned(),
+        font_directory: None,
         stand_in: Some(UNREACHABLE.parse().unwrap()),
     }
 }

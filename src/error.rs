@@ -333,7 +333,7 @@ pub enum AppError {
 }
 
 /// What is wrong with the input of a request.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Invalid {
     /// For the log only. It does not repeat the values of a body, because some of them are passwords and keys.
     pub reason: String,
