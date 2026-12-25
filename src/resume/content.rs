@@ -4,8 +4,9 @@ use serde_json::Value;
 
 use crate::{error::Result, extract::read_part};
 
-#[derive(Clone, Copy, Deserialize, strum::AsRefStr)]
+#[derive(Clone, Copy, Debug, Deserialize, sqlx::Type, strum::AsRefStr)]
 #[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub enum ResumeType {
     Resume,
@@ -30,6 +31,12 @@ impl Content {
             ResumeType::Cv => Self::Cv(read_part("data", data)?),
             ResumeType::Web => Self::Web(read_part("data", data)?),
         })
+    }
+
+    /// Reads the new content of a stored resume of this type. Content of the other types is accepted as well.
+    /// Whatever fits none of them is compared with the type of the resume.
+    pub fn read_changed(kind: ResumeType, data: Value) -> Result<Self> {
+        Self::read(kind, data.clone()).or_else(|error| serde_json::from_value(data).map_err(|_| error))
     }
 }
 
@@ -234,8 +241,8 @@ mod tests {
     use super::*;
     use crate::{error::AppError, extract::Reason};
 
-    fn field(kind: ResumeType, data: Value) -> Option<(String, Reason)> {
-        match Content::read(kind, data) {
+    fn first_field(content: Result<Content>) -> Option<(String, Reason)> {
+        match content {
             Err(AppError::ValidationError(invalid)) => invalid.fields.into_iter().map(|field| (field.path, field.reason)).next(),
             _ => None,
         }
@@ -249,8 +256,29 @@ mod tests {
     }
 
     #[test]
+    fn accepts_content_of_another_type_as_a_change() {
+        let cv = career(&json!([]));
+        assert!(matches!(Content::read_changed(ResumeType::Web, cv.clone()), Ok(Content::Cv(_))));
+        assert!(matches!(Content::read_changed(ResumeType::Cv, cv), Ok(Content::Cv(_))));
+    }
+
+    #[test]
+    fn compares_what_fits_no_type_with_the_stored_one() {
+        let wrong = career(&json!([{ "title": 1 }]));
+        for (kind, data, path, reason) in [
+            (ResumeType::Cv, wrong.clone(), "data.jobs[0].title", Reason::InvalidType),
+            (ResumeType::Web, wrong.clone(), "data.profile", Reason::Required),
+            (ResumeType::Resume, wrong, "data.name_furigana", Reason::Required),
+            (ResumeType::Resume, json!([]), "data", Reason::InvalidValue),
+            (ResumeType::Web, json!("text"), "data", Reason::InvalidType),
+        ] {
+            assert_eq!(first_field(Content::read_changed(kind, data)), Some((path.to_owned(), reason)));
+        }
+    }
+
+    #[test]
     fn reads_content_by_the_type_of_the_resume() {
-        assert_eq!(field(ResumeType::Cv, career(&json!([]))), None);
+        assert_eq!(first_field(Content::read(ResumeType::Cv, career(&json!([])))), None);
         for (kind, data, path, reason) in [
             (
                 ResumeType::Cv,
@@ -274,7 +302,7 @@ mod tests {
             (ResumeType::Web, json!("text"), "data", Reason::InvalidType),
             (ResumeType::Web, Value::Null, "data", Reason::InvalidType),
         ] {
-            assert_eq!(field(kind, data), Some((path.to_owned(), reason)));
+            assert_eq!(first_field(Content::read(kind, data)), Some((path.to_owned(), reason)));
         }
     }
 }

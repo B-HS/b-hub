@@ -1,6 +1,7 @@
-import { openPage, submitForm } from '../page-requests'
+import { PAGE_NORMALIZERS, openPage, submitForm } from '../page-requests'
 import type { CompareCase, CompareSuite, Normalizer } from '../types'
 import { AI_UPSTREAM } from './ai'
+import { UPDATED_BY_CONTENT } from './resume'
 
 const open = (path: string, extra: Partial<CompareCase> = {}, actor: 'user' | 'other' | 'admin' = 'user') =>
     openPage(`열기 ${path} ${actor}`, `/manage${path}`, actor, extra)
@@ -88,8 +89,8 @@ const RESUMES = [
     open('/resume/2?flash=ok'),
     open('/resume/999'),
     open('/resume/abc', { intended: NUMERIC_ID }),
-    submit('/resume/2/update', { title: '고친 제목', data: '' }),
-    submit('/resume/2/update', { title: '', isPublic: 'true', data: '' }),
+    submit('/resume/2/update', { title: '고친 제목', data: '' }, { normalize: [...PAGE_NORMALIZERS, UPDATED_BY_CONTENT] }),
+    submit('/resume/2/update', { title: '', isPublic: 'true', data: '' }, { normalize: [...PAGE_NORMALIZERS, UPDATED_BY_CONTENT] }),
     submit('/resume/2/update', { title: '고친 제목', data: '{' }, { intended: INVALID_DATA }),
     submit('/resume/999/update', { title: '없는 이력서' }),
     submit('/resume/3/delete'),

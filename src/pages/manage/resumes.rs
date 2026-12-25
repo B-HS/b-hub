@@ -18,7 +18,7 @@ use crate::{
         page::{Form, Heading, ManagePage, Problem, finish},
         widgets::{Field, Tone, badge, cell, column, filter_bar, pagination, switch, table},
     },
-    resume::Resumes,
+    resume::{BasedOn, Resumes},
 };
 
 const RESUMES: &str = "/manage/resume";
@@ -174,7 +174,10 @@ async fn update(ManagePage(page): ManagePage, State(resumes): State<Resumes>, Id
             .check()
     });
     let outcome = match changes {
-        Ok(changes) => resumes.update(id, &page.user.id, changes).await.map_err(Problem::from),
+        Ok(changes) => {
+            let updated = resumes.update(id, &page.user.id, changes, &BasedOn::default()).await;
+            updated.map(drop).map_err(Problem::from)
+        }
         Err(problem) => Err(problem),
     };
     finish(&format!("{RESUMES}/{id}"), outcome)
