@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::Spotify;
 use crate::{
-    error::{AppError, Result},
+    error::{AppError, Result, retry_deadlocks},
     signed_state::{self, with_parameter},
     time::Timestamp,
 };
@@ -15,7 +15,7 @@ const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const PROFILE_URL: &str = "https://api.spotify.com/v1/me";
 const CALLBACK_PATH: &str = "/api/spotify/accounts/connect/callback";
 const SCOPES: &str = "user-read-currently-playing user-read-playback-state playlist-read-private user-read-recently-played";
-const PROVIDER: &str = "spotify";
+pub(super) const PROVIDER: &str = "spotify";
 /// The page of the console that lists the connected accounts.
 const ACCOUNTS_PAGE: &str = "/manage/connections/spotify";
 
@@ -142,14 +142,15 @@ impl Spotify {
         let tokens: Tokens = accepted(request.send().await?).await?;
         let request = self.outbound.get(PROFILE_URL).bearer_auth(&tokens.access_token);
         let profile: Profile = accepted(request.send().await?).await?;
-        self.store_connection(user_id, &tokens, &profile).await?;
+        retry_deadlocks(|| self.store_connection(user_id, &tokens, &profile)).await?;
         Ok(profile.id)
     }
 
-    async fn store_connection(&self, user_id: &str, tokens: &Tokens, profile: &Profile) -> Result<(), ConnectError> {
+    /// Stores the tokens of an account. If the user has given it a name, it keeps that.
+    async fn store_connection(&self, user_id: &str, tokens: &Tokens, profile: &Profile) -> sqlx::Result<()> {
         let now = Timestamp::now();
         let expires_at = now + TimeDelta::seconds(tokens.expires_in);
-        let mut transaction = self.database.begin().await?;
+        let mut transaction = self.begin_for(user_id).await?;
         let existing = sqlx::query_scalar!(
             "SELECT id FROM account WHERE provider_id = ? AND user_id = ? AND account_id = ?",
             PROVIDER,
@@ -185,7 +186,7 @@ impl Spotify {
             "
             INSERT INTO spotify_accounts (user_id, spotify_user_id, display_name, email, better_auth_account_id)
             VALUES (?, ?, ?, ?, ?) AS new
-            ON DUPLICATE KEY UPDATE display_name = new.display_name, email = new.email,
+            ON DUPLICATE KEY UPDATE display_name = COALESCE(spotify_accounts.display_name, new.display_name), email = new.email,
                                     better_auth_account_id = new.better_auth_account_id, updated_at = ?
             ",
             user_id,
@@ -197,7 +198,6 @@ impl Spotify {
         )
         .execute(&mut *transaction)
         .await?;
-        transaction.commit().await?;
-        Ok(())
+        transaction.commit().await
     }
 }

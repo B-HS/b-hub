@@ -1,7 +1,9 @@
+mod admin;
+
 use std::time::Instant;
 
 use axum::{
-    Router,
+    Extension, Router,
     extract::{OriginalUri, Request, State},
     http::{
         HeaderMap, HeaderValue, StatusCode,
@@ -11,6 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, patch},
 };
+use chrono::TimeDelta;
 use garde::Validate;
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
@@ -24,8 +27,8 @@ use crate::{
     response::Success,
     state::SharedKma,
     weather::{
-        Coordinates, CurrentWeather, ForecastKind, Grid, Location, Locations, ShortForecast, UltraForecast, WeatherKeySummary, WeatherKeys,
-        WeatherRequest,
+        Coordinates, CreatedWeatherKey, CurrentWeather, ForecastKind, Grid, Location, Locations, ShortForecast, UltraForecast,
+        WeatherKeySummary, WeatherKeys, WeatherRequest,
     },
 };
 
@@ -50,6 +53,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/keys/{id}", delete(delete_key))
         .route("/keys/{id}/limit", patch(set_key_limit))
         .merge(forecasts)
+        .nest("/admin", admin::router())
 }
 
 /// Admits requests with a valid `X-Weather-Key` and counts them against its quota.
@@ -71,6 +75,7 @@ async fn require_key(
         key,
         WeatherRequest {
             endpoint,
+            grid: response.extensions().get().copied(),
             status: response.status().as_u16(),
             client_ip,
             user_agent,
@@ -138,28 +143,42 @@ impl<T> Forecasts<T> {
     }
 }
 
-async fn current(State(kma): State<SharedKma>, ValidQuery(place): ValidQuery<PlaceQuery>) -> Result<Success<Current>> {
+/// An answer about a cell. The cell is recorded with the request, even when there is no forecast for it.
+type AboutCell<T> = (Extension<Grid>, Result<Success<T>>);
+
+async fn current(State(kma): State<SharedKma>, ValidQuery(place): ValidQuery<PlaceQuery>) -> Result<AboutCell<Current>> {
     let grid = place.grid()?;
-    let (announcement, observations) = kma.observations(ForecastKind::Current, grid).await?;
-    Ok(Success(Current {
-        grid_x: grid.x,
-        grid_y: grid.y,
-        base_date: announcement.date,
-        base_time: announcement.time,
-        weather: CurrentWeather::from_observations(&observations),
-    }))
+    let found = kma.observations(ForecastKind::Current, grid).await;
+    let weather = found.map(|(announcement, observations)| {
+        Success(Current {
+            grid_x: grid.x,
+            grid_y: grid.y,
+            base_date: announcement.date,
+            base_time: announcement.time,
+            weather: CurrentWeather::from_observations(&observations),
+        })
+    });
+    Ok((Extension(grid), weather))
 }
 
-async fn ultra_short(State(kma): State<SharedKma>, ValidQuery(place): ValidQuery<PlaceQuery>) -> Result<Success<Forecasts<UltraForecast>>> {
+async fn ultra_short(
+    State(kma): State<SharedKma>,
+    ValidQuery(place): ValidQuery<PlaceQuery>,
+) -> Result<AboutCell<Forecasts<UltraForecast>>> {
     let grid = place.grid()?;
-    let (_, observations) = kma.observations(ForecastKind::UltraShort, grid).await?;
-    Ok(Forecasts::new(grid, UltraForecast::from_observations(&observations)))
+    let found = kma.observations(ForecastKind::UltraShort, grid).await;
+    let forecasts = found.map(|(_, observations)| Forecasts::new(grid, UltraForecast::from_observations(&observations)));
+    Ok((Extension(grid), forecasts))
 }
 
-async fn short_term(State(kma): State<SharedKma>, ValidQuery(place): ValidQuery<PlaceQuery>) -> Result<Success<Forecasts<ShortForecast>>> {
+async fn short_term(
+    State(kma): State<SharedKma>,
+    ValidQuery(place): ValidQuery<PlaceQuery>,
+) -> Result<AboutCell<Forecasts<ShortForecast>>> {
     let grid = place.grid()?;
-    let (_, observations) = kma.observations(ForecastKind::ShortTerm, grid).await?;
-    Ok(Forecasts::new(grid, ShortForecast::from_observations(&observations)))
+    let found = kma.observations(ForecastKind::ShortTerm, grid).await;
+    let forecasts = found.map(|(_, observations)| Forecasts::new(grid, ShortForecast::from_observations(&observations)));
+    Ok((Extension(grid), forecasts))
 }
 
 #[derive(Clone, Copy, Deserialize, strum::AsRefStr)]
@@ -248,14 +267,12 @@ async fn search_locations(Id(keyword): Id<String>) -> Result<Success<Vec<&'stati
 
 #[derive(Deserialize, Validate)]
 #[garde(allow_unvalidated)]
+#[serde(rename_all = "camelCase")]
 struct NewKey {
     #[garde(length(chars, max = 100))]
     name: Option<String>,
-}
-
-#[derive(Serialize)]
-struct CreatedKey {
-    key: String,
+    #[garde(inner(range(min = 1, max = 365)))]
+    expires_in_days: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -284,9 +301,9 @@ async fn create_key(
     CurrentUser(user): CurrentUser,
     State(keys): State<WeatherKeys>,
     ValidJson(input): ValidJson<NewKey>,
-) -> Result<Success<CreatedKey>> {
-    let key = keys.create(&user.id, input.name.as_deref()).await?;
-    Ok(Success(CreatedKey { key }))
+) -> Result<Success<CreatedWeatherKey>> {
+    let lifetime = input.expires_in_days.map(TimeDelta::days);
+    keys.create(&user.id, input.name.as_deref(), lifetime).await.map(Success)
 }
 
 async fn delete_key(CurrentUser(user): CurrentUser, State(keys): State<WeatherKeys>, Id(id): Id) -> Result<Success<Deleted>> {

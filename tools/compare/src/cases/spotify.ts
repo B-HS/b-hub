@@ -8,6 +8,14 @@ const WIDGET_TOKENS = `${SPOTIFY}/widget-tokens`
 const PLAYING = `${SPOTIFY}/playing`
 const PUBLIC_LIMIT = 60
 const STATE_KEY = 'state'
+const ACCOUNT_COUNT = 6
+const ACCOUNT_ADDITIONS = ['isLinked', 'keyCount', 'widgetTokenCount']
+const inList = Array.from({ length: ACCOUNT_COUNT }, (_, index) => ACCOUNT_ADDITIONS.map((field) => `body.data[${index}].${field}`)).flat()
+const CREATED_KEY = ['id', 'name', 'expiresAt', 'createdAt'].map((field) => `body.data.${field}`)
+const CREATED_WIDGET = ['id', 'name', 'createdAt', 'urls'].map((field) => `body.data.${field}`)
+const COUNTS_FIRST = { count: 2, reason: '한 사람의 요청을 차례로 처리하고 개수를 셈' }
+const ONE_BY_ONE = { count: 1, reason: '한 사람의 요청을 차례로 처리함' }
+const NOT_MINE = { status: 404, reason: '본인 것이 아니거나 없는 키와 위젯은 404' }
 const GUARD_FIRST = { status: 401, reason: '가드가 본문 검증보다 먼저' }
 
 const RANDOM: Normalizer[] = [
@@ -42,7 +50,7 @@ const PLAYLISTS = {
     offset: 0,
 }
 const json = (value: unknown) => JSON.stringify(value)
-const UPSTREAM: UpstreamFixture[] = [
+export const SPOTIFY_UPSTREAM: UpstreamFixture[] = [
     { match: /currently-playing#spotify-valid-token$/, body: json({ is_playing: true, progress_ms: 1234, item: TRACK }) },
     { match: /currently-playing#spotify-expired-token-2$/, body: json({ is_playing: false, item: TRACK }) },
     {
@@ -107,7 +115,7 @@ const finish = (name: string, query: string, actor: Actor = 'user'): CompareCase
 
 export const spotifySuite: CompareSuite = {
     name: 'spotify',
-    upstream: UPSTREAM,
+    upstream: SPOTIFY_UPSTREAM,
     cases: [
         ...(
             [
@@ -129,16 +137,19 @@ export const spotifySuite: CompareSuite = {
             ] as const
         ).map(([method, path, body]) => anonymous(method, path, body)),
         { ...anonymous('POST', KEYS, { spotifyAccountId: 'a' }), name: '키 만들기 비로그인 잘못된 본문', intended: GUARD_FIRST },
-        get('계정 목록', ACCOUNTS),
+        { ...get('계정 목록', ACCOUNTS), additions: inList },
         get('계정 없음', ACCOUNTS, 'other'),
-        get('계정', `${ACCOUNTS}/1`),
+        { ...get('계정', `${ACCOUNTS}/1`), additions: ACCOUNT_ADDITIONS.map((field) => `body.data.${field}`) },
         get('남의 계정', `${ACCOUNTS}/5`),
         get('숫자가 아닌 계정', `${ACCOUNTS}/abc`),
         get('키 목록', KEYS),
         get('위젯 토큰 목록', WIDGET_TOKENS),
         get('재생 중', `${SPOTIFY}/now-playing?accountId=1`),
         get('만료된 토큰 갱신', `${SPOTIFY}/now-playing?accountId=2`),
-        get('갱신 거절', `${SPOTIFY}/now-playing?accountId=6`),
+        {
+            ...get('갱신 거절', `${SPOTIFY}/now-playing?accountId=6`),
+            intended: { status: 502, reason: '갱신을 거절당한 access token 을 지워 끊긴 연결로 보이게 함' },
+        },
         get('재생 기록 없음', `${SPOTIFY}/now-playing?accountId=5`, 'admin'),
         get('꺼진 계정', `${SPOTIFY}/now-playing?accountId=3`),
         get('연결 끊긴 계정', `${SPOTIFY}/now-playing?accountId=4`),
@@ -168,34 +179,48 @@ export const spotifySuite: CompareSuite = {
         send('계정 끄기', 'PATCH', `${ACCOUNTS}/2`, { isActive: false }),
         send('계정 긴 이름', 'PATCH', `${ACCOUNTS}/1`, { displayName: 'a'.repeat(101) }),
         send('남의 계정 바꾸기', 'PATCH', `${ACCOUNTS}/5`, { displayName: 'a' }),
-        send('키 만들기', 'POST', KEYS, { spotifyAccountId: 1, name: '새 키' }),
-        send('키 만들기 이름 없이', 'POST', KEYS, { spotifyAccountId: 1 }),
+        { ...send('키 만들기', 'POST', KEYS, { spotifyAccountId: 1, name: '새 키' }), additions: CREATED_KEY, extraStatements: COUNTS_FIRST },
+        { ...send('키 만들기 이름 없이', 'POST', KEYS, { spotifyAccountId: 1 }), additions: CREATED_KEY, extraStatements: COUNTS_FIRST },
         send('키 만들기 남의 계정', 'POST', KEYS, { spotifyAccountId: 5 }),
         send('키 지우기', 'DELETE', `${KEYS}/1`),
-        send('남의 키 지우기', 'DELETE', `${KEYS}/3`),
+        { ...send('남의 키 지우기', 'DELETE', `${KEYS}/3`), intended: NOT_MINE },
         send('숫자가 아닌 키 지우기', 'DELETE', `${KEYS}/abc`),
-        send('위젯 토큰 만들기', 'POST', WIDGET_TOKENS, { spotifyAccountId: 1, name: '새 위젯' }),
+        {
+            ...send('위젯 토큰 만들기', 'POST', WIDGET_TOKENS, { spotifyAccountId: 1, name: '새 위젯' }),
+            additions: CREATED_WIDGET,
+            extraStatements: COUNTS_FIRST,
+        },
         send('위젯 토큰 만들기 남의 계정', 'POST', WIDGET_TOKENS, { spotifyAccountId: 5 }),
         send('위젯 토큰 끄기', 'PATCH', `${WIDGET_TOKENS}/1/active`, { isActive: false }),
-        send('남의 위젯 토큰 끄기', 'PATCH', `${WIDGET_TOKENS}/2/active`, { isActive: false }),
+        { ...send('남의 위젯 토큰 끄기', 'PATCH', `${WIDGET_TOKENS}/2/active`, { isActive: false }), intended: NOT_MINE },
         send('위젯 토큰 끄기 잘못된 본문', 'PATCH', `${WIDGET_TOKENS}/1/active`, { isActive: 'no' }),
         send('위젯 토큰 지우기', 'DELETE', `${WIDGET_TOKENS}/1`),
         connect(''),
-        finish('연결 끝', 'code=good&state={state}'),
+        { ...finish('연결 끝', 'code=good&state={state}'), extraStatements: ONE_BY_ONE },
         finish('연결 끝 다른 사용자', 'code=good&state={state}', 'admin'),
         finish('연결 끝 위조된 상태', 'code=good&state=x{state}'),
         finish('연결 끝 거절', 'code=bad&state={state}'),
         finish('연결 끝 사용자 취소', 'error=access_denied&state={state}'),
         finish('연결 끝 상태 없음', 'code=good'),
         connect('?redirect=https%3A%2F%2Fhub.gumyo.net%2Fmanage'),
-        finish('이미 있는 계정 다시 연결', 'code=known&state={state}'),
+        {
+            ...finish('이미 있는 계정 다시 연결', 'code=known&state={state}'),
+            intended: { status: 302, reason: '다시 연결해도 사용자가 정한 이름을 유지' },
+        },
+        {
+            ...send('다시 연결한 계정의 이름 맞추기', 'PATCH', `${ACCOUNTS}/1`, { displayName: '바뀐 이름' }),
+            intended: { status: 200, reason: '위에서 달라진 이름을 같게 만듦' },
+        },
         finish('돌아갈 곳에서 취소', 'error=access_denied&state={state}'),
         connect('?redirect=https%3A%2F%2Fevil.test'),
         finish('허용되지 않은 곳', 'error=access_denied&state={state}'),
         connect('?redirect=%2Fmanage%2Fspotify'),
         finish('같은 사이트', 'error=access_denied&state={state}'),
-        get('연결 뒤 계정 목록', ACCOUNTS),
-        send('계정 지우기', 'DELETE', `${ACCOUNTS}/1`),
+        { ...get('연결 뒤 계정 목록', ACCOUNTS), additions: inList },
+        {
+            ...send('계정 지우기', 'DELETE', `${ACCOUNTS}/1`),
+            extraStatements: { count: 3, reason: '연결에 쓴 로그인 정보를 다른 계정이 쓰는지 확인하고 함께 지움' },
+        },
         send('남의 계정 지우기', 'DELETE', `${ACCOUNTS}/5`),
         get('지운 뒤 키 목록', KEYS),
     ],

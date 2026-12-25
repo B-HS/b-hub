@@ -2,6 +2,9 @@ import type { CompareCase, CompareSuite, UpstreamFixture } from '../types'
 
 const KEY = { 'x-weather-key': 'weather-key-active', 'user-agent': 'esp32', 'x-forwarded-for': '203.0.113.8, 10.0.0.1' }
 const VALIDATION_LOG = [{ pattern: /"error_code":(null|"VALIDATION_ERROR")/g, label: 'error-code' }]
+/** The original leaves the cell of a request empty. */
+const GRID_LOG = [{ pattern: /"n[xy]":(null|\d+)/g, label: 'grid' }]
+const NOT_MINE = { status: 404, reason: '본인 것이 아니거나 없는 키의 폐기는 404' }
 const RANDOM_KEY = [{ pattern: /[0-9a-f]{64}/g, label: 'key' }]
 
 const createItems = (items: Record<string, string | number>[], resultCode = '00', resultMsg = 'NORMAL_SERVICE') =>
@@ -10,7 +13,7 @@ const createItems = (items: Record<string, string | number>[], resultCode = '00'
 const observe = (category: string, obsrValue: string) => ({ baseDate: '20260101', baseTime: '0000', category, nx: 60, ny: 127, obsrValue })
 const forecast = (category: string, fcstTime: string, fcstValue: string) => ({ category, fcstDate: '20260101', fcstTime, fcstValue, nx: 60, ny: 127 })
 
-const UPSTREAM: UpstreamFixture[] = [
+export const WEATHER_UPSTREAM: UpstreamFixture[] = [
     { match: /nx=98/, body: JSON.stringify({ response: { header: { resultCode: '03', resultMsg: 'NO_DATA' } } }) },
     { match: /nx=97/, status: 403, body: 'Forbidden' },
     { match: /nx=96/, status: 500, body: 'oops' },
@@ -61,6 +64,7 @@ const get = (path: string, extra: Partial<CompareCase> = {}): CompareCase => ({
     name: path,
     request: { path: `/api/weather${path}`, headers: KEY },
     ...extra,
+    normalize: [...GRID_LOG, ...(extra.normalize ?? [])],
 })
 
 const DOUBLE_COUNTED = ['weather_api_log']
@@ -72,7 +76,7 @@ const NO_DATA_REASON = [
 
 export const weatherSuite: CompareSuite = {
     name: 'weather',
-    upstream: UPSTREAM,
+    upstream: WEATHER_UPSTREAM,
     cases: [
         get('/current?nx=60&ny=127'),
         get('/current?nx=60&ny=127', { name: '캐시된 현재 날씨' }),
@@ -111,12 +115,18 @@ export const weatherSuite: CompareSuite = {
         { name: '한도를 넘긴 키', request: { path: '/api/weather/current?nx=60&ny=127', headers: { 'x-weather-key': 'weather-key-exhausted' } } },
         { name: '키 목록 비로그인', request: { path: '/api/weather/keys' } },
         { name: '키 목록', request: { path: '/api/weather/keys', actor: 'user' } },
-        { name: '키 발급', request: { method: 'POST', path: '/api/weather/keys', json: { name: '새 키' }, actor: 'user' }, normalize: RANDOM_KEY },
+        {
+            name: '키 발급',
+            request: { method: 'POST', path: '/api/weather/keys', json: { name: '새 키' }, actor: 'user' },
+            normalize: RANDOM_KEY,
+            additions: ['id', 'name', 'dailyLimit', 'expiresAt', 'createdAt'].map((field) => `body.data.${field}`),
+            extraStatements: { count: 3, reason: '한 사람의 요청을 차례로 처리해 개수를 세고, 정해진 하루 한도를 읽음' },
+        },
         { name: '긴 키 이름', request: { method: 'POST', path: '/api/weather/keys', json: { name: 'x'.repeat(101) }, actor: 'user' } },
         { name: '한도 수정', request: { method: 'PATCH', path: '/api/weather/keys/2/limit', json: { dailyLimit: 500 }, actor: 'admin' } },
         { name: '한도 수정 일반 사용자', request: { method: 'PATCH', path: '/api/weather/keys/2/limit', json: { dailyLimit: 500 }, actor: 'user' } },
         { name: '한도 범위 밖', request: { method: 'PATCH', path: '/api/weather/keys/2/limit', json: { dailyLimit: 0 }, actor: 'admin' } },
-        { name: '남의 키 삭제', request: { method: 'DELETE', path: '/api/weather/keys/1', actor: 'user' } },
+        { name: '남의 키 삭제', request: { method: 'DELETE', path: '/api/weather/keys/1', actor: 'user' }, intended: NOT_MINE },
         { name: '키 삭제', request: { method: 'DELETE', path: '/api/weather/keys/2', actor: 'user' } },
         {
             name: '운영에 없는 모의 날씨',

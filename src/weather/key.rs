@@ -1,7 +1,8 @@
 use chrono::TimeDelta;
 use serde::Serialize;
-use sqlx::MySqlPool;
+use sqlx::{FromRow, MySqlPool};
 
+use super::Grid;
 use crate::{
     background::Background,
     error::{AppError, Result},
@@ -9,6 +10,8 @@ use crate::{
     token,
 };
 
+/// As many keys as a user may have at the same time.
+const MAX_KEYS: i64 = 20;
 const QUOTA_WINDOW: TimeDelta = TimeDelta::days(1);
 const LAST_USED_PRECISION: TimeDelta = TimeDelta::minutes(1);
 const MAX_ENDPOINT_LENGTH: usize = 50;
@@ -18,7 +21,7 @@ const MAX_USER_AGENT_LENGTH: usize = 512;
 /// The keys that give devices and sites access to the weather API.
 #[derive(Clone)]
 pub struct WeatherKeys {
-    database: MySqlPool,
+    pub(super) database: MySqlPool,
     background: Background,
 }
 
@@ -29,7 +32,7 @@ pub struct WeatherKey {
     user_id: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct WeatherKeySummary {
     pub id: i32,
@@ -41,9 +44,23 @@ pub struct WeatherKeySummary {
     pub created_at: Timestamp,
 }
 
+/// A new key. Only its hash is stored, so it cannot be shown again.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedWeatherKey {
+    pub key: String,
+    id: i32,
+    name: Option<String>,
+    daily_limit: i32,
+    expires_at: Option<Timestamp>,
+    created_at: Timestamp,
+}
+
 /// A finished request, kept for quotas and statistics.
 pub struct WeatherRequest {
     pub endpoint: String,
+    /// The cell that the request was about, if it got that far.
+    pub grid: Option<Grid>,
     pub status: u16,
     pub client_ip: Option<String>,
     pub user_agent: Option<String>,
@@ -95,11 +112,13 @@ impl WeatherKeys {
         self.background.write("weather request", async move {
             let client_ip = request.client_ip.as_deref().and_then(first_address);
             sqlx::query!(
-                "INSERT INTO weather_api_log (key_id, user_id, endpoint, status_code, ip, user_agent, duration_ms, error_code)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO weather_api_log (key_id, user_id, endpoint, nx, ny, status_code, ip, user_agent, duration_ms, error_code)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 key.id,
                 key.user_id,
                 shorten(&request.endpoint, MAX_ENDPOINT_LENGTH),
+                request.grid.map(|grid| grid.x),
+                request.grid.map(|grid| grid.y),
                 request.status,
                 client_ip,
                 request.user_agent.as_deref().map(|agent| shorten(agent, MAX_USER_AGENT_LENGTH)),
@@ -131,31 +150,63 @@ impl WeatherKeys {
         .await
     }
 
-    /// Creates a key and returns it. Only its hash is stored.
-    pub async fn create(&self, user_id: &str, name: Option<&str>) -> sqlx::Result<String> {
+    /// Creates a key, which works forever unless it is given a lifetime.
+    pub async fn create(&self, user_id: &str, name: Option<&str>, lifetime: Option<TimeDelta>) -> Result<CreatedWeatherKey> {
+        let mut transaction = self.database.begin().await?;
+        // Requests of the same user wait for each other, so that every one of them counts the keys of the others.
+        sqlx::query!("SELECT id FROM user WHERE id = ? FOR UPDATE", user_id)
+            .fetch_one(&mut *transaction)
+            .await?;
+        let count = sqlx::query_scalar!("SELECT COUNT(*) FROM weather_api_key WHERE user_id = ?", user_id);
+        if count.fetch_one(&mut *transaction).await? >= MAX_KEYS {
+            return Err(AppError::CredentialLimitExceeded);
+        }
+
         let key = token::generate();
-        sqlx::query!(
-            "INSERT INTO weather_api_key (user_id, token, name) VALUES (?, ?, ?)",
+        let created_at = Timestamp::now();
+        let expires_at = lifetime.map(|lifetime| created_at + lifetime);
+        let inserted = sqlx::query!(
+            "INSERT INTO weather_api_key (user_id, token, name, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
             user_id,
             token::hash(&key),
-            name
+            name,
+            expires_at,
+            created_at
         )
-        .execute(&self.database)
+        .execute(&mut *transaction)
         .await?;
-        Ok(key)
+        let id = i32::try_from(inserted.last_insert_id()).expect("id is an INT column");
+        let daily_limit = sqlx::query_scalar!("SELECT daily_limit FROM weather_api_key WHERE id = ?", id)
+            .fetch_one(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(CreatedWeatherKey {
+            key,
+            id,
+            name: name.map(str::to_owned),
+            daily_limit,
+            expires_at,
+            created_at,
+        })
     }
 
-    pub async fn delete(&self, user_id: &str, id: i32) -> sqlx::Result<()> {
-        sqlx::query!("DELETE FROM weather_api_key WHERE id = ? AND user_id = ?", id, user_id)
+    pub async fn delete(&self, user_id: &str, id: i32) -> Result<()> {
+        let deleted = sqlx::query!("DELETE FROM weather_api_key WHERE id = ? AND user_id = ?", id, user_id)
             .execute(&self.database)
             .await?;
+        if deleted.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
         Ok(())
     }
 
-    pub async fn set_daily_limit(&self, id: i32, daily_limit: i32) -> sqlx::Result<()> {
-        sqlx::query!("UPDATE weather_api_key SET daily_limit = ? WHERE id = ?", daily_limit, id)
+    pub async fn set_daily_limit(&self, id: i32, daily_limit: i32) -> Result<()> {
+        let changed = sqlx::query!("UPDATE weather_api_key SET daily_limit = ? WHERE id = ?", daily_limit, id)
             .execute(&self.database)
             .await?;
+        if changed.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
         Ok(())
     }
 

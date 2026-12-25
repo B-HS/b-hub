@@ -170,8 +170,8 @@ async fn weather_keys(ManagePage(mut page): ManagePage, State(keys): State<Weath
 }
 
 async fn create_weather_key(ManagePage(page): ManagePage, State(keys): State<WeatherKeys>, form: Form) -> Response {
-    let created = keys.create(&page.user.id, form.text("name")).await;
-    issued(WEATHER_KEYS, created.map_err(Problem::from))
+    let created = keys.create(&page.user.id, form.text("name"), None).await;
+    issued(WEATHER_KEYS, created.map(|created| created.key).map_err(Problem::from))
 }
 
 async fn delete_weather_key(ManagePage(page): ManagePage, State(keys): State<WeatherKeys>, Id(id): Id, _: Form) -> Response {
@@ -232,7 +232,7 @@ async fn create_spotify_key(ManagePage(page): ManagePage, State(spotify): State<
         Ok(new) => spotify.create_key(&page.user.id, new).await.map_err(Problem::from),
         Err(problem) => Err(problem),
     };
-    issued(SPOTIFY_KEYS, created)
+    issued(SPOTIFY_KEYS, created.map(|created| created.key))
 }
 
 async fn delete_spotify_key(ManagePage(page): ManagePage, State(spotify): State<Spotify>, Id(id): Id, _: Form) -> Response {
@@ -294,7 +294,7 @@ async fn create_widget_token(ManagePage(page): ManagePage, State(spotify): State
         Ok(new) => spotify.create_widget_token(&page.user.id, new).await.map_err(Problem::from),
         Err(problem) => Err(problem),
     };
-    issued(WIDGET_TOKENS, created)
+    issued(WIDGET_TOKENS, created.map(|created| created.token))
 }
 
 async fn toggle_widget_token(ManagePage(page): ManagePage, State(spotify): State<Spotify>, Id(id): Id, form: Form) -> Response {

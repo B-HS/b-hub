@@ -2,7 +2,7 @@
 
 use std::str::FromStr;
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, TimeDelta};
 use serde::{Deserialize, Deserializer, de::Error as _};
 use sqlx::{Encode, FromRow, MySql, MySqlPool, QueryBuilder, Type, mysql::MySqlRow};
 
@@ -15,6 +15,8 @@ use crate::{
 #[allow(dead_code, reason = "the lists of the administration use it")]
 pub const MAX_LIMIT: u32 = 100;
 const DEFAULT_LIMIT: u32 = 20;
+/// How long after midnight the last moment of a day is.
+const LAST_OF_DAY: TimeDelta = TimeDelta::milliseconds(24 * 60 * 60 * 1000 - 1);
 
 /// The page that requests ask for unless they name one.
 #[allow(dead_code, reason = "the lists of the administration use it")]
@@ -87,11 +89,9 @@ impl FromStr for Until {
     type Err = InvalidTimestamp;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let day = NaiveDate::parse_from_str(text, "%Y-%m-%d").ok();
-        match day.and_then(|day| day.and_hms_milli_opt(23, 59, 59, 999)) {
-            Some(end) => Ok(Self(end.and_utc().into())),
-            None => text.parse().map(Self),
-        }
+        let time: Timestamp = text.parse()?;
+        let is_day = NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok();
+        Ok(Self(if is_day { time + LAST_OF_DAY } else { time }))
     }
 }
 
@@ -341,15 +341,24 @@ mod tests {
         for (text, expected) in [
             ("2026-01-02", "2026-01-02T23:59:59.999Z"),
             ("2028-02-29", "2028-02-29T23:59:59.999Z"),
+            ("9999-12-31", "9999-12-31T23:59:59.999Z"),
             ("2026-01-02T00:00", "2026-01-02T00:00:00.000Z"),
             ("2026-01-02T03:04:05.678+09:00", "2026-01-01T18:04:05.678Z"),
         ] {
             assert_eq!(until(text).as_deref(), Some(expected), "{text}");
         }
-        for text in ["", "2026-02-30", "2026-01", "yesterday"] {
+        for text in [
+            "",
+            "2026-02-30",
+            "2026-01",
+            "yesterday",
+            "-0001-12-31",
+            "+10000-01-01",
+            "+262142-12-31",
+            "2026-12-31T23:59:60Z",
+        ] {
             assert_eq!(until(text), None, "{text}");
         }
-        assert!(until("+262142-12-31").is_some());
         assert_eq!(
             serde_json::from_str::<Until>(r#""2026-01-02""#).unwrap(),
             "2026-01-02".parse().unwrap()

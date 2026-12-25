@@ -72,7 +72,7 @@ async fn accounts(ManagePage(page): ManagePage, State(spotify): State<Spotify>) 
 
 async fn update(ManagePage(page): ManagePage, State(spotify): State<Spotify>, Id(id): Id, form: Form) -> Response {
     let changes = Input::default()
-        .with("displayName", form.text("displayName"))
+        .with_some("displayName", form.text("displayName"))
         .with("isActive", form.is_checked("isActive"))
         .check();
     let outcome = match changes {

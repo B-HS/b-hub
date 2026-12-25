@@ -7,26 +7,21 @@ use crate::{
     error::Result,
     extract::{CurrentUser, Id, ValidJson},
     response::Success,
-    spotify::{NewCredential, Spotify, WidgetTokenSummary},
+    spotify::{CreatedWidgetToken, NewWidgetToken, Spotify, WidgetTokenSummary},
 };
-
-#[derive(Serialize)]
-pub struct CreatedToken {
-    token: String,
-}
 
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
 pub struct Activation {
-    is_active: bool,
+    pub is_active: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivatedToken {
-    id: i32,
-    is_active: bool,
+    pub id: i32,
+    pub is_active: bool,
 }
 
 pub async fn list(CurrentUser(user): CurrentUser, State(spotify): State<Spotify>) -> Result<Success<Vec<WidgetTokenSummary>>> {
@@ -36,10 +31,9 @@ pub async fn list(CurrentUser(user): CurrentUser, State(spotify): State<Spotify>
 pub async fn create(
     CurrentUser(user): CurrentUser,
     State(spotify): State<Spotify>,
-    ValidJson(new): ValidJson<NewCredential>,
-) -> Result<Success<CreatedToken>> {
-    let token = spotify.create_widget_token(&user.id, new).await?;
-    Ok(Success(CreatedToken { token }))
+    ValidJson(new): ValidJson<NewWidgetToken>,
+) -> Result<Success<CreatedWidgetToken>> {
+    spotify.create_widget_token(&user.id, new).await.map(Success)
 }
 
 pub async fn activate(

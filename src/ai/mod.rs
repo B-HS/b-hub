@@ -1,3 +1,4 @@
+mod admin;
 mod attachment;
 mod chat;
 mod codex;
@@ -23,9 +24,10 @@ use crate::{
     storage::Storage,
 };
 
+pub use admin::{ConnectionQuery, OwnedConnection, PromptOverview, PromptQuery, SessionOverview, SessionQuery};
 pub use attachment::{StoredAttachment, UploadedImage};
 pub use chat::{Answer, ChatEvent, NewCompletion, NewMessage};
-pub use connection::{Connection, ConnectionChanges, NewConnection};
+pub use connection::{Connection, ConnectionChanges, NewConnection, NewStatus};
 pub use model::Model;
 pub use prompt::{NewPrompt, Prompt, PromptChanges, PromptFilter};
 pub use provider::ProviderName;
