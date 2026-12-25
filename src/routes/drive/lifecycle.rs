@@ -13,6 +13,11 @@ pub struct Promoted {
     promoted: usize,
 }
 
+#[derive(Serialize)]
+pub struct Cleaned {
+    cleaned: usize,
+}
+
 pub async fn evict(_: Scheduler, State(drive): State<Drive>) -> Result<Success<Evicted>> {
     let evicted = drive.evict_unused().await?;
     Ok(Success(Evicted { evicted }))
@@ -26,4 +31,9 @@ pub async fn evict_local(_: Scheduler) -> Success<Evicted> {
 pub async fn promote(_: Scheduler, State(drive): State<Drive>) -> Result<Success<Promoted>> {
     let promoted = drive.promote_popular().await?;
     Ok(Success(Promoted { promoted }))
+}
+
+pub async fn clean(_: Scheduler, State(drive): State<Drive>) -> Result<Success<Cleaned>> {
+    let cleaned = drive.clean_uploads().await?;
+    Ok(Success(Cleaned { cleaned }))
 }

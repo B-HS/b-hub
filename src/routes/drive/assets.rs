@@ -6,10 +6,12 @@ use axum::{
     },
     response::{IntoResponse, Response},
 };
-use serde::Serialize;
+use garde::Validate;
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    drive::{Asset, AssetChanges, AssetDetail, AssetFilter, ChangedAsset, Drive, Quota},
+    PublicUrl,
+    drive::{Asset, AssetChanges, AssetDetail, AssetFilter, DownloadUrl, Drive, KindUsage, Quota},
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
     filename,
@@ -18,7 +20,27 @@ use crate::{
 
 #[derive(Serialize)]
 pub struct DeletedAsset {
-    id: i32,
+    pub id: i32,
+}
+
+#[derive(Deserialize, Validate)]
+#[garde(allow_unvalidated)]
+pub struct AssetQuery {
+    /// Pages for managing files look at them without opening them.
+    #[serde(default = "tracked")]
+    track: bool,
+}
+
+fn tracked() -> bool {
+    true
+}
+
+#[derive(Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct UsageQuery {
+    /// Without a folder, all files count.
+    folder_id: Option<String>,
 }
 
 pub async fn list(
@@ -27,16 +49,22 @@ pub async fn list(
     ValidQuery(filter): ValidQuery<AssetFilter>,
 ) -> Result<Page<Asset>> {
     let (items, total) = drive.assets(&user.id, &filter).await?;
+    let paging = filter.paging();
     Ok(Page {
         items,
-        page: filter.page,
-        limit: filter.limit,
+        page: paging.page,
+        limit: paging.size,
         total,
     })
 }
 
-pub async fn show(CurrentUser(user): CurrentUser, State(drive): State<Drive>, Id(id): Id) -> Result<Success<AssetDetail>> {
-    drive.asset(id, &user.id).await.map(Success)
+pub async fn show(
+    CurrentUser(user): CurrentUser,
+    State(drive): State<Drive>,
+    Id(id): Id,
+    ValidQuery(query): ValidQuery<AssetQuery>,
+) -> Result<Success<AssetDetail>> {
+    drive.asset(id, &user.id, query.track).await.map(Success)
 }
 
 pub async fn update(
@@ -44,7 +72,7 @@ pub async fn update(
     State(drive): State<Drive>,
     Id(id): Id,
     ValidJson(changes): ValidJson<AssetChanges>,
-) -> Result<Success<ChangedAsset>> {
+) -> Result<Success<Asset>> {
     drive.change_asset(id, &user.id, changes).await.map(Success)
 }
 
@@ -56,7 +84,7 @@ pub async fn remove(CurrentUser(user): CurrentUser, State(drive): State<Drive>, 
 pub async fn download(CurrentUser(user): CurrentUser, State(drive): State<Drive>, Id(id): Id) -> Result<Response> {
     let file = drive.download(id, &user.id).await?;
     let mut headers = HeaderMap::new();
-    headers.insert(CONTENT_DISPOSITION, filename::attachment(&file.name));
+    headers.insert(CONTENT_DISPOSITION, filename::international_attachment(&file.name));
     if let Ok(mime_type) = HeaderValue::from_str(&file.mime_type) {
         headers.insert(CONTENT_TYPE, mime_type);
     }
@@ -64,6 +92,23 @@ pub async fn download(CurrentUser(user): CurrentUser, State(drive): State<Drive>
         headers.insert(CONTENT_LENGTH, size.into());
     }
     Ok((headers, file.content).into_response())
+}
+
+pub async fn download_url(
+    CurrentUser(user): CurrentUser,
+    State(drive): State<Drive>,
+    State(public_url): State<PublicUrl>,
+    Id(id): Id,
+) -> Result<Success<DownloadUrl>> {
+    drive.download_url(id, &user.id, &public_url).await.map(Success)
+}
+
+pub async fn usage(
+    CurrentUser(user): CurrentUser,
+    State(drive): State<Drive>,
+    ValidQuery(query): ValidQuery<UsageQuery>,
+) -> Result<Success<Vec<KindUsage>>> {
+    drive.usage(&user.id, query.folder_id.as_deref()).await.map(Success)
 }
 
 pub async fn quota(CurrentUser(user): CurrentUser, State(drive): State<Drive>) -> Result<Success<Quota>> {

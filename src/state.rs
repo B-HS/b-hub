@@ -13,7 +13,7 @@ use crate::{
     blog::Blog,
     calendar::Calendar,
     console::Console,
-    drive::{Drive, GoogleDrive},
+    drive::{Drive, GoogleDrive, UploadConfig},
     logs::Logs,
     mail::{Mail, MailConfig},
     metrics::Metrics,
@@ -155,6 +155,11 @@ impl AppState {
             github: config.github,
             google: config.google,
         };
+        let uploads = UploadConfig {
+            server_url: &config.upload_server_url,
+            max_bytes: config.max_upload_bytes,
+        };
+        let drive = Drive::new(database.clone(), background.clone(), storage.clone(), google_drive, &uploads);
         let mut metrics = None;
         if let Some(uri) = &config.mongodb_uri {
             let connected = Metrics::connect(uri, database.clone(), storage.clone(), background.clone()).await?;
@@ -183,7 +188,7 @@ impl AppState {
             calendar: Calendar::new(database.clone(), background.clone()),
             badges: Badges::new(outbound.clone()),
             blog: Blog::new(database.clone(), background.clone(), storage.clone()),
-            drive: Drive::new(database.clone(), background.clone(), storage.clone(), google_drive),
+            drive,
             storage,
             database,
             background,

@@ -1,9 +1,14 @@
 import { SESSION_ADDITIONS, type Scenario } from './types'
 
+/** What the new hub adds to files, uploads and the quota. */
+const DRIVE_ADDITIONS = /\.(?:kind|publicUrl|accessCount|limits|uploadUrl)$/
+/** The new hub answers with the whole folder after it was made or changed. */
+const FOLDER_ADDITIONS = /^폴더 (?:만들기|이름 바꾸기|옮기기)\.value\./
+
 export const storageScenario: Scenario = {
     directory: 'gumyo.net/apps/storage',
     origin: 'https://box.gumyo.net',
-    additions: [SESSION_ADDITIONS],
+    additions: [SESSION_ADDITIONS, DRIVE_ADDITIONS, FOLDER_ADDITIONS],
     run: async ({ signIn, load, step }) => {
         const [drive, download, upload, auth, authClient] = await Promise.all([
             load(

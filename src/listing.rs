@@ -132,16 +132,24 @@ impl<'a> Conditions<'a> {
 
     /// Finds a text anywhere in one of the columns. Without a text every row is kept.
     pub fn contains(&mut self, columns: &[&str], text: Option<&str>) {
-        let Some(text) = text.filter(|text| !text.is_empty()) else {
+        self.contains_any(columns, text.as_slice());
+    }
+
+    /// Like [`Self::contains`], for a text that can be written in several ways.
+    pub fn contains_any(&mut self, columns: &[&str], spellings: &[&str]) {
+        let texts = spellings.iter().filter(|text| !text.is_empty());
+        let mut places = texts
+            .flat_map(|text| columns.iter().map(|column| (*column, containing(text))))
+            .peekable();
+        if places.peek().is_none() {
             return;
-        };
-        let pattern = containing(text);
+        }
         let query = self.begin().push("(");
-        for (index, column) in columns.iter().enumerate() {
+        for (index, (column, pattern)) in places.enumerate() {
             if index > 0 {
                 query.push(" OR ");
             }
-            query.push(*column).push(" LIKE ").push_bind(pattern.clone());
+            query.push(column).push(" LIKE ").push_bind(pattern);
         }
         query.push(")");
     }
@@ -259,6 +267,7 @@ mod tests {
             rows.equals("a", None::<i32>);
             rows.contains(&["b"], None);
             rows.contains(&["b"], Some(""));
+            rows.contains_any(&["b"], &[""]);
             rows.in_set("c", None);
             rows.between("d", None, None);
             rows.when(false, "e");
@@ -275,6 +284,8 @@ mod tests {
             everything,
             " WHERE a = ? AND (b LIKE ? OR c LIKE ?) AND FIND_IN_SET(?, d) AND e >= ? AND e <= ? AND f IS NULL"
         );
+        let spellings = sql(|rows| rows.contains_any(&["a", "b"], &["x", "", "y"]));
+        assert_eq!(spellings, " WHERE (a LIKE ? OR b LIKE ? OR a LIKE ? OR b LIKE ?)");
     }
 
     #[test]
