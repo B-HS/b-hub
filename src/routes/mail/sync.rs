@@ -1,19 +1,23 @@
-use axum::extract::State;
+use axum::{
+    extract::State,
+    response::{IntoResponse, Response},
+};
 use garde::Validate;
 use serde::Deserialize;
 
 use crate::{
     error::Result,
     extract::{CurrentUser, ValidJson, ValidQuery},
-    mail::{HistoricalSync, HistoricalSyncRequest, Mail, SyncRequest, SyncStatus, SyncSummary},
-    response::Success,
+    mail::{HistoricalSync, HistoricalSyncRequest, Mail, OwnLogFilter, SyncLog, SyncRequest, SyncSummary},
+    response::{Page, Success},
 };
 
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusQuery {
-    #[garde(range(min = 1))]
-    account_id: i32,
+    /// Without it, the answer is a list of all accounts.
+    #[garde(inner(range(min = 1)))]
+    account_id: Option<i32>,
 }
 
 pub async fn synchronize(
@@ -36,6 +40,17 @@ pub async fn status(
     CurrentUser(user): CurrentUser,
     State(mail): State<Mail>,
     ValidQuery(query): ValidQuery<StatusQuery>,
-) -> Result<Success<SyncStatus>> {
-    mail.sync_status(query.account_id, &user.id).await.map(Success)
+) -> Result<Response> {
+    Ok(match query.account_id {
+        Some(id) => Success(mail.sync_status(id, &user.id).await?).into_response(),
+        None => Success(mail.sync_statuses(&user.id, None).await?).into_response(),
+    })
+}
+
+pub async fn logs(
+    CurrentUser(user): CurrentUser,
+    State(mail): State<Mail>,
+    ValidQuery(filter): ValidQuery<OwnLogFilter>,
+) -> Result<Page<SyncLog>> {
+    mail.sync_logs(&user.id, filter).await
 }

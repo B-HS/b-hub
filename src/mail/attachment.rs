@@ -95,6 +95,19 @@ impl Mail {
         Ok(download)
     }
 
+    /// Deletes the copies of attachments that were deleted, without anybody waiting for it.
+    pub(super) fn discard_copies(&self, keys: Vec<String>) {
+        if keys.is_empty() {
+            return;
+        }
+        let storage = self.storage.clone();
+        self.background.spawn(async move {
+            for key in keys {
+                storage.delete_quietly(&key).await;
+            }
+        });
+    }
+
     /// Stores a file, so that the mail server need not be asked for it again.
     fn keep_copy(&self, message_id: i32, attachment_id: i32, download: &Download) {
         let key = format!(

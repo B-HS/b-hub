@@ -6,9 +6,9 @@ use axum::{
 use super::{DELETED, Deleted};
 use crate::{
     error::{AppError, Result},
-    extract::{CurrentUser, FormData, Id, Reason},
-    mail::{Mail, StoredUpload, UploadedFile},
-    response::Success,
+    extract::{CurrentUser, FormData, Id, Reason, ValidQuery},
+    mail::{Mail, OwnUpload, StoredUpload, UploadPage, UploadedFile},
+    response::{Page, Success},
 };
 
 async fn read_form(mut multipart: Multipart) -> Result<Option<UploadedFile>, MultipartError> {
@@ -43,6 +43,14 @@ pub async fn upload(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Fo
         })?
         .ok_or_else(|| AppError::invalid_field("file", Reason::Required))?;
     mail.store_upload(&user.id, file).await.map(Success)
+}
+
+pub async fn list(
+    CurrentUser(user): CurrentUser,
+    State(mail): State<Mail>,
+    ValidQuery(page): ValidQuery<UploadPage>,
+) -> Result<Page<OwnUpload>> {
+    Ok(mail.own_uploads(&user.id, page).await?)
 }
 
 pub async fn remove(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Id(id): Id) -> Result<Success<Deleted>> {

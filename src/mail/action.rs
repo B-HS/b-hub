@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, HashSet};
 
 use futures_util::future::join_all;
 use garde::Validate;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder};
 
 use super::{
-    Mail, folder,
+    Mail, draft, folder,
     folder::{push_ids, recount},
     mailbox::MailboxError,
     remote::Flag,
+    server::Provider,
 };
 use crate::{
     error::{AppError, Result},
@@ -56,6 +57,23 @@ fn required_without(other: Option<&i32>) -> impl FnOnce(&Option<i32>, &()) -> ga
     }
 }
 
+/// What became of the messages that somebody wanted to change.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    /// Those that were changed here.
+    updated_ids: Vec<i32>,
+    /// Those that the mail server did not change, whether or not they were changed here.
+    remote_failed_ids: Vec<i32>,
+}
+
+impl Outcome {
+    /// Whether all messages are still as they were here.
+    pub fn is_nothing(&self) -> bool {
+        self.updated_ids.is_empty()
+    }
+}
+
 /// Where a message is on its mail server.
 #[derive(FromRow)]
 pub struct Location {
@@ -64,6 +82,7 @@ pub struct Location {
     folder_id: i32,
     remote_message_id: String,
     remote_folder_id: String,
+    provider: String,
 }
 
 #[derive(Clone, Copy)]
@@ -91,12 +110,32 @@ impl FlagChange {
     };
 }
 
+/// What mail servers are asked to do with messages, apart from moving them.
+#[derive(Clone, Copy)]
+enum Request {
+    Flag(FlagChange),
+    Deletion,
+}
+
+impl Location {
+    /// Whether no mail server knows the message.
+    fn is_local(&self) -> bool {
+        folder::is_local(&self.remote_folder_id) || draft::is_local(&self.remote_message_id)
+    }
+
+    /// Whether the identifier is a number that means something else in every folder. Those of Gmail and of drafts that are only
+    /// here stay the same.
+    fn is_numbered(&self) -> bool {
+        self.provider != <&str>::from(Provider::Gmail) && !draft::is_local(&self.remote_message_id)
+    }
+}
+
 /// Messages in the same folder. Messages that only exist here are not part of any group.
 type Groups<'a> = BTreeMap<i32, BTreeMap<&'a str, Vec<&'a Location>>>;
 
 fn by_account_and_folder(messages: &[Location]) -> Groups<'_> {
     let mut groups = Groups::new();
-    for message in messages.iter().filter(|message| !folder::is_local(&message.remote_folder_id)) {
+    for message in messages.iter().filter(|message| !message.is_local()) {
         let account = groups.entry(message.account_id).or_default();
         account.entry(&message.remote_folder_id).or_default().push(message);
     }
@@ -114,21 +153,20 @@ fn folder_ids(messages: &[Location]) -> Vec<i32> {
     ids
 }
 
-fn message_ids(messages: &[Location]) -> Vec<i32> {
-    messages.iter().map(|message| message.id).collect()
+fn message_ids<'a>(messages: impl IntoIterator<Item = &'a Location>) -> Vec<i32> {
+    messages.into_iter().map(|message| message.id).collect()
 }
 
-/// The mailbox here is what users see, so a mail server that does not follow is only worth a warning.
-fn report(outcome: Result<(), impl std::fmt::Display>) {
-    if let Err(error) = outcome {
-        tracing::warn!(%error, "a change could not be made on the mail server");
-    }
+/// Changes to a mailbox do not fail because its mail server does not follow. Users learn which messages that concerns.
+fn report(error: &impl std::fmt::Display) {
+    tracing::warn!(%error, "a change could not be made on the mail server");
 }
 
 impl Mail {
     pub(super) async fn owned_messages(&self, user_id: &str, ids: &[i32]) -> Result<Vec<Location>> {
         let mut query = QueryBuilder::new(
-            "SELECT message.id, message.account_id, message.folder_id, message.remote_message_id, folder.remote_folder_id \
+            "SELECT message.id, message.account_id, message.folder_id, message.remote_message_id, folder.remote_folder_id, \
+                    account.provider \
              FROM mail_messages message \
              JOIN mail_accounts account ON account.id = message.account_id \
              JOIN mail_folders folder ON folder.id = message.folder_id \
@@ -145,10 +183,14 @@ impl Mail {
     }
 
     /// Changes a flag here and on the mail server at the same time.
-    pub async fn flag_messages(&self, user_id: &str, selection: MessageSelection, change: FlagChange) -> Result<()> {
+    pub async fn flag_messages(&self, user_id: &str, selection: MessageSelection, change: FlagChange) -> Result<Outcome> {
         let messages = self.owned_messages(user_id, &selection.message_ids).await?;
-        let (stored, ()) = tokio::join!(self.store_flag(&messages, change), self.send_flag(user_id, &messages, change));
-        Ok(stored?)
+        let (stored, remote_failed_ids) = tokio::join!(self.store_flag(&messages, change), self.send_flag(user_id, &messages, change));
+        stored?;
+        Ok(Outcome {
+            updated_ids: message_ids(&messages),
+            remote_failed_ids,
+        })
     }
 
     pub(super) async fn store_flag(&self, messages: &[Location], change: FlagChange) -> sqlx::Result<()> {
@@ -173,28 +215,62 @@ impl Mail {
         }
     }
 
-    pub(super) async fn send_flag(&self, user_id: &str, messages: &[Location], FlagChange { flag, is_set }: FlagChange) {
+    /// Changes a flag on the mail servers and returns the messages for which that failed.
+    pub(super) async fn send_flag(&self, user_id: &str, messages: &[Location], change: FlagChange) -> Vec<i32> {
+        self.ask_servers(user_id, messages, Request::Flag(change)).await
+    }
+
+    /// Asks the mail servers of all accounts at the same time, and returns the messages for which they did not do it.
+    async fn ask_servers(&self, user_id: &str, messages: &[Location], request: Request) -> Vec<i32> {
         let accounts = by_account_and_folder(messages).into_iter().map(|(account_id, folders)| async move {
+            let everything = || message_ids(folders.values().flatten().copied());
             let access = match self.access(account_id, user_id).await {
                 Ok(access) => access,
-                Err(error) => return report(Err(error)),
+                Err(error) => {
+                    report(&error);
+                    return everything();
+                }
             };
             let mut mailbox = match access.open().await {
                 Ok(mailbox) => mailbox,
-                Err(error) => return report(Err(error)),
+                Err(error) => {
+                    report(&error);
+                    return everything();
+                }
             };
+            let mut failed = Vec::new();
             for (folder_id, messages) in folders {
-                report(mailbox.set_flag(folder_id, &remote_ids(&messages), flag, is_set).await);
+                let ids = remote_ids(&messages);
+                let kept = match request {
+                    Request::Flag(FlagChange { flag, is_set }) => {
+                        mailbox.set_flag(folder_id, &ids, flag, is_set).await.map(|()| Vec::new())
+                    }
+                    Request::Deletion => mailbox.delete_messages(folder_id, &ids).await,
+                };
+                let kept = kept.unwrap_or_else(|error| {
+                    report(&error);
+                    ids
+                });
+                failed.extend(
+                    messages
+                        .iter()
+                        .filter(|message| kept.contains(&message.remote_message_id.as_str()))
+                        .map(|message| message.id),
+                );
             }
             mailbox.close().await;
+            failed
         });
-        join_all(accounts).await;
+        let mut failed = join_all(accounts).await.concat();
+        failed.sort_unstable();
+        failed
     }
 
     /// Marks all messages in a folder or an account as read, and returns how many were not read before.
     pub async fn mark_all_read(&self, user_id: &str, scope: &ReadScope) -> Result<usize> {
         let mut query = QueryBuilder::new(
-            "SELECT message.id, message.account_id, message.folder_id, message.remote_message_id, folder.remote_folder_id \
+            "SELECT message.id, message.account_id, message.folder_id, message.remote_message_id, folder.remote_folder_id, \
+                    account.provider \
              FROM mail_messages message \
              JOIN mail_accounts account ON account.id = message.account_id \
              JOIN mail_folders folder ON folder.id = message.folder_id \
@@ -210,7 +286,7 @@ impl Mail {
             self.require_scope(user_id, scope).await?;
             return Ok(0);
         }
-        let (stored, ()) = tokio::join!(
+        let (stored, _) = tokio::join!(
             self.store_flag(&messages, FlagChange::READ),
             self.send_flag(user_id, &messages, FlagChange::READ)
         );
@@ -247,14 +323,17 @@ impl Mail {
         Ok((folder.account_id, folder.remote_folder_id))
     }
 
-    pub async fn move_messages(&self, user_id: String, request: Move) -> Result<()> {
+    pub async fn move_messages(&self, user_id: String, request: Move) -> Result<Outcome> {
         let mail = self.clone();
         self.background
             .complete(async move { mail.move_owned(&user_id, &request).await })
             .await
     }
 
-    async fn move_owned(&self, user_id: &str, request: &Move) -> Result<()> {
+    /// Numbers only mean something in their folder. Under its old one, a message would stand for another in the new folder, and
+    /// whoever deletes it would delete that one. So numbered messages only move here when the server says how they are called now,
+    /// and never to or from a folder that no server knows.
+    async fn move_owned(&self, user_id: &str, request: &Move) -> Result<Outcome> {
         let messages = self.owned_messages(user_id, &request.message_ids).await?;
         let target = self.folder_account(user_id, request.target_folder_id).await;
         let (account_id, target_id) = target.map_err(|error| match error {
@@ -265,42 +344,79 @@ impl Mail {
             return Err(AppError::MailFolderNotFound);
         }
         let mut moved = Vec::with_capacity(messages.len());
-        if !folder::is_local(&target_id) {
+        let mut remote_failed_ids = Vec::new();
+        let is_local = folder::is_local(&target_id);
+        remote_failed_ids.extend(message_ids(
+            messages
+                .iter()
+                .filter(|message| message.is_numbered() && (is_local || message.is_local())),
+        ));
+        if !is_local {
             for folders in by_account_and_folder(&messages).into_values() {
-                match self.move_on_server(account_id, user_id, folders, &target_id).await {
-                    Ok(new_ids) => moved.extend(new_ids),
-                    Err(error) => report(Err(error)),
+                match self.move_on_server(account_id, user_id, &folders, &target_id).await {
+                    Ok((new_ids, failed_ids)) => {
+                        moved.extend(new_ids);
+                        remote_failed_ids.extend(failed_ids);
+                    }
+                    Err(error) => {
+                        report(&error);
+                        remote_failed_ids.extend(message_ids(folders.values().flatten().copied()));
+                    }
                 }
             }
         }
-        self.store_move(&messages, &moved, request.target_folder_id).await?;
-        Ok(())
+        remote_failed_ids.sort_unstable();
+        let is_renamed = |message: &Location| moved.iter().any(|(id, _)| *id == message.id);
+        let (unnamed, stored): (Vec<_>, Vec<_>) = messages
+            .into_iter()
+            .partition(|message| message.is_numbered() && !is_renamed(message));
+        // The next synchronization brings what the server moved without telling the new number.
+        let forgotten: Vec<_> = unnamed
+            .into_iter()
+            .filter(|message| !remote_failed_ids.contains(&message.id))
+            .collect();
+        if !stored.is_empty() {
+            self.store_move(&stored, &moved, request.target_folder_id).await?;
+        }
+        if !forgotten.is_empty() {
+            self.forget_messages(&forgotten).await?;
+        }
+        let mut updated_ids = message_ids(stored.iter().chain(&forgotten));
+        updated_ids.sort_unstable();
+        Ok(Outcome {
+            updated_ids,
+            remote_failed_ids,
+        })
     }
 
-    /// Moves messages and returns which of them got a new identifier.
+    /// Moves messages. Returns which of them got a new identifier, and which the server did not move.
     async fn move_on_server(
         &self,
         account_id: i32,
         user_id: &str,
-        folders: BTreeMap<&str, Vec<&Location>>,
+        folders: &BTreeMap<&str, Vec<&Location>>,
         target_id: &str,
-    ) -> Result<Vec<(i32, String)>> {
+    ) -> Result<(Vec<(i32, String)>, Vec<i32>)> {
         let provider_error = |error: MailboxError| AppError::MailProviderError(error.to_string());
         let access = self.access(account_id, user_id).await?;
         let mut mailbox = access.open().await.map_err(provider_error)?;
         let mut moved = Vec::new();
+        let mut failed = Vec::new();
         for (folder_id, messages) in folders {
-            match mailbox.move_messages(folder_id, target_id, &remote_ids(&messages)).await {
+            match mailbox.move_messages(folder_id, target_id, &remote_ids(messages)).await {
                 Ok(mut new_ids) => moved.extend(
                     messages
                         .iter()
                         .filter_map(|message| Some((message.id, new_ids.remove(&message.remote_message_id)?))),
                 ),
-                Err(error) => report(Err(error)),
+                Err(error) => {
+                    report(&error);
+                    failed.extend(message_ids(messages.iter().copied()));
+                }
             }
         }
         mailbox.close().await;
-        Ok(moved)
+        Ok((moved, failed))
     }
 
     /// Moves messages here. When a synchronization already brought one of them to the new folder, that copy is replaced.
@@ -357,36 +473,29 @@ impl Mail {
         transaction.commit().await
     }
 
-    /// Deletes messages. Gmail keeps them in the trash for a while, other servers delete them for good.
-    pub async fn delete_messages(&self, user_id: String, selection: MessageSelection) -> Result<()> {
+    /// Deletes messages. Gmail keeps them in the trash for a while, other servers delete them for good. Those that a server did not
+    /// delete stay here as well, since they would otherwise come back.
+    pub async fn delete_messages(&self, user_id: String, selection: MessageSelection) -> Result<Outcome> {
         let mail = self.clone();
         self.background
             .complete(async move { mail.delete_owned(&user_id, &selection).await })
             .await
     }
 
-    async fn delete_owned(&self, user_id: &str, selection: &MessageSelection) -> Result<()> {
+    async fn delete_owned(&self, user_id: &str, selection: &MessageSelection) -> Result<Outcome> {
         let messages = self.owned_messages(user_id, &selection.message_ids).await?;
-        for (account_id, folders) in by_account_and_folder(&messages) {
-            let access = match self.access(account_id, user_id).await {
-                Ok(access) => access,
-                Err(error) => {
-                    report(Err(error));
-                    continue;
-                }
-            };
-            match access.open().await {
-                Ok(mut mailbox) => {
-                    for (folder_id, messages) in folders {
-                        report(mailbox.delete_messages(folder_id, &remote_ids(&messages)).await);
-                    }
-                    mailbox.close().await;
-                }
-                Err(error) => report(Err(error)),
-            }
+        let remote_failed_ids = self.ask_servers(user_id, &messages, Request::Deletion).await;
+        let deleted: Vec<_> = messages
+            .into_iter()
+            .filter(|message| !remote_failed_ids.contains(&message.id))
+            .collect();
+        if !deleted.is_empty() {
+            self.forget_messages(&deleted).await?;
         }
-        self.forget_messages(&messages).await?;
-        Ok(())
+        Ok(Outcome {
+            updated_ids: message_ids(&deleted),
+            remote_failed_ids,
+        })
     }
 
     async fn forget_messages(&self, messages: &[Location]) -> sqlx::Result<()> {
@@ -399,16 +508,7 @@ impl Mail {
         push_ids(&mut query, &ids);
         query.push(")").build().execute(&mut *connection).await?;
         recount(&mut connection, &folder_ids(messages)).await?;
-        if !keys.is_empty() {
-            let storage = self.storage.clone();
-            self.background.spawn(async move {
-                for key in keys {
-                    if let Err(error) = storage.delete(&key).await {
-                        tracing::warn!(%error, key, "the copy of a deleted attachment could not be deleted");
-                    }
-                }
-            });
-        }
+        self.discard_copies(keys);
         Ok(())
     }
 }

@@ -19,6 +19,7 @@ use crate::{
 
 /// A synchronization that takes longer was interrupted.
 const LOCK_LIFETIME_MINUTES: i64 = 5;
+/// Older messages that were not asked for again for longer are not being fetched any more.
 const SESSION_LIFETIME_MINUTES: i64 = 30;
 const DEFAULT_BATCH_SIZE: usize = 100;
 const MAX_HEADER_CHARS: usize = 500;
@@ -26,6 +27,8 @@ const MAX_FILENAME_CHARS: usize = 255;
 const MAX_MIME_TYPE_CHARS: usize = 100;
 const MAX_CONTENT_ID_CHARS: usize = 255;
 const MAX_ERROR_CHARS: usize = 2000;
+/// The state of a session that waits for the next request.
+const PAUSED: &str = "paused";
 /// Databases refuse statements that are too large.
 const MAX_STATEMENT_BYTES: usize = 8 * 1024 * 1024;
 
@@ -65,6 +68,16 @@ pub struct SyncSummary {
     updated: usize,
     deleted: usize,
     duration_ms: i32,
+    /// Whether nothing was done, because another synchronization of the account was running.
+    is_skipped: bool,
+}
+
+/// What came of asking for a synchronization without waiting for it.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SyncStart {
+    Started,
+    AlreadyRunning,
 }
 
 #[derive(Serialize)]
@@ -85,8 +98,15 @@ pub struct SyncStatus {
     account_id: i32,
     last_sync_at: Option<Timestamp>,
     last_sync_status: Option<String>,
+    /// Missing when nothing was fetched for a while, because clients that see it here go on with it by themselves.
     historical_sync: Option<Progress>,
-    latest_log: Option<SyncLog>,
+    latest_log: Option<LatestLog>,
+    /// Why the latest synchronization failed.
+    error_message: Option<String>,
+    /// The folder whose older messages can still be fetched, however long ago that was interrupted.
+    folder_id: Option<i32>,
+    last_batch_at: Option<Timestamp>,
+    has_more: bool,
 }
 
 #[derive(Serialize)]
@@ -101,7 +121,7 @@ struct Progress {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SyncLog {
+struct LatestLog {
     id: i32,
     sync_type: String,
     status: String,
@@ -149,12 +169,21 @@ fn identity(access: &Access) -> Identity {
     }
 }
 
+/// What the record of a synchronization says about its failure.
 fn describe(error: &MailboxError) -> String {
-    text::truncated(&error.to_string(), MAX_ERROR_CHARS)
+    text::truncated(&error.explanation(), MAX_ERROR_CHARS)
 }
 
+/// Clients are not told the reason, so that the log of the hub can have all of it.
 fn provider_error(error: &MailboxError) -> AppError {
-    AppError::MailProviderError(text::without_hosts(&describe(error)))
+    AppError::MailProviderError(text::without_hosts(&text::truncated(&error.to_string(), MAX_ERROR_CHARS)))
+}
+
+/// Whether older messages are still being fetched, judging by when that happened last.
+pub fn is_active(last_batch_at: Option<Timestamp>, started_at: Option<Timestamp>, now: Timestamp) -> bool {
+    last_batch_at
+        .or(started_at)
+        .is_some_and(|at| now - at <= chrono::TimeDelta::minutes(SESSION_LIFETIME_MINUTES))
 }
 
 fn elapsed(start: Instant) -> i32 {
@@ -205,19 +234,62 @@ fn statements<'a>(messages: &[&'a RemoteMessage]) -> Vec<Vec<&'a RemoteMessage>>
 impl Mail {
     /// Brings the mailbox here up to date. Does nothing while another synchronization of the account is running.
     pub async fn synchronize(&self, user_id: String, request: SyncRequest) -> Result<SyncSummary> {
-        let access = self.access(request.account_id, &user_id).await?;
+        let access = self.active_access(request.account_id, &user_id).await?;
+        if let Some(id) = request.folder_id {
+            self.require_folder(id, request.account_id).await?;
+        }
         let mail = self.clone();
         self.background
-            .complete(async move { mail.synchronize_alone(&access, &request).await })
+            .complete(async move {
+                let start = Instant::now();
+                if mail.lock(request.account_id).await? {
+                    return mail.synchronize_locked(&access, &request).await;
+                }
+                Ok(SyncSummary {
+                    duration_ms: elapsed(start),
+                    is_skipped: true,
+                    ..SyncSummary::default()
+                })
+            })
+            .await
+    }
+
+    /// Starts to synchronize an account for an administrator. How it went is only found in the log.
+    pub async fn start_synchronizing(&self, account_id: i32) -> Result<SyncStart> {
+        let owner = self.owner(account_id).await?.ok_or(AppError::MailAccountNotFound)?;
+        let access = self.active_access(account_id, &owner).await?;
+        let request = SyncRequest {
+            account_id,
+            folder_id: None,
+        };
+        let mail = self.clone();
+        let start = async move {
+            if !mail.lock(account_id).await? {
+                return Ok(SyncStart::AlreadyRunning);
+            }
+            mail.clone().background.spawn(async move {
+                if let Err(error) = mail.synchronize_locked(&access, &request).await {
+                    tracing::warn!(
+                        error = error.report().description,
+                        account_id,
+                        "a mailbox could not be synchronized"
+                    );
+                }
+            });
+            Ok(SyncStart::Started)
+        };
+        self.background.complete(start).await
+    }
+
+    async fn owner(&self, account_id: i32) -> sqlx::Result<Option<String>> {
+        sqlx::query_scalar!("SELECT user_id FROM mail_accounts WHERE id = ?", account_id)
+            .fetch_optional(&self.database)
             .await
     }
 
     /// Synchronizes an account for an administrator.
     pub async fn synchronize_for_owner(&self, account_id: i32) -> Result<()> {
-        let owner = sqlx::query_scalar!("SELECT user_id FROM mail_accounts WHERE id = ?", account_id)
-            .fetch_optional(&self.database)
-            .await?;
-        if let Some(owner) = owner {
+        if let Some(owner) = self.owner(account_id).await? {
             let request = SyncRequest {
                 account_id,
                 folder_id: None,
@@ -227,14 +299,9 @@ impl Mail {
         Ok(())
     }
 
-    async fn synchronize_alone(&self, access: &Access, request: &SyncRequest) -> Result<SyncSummary> {
+    /// Synchronizes an account that was locked for it, and unlocks it afterwards.
+    async fn synchronize_locked(&self, access: &Access, request: &SyncRequest) -> Result<SyncSummary> {
         let start = Instant::now();
-        if !self.lock(request.account_id).await? {
-            return Ok(SyncSummary {
-                duration_ms: elapsed(start),
-                ..SyncSummary::default()
-            });
-        }
         let log_id = match self.start_log(request).await {
             Ok(id) => id,
             Err(error) => {
@@ -242,32 +309,24 @@ impl Mail {
                 return Err(error.into());
             }
         };
-        let outcome = self.synchronize_folders(access, request).await;
-        let duration_ms = elapsed(start);
-        let (summary, error) = match outcome {
-            Ok(summary) => (SyncSummary { duration_ms, ..summary }, None),
-            Err(error) => (
-                SyncSummary {
-                    duration_ms,
-                    ..SyncSummary::default()
-                },
-                Some(error),
-            ),
-        };
-        let status = if error.is_some() { "error" } else { "success" };
+        let mut summary = SyncSummary::default();
+        let outcome = self.synchronize_folders(access, request, &mut summary).await;
+        summary.duration_ms = elapsed(start);
+        let status = if outcome.is_ok() { "success" } else { "error" };
         let (logged, unlocked) = tokio::join!(
-            self.finish_log(log_id, status, &summary, error.as_ref()),
+            self.finish_log(log_id, status, &summary, outcome.as_ref().err()),
             self.unlock(request.account_id, status)
         );
         logged?;
         unlocked?;
-        error.map_or(Ok(summary), |error| Err(provider_error(&error)))
+        outcome.map(|()| summary).map_err(|error| provider_error(&error))
     }
 
-    async fn synchronize_folders(&self, access: &Access, request: &SyncRequest) -> Result<SyncSummary, MailboxError> {
+    /// Adds what was stored to the summary, also when it fails after that.
+    async fn synchronize_folders(&self, access: &Access, request: &SyncRequest, summary: &mut SyncSummary) -> Result<(), MailboxError> {
         let known = self.folders_of(request.account_id, None).await?;
         let mut mailbox = access.open().await?;
-        let outcome = self.synchronize_open(&mut mailbox, identity(access), &known, request).await;
+        let outcome = self.synchronize_open(&mut mailbox, access, &known, request, summary).await;
         mailbox.close().await;
         outcome
     }
@@ -275,12 +334,13 @@ impl Mail {
     async fn synchronize_open(
         &self,
         mailbox: &mut Mailbox<'_>,
-        identity: Identity,
+        access: &Access,
         known: &[Folder],
         request: &SyncRequest,
-    ) -> Result<SyncSummary, MailboxError> {
+        summary: &mut SyncSummary,
+    ) -> Result<(), MailboxError> {
         let is_first = known.iter().all(|folder| folder.sync_cursor.is_none());
-        let folders = self.refresh_folders(request.account_id, mailbox, known, is_first).await?;
+        let folders = self.refresh_folders(request.account_id, access, mailbox, known, is_first).await?;
         let wanted: Vec<_> = folders
             .iter()
             .filter(|folder| request.folder_id.is_none_or(|id| id == folder.id))
@@ -294,11 +354,10 @@ impl Mail {
             .collect();
         let all_changes = mailbox.changes(&positions).await;
 
-        let mut summary = SyncSummary::default();
         let mut failure = None;
         for (folder, changes) in wanted.into_iter().zip(all_changes) {
             let stored = match changes {
-                Ok(changes) => self.store_changes(folder, &folders, identity, changes).await.map_err(Into::into),
+                Ok(changes) => self.store_changes(access, folder, &folders, changes).await,
                 Err(error) => Err(error),
             };
             match stored {
@@ -310,13 +369,20 @@ impl Mail {
                 Err(error) => failure = failure.or(Some(error)),
             }
         }
-        failure.map_or(Ok(summary), Err)
+        failure.map_or(Ok(()), Err)
     }
 
     /// Stores what happened in a folder. Either everything is stored or nothing, so that nothing gets lost.
-    async fn store_changes(&self, folder: &Folder, folders: &[Folder], identity: Identity, changes: Changes) -> sqlx::Result<SyncSummary> {
+    async fn store_changes(
+        &self,
+        access: &Access,
+        folder: &Folder,
+        folders: &[Folder],
+        changes: Changes,
+    ) -> Result<SyncSummary, MailboxError> {
         let account_id = folder.account_id();
-        let mut transaction = self.database.begin().await?;
+        let identity = identity(access);
+        let mut transaction = self.begin_storing(account_id, access).await?;
         let added = store_messages(&mut transaction, account_id, folder.id, identity, &changes.messages).await?;
         if !changes.deleted_ids.is_empty() {
             delete_messages(&mut transaction, account_id, folder.id, identity, &changes.deleted_ids).await?;
@@ -348,7 +414,7 @@ impl Mail {
             added,
             updated: changes.messages.len() - added,
             deleted: changes.deleted_ids.len() + homeless,
-            duration_ms: 0,
+            ..SyncSummary::default()
         })
     }
 
@@ -424,7 +490,7 @@ impl Mail {
 
     /// Fetches some older messages of a folder. Clients call this until there are no more.
     pub async fn synchronize_history(&self, user_id: String, request: HistoricalSyncRequest) -> Result<HistoricalSync> {
-        let access = self.access(request.account_id, &user_id).await?;
+        let access = self.active_access(request.account_id, &user_id).await?;
         let mail = self.clone();
         self.background
             .complete(async move { mail.fetch_history(&access, request).await })
@@ -443,7 +509,7 @@ impl Mail {
                     .find(|folder| folder.id == id && !folder::is_local(&folder.remote_folder_id))
                     .map(|folder| (folder.id, folder.remote_folder_id.clone()))
             } else {
-                let refreshed = self.refresh_folders(account_id, &mut mailbox, &known, true).await;
+                let refreshed = self.refresh_folders(account_id, access, &mut mailbox, &known, true).await;
                 let folders = refreshed.map_err(|error| provider_error(&error))?;
                 let inbox = folders.iter().find(|folder| folder.kind == "inbox");
                 inbox.or(folders.first()).map(|folder| (folder.id, folder.remote_folder_id.clone()))
@@ -456,10 +522,13 @@ impl Mail {
                 cursor: request.cursor.as_deref().or(session.cursor.as_deref()),
             };
             let stored = match mailbox.older_messages(&position, request.batch_size).await {
-                Ok(batch) => self
-                    .store_history(account_id, folder_id, identity(access), &session, batch)
-                    .await
-                    .map_err(AppError::from),
+                Ok(batch) => {
+                    let stored = self.store_history(access, account_id, folder_id, &session, batch).await;
+                    stored.map_err(|error| match error {
+                        MailboxError::Database(error) => error.into(),
+                        error => provider_error(&error),
+                    })
+                }
                 Err(error) => Err(provider_error(&error)),
             };
             if stored.is_err() {
@@ -533,14 +602,14 @@ impl Mail {
 
     async fn store_history(
         &self,
+        access: &Access,
         account_id: i32,
         folder_id: i32,
-        identity: Identity,
         session: &Session,
         batch: super::remote::Batch,
-    ) -> sqlx::Result<HistoricalSync> {
-        let mut transaction = self.database.begin().await?;
-        let synced = store_messages(&mut transaction, account_id, folder_id, identity, &batch.messages).await?;
+    ) -> Result<HistoricalSync, MailboxError> {
+        let mut transaction = self.begin_storing(account_id, access).await?;
+        let synced = store_messages(&mut transaction, account_id, folder_id, identity(access), &batch.messages).await?;
         let synced_so_far = session.synced_count.saturating_add(count(synced));
         let total_estimate = batch.total_estimate.or(session.total_estimate);
         let has_more = batch.cursor.is_some();
@@ -555,7 +624,7 @@ impl Mail {
             batch.cursor,
             total_estimate,
             now,
-            if has_more { "paused" } else { "completed" },
+            if has_more { PAUSED } else { "completed" },
             (!has_more).then_some(now),
             session.id
         )
@@ -575,17 +644,28 @@ impl Mail {
     }
 
     pub async fn sync_status(&self, account_id: i32, user_id: &str) -> Result<SyncStatus> {
-        let row = sqlx::query!(
+        let mut statuses = self.sync_statuses(user_id, Some(account_id)).await?;
+        statuses.pop().ok_or(AppError::MailAccountNotFound)
+    }
+
+    /// Tells how one or all accounts of a user were synchronized, in the order in which the accounts are listed.
+    ///
+    /// The order of the latest record names the account as well, since the index is only read backwards then.
+    pub async fn sync_statuses(&self, user_id: &str, account_id: Option<i32>) -> sqlx::Result<Vec<SyncStatus>> {
+        let rows = sqlx::query!(
             r#"
-            SELECT account.last_sync_at, account.last_sync_status,
+            SELECT account.id, account.last_sync_at, account.last_sync_status,
                    log.id AS "log_id?", log.sync_type AS "log_sync_type?", log.status AS "log_status?", log.messages_added,
-                   log.messages_updated, log.messages_deleted, log.duration_ms, log.started_at AS log_started_at,
+                   log.messages_updated, log.messages_deleted, log.duration_ms, log.error_message, log.started_at AS log_started_at,
                    log.completed_at AS log_completed_at,
-                   session.id AS "session_id?", session.status AS "session_status?", session.total_estimate, session.synced_count,
+                   session.status AS "session_status?", session.folder_id, session.total_estimate, session.synced_count,
                    session.started_at AS session_started_at, session.last_batch_at
             FROM mail_accounts account
             LEFT JOIN LATERAL (
-                SELECT * FROM mail_sync_logs WHERE account_id = account.id ORDER BY created_at DESC, id DESC LIMIT 1
+                SELECT * FROM mail_sync_logs
+                WHERE account_id = account.id
+                ORDER BY account_id DESC, created_at DESC, id DESC
+                LIMIT 1
             ) log ON TRUE
             LEFT JOIN LATERAL (
                 SELECT * FROM mail_sync_sessions
@@ -593,58 +673,55 @@ impl Mail {
                 ORDER BY created_at DESC, id DESC
                 LIMIT 1
             ) session ON TRUE
-            WHERE account.id = ? AND account.user_id = ?
+            WHERE account.user_id = ? AND account.id = COALESCE(?, account.id)
+            ORDER BY account.sort_order, account.id
             "#,
-            account_id,
-            user_id
+            user_id,
+            account_id
         )
-        .fetch_optional(&self.database)
-        .await?
-        .ok_or(AppError::MailAccountNotFound)?;
+        .fetch_all(&self.database)
+        .await?;
 
         let now = Timestamp::now();
-        let last_activity = row.last_batch_at.or(row.session_started_at);
-        let is_alive = last_activity.is_some_and(|at| now - at <= chrono::TimeDelta::minutes(SESSION_LIFETIME_MINUTES));
-        if let Some(id) = row.session_id.filter(|_| !is_alive) {
-            sqlx::query!(
-                "UPDATE mail_sync_sessions SET status = 'error', completed_at = ? WHERE id = ?",
-                now,
-                id
-            )
-            .execute(&self.database)
-            .await?;
-        }
-        let progress = |total: i32| {
-            let share = f64::from(row.synced_count.unwrap_or_default()) / f64::from(total);
-            (share * 1000.0).round() / 10.0
-        };
-        let latest_log = match (row.log_id, row.log_sync_type, row.log_status) {
-            (Some(id), Some(sync_type), Some(status)) => Some(SyncLog {
-                id,
-                sync_type,
-                status,
-                messages_added: row.messages_added,
-                messages_updated: row.messages_updated,
-                messages_deleted: row.messages_deleted,
-                duration_ms: row.duration_ms,
-                started_at: row.log_started_at,
-                completed_at: row.log_completed_at,
-            }),
-            _ => None,
-        };
-        Ok(SyncStatus {
-            account_id,
-            last_sync_at: row.last_sync_at,
-            last_sync_status: row.last_sync_status,
-            historical_sync: row.session_status.filter(|_| is_alive).map(|status| Progress {
-                status,
-                total_estimate: row.total_estimate,
-                synced_count: row.synced_count,
-                progress_percent: row.total_estimate.filter(|total| *total > 0).map(progress),
-                started_at: row.session_started_at,
-            }),
-            latest_log,
-        })
+        let statuses = rows.into_iter().map(|row| {
+            let is_active = is_active(row.last_batch_at, row.session_started_at, now);
+            let progress = |total: i32| {
+                let share = f64::from(row.synced_count.unwrap_or_default()) / f64::from(total);
+                (share * 1000.0).round() / 10.0
+            };
+            let latest_log = match (row.log_id, row.log_sync_type, row.log_status) {
+                (Some(id), Some(sync_type), Some(status)) => Some(LatestLog {
+                    id,
+                    sync_type,
+                    status,
+                    messages_added: row.messages_added,
+                    messages_updated: row.messages_updated,
+                    messages_deleted: row.messages_deleted,
+                    duration_ms: row.duration_ms,
+                    started_at: row.log_started_at,
+                    completed_at: row.log_completed_at,
+                }),
+                _ => None,
+            };
+            SyncStatus {
+                account_id: row.id,
+                last_sync_at: row.last_sync_at,
+                last_sync_status: row.last_sync_status,
+                latest_log,
+                error_message: row.error_message.as_deref().map(text::past_failure),
+                folder_id: row.folder_id,
+                last_batch_at: row.last_batch_at,
+                has_more: is_active || row.session_status.as_deref() == Some(PAUSED),
+                historical_sync: row.session_status.filter(|_| is_active).map(|status| Progress {
+                    status,
+                    total_estimate: row.total_estimate,
+                    synced_count: row.synced_count,
+                    progress_percent: row.total_estimate.filter(|total| *total > 0).map(progress),
+                    started_at: row.session_started_at,
+                }),
+            }
+        });
+        Ok(statuses.collect())
     }
 }
 
@@ -870,6 +947,19 @@ async fn relocate_messages(
 mod tests {
     use super::*;
     use crate::mail::remote::MessageState;
+
+    #[test]
+    fn gives_up_on_sessions_after_half_an_hour() {
+        let now = Timestamp::now();
+        let ago = |millis: i64| Some(now - chrono::TimeDelta::milliseconds(millis));
+        let half_an_hour = SESSION_LIFETIME_MINUTES * 60_000;
+        assert!(is_active(ago(half_an_hour), None, now));
+        assert!(!is_active(ago(half_an_hour + 1), None, now));
+        assert!(is_active(None, ago(half_an_hour), now));
+        assert!(is_active(ago(0), ago(half_an_hour + 1), now), "the latest batch counts");
+        assert!(!is_active(ago(half_an_hour + 1), ago(0), now));
+        assert!(!is_active(None, None, now));
+    }
 
     #[test]
     fn prefers_the_trash_and_then_the_oldest_folder() {

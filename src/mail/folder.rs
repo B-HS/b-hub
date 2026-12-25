@@ -2,12 +2,15 @@ use serde::Serialize;
 use sqlx::{MySqlConnection, QueryBuilder};
 
 use super::{
-    Mail,
-    mailbox::Mailbox,
+    Mail, draft,
+    mailbox::{Access, Mailbox, MailboxError},
     remote::{FolderCounts, RemoteFolder},
     text,
 };
-use crate::{error::Result, time::Timestamp};
+use crate::{
+    error::{AppError, Result},
+    time::Timestamp,
+};
 
 const MAX_REMOTE_ID_CHARS: usize = 255;
 const MAX_NAME_CHARS: usize = 255;
@@ -93,14 +96,24 @@ impl Mail {
         .await
     }
 
+    /// Makes sure that a folder belongs to an account.
+    pub(super) async fn require_folder(&self, id: i32, account_id: i32) -> Result<()> {
+        sqlx::query_scalar!("SELECT id FROM mail_folders WHERE id = ? AND account_id = ?", id, account_id)
+            .fetch_optional(&self.database)
+            .await?
+            .map(drop)
+            .ok_or(AppError::MailFolderNotFound)
+    }
+
     /// Stores the folders of a mailbox, and returns those that can be synchronized.
     pub(super) async fn refresh_folders(
         &self,
         account_id: i32,
+        access: &Access,
         mailbox: &mut Mailbox<'_>,
         known: &[Folder],
         counts_new: bool,
-    ) -> Result<Vec<Folder>, super::mailbox::MailboxError> {
+    ) -> Result<Vec<Folder>, MailboxError> {
         let remote = mailbox.folders().await?;
         let is_known = |id: &str| known.iter().any(|folder| folder.remote_folder_id == id);
         let new: Vec<_> = remote
@@ -130,7 +143,9 @@ impl Mail {
                     .push_bind(now);
             });
             query.push(" AS new ON DUPLICATE KEY UPDATE name = new.name, type = new.type, updated_at = new.updated_at");
-            query.build().execute(&self.database).await?;
+            let mut transaction = self.begin_storing(account_id, access).await?;
+            query.build().execute(&mut *transaction).await?;
+            transaction.commit().await?;
         }
         let mut folders = self.folders_of(account_id, None).await?;
         folders.retain(|folder| {
@@ -138,6 +153,52 @@ impl Mail {
         });
         Ok(folders)
     }
+}
+
+/// Forgets everything that came from a mailbox, because its account gets another one. Drafts that are only here stay.
+/// Returns the copies of attachments that nothing refers to any more.
+pub async fn forget_mailbox(connection: &mut MySqlConnection, account_id: i32) -> sqlx::Result<Vec<String>> {
+    let copies = sqlx::query_scalar!(
+        r#"
+        SELECT attachment.r2_key AS "r2_key!"
+        FROM mail_attachments attachment
+        JOIN mail_messages message ON message.id = attachment.message_id
+        WHERE message.account_id = ? AND message.remote_message_id NOT LIKE ? AND attachment.r2_key IS NOT NULL
+        "#,
+        account_id,
+        draft::LOCAL_ID_PATTERN
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM mail_messages WHERE account_id = ? AND remote_message_id NOT LIKE ?",
+        account_id,
+        draft::LOCAL_ID_PATTERN
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM mail_folders WHERE account_id = ? AND id NOT IN (SELECT folder_id FROM mail_messages WHERE account_id = ?)",
+        account_id,
+        account_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!("UPDATE mail_folders SET sync_cursor = NULL WHERE account_id = ?", account_id)
+        .execute(&mut *connection)
+        .await?;
+    let kept = sqlx::query_scalar!("SELECT id FROM mail_folders WHERE account_id = ?", account_id)
+        .fetch_all(&mut *connection)
+        .await?;
+    recount(connection, &kept).await?;
+    // Their position is a number of the old mailbox.
+    sqlx::query!(
+        "UPDATE mail_sync_sessions SET status = 'error' WHERE account_id = ? AND status IN ('running', 'paused')",
+        account_id
+    )
+    .execute(connection)
+    .await?;
+    Ok(copies)
 }
 
 /// Counts the messages in folders again.

@@ -211,6 +211,17 @@ fn folder_kind(label: &str) -> FolderKind {
     }
 }
 
+/// Whether Gmail may still do the same with other messages.
+fn concerns_one_message(error: &MailboxError) -> bool {
+    match error {
+        MailboxError::Gmail(status) => !matches!(
+            *status,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+        ),
+        _ => false,
+    }
+}
+
 impl Part {
     fn header(&self, name: &str) -> Option<&str> {
         self.headers
@@ -510,15 +521,28 @@ impl Gmail {
         Ok(())
     }
 
-    pub async fn trash(&self, message_ids: &[&str]) -> Result<()> {
-        let trash = |id: &&str| {
+    /// Moves messages to the trash and returns those that stayed where they were. Nothing is left to do for those that are gone.
+    pub async fn trash<'a>(&self, message_ids: &[&'a str]) -> Vec<&'a str> {
+        let trash = |id: &&'a str| {
+            let id = *id;
             let request = self.outbound.post(format!("{API}/messages/{id}/trash"));
-            async move { self.request(request).await.map(drop) }
+            async move { (id, self.request(request).await) }
         };
-        stream::iter(message_ids.iter().map(trash))
-            .buffer_unordered(MAX_CONCURRENT_REQUESTS)
-            .try_collect()
-            .await
+        let requests: Vec<_> = message_ids.iter().map(trash).collect();
+        let mut answers = stream::iter(requests).buffer_unordered(MAX_CONCURRENT_REQUESTS);
+        let mut kept = message_ids.to_vec();
+        while let Some((id, answer)) = answers.next().await {
+            match answer {
+                Ok(_) | Err(MailboxError::Gmail(StatusCode::NOT_FOUND)) => kept.retain(|kept| *kept != id),
+                Err(error) => {
+                    tracing::warn!(%error, "a message could not be moved to the trash");
+                    if !concerns_one_message(&error) {
+                        break;
+                    }
+                }
+            }
+        }
+        kept
     }
 
     pub async fn attachment(&self, message_id: &str, attachment_id: &str) -> Result<RemoteFile> {

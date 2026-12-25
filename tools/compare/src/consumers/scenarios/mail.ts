@@ -10,7 +10,13 @@ export const mailScenario: Scenario = {
     directory: 'mail',
     origin: 'https://mail.gumyo.net',
     replacesReact: true,
-    additions: [SESSION_ADDITIONS],
+    additions: [
+        SESSION_ADDITIONS,
+        /^(?:(?:터미널 )?(?:안 )?읽음|별표(?: 해제)?|옮기기|지우기)\.value\.(?:data\.)?(?:updatedIds|remoteFailedIds)$/,
+        /^동기화\.value\.data\.isSkipped$/,
+        /^동기화 상태\.value\.data\.(?:errorMessage|folderId|lastBatchAt|hasMore)$/,
+        /^계정 확인(?: 실패)?\.value\.data\.(?:imap|smtp)$/,
+    ],
     run: async ({ signIn, load, step }) => {
         const [accounts, folders, messages, actions, sync, drafts, send, uploads, ai, chat] = await Promise.all([
             load(

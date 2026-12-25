@@ -5,7 +5,7 @@ use super::{DELETED, Deleted, UPDATED, Updated};
 use crate::{
     error::{AppError, Result},
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
-    mail::{AccountChanges, AccountOrder, Mail, MailAccount, NewAccount, TestResult},
+    mail::{AccountChanges, AccountDetail, AccountOrder, ConnectionChanges, Mail, MailAccount, NewAccount, ProviderOption, TestResult},
     response::Success,
     routes::connection::{CallbackQuery, ConnectQuery, redirect_to},
     signed_state::requested_redirect,
@@ -20,8 +20,12 @@ pub async fn list(CurrentUser(user): CurrentUser, State(mail): State<Mail>) -> R
     Ok(Success(mail.accounts(&user.id).await?))
 }
 
-pub async fn show(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Id(id): Id) -> Result<Success<MailAccount>> {
+pub async fn show(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Id(id): Id) -> Result<Success<AccountDetail>> {
     mail.account(id, &user.id).await.map(Success)
+}
+
+pub async fn providers(_: CurrentUser, State(mail): State<Mail>) -> Success<Vec<ProviderOption>> {
+    Success(mail.providers())
 }
 
 pub async fn create(
@@ -43,6 +47,16 @@ pub async fn update(
     Ok(Success(UPDATED))
 }
 
+pub async fn change_connection(
+    CurrentUser(user): CurrentUser,
+    State(mail): State<Mail>,
+    Id(id): Id,
+    ValidJson(changes): ValidJson<ConnectionChanges>,
+) -> Result<Success<Updated>> {
+    mail.change_connection(id, &user.id, changes).await?;
+    Ok(Success(UPDATED))
+}
+
 pub async fn reorder(
     CurrentUser(user): CurrentUser,
     State(mail): State<Mail>,
@@ -59,6 +73,15 @@ pub async fn remove(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Id
 
 pub async fn test(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Id(id): Id) -> Result<Success<TestResult>> {
     mail.test_account(id, &user.id).await.map(Success)
+}
+
+/// Tries out an account that is about to be added.
+pub async fn test_new(
+    CurrentUser(user): CurrentUser,
+    State(mail): State<Mail>,
+    ValidJson(new): ValidJson<NewAccount>,
+) -> Result<Success<TestResult>> {
+    mail.test_new_account(&user.id, new).await.map(Success)
 }
 
 /// Browsers open this address themselves, so those who have to sign in first are sent somewhere where they can.

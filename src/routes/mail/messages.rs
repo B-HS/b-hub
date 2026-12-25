@@ -9,7 +9,7 @@ use axum::{
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 
-use super::{DELETED, Deleted, UPDATED, Updated};
+use super::{DELETED, Deleted, Reported, UPDATED, Updated};
 use crate::{
     error::{AppError, Result},
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
@@ -117,16 +117,16 @@ pub async fn show(
     mail.open_message(&user.id, id, query.mark_read.unwrap_or(true)).await.map(Success)
 }
 
-async fn flag(user_id: &str, mail: &Mail, selection: MessageSelection, change: FlagChange) -> Result<Success<Updated>> {
-    mail.flag_messages(user_id, selection, change).await?;
-    Ok(Success(UPDATED))
+async fn flag(user_id: &str, mail: &Mail, selection: MessageSelection, change: FlagChange) -> Result<Success<Reported<Updated>>> {
+    let outcome = mail.flag_messages(user_id, selection, change).await?;
+    Ok(Success(Reported { answer: UPDATED, outcome }))
 }
 
 pub async fn mark_read(
     CurrentUser(user): CurrentUser,
     State(mail): State<Mail>,
     ValidJson(selection): ValidJson<MessageSelection>,
-) -> Result<Success<Updated>> {
+) -> Result<Success<Reported<Updated>>> {
     flag(&user.id, &mail, selection, FlagChange::READ).await
 }
 
@@ -134,7 +134,7 @@ pub async fn mark_unread(
     CurrentUser(user): CurrentUser,
     State(mail): State<Mail>,
     ValidJson(selection): ValidJson<MessageSelection>,
-) -> Result<Success<Updated>> {
+) -> Result<Success<Reported<Updated>>> {
     flag(&user.id, &mail, selection, FlagChange::UNREAD).await
 }
 
@@ -142,7 +142,7 @@ pub async fn star(
     CurrentUser(user): CurrentUser,
     State(mail): State<Mail>,
     ValidJson(selection): ValidJson<MessageSelection>,
-) -> Result<Success<Updated>> {
+) -> Result<Success<Reported<Updated>>> {
     flag(&user.id, &mail, selection, FlagChange::STARRED).await
 }
 
@@ -150,7 +150,7 @@ pub async fn unstar(
     CurrentUser(user): CurrentUser,
     State(mail): State<Mail>,
     ValidJson(selection): ValidJson<MessageSelection>,
-) -> Result<Success<Updated>> {
+) -> Result<Success<Reported<Updated>>> {
     flag(&user.id, &mail, selection, FlagChange::UNSTARRED).await
 }
 
@@ -167,18 +167,18 @@ pub async fn move_to_folder(
     CurrentUser(user): CurrentUser,
     State(mail): State<Mail>,
     ValidJson(request): ValidJson<Move>,
-) -> Result<Success<Updated>> {
-    mail.move_messages(user.id, request).await?;
-    Ok(Success(UPDATED))
+) -> Result<Success<Reported<Updated>>> {
+    let outcome = mail.move_messages(user.id, request).await?;
+    Ok(Success(Reported { answer: UPDATED, outcome }))
 }
 
 pub async fn remove(
     CurrentUser(user): CurrentUser,
     State(mail): State<Mail>,
     ValidJson(selection): ValidJson<MessageSelection>,
-) -> Result<Success<Deleted>> {
-    mail.delete_messages(user.id, selection).await?;
-    Ok(Success(DELETED))
+) -> Result<Success<Reported<Deleted>>> {
+    let outcome = mail.delete_messages(user.id, selection).await?;
+    Ok(Success(Reported { answer: DELETED, outcome }))
 }
 
 pub async fn send(CurrentUser(user): CurrentUser, State(mail): State<Mail>, ValidJson(new): ValidJson<NewMail>) -> Result<Success<Sent>> {

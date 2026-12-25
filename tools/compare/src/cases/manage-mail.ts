@@ -1,6 +1,6 @@
 import { openPage, submitForm } from '../page-requests'
 import type { CompareCase, CompareSuite } from '../types'
-import { MAIL_UPSTREAM, MAILBOX, VOLATILE_MAIL } from './mail'
+import { DELETES_CONTENTS, MAIL_UPSTREAM, MAILBOX, VOLATILE_MAIL } from './mail'
 
 const open = (path: string, extra: Partial<CompareCase> = {}, actor: 'user' | 'other' = 'user') => {
     const page = openPage(`열기 ${path} ${actor}`, `/manage/mail${path}`, actor, extra)
@@ -12,6 +12,9 @@ const submit = (path: string, fields: Record<string, string> = {}, extra: Partia
 }
 
 const SERVER = { provider: 'imap', email: 'new@mail.test', username: 'new', password: 'secret', smtpHost: 'smtp.example.test' }
+
+/** The page shows the whole status, which tells more than before. */
+const KEPT_SESSION = { status: 200, reason: '조회만으로 이어받을 위치를 버리지 않음' }
 
 const ACCOUNTS = [
     open('/accounts'),
@@ -26,7 +29,7 @@ const ACCOUNTS = [
     submit('/accounts/2/test'),
     submit('/accounts/6/test'),
     submit('/accounts/7/test'),
-    submit('/accounts/3/delete'),
+    submit('/accounts/3/delete', {}, { extraStatements: DELETES_CONTENTS }),
     submit('/accounts/7/delete'),
 ]
 const MESSAGES = [
@@ -66,7 +69,7 @@ const MESSAGES = [
 ]
 const SYNC = [
     open('/sync'),
-    open('/sync?accountId=1&flash=ok'),
+    open('/sync?accountId=1&flash=ok', { intended: KEPT_SESSION }),
     open('/sync?accountId=7'),
     submit('/sync', {}),
     submit('/sync', { accountId: '7' }),
