@@ -1,4 +1,4 @@
-import type { CompareSuite } from '../types'
+import type { CompareSuite, Normalizer } from '../types'
 
 const text = { ko: '한', en: 'en', jp: '日' }
 const company = {
@@ -8,7 +8,7 @@ const company = {
     role: text,
     projects: [{ title: text, description: [text], skills: ['Rust'], site: 'https://example.test' }],
 }
-const webResume = {
+export const webResume = {
     profile: {
         firstName: '이름',
         lastName: '성',
@@ -29,7 +29,7 @@ const webResume = {
     skillGroups: [{ name: text, items: ['a'] }],
     additionalExperiences: [{ period: text, description: text }],
 }
-const cv = {
+export const cv = {
     name: '이름',
     kana: 'かな',
     summary: '요약',
@@ -38,7 +38,7 @@ const cv = {
     jobs: [],
 }
 const contact = { furigana: 'f', postal: 'p', address: 'a', phone: 'p', email: 'e' }
-const japaneseResume = {
+export const japaneseResume = {
     name_furigana: 'ふ',
     name: '名',
     gender: '男',
@@ -63,10 +63,16 @@ const japaneseResume = {
     creation_day: '1',
 }
 
+/** The original also moves the time of the last update when only the title or the visibility changes. */
+export const UPDATED_BY_CONTENT: Normalizer = { pattern: /(?<="updated_at":")[^"]+/g, label: 'updated_at' }
+
+const REVISION = ['body.data.revision']
+const SAVED = ['body.data.updatedAt', ...REVISION]
+
 export const resumeSuite: CompareSuite = {
     name: 'resume',
     cases: [
-        { name: '공개 웹 이력서', request: { path: '/api/resume/public/web' } },
+        { name: '공개 웹 이력서', request: { path: '/api/resume/public/web' }, additions: REVISION },
         { name: '비로그인 목록', request: { path: '/api/resume' } },
         { name: '목록', request: { path: '/api/resume', actor: 'user' } },
         { name: '종류별 목록', request: { path: '/api/resume?type=cv&page=1&limit=1', actor: 'user' } },
@@ -76,7 +82,11 @@ export const resumeSuite: CompareSuite = {
             name: `잘못된 목록 조건 ${query}`,
             request: { path: `/api/resume?${query}`, actor: 'user' as const },
         })),
-        { name: '상세', request: { path: '/api/resume/3', actor: 'user' } },
+        {
+            name: '상세',
+            request: { path: '/api/resume/3', actor: 'user' },
+            additions: ['body.data.isShownOnSite', ...REVISION],
+        },
         { name: '남의 이력서', request: { path: '/api/resume/1', actor: 'user' } },
         { name: '없는 이력서', request: { path: '/api/resume/999', actor: 'user' } },
         {
@@ -111,14 +121,31 @@ export const resumeSuite: CompareSuite = {
             },
         },
         { name: '제목 누락', request: { method: 'POST', path: '/api/resume', json: { type: 'cv', data: cv }, actor: 'user' } },
-        { name: '제목만 수정', request: { method: 'PATCH', path: '/api/resume/3', json: { title: '새 제목' }, actor: 'user' } },
-        { name: '내용과 공개 수정', request: { method: 'PATCH', path: '/api/resume/3', json: { data: cv, isPublic: true }, actor: 'user' } },
-        { name: '빈 수정은 수정일을 바꾸지 않음', request: { method: 'PATCH', path: '/api/resume/4', json: {}, actor: 'user' } },
+        {
+            name: '제목만 수정',
+            request: { method: 'PATCH', path: '/api/resume/2', json: { title: '새 제목' }, actor: 'user' },
+            additions: SAVED,
+            normalize: [UPDATED_BY_CONTENT],
+        },
+        {
+            name: '내용과 공개 수정',
+            request: { method: 'PATCH', path: '/api/resume/3', json: { data: cv, isPublic: true }, actor: 'user' },
+            additions: SAVED,
+        },
+        {
+            name: '빈 수정은 수정일을 바꾸지 않음',
+            request: { method: 'PATCH', path: '/api/resume/4', json: {}, actor: 'user' },
+            additions: SAVED,
+        },
         { name: '남의 이력서 수정', request: { method: 'PATCH', path: '/api/resume/1', json: { title: 'x' }, actor: 'user' } },
-        { name: '관리자 웹 수정', request: { method: 'PATCH', path: '/api/resume/web', json: webResume, actor: 'admin' } },
+        {
+            name: '관리자 웹 수정',
+            request: { method: 'PATCH', path: '/api/resume/web', json: webResume, actor: 'admin' },
+            additions: ['body.data.webResume', ...SAVED],
+        },
         { name: '일반 사용자의 웹 수정', request: { method: 'PATCH', path: '/api/resume/web', json: webResume, actor: 'user' } },
         { name: '필드가 빠진 웹 수정', request: { method: 'PATCH', path: '/api/resume/web', json: { profile: webResume.profile }, actor: 'admin' } },
-        { name: '수정 뒤 공개 웹 이력서', request: { path: '/api/resume/public/web' } },
+        { name: '수정 뒤 공개 웹 이력서', request: { path: '/api/resume/public/web' }, additions: REVISION },
         { name: '남의 이력서 삭제', request: { method: 'DELETE', path: '/api/resume/1', actor: 'user' } },
         { name: '삭제', request: { method: 'DELETE', path: '/api/resume/3', actor: 'user' } },
         { name: '이미 삭제한 이력서', request: { method: 'DELETE', path: '/api/resume/3', actor: 'user' } },
