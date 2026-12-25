@@ -6,6 +6,8 @@ export type RequestSpec = {
     method?: string
     path: string
     headers?: Record<string, string>
+    /** Headers that only the new hub gets, where both do not accept the same ones. */
+    rustHeaders?: Record<string, string>
     actor?: Actor
     json?: unknown
     body?: string

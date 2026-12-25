@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { compareResponses, compareTables, findChangedRows } from './diff'
+import { compareResponses, compareTables, findChangedRows, isKeptPrivate, isOwnOrigin, isPersonal } from './diff'
 import { normalizeText } from './normalize'
 import type { CapturedResponse } from './types'
 
@@ -59,6 +59,40 @@ describe('실패 응답 비교', () => {
         const plainText = createResponse({ status: 404, headers: [['content-type', 'text/plain']], body: '404 Not Found' })
         expect(findFields(plainText, envelope)).toEqual([])
         expect(findFields(plainText, createResponse({ status: 404, body: 'Not Found' }))).toEqual(['오류 봉투'])
+    })
+})
+
+describe('일부러 다르게 한 머리글', () => {
+    const PUBLIC = 'public, max-age=0, must-revalidate'
+    const withHeader = (name: string, value: string) =>
+        createResponse({
+            headers: [
+                ['content-type', 'application/json'],
+                [name, value],
+            ],
+        })
+    const findFirst = (name: string, origin: string, rust: string) => {
+        const [difference] = compareResponses(withHeader(name, origin), withHeader(name, rust))
+        if (!difference) throw new Error('차이가 없습니다')
+        return difference
+    }
+
+    test('개인의 응답만 저장하지 않게 하는 것을 허용한다', () => {
+        expect(isKeptPrivate(findFirst('cache-control', PUBLIC, 'private, no-store'))).toBe(true)
+        expect(isKeptPrivate(findFirst('cache-control', 'public, max-age=3600', 'private, no-store'))).toBe(false)
+        expect(isKeptPrivate(findFirst('cache-control', PUBLIC, 'no-store'))).toBe(false)
+        const answer = createResponse()
+        expect(isPersonal({ path: '/api/calendar/groups', actor: 'user' }, answer)).toBe(true)
+        expect(isPersonal({ path: '/api/calendar/groups', headers: { cookie: 'a=1' } }, answer)).toBe(true)
+        expect(isPersonal({ path: '/api/calendar/admin/events?page=1' }, answer)).toBe(true)
+        expect(isPersonal({ path: '/api/auth/sign-in/social' }, withHeader('set-cookie', 'a=1'))).toBe(true)
+        expect(isPersonal({ path: '/api/blog/posts' }, answer)).toBe(false)
+    })
+
+    test('Rust 에만 보낸 출처를 허용한다', () => {
+        const difference = findFirst('access-control-allow-origin', 'https://blog.gumyo.net', 'https://gumyo.net')
+        expect(isOwnOrigin({ path: '/', rustHeaders: { origin: 'https://gumyo.net' } }, difference)).toBe(true)
+        expect(isOwnOrigin({ path: '/' }, difference)).toBe(false)
     })
 })
 

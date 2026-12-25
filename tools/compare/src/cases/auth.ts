@@ -45,7 +45,7 @@ const createGithubFixtures = (code: string, profile: string, emails: string): Up
 const verified = (email: string) => JSON.stringify([{ email, primary: true, verified: true }])
 const unverified = (email: string) => JSON.stringify([{ email, primary: true, verified: false }])
 
-const UPSTREAM: UpstreamFixture[] = [
+export const AUTH_UPSTREAM: UpstreamFixture[] = [
     ...createGithubFixtures('admin', githubUser(1001, 'admin@example.test'), verified('admin@example.test')),
     ...createGithubFixtures('new', githubUser(5005, null, { name: null }), verified('New@Example.test')),
     ...createGithubFixtures('link', githubUser(6006, 'user@example.test'), verified('user@example.test')),
@@ -84,15 +84,21 @@ const UPSTREAM: UpstreamFixture[] = [
     },
 ]
 
+/** Only the site with the pages for managing users may do that. The original only knows the sites below that domain. */
+const fromConsole = (path: string) => (path.startsWith('/admin/') ? { rustHeaders: { origin: 'https://gumyo.net' } } : {})
+/** What the new hub adds to a session. */
+const addedTo = (path: string) => (path.startsWith('/get-session') ? { additions: ['body.permissions', 'body.timezone'] } : {})
+
 export const post = (name: string, path: string, json: unknown, extra: Omit<RequestSpec, 'path'> = {}): CompareCase => ({
     name,
-    request: { method: 'POST', path: `/api/auth${path}`, json, headers: createBrowser(), ...extra },
+    request: { method: 'POST', path: `/api/auth${path}`, json, headers: createBrowser(), ...fromConsole(path), ...extra },
     normalize: RANDOM,
 })
 export const get = (name: string, path: string, extra: Omit<RequestSpec, 'path'> = {}): CompareCase => ({
     name,
-    request: { path: `/api/auth${path}`, headers: createBrowser(), ...extra },
+    request: { path: `/api/auth${path}`, headers: createBrowser(), ...fromConsole(path), ...extra },
     normalize: RANDOM,
+    ...addedTo(path),
 })
 
 const readStateCookie = ({ headers }: CapturedResponse) =>
@@ -142,7 +148,7 @@ const flow = (key: string, provider = 'github', extra: Record<string, unknown> =
 
 export const authSuite: CompareSuite = {
     name: 'auth',
-    upstream: UPSTREAM,
+    upstream: AUTH_UPSTREAM,
     cases: [
         get('세션 없음', '/get-session'),
         ...(['admin', 'user', 'other', 'expired', 'stale', 'banned'] as const).map((actor) => get(`세션 ${actor}`, '/get-session', { actor })),

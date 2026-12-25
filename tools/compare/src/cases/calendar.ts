@@ -307,7 +307,8 @@ const writeCases = [
     send('없는 그룹 지우기', 'DELETE', `${GROUPS}/compare-group-admin`),
     send('구독 이미 있음', 'POST', SUBSCRIPTION, { name: '무시' }),
     send('구독 만들기', 'POST', SUBSCRIPTION, { name: '내 달력' }, 'other'),
-    send('구독 본문 없이 만들기', 'POST', SUBSCRIPTION, undefined, 'stale'),
+    // The original extends the session here, but does not tell the browser. The new hub only does both together.
+    { ...send('구독 본문 없이 만들기', 'POST', SUBSCRIPTION, undefined, 'stale'), ignoredTables: ['session'] },
     send('CalDAV 토큰 바꾸기', 'POST', `${SUBSCRIPTION}/regenerate`),
     send('ICS 토큰 바꾸기', 'POST', `${SUBSCRIPTION}/regenerate-ics`),
     dav('바꾸기 전 토큰', 'GET', '/api/calendar/ics-token-user'),

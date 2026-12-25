@@ -1,8 +1,9 @@
-import type { Scenario } from './types'
+import { SESSION_ADDITIONS, type Scenario } from './types'
 
 export const storageScenario: Scenario = {
     directory: 'gumyo.net/apps/storage',
     origin: 'https://box.gumyo.net',
+    additions: [SESSION_ADDITIONS],
     run: async ({ signIn, load, step }) => {
         const [drive, download, upload, auth, authClient] = await Promise.all([
             load(

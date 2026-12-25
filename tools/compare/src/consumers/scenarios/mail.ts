@@ -1,6 +1,6 @@
 import { ACTOR_SESSION_TOKEN, SESSION_COOKIE_NAME, createSignedCookieValue } from '../../session'
 import { browser } from '../state'
-import type { Scenario } from './types'
+import { SESSION_ADDITIONS, type Scenario } from './types'
 
 const KIM = { name: '김철수', address: 'kim@example.test' }
 const GMAIL = 1
@@ -10,6 +10,7 @@ export const mailScenario: Scenario = {
     directory: 'mail',
     origin: 'https://mail.gumyo.net',
     replacesReact: true,
+    additions: [SESSION_ADDITIONS],
     run: async ({ signIn, load, step }) => {
         const [accounts, folders, messages, actions, sync, drafts, send, uploads, ai, chat] = await Promise.all([
             load(

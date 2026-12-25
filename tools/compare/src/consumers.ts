@@ -6,7 +6,7 @@ import { MAILBOX, MAIL_UPSTREAM, VOLATILE_MAIL } from './cases/mail'
 import { SCENARIOS } from './consumers/scenarios'
 import type { StepResult } from './consumers/run'
 import { connectMailAccounts, resetDatabases } from './database'
-import { compareValues } from './diff'
+import { MISSING, compareValues, type Difference } from './diff'
 import { resetMailboxes } from './mailbox'
 import { buildOrigin, startServer } from './servers'
 import { createSmtpServer } from './smtp'
@@ -63,6 +63,9 @@ const isInvalidInput = ({ error }: StepResult) => typeof error === 'object' && e
 const isFreeText = (result: StepResult, field: string) =>
     FREE_TEXTS.some((pattern) => pattern.test(field)) || (isInvalidInput(result) && field === `${result.name}.error.message`)
 
+const isAddition = (name: string, { field, origin }: Difference) =>
+    origin === MISSING && (SCENARIOS[name]?.additions ?? []).some((pattern) => pattern.test(field))
+
 const useOnBothSides = async (name: string) => {
     await resetDatabases()
     await Promise.all([resetMailboxes(MAILBOX), connectMailAccounts()])
@@ -73,7 +76,7 @@ const useOnBothSides = async (name: string) => {
         const [origin, rust] = await Promise.all([useConsumer(name, 'origin'), useConsumer(name, 'rust')])
         const differences = rust.results.flatMap((result, index) =>
             compareValues(result.name, origin.results[index], result, VOLATILE)
-                .filter(({ field }) => !isFreeText(result, field))
+                .filter((difference) => !isFreeText(result, difference.field) && !isAddition(name, difference))
                 .map((difference) => ({ step: result.name, ...difference })),
         )
         return { origin, rust, differences }
