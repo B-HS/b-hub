@@ -15,6 +15,11 @@ use strum::EnumProperty;
 
 use crate::{auth::AuthError, extract::Reason, storage::StorageError};
 
+/// The SQLSTATE of transactions that have to be run again.
+const DEADLOCK: &str = "40001";
+/// How often a transaction is tried in total.
+const MAX_ATTEMPTS: usize = 5;
+
 pub type Result<T, E = AppError> = std::result::Result<T, E>;
 
 /// Every failure an endpoint can answer with. The variant name is the `error.code` clients branch on.
@@ -508,6 +513,27 @@ impl IntoResponse for AppError {
 /// Whether something was not stored because the same is there already, maybe since another request has just added it.
 pub fn is_duplicate(error: &sqlx::Error) -> bool {
     error.as_database_error().is_some_and(DatabaseError::is_unique_violation)
+}
+
+/// Runs a transaction, and runs it again when the database undid it because it and another one were waiting for each other. That
+/// happens to transactions that add rows next to each other.
+pub async fn retry_deadlocks<T, F>(run: impl Fn() -> F) -> sqlx::Result<T>
+where
+    F: Future<Output = sqlx::Result<T>>,
+{
+    for _ in 1..MAX_ATTEMPTS {
+        match run().await {
+            Err(error) if is_deadlock(&error) => {}
+            outcome => return outcome,
+        }
+    }
+    run().await
+}
+
+fn is_deadlock(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .is_some_and(|error| error.code().as_deref() == Some(DEADLOCK))
 }
 
 /// Failures of the infrastructure are never the client's fault, so all of them become internal errors.

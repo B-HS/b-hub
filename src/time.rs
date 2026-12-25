@@ -1,10 +1,14 @@
-use std::str::FromStr;
+use std::{ops::RangeInclusive, str::FromStr};
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, SubsecRound, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SecondsFormat, SubsecRound, TimeDelta, Timelike, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 const MILLISECOND_DIGITS: u16 = 3;
 const LOCAL_FORMATS: [&str; 3] = ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M"];
+/// The years that the database knows.
+const YEARS: RangeInclusive<i32> = 0..=9999;
+/// Leap seconds have this many nanoseconds and more.
+const NANOSECONDS: u32 = 1_000_000_000;
 
 /// A UTC instant with millisecond precision, written as `2026-01-01T00:00:00.000Z` in every response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]
@@ -68,19 +72,24 @@ impl std::ops::Sub for Timestamp {
     }
 }
 
-/// Accepts RFC 3339 instants. Dates and times without an offset are read as UTC.
+/// Accepts RFC 3339 instants. Dates and times without an offset are read as UTC. Years and leap seconds that the database does not know
+/// are refused.
 impl FromStr for Timestamp {
     type Err = InvalidTimestamp;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        if let Ok(instant) = DateTime::parse_from_rfc3339(text) {
-            return Ok(instant.to_utc().into());
-        }
-        LOCAL_FORMATS
-            .iter()
-            .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
-            .or_else(|| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0))
-            .map(|local| local.and_utc().into())
+        let local = || {
+            LOCAL_FORMATS
+                .iter()
+                .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
+                .or_else(|| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0))
+        };
+        DateTime::parse_from_rfc3339(text)
+            .map(|instant| instant.to_utc())
+            .ok()
+            .or_else(|| Some(local()?.and_utc()))
+            .filter(|instant| YEARS.contains(&instant.year()) && instant.nanosecond() < NANOSECONDS)
+            .map(Self::from)
             .ok_or(InvalidTimestamp)
     }
 }
@@ -132,6 +141,26 @@ mod tests {
         }
         assert_eq!("2026-01-02".parse::<Timestamp>().unwrap().to_string(), "2026-01-02T00:00:00.000Z");
         assert!("yesterday".parse::<Timestamp>().is_err());
+    }
+
+    #[test]
+    fn refuses_times_that_the_database_does_not_know() {
+        for (text, is_known) in [
+            ("0000-01-01", true),
+            ("9999-12-31T23:59:59.999Z", true),
+            ("0000-01-01T00:00:00+14:00", false),
+            ("9999-12-31T23:59:59-14:00", false),
+            ("-0001-12-31", false),
+            ("+10000-01-01T00:00", false),
+            ("+262142-12-31", false),
+            ("2026-12-31T23:59:59.999Z", true),
+            ("2026-12-31T23:59:60Z", false),
+            ("2027-01-01T08:59:60.5+09:00", false),
+            ("2026-12-31T23:59:60", false),
+            ("2026-12-31 23:59:60.999", false),
+        ] {
+            assert_eq!(text.parse::<Timestamp>().is_ok(), is_known, "{text}");
+        }
     }
 
     #[test]

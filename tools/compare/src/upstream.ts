@@ -62,9 +62,10 @@ export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) =>
 export const createUpstreamServerAt = (port: number, fixtures: UpstreamFixture[]) => {
     const state = { requests: [] as string[], objects: new Map<string, StoredObject>() }
 
-    const findAnswer = (requestLine: string) => {
+    const findAnswer = async (requestLine: string) => {
         const fixture = fixtures.find(({ match }) => match.test(requestLine))
         if (!fixture) return undefined
+        await fixture.hold?.()
         return new Response(fixture.body, { status: fixture.status ?? 200, headers: fixture.headers ?? { 'content-type': 'application/json' } })
     }
 
@@ -74,7 +75,7 @@ export const createUpstreamServerAt = (port: number, fixtures: UpstreamFixture[]
         const prefix = url.searchParams.get('prefix')
         const target = [request.method, url.pathname, prefix ?? '', contentType, describeBody(body, contentType)].filter(Boolean).join(' ')
         state.requests = [...state.requests, target]
-        const answer = findAnswer(`${request.method} ${url.pathname}${url.search}`)
+        const answer = await findAnswer(`${request.method} ${url.pathname}${url.search}`)
         if (answer) return answer
 
         const key = decodeURIComponent(url.pathname)
@@ -108,7 +109,7 @@ export const createUpstreamServerAt = (port: number, fixtures: UpstreamFixture[]
             state.requests = [...state.requests, ...described]
             const requestLine = `${target}${text ? ` ${text}` : ''}`
             const token = request.headers.get('authorization')?.replace('Bearer ', '')
-            const answer = findAnswer(token ? `${requestLine}#${token}` : requestLine)
+            const answer = await findAnswer(token ? `${requestLine}#${token}` : requestLine)
             return answer ?? new Response(`예상하지 않은 외부 요청: ${target}`, { status: UNEXPECTED_UPSTREAM_STATUS })
         },
     })

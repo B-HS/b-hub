@@ -43,6 +43,8 @@ export type UpstreamFixture = {
     status?: number
     headers?: Record<string, string>
     body: string | Uint8Array<ArrayBuffer>
+    /** Keeps the answer back until this is done, so that something else can happen in the meantime. */
+    hold?: () => Promise<void>
 }
 
 export type MongoSeed = Record<string, Record<string, unknown>[]>

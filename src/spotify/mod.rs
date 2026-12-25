@@ -1,4 +1,5 @@
 mod account;
+mod admin;
 mod connect;
 mod key;
 mod player;
@@ -8,12 +9,13 @@ use std::{sync::Arc, time::Duration};
 
 use axum::body::Bytes;
 use moka::future::Cache;
-use sqlx::MySqlPool;
+use sqlx::{MySql, MySqlPool, Transaction};
 
 use crate::{PublicUrl, auth::ProviderCredentials, background::Background, console::Console, outbound::Outbound};
 
 pub use account::{AccountChanges, SpotifyAccount};
-pub use key::{KeySummary, NewCredential, WidgetTokenSummary};
+pub use admin::{AccountQuery, KeyQuery, OwnedAccount, OwnedKey, OwnedWidgetToken, WidgetTokenQuery};
+pub use key::{CreatedKey, CreatedWidgetToken, KeySummary, NewKey, NewWidgetToken, WidgetTokenSummary};
 pub use player::{Access, NowPlaying, Playlists};
 pub use widget::{Theme, ThemeQuery};
 
@@ -57,6 +59,15 @@ impl Spotify {
                 .time_to_live(COVER_LIFETIME)
                 .build(),
         }
+    }
+
+    /// Begins a transaction that the other requests of a user wait for. They would not notice the accounts and keys that it adds.
+    async fn begin_for(&self, user_id: &str) -> sqlx::Result<Transaction<'static, MySql>> {
+        let mut transaction = self.database.begin().await?;
+        sqlx::query!("SELECT id FROM user WHERE id = ? FOR UPDATE", user_id)
+            .fetch_one(&mut *transaction)
+            .await?;
+        Ok(transaction)
     }
 
     /// Whether accounts can be connected.
