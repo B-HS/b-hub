@@ -6,7 +6,7 @@ use sqlx::{FromRow, MySqlPool};
 use crate::{
     AppState,
     access::{Action, Resource, action, resource},
-    error::Result,
+    error::{AppError, Result},
     extract::{CurrentUser, Permitted, ValidQuery},
     listing::{Listing, Order, Paging, Until, first_page},
     response::Page,
@@ -31,8 +31,8 @@ struct RequestSummary {
     method: String,
     path: String,
     status_code: i32,
+    /// Only those who may look at users are told who they are, where they are, and what they use.
     user_id: Option<String>,
-    /// Only those who may look at users are told who they are and what they use.
     user_email: Option<String>,
     ip: Option<String>,
     user_agent: Option<String>,
@@ -67,12 +67,16 @@ async fn requests(
     State(database): State<MySqlPool>,
     ValidQuery(query): ValidQuery<RequestQuery>,
 ) -> Result<Page<RequestSummary>> {
+    let may_see_users = user.can(Resource::User, Action::Get);
+    if query.user_id.is_some() && !may_see_users {
+        return Err(AppError::Forbidden);
+    }
     let listing = Listing {
-        columns: if user.can(Resource::User, Action::Get) {
+        columns: if may_see_users {
             "log.id, log.method, log.path, log.status_code, log.user_id, user.email AS user_email, log.ip, log.user_agent, \
              log.duration_ms, log.error_code, log.created_at"
         } else {
-            "log.id, log.method, log.path, log.status_code, log.user_id, NULL AS user_email, log.ip, NULL AS user_agent, \
+            "log.id, log.method, log.path, log.status_code, NULL AS user_id, NULL AS user_email, NULL AS ip, NULL AS user_agent, \
              log.duration_ms, log.error_code, log.created_at"
         },
         from: "api_request_log AS log LEFT JOIN user ON user.id = log.user_id",

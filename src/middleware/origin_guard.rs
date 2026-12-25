@@ -43,6 +43,7 @@ impl Senders {
             ["api", "admin" | "logs", ..]
             | ["api", _, "admin", ..]
             | ["api", "metrics", "tokens" | "devices" | "logs" | "series", ..]
+            | ["api", "trender", "sources", "status"]
             | ["api", "weather", "keys", _, "limit"] => Self::Managers(&[]),
             _ if method.is_safe() => Self::Anyone,
             _ => Self::TrustedSites,
@@ -91,6 +92,7 @@ mod tests {
             "/api/logs/device-keys",
             "/api/metrics/tokens/1",
             "/api/metrics/series",
+            "/api/trender/sources/status",
             "/api/weather/keys/1/limit",
             "/api/blog/admin/users",
             "/api/blog/admin/users/1",

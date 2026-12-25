@@ -13,10 +13,13 @@ use crate::{
     time::Timestamp,
 };
 
+/// Bans that have run out stay in the database until the user signs in again.
+const ACTIVE_BAN: &str = "(user.banned IS TRUE AND (user.ban_expires IS NULL OR user.ban_expires >= NOW(3)))";
+
 /// Files take up space once they are stored. Uploads that were not finished within a day do not count any more.
 /// Whoever looks at the site as somebody else does not count as a visit of that user.
 const COLUMNS: &str = "user.id, user.email, user.name, user.image, COALESCE(user.role, 'user') AS roles, \
-    COALESCE(user.banned, FALSE) AS banned, user.ban_reason, user.ban_expires, user.timezone, user.storage_quota_bytes, \
+    (user.banned IS TRUE AND (user.ban_expires IS NULL OR user.ban_expires >= NOW(3))) AS banned, user.ban_reason, user.ban_expires, user.timezone, user.storage_quota_bytes, \
     (SELECT CAST(COALESCE(SUM(size_bytes), 0) AS SIGNED) FROM cloud_assets WHERE cloud_assets.user_id = user.id \
         AND (upload_status = 'ready' OR (upload_status IN ('preparing', 'uploading') AND updated_at >= NOW(3) - INTERVAL 1 DAY)) \
     ) AS storage_used_bytes, \
@@ -111,8 +114,8 @@ async fn users(
         .page(&database, Paging::new(query.page, query.limit), |users| {
             users.contains(&["user.email", "user.name"], query.q.as_deref());
             users.in_set("COALESCE(user.role, 'user')", query.role.as_deref());
-            users.when(query.banned == Some(true), "user.banned IS TRUE");
-            users.when(query.banned == Some(false), "user.banned IS NOT TRUE");
+            users.when(query.banned == Some(true), ACTIVE_BAN);
+            users.when(query.banned == Some(false), &format!("NOT {ACTIVE_BAN}"));
         })
         .await?;
     Ok(users)

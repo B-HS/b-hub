@@ -37,7 +37,7 @@ const TOO_MANY = 1_000_000
 const WRITING_ENDPOINTS = ENDPOINTS.filter(([, { method, access }]) => method !== 'GET' && access !== 'key')
 
 /** Routes that the original hides behind a wildcard or a file server, so that the document does not have them. All of them are public. */
-const UNDOCUMENTED = new Set(['GET /api/auth/callback/:', 'GET /icon/:', 'POST /manage/login/logout'])
+const UNDOCUMENTED = new Set(['GET /api/auth/callback/:', 'GET /api/image', 'GET /icon/:', 'POST /manage/login/logout'])
 const FIRST_SERVER_ERROR = 500
 const METHOD_NOT_ALLOWED = 405
 
