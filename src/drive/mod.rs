@@ -5,7 +5,7 @@ mod lifecycle;
 mod tiers;
 mod upload;
 
-use sqlx::{MySqlPool, error::DatabaseError};
+use sqlx::MySqlPool;
 
 use crate::{background::Background, storage::Storage};
 
@@ -32,8 +32,4 @@ impl Drive {
             google_drive,
         }
     }
-}
-
-fn is_duplicate(error: &sqlx::Error) -> bool {
-    error.as_database_error().is_some_and(DatabaseError::is_unique_violation)
 }

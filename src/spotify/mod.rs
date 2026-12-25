@@ -10,7 +10,7 @@ use axum::body::Bytes;
 use moka::future::Cache;
 use sqlx::MySqlPool;
 
-use crate::{PublicUrl, auth::ProviderCredentials, background::Background, outbound::Outbound};
+use crate::{PublicUrl, auth::ProviderCredentials, background::Background, console::Console, outbound::Outbound};
 
 pub use account::{AccountChanges, SpotifyAccount};
 pub use key::{KeySummary, NewCredential, WidgetTokenSummary};
@@ -29,6 +29,7 @@ pub struct Spotify {
     credentials: Option<Arc<ProviderCredentials>>,
     state_secret: Arc<str>,
     public_url: PublicUrl,
+    console: Console,
     /// Album covers as they are embedded in widgets, by address.
     covers: Cache<String, Bytes>,
 }
@@ -41,6 +42,7 @@ impl Spotify {
         credentials: Option<ProviderCredentials>,
         state_secret: &str,
         public_url: PublicUrl,
+        console: Console,
     ) -> Self {
         Self {
             database,
@@ -49,10 +51,17 @@ impl Spotify {
             credentials: credentials.map(Arc::new),
             state_secret: state_secret.into(),
             public_url,
+            console,
             covers: Cache::builder()
                 .max_capacity(MAX_CACHED_COVERS)
                 .time_to_live(COVER_LIFETIME)
                 .build(),
         }
+    }
+
+    /// Whether accounts can be connected.
+    #[allow(dead_code, reason = "the overview of a user uses it")]
+    pub fn is_configured(&self) -> bool {
+        self.credentials.is_some()
     }
 }

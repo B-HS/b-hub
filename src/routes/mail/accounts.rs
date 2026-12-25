@@ -1,37 +1,19 @@
-use axum::{
-    extract::{Query, State},
-    http::{StatusCode, header::LOCATION},
-    response::{IntoResponse, Response},
-};
-use serde::{Deserialize, Serialize};
+use axum::{extract::State, response::Response};
+use serde::Serialize;
 
 use super::{DELETED, Deleted, UPDATED, Updated};
 use crate::{
-    error::Result,
-    extract::{CurrentUser, Id, ValidJson},
+    error::{AppError, Result},
+    extract::{CurrentUser, Id, ValidJson, ValidQuery},
     mail::{AccountChanges, AccountOrder, Mail, MailAccount, NewAccount, TestResult},
     response::Success,
+    routes::connection::{CallbackQuery, ConnectQuery, redirect_to},
+    signed_state::requested_redirect,
 };
 
 #[derive(Serialize)]
 pub struct Created {
     id: i32,
-}
-
-#[derive(Deserialize)]
-pub struct ConnectQuery {
-    redirect: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct CallbackQuery {
-    code: Option<String>,
-    state: Option<String>,
-    error: Option<String>,
-}
-
-fn redirect_to(address: &str) -> Response {
-    (StatusCode::FOUND, [(LOCATION, address)]).into_response()
 }
 
 pub async fn list(CurrentUser(user): CurrentUser, State(mail): State<Mail>) -> Result<Success<Vec<MailAccount>>> {
@@ -79,13 +61,26 @@ pub async fn test(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Id(i
     mail.test_account(id, &user.id).await.map(Success)
 }
 
-pub async fn connect(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Query(query): Query<ConnectQuery>) -> Result<Response> {
+/// Browsers open this address themselves, so those who have to sign in first are sent somewhere where they can.
+pub async fn connect(user: Option<CurrentUser>, State(mail): State<Mail>, ValidQuery(query): ValidQuery<ConnectQuery>) -> Result<Response> {
+    let Some(CurrentUser(user)) = user else {
+        let address = mail.sign_in_to_connect(query.redirect).ok_or(AppError::Unauthorized)?;
+        return Ok(redirect_to(&address));
+    };
     let url = mail.authorization_url(user.id, query.redirect)?;
     Ok(redirect_to(url.as_str()))
 }
 
-pub async fn finish_connecting(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Query(query): Query<CallbackQuery>) -> Response {
-    let code = query.code.as_deref().filter(|code| !code.is_empty() && query.error.is_none());
-    let state = query.state.as_deref().filter(|state| !state.is_empty());
-    redirect_to(&mail.finish_connecting(&user.id, code, state).await)
+pub async fn finish_connecting(
+    user: Option<CurrentUser>,
+    State(mail): State<Mail>,
+    ValidQuery(query): ValidQuery<CallbackQuery>,
+) -> Result<Response> {
+    let address = match user {
+        Some(CurrentUser(user)) => mail.finish_connecting(&user.id, query.code(), query.state()).await,
+        None => mail
+            .sign_in_to_connect(requested_redirect(query.state()))
+            .ok_or(AppError::Unauthorized)?,
+    };
+    Ok(redirect_to(&address))
 }

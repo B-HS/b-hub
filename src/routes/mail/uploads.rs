@@ -6,7 +6,7 @@ use axum::{
 use super::{DELETED, Deleted};
 use crate::{
     error::{AppError, Result},
-    extract::{CurrentUser, Id},
+    extract::{CurrentUser, FormData, Id, Reason},
     mail::{Mail, StoredUpload, UploadedFile},
     response::Success,
 };
@@ -31,17 +31,17 @@ async fn read_form(mut multipart: Multipart) -> Result<Option<UploadedFile>, Mul
     Ok(file.map(|file| UploadedFile { is_inline, ..file }))
 }
 
-pub async fn upload(CurrentUser(user): CurrentUser, State(mail): State<Mail>, multipart: Multipart) -> Result<Success<StoredUpload>> {
-    let file = read_form(multipart)
+pub async fn upload(CurrentUser(user): CurrentUser, State(mail): State<Mail>, FormData(form): FormData) -> Result<Success<StoredUpload>> {
+    let file = read_form(form)
         .await
         .map_err(|error| {
             if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
                 AppError::MailUploadTooLarge
             } else {
-                AppError::ValidationError(error.body_text())
+                AppError::invalid(error.body_text())
             }
         })?
-        .ok_or_else(|| AppError::ValidationError("a file is required".to_owned()))?;
+        .ok_or_else(|| AppError::invalid_field("file", Reason::Required))?;
     mail.store_upload(&user.id, file).await.map(Success)
 }
 

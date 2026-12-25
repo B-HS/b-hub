@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::{
     AppState,
     error::{AppError, Result},
-    extract::{CurrentUser, ValidQuery, header},
+    extract::{CurrentUser, Reason, ValidQuery, header},
     response::Success,
     spotify::{Access, NowPlaying, Playlists, Spotify},
 };
@@ -44,9 +44,11 @@ impl FromRequestParts<AppState> for Access {
             return state.spotify.access_with_key(key).await;
         }
         let CurrentUser(user) = <CurrentUser as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
-        let invalid = |reason: &str| AppError::ValidationError(reason.to_owned());
-        let Query(query) = Query::<AccountQuery>::try_from_uri(&parts.uri).map_err(|rejection| invalid(&rejection.body_text()))?;
-        let account_id = query.account_id.ok_or_else(|| invalid("accountId is required"))?;
+        let Query(query) =
+            Query::<AccountQuery>::try_from_uri(&parts.uri).map_err(|_| AppError::invalid_field("accountId", Reason::InvalidFormat))?;
+        let account_id = query
+            .account_id
+            .ok_or_else(|| AppError::invalid_field("accountId", Reason::Required))?;
         state.spotify.access_as_user(account_id, &user.id).await
     }
 }

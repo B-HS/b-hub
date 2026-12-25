@@ -12,12 +12,14 @@ use crate::{
     badge::Badges,
     blog::Blog,
     calendar::Calendar,
+    console::Console,
     drive::{Drive, GoogleDrive},
     logs::Logs,
     mail::{Mail, MailConfig},
     metrics::Metrics,
     outbound::Outbound,
     pages::Csrf,
+    public_url::CaldavUrl,
     rate_limit::RateLimits,
     resume::Resumes,
     spotify::Spotify,
@@ -54,6 +56,8 @@ pub struct AppState {
     pub limits: Arc<RateLimits>,
     pub csrf: Csrf,
     pub public_url: PublicUrl,
+    pub caldav_url: CaldavUrl,
+    pub console: Console,
     pub badges: Badges,
     pub blog: Blog,
     pub calendar: Calendar,
@@ -77,21 +81,26 @@ pub struct UploadServer {
     pub secret: Option<String>,
 }
 
+/// Prepares connections to the database, which are opened when they are needed.
+fn connect(database_url: &str) -> sqlx::Result<MySqlPool> {
+    MySqlPoolOptions::new()
+        .max_connections(MAX_DATABASE_CONNECTIONS)
+        .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT)
+        .test_before_acquire(false)
+        .before_acquire(|connection, metadata| {
+            Box::pin(async move {
+                if metadata.idle_for > TRUSTED_IDLE_TIME {
+                    connection.ping().await?;
+                }
+                Ok(true)
+            })
+        })
+        .connect_lazy(database_url)
+}
+
 impl AppState {
     pub async fn new(config: Config) -> Result<Self, StartError> {
-        let database = MySqlPoolOptions::new()
-            .max_connections(MAX_DATABASE_CONNECTIONS)
-            .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT)
-            .test_before_acquire(false)
-            .before_acquire(|connection, metadata| {
-                Box::pin(async move {
-                    if metadata.idle_for > TRUSTED_IDLE_TIME {
-                        connection.ping().await?;
-                    }
-                    Ok(true)
-                })
-            })
-            .connect_lazy(&config.database_url)?;
+        let database = connect(&config.database_url)?;
         let background = Background::default();
         let outbound = Outbound::new(config.stand_in);
         let storage = Storage::new(config.storage, config.storage_public_url, outbound.clone());
@@ -102,6 +111,8 @@ impl AppState {
             config.google_drive_root_folder_id,
         );
         let public_url = PublicUrl::new(&config.base_url);
+        let caldav_url = CaldavUrl::new(config.caldav_public_url.as_ref().unwrap_or(&config.base_url));
+        let console = Console::new(config.console_url);
         let logs = Logs::new(database.clone(), background.clone(), outbound.clone(), config.discord_webhook_url);
         let ai = Ai::new(
             database.clone(),
@@ -121,6 +132,7 @@ impl AppState {
                 encryption_secret: config.mail_encryption_key.as_deref(),
                 state_secret: &config.auth_secret,
                 public_url: public_url.clone(),
+                console: console.clone(),
             },
         );
         let spotify = Spotify::new(
@@ -130,6 +142,7 @@ impl AppState {
             config.spotify,
             &config.auth_secret,
             public_url.clone(),
+            console.clone(),
         );
         let csrf = Csrf::new(&config.auth_secret);
         let auth_config = AuthConfig {
@@ -138,6 +151,7 @@ impl AppState {
             cookie_domain: config.cookie_domain,
             trusted_domains: TRUSTED_DOMAINS.map(str::to_owned).to_vec(),
             trusted_origins: config.trusted_origins,
+            console: console.clone(),
             github: config.github,
             google: config.google,
         };
@@ -164,6 +178,8 @@ impl AppState {
             csrf,
             spotify,
             public_url,
+            caldav_url,
+            console,
             calendar: Calendar::new(database.clone(), background.clone()),
             badges: Badges::new(outbound.clone()),
             blog: Blog::new(database.clone(), background.clone(), storage.clone()),

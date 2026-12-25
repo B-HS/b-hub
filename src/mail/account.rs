@@ -76,10 +76,10 @@ pub struct NewAccount {
 #[garde(allow_unvalidated)]
 pub struct AccountChanges {
     #[serde(default)]
-    #[garde(custom(at_most::<100>))]
+    #[garde(inner(length(chars, max = 100)))]
     display_name: Patch<String>,
     #[serde(default)]
-    #[garde(custom(at_most::<10_000>))]
+    #[garde(inner(length(chars, max = 10_000)))]
     signature: Patch<String>,
     is_active: Option<bool>,
 }
@@ -102,13 +102,6 @@ pub struct TestResult {
 fn public_host(host: &str, _: &()) -> garde::Result {
     if !host.is_empty() && !public_host::is_public(host) {
         return Err(garde::Error::new("hosts of internal networks are not allowed"));
-    }
-    Ok(())
-}
-
-fn at_most<const MAX: usize>(text: &Patch<String>, _: &()) -> garde::Result {
-    if text.value().is_some_and(|text| text.chars().count() > MAX) {
-        return Err(garde::Error::new(format!("at most {MAX} characters are allowed")));
     }
     Ok(())
 }

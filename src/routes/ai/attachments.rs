@@ -7,7 +7,7 @@ use super::{DELETED, Deleted};
 use crate::{
     ai::{Ai, StoredAttachment, UploadedImage},
     error::{AppError, Result},
-    extract::{CurrentUser, Id},
+    extract::{CurrentUser, FormData, Id, Reason},
     response::Success,
 };
 
@@ -24,17 +24,17 @@ async fn read_image(mut multipart: Multipart) -> Result<Option<UploadedImage>, M
     Ok(None)
 }
 
-pub async fn upload(CurrentUser(user): CurrentUser, State(ai): State<Ai>, multipart: Multipart) -> Result<Success<StoredAttachment>> {
-    let image = read_image(multipart)
+pub async fn upload(CurrentUser(user): CurrentUser, State(ai): State<Ai>, FormData(form): FormData) -> Result<Success<StoredAttachment>> {
+    let image = read_image(form)
         .await
         .map_err(|error| {
             if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
                 AppError::AiAttachmentTooLarge
             } else {
-                AppError::ValidationError(error.body_text())
+                AppError::invalid(error.body_text())
             }
         })?
-        .ok_or_else(|| AppError::ValidationError("a file is required".to_owned()))?;
+        .ok_or_else(|| AppError::invalid_field("file", Reason::Required))?;
     ai.store_attachment(&user.id, image).await.map(Success)
 }
 

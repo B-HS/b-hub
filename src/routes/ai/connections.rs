@@ -1,4 +1,4 @@
-use axum::extract::{Path, State};
+use axum::extract::State;
 
 use super::{DELETED, Deleted};
 use crate::{
@@ -38,14 +38,10 @@ fn parse_provider(name: &str) -> Result<ProviderName> {
     name.parse().map_err(|_| AppError::AiProviderNotFound)
 }
 
-pub async fn models(CurrentUser(user): CurrentUser, State(ai): State<Ai>, Path(provider): Path<String>) -> Result<Success<Vec<Model>>> {
+pub async fn models(CurrentUser(user): CurrentUser, State(ai): State<Ai>, Id(provider): Id<String>) -> Result<Success<Vec<Model>>> {
     ai.models(&user.id, parse_provider(&provider)?).await.map(Success)
 }
 
-pub async fn refresh_models(
-    CurrentUser(user): CurrentUser,
-    State(ai): State<Ai>,
-    Path(provider): Path<String>,
-) -> Result<Success<Vec<Model>>> {
+pub async fn refresh_models(CurrentUser(user): CurrentUser, State(ai): State<Ai>, Id(provider): Id<String>) -> Result<Success<Vec<Model>>> {
     ai.refresh_models(&user.id, parse_provider(&provider)?).await.map(Success)
 }

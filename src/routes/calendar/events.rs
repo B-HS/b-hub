@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::{
     calendar::{Calendar, CalendarEvent, EventContent, EventStatus, Recurrence, Transparency},
     error::{AppError, Result},
-    extract::{CurrentUser, Id, Patch, ValidJson, ValidQuery},
+    extract::{CurrentUser, Id, Patch, Reason, ValidJson, ValidQuery},
     response::Success,
     time::Timestamp,
 };
@@ -49,7 +49,7 @@ pub struct NewEvent {
     description: Option<String>,
     #[garde(inner(length(chars, max = 500)))]
     location: Option<String>,
-    #[garde(inner(custom(is_valid_rule)))]
+    #[garde(dive)]
     rrule: Option<Recurrence>,
     status: Option<EventStatus>,
     transp: Option<Transparency>,
@@ -72,12 +72,12 @@ pub struct EventReplacement {
     is_all_day: Option<bool>,
     description: Patch<String>,
     location: Patch<String>,
-    #[garde(custom(is_valid_rule_change))]
+    #[garde(dive)]
     rrule: Patch<Recurrence>,
     exdate: Patch<Vec<String>>,
     status: Patch<EventStatus>,
     transp: Patch<Transparency>,
-    #[garde(custom(is_valid_priority_change))]
+    #[garde(inner(range(min = 0, max = 9)))]
     priority: Patch<i8>,
     categories: Patch<Vec<String>>,
     color: Patch<String>,
@@ -110,7 +110,7 @@ pub struct EventForm {
     priority: Option<i8>,
     categories: Option<Vec<String>>,
     color: Option<String>,
-    #[garde(inner(custom(is_valid_rule)))]
+    #[garde(dive)]
     rrule: Option<Recurrence>,
 }
 
@@ -132,11 +132,11 @@ pub struct EventFormChanges {
     location: Patch<String>,
     status: Patch<EventStatus>,
     transp: Patch<Transparency>,
-    #[garde(custom(is_valid_priority_change))]
+    #[garde(inner(range(min = 0, max = 9)))]
     priority: Patch<i8>,
     categories: Patch<Vec<String>>,
     color: Patch<String>,
-    #[garde(custom(is_valid_rule_change))]
+    #[garde(dive)]
     rrule: Patch<Recurrence>,
 }
 
@@ -151,28 +151,10 @@ fn clock_time<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Naive
     Option::<String>::deserialize(deserializer)?.map(parse).transpose()
 }
 
-fn is_valid_rule(rule: &Recurrence, _: &()) -> garde::Result {
-    if rule.is_valid() {
-        Ok(())
-    } else {
-        Err(garde::Error::new("the recurrence rule is invalid"))
-    }
-}
-
-fn is_valid_rule_change(rule: &Patch<Recurrence>, context: &()) -> garde::Result {
-    rule.value().map_or(Ok(()), |rule| is_valid_rule(rule, context))
-}
-
-fn is_valid_priority_change(priority: &Patch<i8>, _: &()) -> garde::Result {
-    match priority.value() {
-        Some(priority) if !(0..=9).contains(priority) => Err(garde::Error::new("the priority must be between 0 and 9")),
-        _ => Ok(()),
-    }
-}
-
-fn check_order(start: Timestamp, end: Timestamp) -> Result<()> {
+/// Blames the field that contains the end when it lies before the start.
+fn check_order(field: &str, start: Timestamp, end: Timestamp) -> Result<()> {
     if end < start {
-        return Err(AppError::ValidationError("an event cannot end before it begins".to_owned()));
+        return Err(AppError::invalid_field(field, Reason::BeforeStart));
     }
     Ok(())
 }
@@ -431,7 +413,7 @@ pub async fn create(
     State(calendar): State<Calendar>,
     ValidJson(event): ValidJson<NewEvent>,
 ) -> Result<(StatusCode, Success<EventDetail>)> {
-    check_order(event.dtstart, event.dtend)?;
+    check_order("dtend", event.dtstart, event.dtend)?;
     calendar.check_group(&user.id, event.group_id.as_deref()).await?;
     let event = calendar.create_event(&user.id, event.into()).await?;
     Ok((StatusCode::CREATED, Success(event.into())))
@@ -443,7 +425,7 @@ pub async fn create_from_form(
     ValidJson(form): ValidJson<EventForm>,
 ) -> Result<(StatusCode, Success<EventView>)> {
     let content = EventContent::from(form);
-    check_order(content.dtstart, content.dtend)?;
+    check_order("endDate", content.dtstart, content.dtend)?;
     calendar.check_group(&user.id, content.group_id.as_deref()).await?;
     let event = calendar.create_event(&user.id, content).await?;
     Ok((StatusCode::CREATED, Success(event.into())))
@@ -456,7 +438,7 @@ pub async fn replace(
     ValidJson(replacement): ValidJson<EventReplacement>,
 ) -> Result<Success<EventDetail>> {
     if let Some((start, end)) = replacement.dtstart.zip(replacement.dtend) {
-        check_order(start, end)?;
+        check_order("dtend", start, end)?;
     }
     let current = calendar.event(&user.id, &uid).await?;
     calendar
@@ -477,7 +459,7 @@ pub async fn update(
     let has_both_dates = changes.start_date.is_some() && changes.end_date.is_some();
     let content = changes.apply_to(current.content.clone());
     if has_both_dates {
-        check_order(content.dtstart, content.dtend)?;
+        check_order("endDate", content.dtstart, content.dtend)?;
     }
     Ok(Success(calendar.update_event(&user.id, current, content).await?.into()))
 }

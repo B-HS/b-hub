@@ -47,6 +47,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | `/docs`, `/swagger` | 운영에 공개돼 있음 | 없음 | 원본 코드의 의도는 운영 비공개 |
 | `localhost` Origin | 운영에서 허용됨 | 거부 | 원본 코드의 의도는 개발 전용 |
 | 오류 응답의 `details` | 운영에서 노출될 수 있음 | 없음 | 원본 코드의 의도는 개발 전용. 사유는 로그에만 남긴다 |
+| 오류 응답의 `fields`, `existing` | 없음 | 틀린 값의 경로, 이유 이름, 한도와 이미 있는 파일만 알린다 | 화면이 틀린 칸을 가리킬 수 있게 한다. 보낸 값과 내부 문구는 넣지 않는다 |
 
 도메인별로 다르게 만든 동작:
 
@@ -56,11 +57,26 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 공통 | 요청 한도를 본문 검증보다 먼저 센다. 실패한 요청도 한도에 들어간다 | 검사 순서를 미들웨어 → 가드 → 핸들러로 통일 |
 | 공통 | 너무 큰 본문은 413 `PAYLOAD_TOO_LARGE` | 원본은 플랫폼이 평문으로 거절 |
 | 공통 | API 키의 마지막 사용 시각은 5분 단위로 기록 | 요청마다 쓰지 않기 위해 |
+| 공통 | 쿠키가 있는 쓰기 요청은 신뢰하는 출처에서만 받는다. 역할로 여는 관리 기능은 읽기도 `gumyo.net` 에서만 받는다. 블로그가 직접 부르는 것(`/api/blog/admin`, `/api/blog/images`, 글·카테고리·태그·메시지 쓰기)은 블로그, `PATCH /api/resume/web` 은 이력서 사이트에서도 받는다. 사용자를 보고 지우는 `/api/blog/admin/users` 는 블로그에서도 받지 않는다. `TRUSTED_ORIGINS` 에 적은 출처에서는 로그인하고 본인의 것만 다룬다. `COOKIE_DOMAIN` 이 빈 로컬에서만 그 출처가 블로그와 이력서 사이트를 대신한다. `Origin` 이나 쿠키가 없는 요청에는 적용하지 않는다 | 다른 사이트가 로그인한 사용자의 쿠키로 요청하지 못하게 한다 |
+| 공통 | 쿠키가 있으면 JSON 본문의 형식이 `application/json` 이어야 한다. 아니면 400 이고, `/api/auth` 는 원본처럼 415 다. 본문이 없는 요청에는 적용하지 않는다 | 위와 같다 |
+| 공통 | 로그인한 응답, 쿠키를 주는 응답, 관리 경로의 응답은 `private, no-store` | 원본은 본인 데이터에도 `public` 이 붙는다 |
+| 공통 | 429 에 `Retry-After` 를 붙인다. 최근 24시간을 세는 키와 토큰의 한도에는 없다. 댓글의 분당 한도와 하루 한도를 모두 넘기면 더 오래 기다리는 쪽의 머리글을 준다 | 화면이 기다릴 시간을 안내한다 |
+| 공통 | 파일 양식이 아닌 업로드, UTF-8 이 아닌 경로, 되풀이된 쿼리의 400 도 오류 봉투로 준다. `/api/auth` 는 전처럼 평문이다 | 전에는 평문이라 화면이 JSON 으로 읽지 못했다 |
+| 공통 | 실패 기록의 `details` 에 `userId` 를 남긴다 | 사용자별로 실패를 찾는다 |
+| 공통 | 36자를 넘는 `x-correlation-id` 는 기록하지 않고, 접속 주소는 45자까지만 기록한다 | 열에 들어가지 않는 머리글을 보내면 실패 기록이 통째로 사라졌다. 기기가 기록을 보낼 때는 500 이었다 |
+| 공통 | 본문과 쿼리의 검증 실패는 틀린 칸과 이유만 기록하고 보낸 값은 남기지 않는다 | 모양이 틀린 비밀번호와 키가 기록에 남지 않게 한다 |
 | 인증 | 이메일·비밀번호 로그인, 비밀번호 재설정, 이메일 변경, 탈퇴 경로는 404 | 원본 설정에서 꺼져 있어 실패만 하는 경로다 |
 | 인증 | 관리자가 비밀번호를 정하는 요청은 400 `EMAIL_PASSWORD_DISABLED` | 비밀번호로 로그인할 수 없으므로 쓰지 못할 값을 저장하지 않는다 |
 | 인증 | 정의된 역할만 줄 수 있다 | 원본은 아무 문자열이나 역할로 저장한다 |
 | 인증 | `/api/auth/token` 의 목록·발급이 동작한다 | 원본은 better-auth 가 먼저 받아 항상 404 |
+| 인증 | 세션은 `get-session` 에서만 연장한다 | 원본은 다른 API 도 연장하지만 쿠키를 다시 주지 않아 브라우저의 쿠키가 먼저 끝난다. 관리 화면의 "최근 접속" 은 하루 단위로만 바뀐다 |
+| 인증 | `get-session` 에 `permissions` 와 `timezone` 이 있다 | 화면이 역할 이름을 비교하지 않게 한다 |
+| 인증 | `CONSOLE_URL` 이 있으면 돌아갈 곳이 없는 로그인과 실패를 그 화면으로 보낸다. 메일과 Spotify 연결도 같고, 연결 중에 로그인이 끊기면 401 대신 로그인 화면으로 보낸다. 그 화면으로 돌아가는 주소에는 이메일과 Spotify 사용자 ID 를 싣지 않는다. 우리 도메인이 아닌 시험 주소여도 CORS 를 허용하고 돌아갈 곳으로 받는다 | 관리 화면을 `gumyo.net` 으로 옮긴다. 값이 없으면 전과 같다 |
+| 인증 | 돌아갈 주소에 든 한글과 제어 문자는 퍼센트 문자로 바꿔 보낸다. 로그인, 메일 연결, Spotify 연결이 같다 | 전에는 로그인을 마친 뒤 400 이 나거나 갈 곳 없는 302 가 나갔다 |
 | 블로그 | 이미지 업로드 완료를 업로드 서버 키 없이 부르면 401 | 가드 순서 |
+| 블로그 | 있는 이름으로 태그나 카테고리를 만들면 새로 만들지 않고 그 항목을 준다. 대소문자만 다르면 같은 이름이고, `バス` 와 `パス`, `cafe` 와 `café` 처럼 탁점이나 악센트가 다르면 다른 이름이다(`utf8mb4_0900_as_ci`). 이 규칙에서는 히라가나와 가타카나, `①` 과 `1` 도 같은 이름이다. 숨긴 카테고리면 숨긴 채로 `isHide: true` 를 준다 | 이름이 겹치지 않게 유일 제약을 건다. 운영에는 열의 조합 규칙을 바꾼 뒤에 제약을 건다. 순서가 바뀌면 탁점만 다른 이름을 만들 때 500 이 난다. 원본 블로그 편집기는 `isHide: true` 를 받지 못해 숨긴 이름이면 만들지 못했다고 알린다 |
+| 블로그 | 블로그와 `gumyo.net` 이 아닌 사이트에서 읽으면 편집자와 관리자에게도 방문자용 응답을 준다. 초안, 예약 글, 숨긴 글, 남의 비밀 댓글, 쓰지 않는 태그가 빠진다. 본인의 비밀 댓글은 보인다 | 다른 사이트가 로그인한 편집자의 쿠키로 공개하지 않은 글을 읽지 못하게 한다 |
+| 블로그 | 글의 태그는 id 순서다 | 태그 이름에 유일 제약을 걸면 DB 가 읽는 색인에 따라 순서가 바뀐다 |
 | 캘린더 | `isAllDay` 와 `exdate` 를 보내지 않으면 기존 값을 유지 | 원본은 지운다. Calendar 앱에서 종일 일정의 그룹만 옮기면 시간 일정으로 바뀌던 문제가 사라진다 |
 | 캘린더 | `sequence` 는 127 에서 멈춘다. 동기화는 토큰 뒤에 바뀐 일정만 돌려준다 | 원본은 컬럼 범위를 넘으면 500, 토큰과 무관하게 전부 반환 |
 | 캘린더 | ICS·CalDAV 로 내보낼 때 반복 종료 시각을 UTC 로 바꾸고, 제외한 회차에 시간대를 붙인다 | 원본은 사용자 시간대의 시각을 그대로 UTC 라고 적어 CalDAV 로 오갈 때마다 종료 시각이 9시간씩 늘어난다 |
@@ -103,7 +119,9 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | --- | --- |
 | `src/middleware` | CORS, 보안 헤더, 실패 요청 기록 |
 | `src/access.rs` | 역할과 권한의 정의 |
-| `src/extract` | 가드(`CurrentUser`, `Permitted<자원, 동작>`)와 입력 검증(`ValidJson`). axum extractor 라서 핸들러 인자 순서가 곧 검사 순서다 |
+| `src/listing.rs` | 목록의 조건, 정렬, 쪽 나누기. API 와 화면이 함께 쓴다 |
+| `src/console.rs` | `gumyo.net` 에 있는 관리 화면의 주소와, 계정을 연결한 뒤 돌아갈 곳 |
+| `src/extract` | 가드(`CurrentUser`, `Permitted<자원, 동작>`)와 입력 검증(`ValidJson`). axum extractor 라서 핸들러 인자 순서가 곧 검사 순서다. `flatten` 과 `tag` 를 쓴 형은 틀린 값의 위치를 잃으므로, 두 형을 합친 본문은 `ValidParts`, 종류에 따라 모양이 다른 부분은 `read_part` 로 읽는다 |
 | `src/routes` | 경로와 핸들러. 입력을 읽고 도메인 모듈을 부른 뒤 응답 모양으로 바꾼다 |
 | `src/pages` | 서버가 그리는 화면. 틀·양식·표는 공용이고 `admin/`, `manage/` 에 화면별 파일이 있다 |
 | `src/{ai,blog,calendar,drive,logs,mail,metrics,resume,spotify,weather}` | 도메인 로직과 SQL |
@@ -141,6 +159,8 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 | `bun run browser` | 실제 앱을 빌드해 브라우저로 조작한 결과. 화면, DB, 메일 서버, 밖으로 나간 요청을 함께 본다. 아래 "브라우저 시험" 참고 |
 | `bun run consumers` | `bblog`, `Storage`, `Calendar`, `mail` 의 API 함수를 그대로 실행한 결과와 브라우저의 CORS 검사 |
 
+원본에 없는 API 는 `bun run api` 로 시험한다. 원본을 쓰지 않으며 `check` 에 들어 있지 않다. MySQL 컨테이너 `hub-admin-mysql`(포트 23326)과 `cargo build` 가 먼저 필요하고, 다른 DB 는 `HUB_API_MYSQL_CONTAINER` 와 `HUB_API_MYSQL_PORT` 로 정한다. 동시에 돌릴 때는 `HUB_API_SLOT` 에 서로 다른 번호를 준다. 새 경로의 권한과 남의 자원 시험은 `src/endpoints/<도메인>.ts` 에 적은 목록으로 실행한다. 라우터에 있는 경로가 이 목록과 `docs/memory/endpoint-permissions.md` 어디에도 없으면 실패한다. 경로를 읽는 `src/rust-routes.ts` 는 경로를 문자열로 적은 `.route`, `.nest`, `.merge` 만 안다. 로그인한 본인이 쓰는 경로에는 모두 남의 것을 부르는 요청(`foreign`)을 적는다. 매개변수가 없는 목록은 자기 주소와 `status: 200` 을 적으면 관리자의 것이 섞여 나오는지 확인한다. 누구의 것도 보이거나 바꾸지 않는 경로만 `none` 을 적는다. 주인에게는 같은 요청이 통해야 하고, 시험 환경에 없는 서버 때문에 주인도 거절되면 `ownerIsRefused` 에 이유를 적는다. 응답에 `pagination` 이 있는 경로는 `page=0`, `limit=0`, 너무 큰 `limit` 을 거절하는지 자동으로 확인한다. 가짜 저장소는 진짜처럼 동작하고, `useHub` 의 `upstream` 에 `/r2/` 주소의 응답을 적으면 그것을 준다. 저장소가 실패할 때를 이렇게 시험한다.
+
 ### 브라우저 시험
 
 `bun run browser [앱 이름...] [--only=시나리오 이름 일부] [--origin]`. `--origin` 은 같은 시나리오를 원본 서버로 돌린다. 실패를 Rust 탓으로 볼지 앱의 원래 동작으로 볼지 이것으로 가린다.
@@ -165,9 +185,9 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 
 ### 환경변수
 
-값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
+값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 로컬이 아니면 비우지 않는다. 비우면 `TRUSTED_ORIGINS` 에 적은 출처가 블로그와 이력서를 관리할 수 있다. `CONSOLE_URL`(관리 화면의 주소), `CALDAV_PUBLIC_URL`(구독 주소의 앞부분), `MAX_UPLOAD_SIZE_BYTES`(업로드 상한, 기본 10GiB)도 새 값이고 모두 비워도 된다. 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
 
-`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KMA_API_KEY`, `MAIL_ENCRYPTION_KEY`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
+`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KMA_API_KEY`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
 
 ### 배포 구성 (Lightsail)
 

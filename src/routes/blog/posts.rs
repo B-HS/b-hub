@@ -1,30 +1,44 @@
 use std::sync::Arc;
 
 use axum::{
+    Router,
     extract::{Request, State},
     http::{
         HeaderValue,
         header::{CACHE_CONTROL, CONTENT_TYPE},
     },
-    middleware::Next,
+    middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
+    routing::{get, post, put},
 };
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    AppState,
     access::{Action, Resource, action, resource},
     blog::{
-        Audience, Blog, ContentRevision, DiscardedDraft, FeedPost, NewPost, PostChanges, PostDetail, PostFilter, PostItem, Publication,
-        SavedDraft, StoredDraft, UnpublishedPost, WrittenPost,
+        Audience, BasedOn, Blog, DiscardedDraft, EditedContent, FeedPost, NewPost, PostChanges, PostContent, PostDetail, PostFilter,
+        PostItem, Publication, StoredDraft, UnpublishedPost, WrittenPost,
     },
     error::Result,
-    extract::{CurrentUser, ForwardedFor, Id, Permitted, ValidJson, ValidQuery},
+    extract::{CurrentUser, ForwardedFor, Id, Permitted, ValidJson, ValidParts, ValidQuery},
     rate_limit::RateLimits,
     response::{Page, Success},
 };
 
 const SEARCH_PATH: &str = "blog:search";
+
+pub fn router(state: AppState) -> Router<AppState> {
+    Router::new()
+        .route("/posts", get(list).layer(from_fn_with_state(state, limit_searches)).post(create))
+        .route("/posts/feed", get(feed))
+        .route("/posts/{id}", get(show).put(update))
+        .route("/posts/{id}/thumbnail", get(cover))
+        .route("/posts/{id}/draft", put(save_draft).delete(discard_draft))
+        .route("/posts/{id}/publish", post(publish))
+        .route("/posts/{id}/unpublish", post(unpublish))
+}
 
 #[derive(Deserialize, Validate)]
 pub struct FeedQuery {
@@ -109,9 +123,9 @@ pub async fn save_draft(
     _: Permitted<resource::Post, action::Write>,
     State(blog): State<Blog>,
     Id(id): Id,
-    ValidJson(draft): ValidJson<SavedDraft>,
+    ValidParts(content, based_on): ValidParts<PostContent, BasedOn>,
 ) -> Result<Success<StoredDraft>> {
-    blog.save_draft(id, draft).await.map(Success)
+    blog.save_draft(id, content, &based_on).await.map(Success)
 }
 
 pub async fn discard_draft(
@@ -126,18 +140,18 @@ pub async fn publish(
     _: Permitted<resource::Post, action::Write>,
     State(blog): State<Blog>,
     Id(id): Id,
-    ValidJson(publication): ValidJson<Publication>,
+    ValidParts(publication, based_on): ValidParts<Publication, BasedOn>,
 ) -> Result<Success<WrittenPost>> {
-    blog.publish_post(id, publication).await.map(Success)
+    blog.publish_post(id, publication, &based_on).await.map(Success)
 }
 
 pub async fn unpublish(
     _: Permitted<resource::Post, action::Write>,
     State(blog): State<Blog>,
     Id(id): Id,
-    ValidJson(content): ValidJson<ContentRevision>,
+    ValidParts(content, based_on): ValidParts<EditedContent, BasedOn>,
 ) -> Result<Success<UnpublishedPost>> {
-    blog.unpublish_post(id, content).await.map(Success)
+    blog.unpublish_post(id, content, &based_on).await.map(Success)
 }
 
 /// The picture that other sites show next to a link to a post.

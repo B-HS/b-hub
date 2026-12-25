@@ -1,5 +1,6 @@
 use axum::{body::Bytes, http::header::CONTENT_TYPE};
 use base64::{Engine, prelude::BASE64_STANDARD};
+use garde::Validate;
 use serde::Deserialize;
 
 use super::{
@@ -27,8 +28,9 @@ pub struct Theme {
     accent: String,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Validate)]
 #[serde(default)]
+#[garde(allow_unvalidated)]
 pub struct ThemeQuery {
     radius: String,
     bg: String,

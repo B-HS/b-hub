@@ -1,5 +1,7 @@
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
-use strum::EnumString;
+use strum::{EnumString, IntoEnumIterator};
 
 /// Connects a type to the value it stands for, so that handlers can name permissions in their signatures.
 pub trait Stands<T> {
@@ -167,6 +169,15 @@ pub fn allows(roles: Option<&str>, resource: Resource, action: Action) -> bool {
         .any(|role| role.allows(resource, action))
 }
 
+/// Lists what somebody with these roles may do, as the names of actions by resource.
+pub fn permissions(roles: Option<&str>) -> BTreeMap<&'static str, Vec<&'static str>> {
+    let permitted = Resource::iter().map(|resource| {
+        let actions = resource.actions().iter().filter(|action| allows(roles, resource, **action));
+        (resource.into(), actions.map(Into::into).collect())
+    });
+    permitted.filter(|(_, actions): &(_, Vec<_>)| !actions.is_empty()).collect()
+}
+
 /// Checks several permissions that a client names, as lists of actions by resource. Asking for nothing is refused.
 pub fn allows_all(roles: Option<&str>, permissions: &Map<String, Value>) -> bool {
     let mut requested = permissions
@@ -187,7 +198,6 @@ pub fn allows_all(roles: Option<&str>, permissions: &Map<String, Value>) -> bool
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use strum::IntoEnumIterator;
 
     use super::*;
 
@@ -223,6 +233,34 @@ mod tests {
             assert_eq!(allows(Some(role), resource, action), expected, "{role} {resource:?} {action:?}");
         }
         assert!(!allows(None, Resource::Dashboard, Action::Read));
+    }
+
+    #[test]
+    fn lists_exactly_what_is_permitted() {
+        for roles in [
+            None,
+            Some("user"),
+            Some("editor"),
+            Some("operator"),
+            Some("admin"),
+            Some("admin,editor"),
+            Some("king"),
+        ] {
+            let permissions = permissions(roles);
+            for resource in Resource::iter() {
+                for action in Action::iter() {
+                    let (name, action_name): (&str, &str) = (resource.into(), action.into());
+                    let is_listed = permissions.get(name).is_some_and(|actions| actions.contains(&action_name));
+                    assert_eq!(is_listed, allows(roles, resource, action), "{roles:?} {name} {action_name}");
+                }
+            }
+        }
+        assert!(permissions(None).is_empty());
+        assert!(permissions(Some("user,king")).is_empty());
+        assert_eq!(permissions(Some("editor"))["post"], ["read", "write", "delete"]);
+        assert_eq!(permissions(Some("editor,operator"))["device-key"], ["read", "write", "delete"]);
+        assert!(!permissions(Some("editor")).contains_key("log"));
+        assert!(permissions(Some("admin"))["user"].contains(&"set-role"));
     }
 
     #[test]

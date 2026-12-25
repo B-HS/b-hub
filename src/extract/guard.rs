@@ -5,10 +5,11 @@ use axum::{
     http::request::Parts,
 };
 
+use super::Actor;
 use crate::{
     AppState,
     access::{self, Action, Resource, Stands},
-    auth::User,
+    auth::{SessionWithUser, User},
     error::{AppError, Result},
 };
 
@@ -18,8 +19,16 @@ use crate::{
 #[derive(Clone)]
 pub struct CurrentUser(pub User);
 
+/// The signed-in user together with the session that the request was made with.
+#[allow(dead_code, reason = "the sessions of a user use it")]
+pub struct CurrentSession(pub SessionWithUser);
+
 /// Proof that the request was made by somebody who may do something, as in `Permitted<resource::Post, action::Write>`.
 pub struct Permitted<R, A>(PhantomData<(R, A)>);
+
+/// Marks requests from pages that may not see what a role adds to an answer. Whoever sent them only counts as a user.
+#[derive(Clone, Copy)]
+pub struct WithoutRole;
 
 impl CurrentUser {
     pub fn can(&self, resource: Resource, action: Action) -> bool {
@@ -34,8 +43,24 @@ impl OptionalFromRequestParts<AppState> for CurrentUser {
         if let Some(user) = parts.extensions.get::<Self>() {
             return Ok(Some(user.clone()));
         }
-        let session = state.auth.session(&parts.headers).await?;
-        Ok(session.map(|session| Self(session.user)))
+        let Some(SessionWithUser { mut user, .. }) = state.auth.session(&parts.headers).await? else {
+            return Ok(None);
+        };
+        Actor::identify(&parts.extensions, &user);
+        if parts.extensions.get::<WithoutRole>().is_some() {
+            user.role = None;
+        }
+        Ok(Some(Self(user)))
+    }
+}
+
+impl FromRequestParts<AppState> for CurrentSession {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        let session = state.auth.session(&parts.headers).await?.ok_or(AppError::Unauthorized)?;
+        Actor::identify(&parts.extensions, &session.user);
+        Ok(Self(session))
     }
 }
 

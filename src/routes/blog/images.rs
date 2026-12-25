@@ -1,13 +1,17 @@
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::{
+    Router,
+    extract::State,
+    routing::{delete, get, post},
+};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
 use uuid::Uuid;
 
 use crate::{
-    UploadServer,
+    AppState, UploadServer,
     access::{action, resource},
     blog::{UploadToken, UploadTokens, image_key},
     error::{AppError, Result},
@@ -18,6 +22,14 @@ use crate::{
 };
 
 const MIME_TYPE: &str = "image/webp";
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/images", get(list))
+        .route("/images/prepare", post(prepare))
+        .route("/images/complete", post(complete))
+        .route("/images/{id}", delete(remove))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

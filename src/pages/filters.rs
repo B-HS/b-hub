@@ -1,26 +1,12 @@
-use chrono::TimeDelta;
 use url::form_urlencoded;
 
-use crate::time::Timestamp;
+use crate::{listing::Until, time::Timestamp};
 
-const DATE_LENGTH: usize = 10;
+pub use crate::listing::Paging;
 
 /// The parameters in the address of a page. Values that make no sense are treated as missing.
 #[derive(Default)]
 pub struct Filters(Vec<(String, String)>);
-
-/// Which part of a list to show.
-#[derive(Clone, Copy)]
-pub struct Paging {
-    pub page: u32,
-    pub size: u32,
-}
-
-impl Paging {
-    pub fn offset(self) -> u64 {
-        u64::from(self.page - 1) * u64::from(self.size)
-    }
-}
 
 impl Filters {
     pub fn parse(query: Option<&str>) -> Self {
@@ -67,13 +53,7 @@ impl Filters {
 
     /// Reads the end of a range. Days include everything that happened on them.
     pub fn until(&self, name: &str) -> Option<Timestamp> {
-        let text = self.text(name)?;
-        let time: Timestamp = text.parse().ok()?;
-        Some(if text.len() == DATE_LENGTH {
-            time + TimeDelta::days(1) - TimeDelta::milliseconds(1)
-        } else {
-            time
-        })
+        self.text(name)?.parse::<Until>().ok().map(Timestamp::from)
     }
 
     pub fn paging(&self, default_size: u32, max_size: u32) -> Paging {

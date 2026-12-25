@@ -238,8 +238,7 @@ async fn report(
         }
         Report::BusyTimes { from, to } => {
             let parse = |time: &str| {
-                parse_time(time, &subscription.timezone)
-                    .ok_or_else(|| AppError::ValidationError(format!("{time} is not an iCalendar time")))
+                parse_time(time, &subscription.timezone).ok_or_else(|| AppError::invalid(format!("{time} is not an iCalendar time")))
             };
             let (from, to) = (parse(&from)?, parse(&to)?);
             let periods = calendar.busy_times(user_id, from, to).await?;

@@ -1,3 +1,4 @@
+mod admin;
 mod attachments;
 mod chat;
 mod connections;
@@ -60,6 +61,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .merge(messages)
         .merge(completions)
         .merge(uploads)
+        .nest("/admin", admin::router())
 }
 
 /// Models cost money, so users may only ask so often.

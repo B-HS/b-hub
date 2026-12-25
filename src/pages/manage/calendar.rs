@@ -18,6 +18,7 @@ use crate::{
         page::{Action, Form, Heading, ManagePage, Problem, finish},
         widgets::{Tone, badge, cell, column, switch, table},
     },
+    public_url::CaldavUrl,
     time::Timestamp,
     uri::COMPONENT,
 };
@@ -292,6 +293,7 @@ async fn subscription(
     ManagePage(page): ManagePage,
     State(calendar): State<Calendar>,
     State(public_url): State<PublicUrl>,
+    State(caldav_url): State<CaldavUrl>,
 ) -> Result<Response> {
     let subscription = match calendar.subscription(&page.user.id).await {
         Ok(subscription) => Some(subscription),
@@ -316,7 +318,7 @@ async fn subscription(
                     dt { "Active" }
                     dd { (if subscription.is_active { "Y" } else { "N" }) }
                     dt { "CalDAV URL" }
-                    dd.mono.prewrap { (public_url.to(&format!("/caldav/{}/", subscription.token))) }
+                    dd.mono.prewrap { (caldav_url.calendar(&subscription.token)) }
                     dt { "ICS URL" }
                     dd.mono.prewrap { (public_url.to(&format!("/api/calendar/{}", subscription.ics_token))) }
                     dt { "Last accessed" }

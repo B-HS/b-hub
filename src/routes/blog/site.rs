@@ -1,11 +1,19 @@
-use axum::extract::State;
+use axum::{Router, extract::State, routing::get};
 use serde::Serialize;
 
 use crate::{
+    AppState,
     blog::{Blog, SiteLinks, SiteSettings, SiteTool},
     error::Result,
     response::Success,
 };
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/tools", get(tools))
+        .route("/site-links", get(links))
+        .route("/site-settings", get(settings))
+}
 
 #[derive(Serialize)]
 pub struct Tools {

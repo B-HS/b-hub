@@ -17,6 +17,7 @@ const GOOGLE_SCOPES: [&str; 6] = [
 ];
 const DEFAULT_BUCKET: &str = "blog-cloud";
 const DEFAULT_STORAGE_PUBLIC_URL: &str = "https://blogimg.gumyo.net";
+const DEFAULT_MAX_UPLOAD_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -34,6 +35,10 @@ pub struct Config {
     /// Shares the session with all sites below this domain.
     pub cookie_domain: Option<String>,
     pub trusted_origins: Vec<Url>,
+    /// Where the pages for managing the hub are.
+    pub console_url: Option<Url>,
+    /// Where calendar applications find their calendars, if not at the base address.
+    pub caldav_public_url: Option<Url>,
     pub github: Option<ProviderCredentials>,
     pub google: Option<ProviderCredentials>,
     pub spotify: Option<ProviderCredentials>,
@@ -44,6 +49,8 @@ pub struct Config {
     /// Shared with the upload server and the scheduler.
     pub upload_server_secret: Option<String>,
     pub upload_server_url: String,
+    /// The largest file that the upload server accepts.
+    pub max_upload_bytes: u64,
     pub google_drive_root_folder_id: String,
     pub discord_webhook_url: Option<Url>,
     pub kma_api_key: Option<String>,
@@ -65,6 +72,8 @@ impl Config {
             auth_secret: required("BETTER_AUTH_SECRET")?,
             cookie_domain: optional("COOKIE_DOMAIN")?,
             trusted_origins: trusted_origins()?,
+            console_url: optional("CONSOLE_URL")?,
+            caldav_public_url: optional("CALDAV_PUBLIC_URL")?,
             github: provider("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", &[])?,
             google: provider("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", &GOOGLE_SCOPES)?,
             ai_encryption_key: optional("AI_ENCRYPTION_KEY")?,
@@ -72,6 +81,7 @@ impl Config {
             spotify: provider("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", &[])?,
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
             upload_server_url: optional("UPLOAD_SERVER_URL")?.unwrap_or_default(),
+            max_upload_bytes: optional("MAX_UPLOAD_SIZE_BYTES")?.unwrap_or(DEFAULT_MAX_UPLOAD_BYTES),
             google_drive_root_folder_id: optional("GDRIVE_ROOT_FOLDER_ID")?.unwrap_or_default(),
             discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
             kma_api_key: optional("KMA_API_KEY")?,

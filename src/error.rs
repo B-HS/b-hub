@@ -1,4 +1,7 @@
-use std::error::Error;
+use std::{
+    error::Error,
+    fmt::{self, Display, Formatter},
+};
 
 use axum::{
     Extension, Json,
@@ -6,9 +9,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
+use serde_json::Number;
+use sqlx::error::DatabaseError;
 use strum::EnumProperty;
 
-use crate::{auth::AuthError, storage::StorageError};
+use crate::{auth::AuthError, extract::Reason, storage::StorageError};
 
 pub type Result<T, E = AppError> = std::result::Result<T, E>;
 
@@ -18,7 +23,7 @@ pub type Result<T, E = AppError> = std::result::Result<T, E>;
 pub enum AppError {
     #[error("요청 데이터가 유효하지 않습니다")]
     #[strum(props(status = 400))]
-    ValidationError(String),
+    ValidationError(Invalid),
     #[error("인증이 필요합니다")]
     #[strum(props(status = 401))]
     Unauthorized,
@@ -37,6 +42,10 @@ pub enum AppError {
     #[error("요청 한도를 초과했습니다")]
     #[strum(props(status = 429))]
     RateLimitExceeded,
+    #[error("발급할 수 있는 개수를 초과했습니다")]
+    #[strum(props(status = 400))]
+    #[allow(dead_code, reason = "the endpoints that issue credentials use it")]
+    CredentialLimitExceeded,
 
     #[error("게시글을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
@@ -47,6 +56,22 @@ pub enum AppError {
     #[error("카테고리를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     BlogCategoryNotFound,
+    #[error("같은 이름의 카테고리가 이미 있습니다")]
+    #[strum(props(status = 409))]
+    #[allow(dead_code, reason = "the administration of the blog uses it")]
+    BlogCategoryDuplicate,
+    #[error("글이 있는 카테고리는 삭제할 수 없습니다")]
+    #[strum(props(status = 409))]
+    #[allow(dead_code, reason = "the administration of the blog uses it")]
+    BlogCategoryHasPosts,
+    #[error("같은 이름의 태그가 이미 있습니다")]
+    #[strum(props(status = 409))]
+    #[allow(dead_code, reason = "the administration of the blog uses it")]
+    BlogTagDuplicate,
+    #[error("사용 중인 이미지는 삭제할 수 없습니다")]
+    #[strum(props(status = 409))]
+    #[allow(dead_code, reason = "the administration of the blog uses it")]
+    BlogImageInUse,
     #[error("댓글을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     BlogCommentNotFound,
@@ -95,6 +120,10 @@ pub enum AppError {
     #[error("AI 프로바이더 연결을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     AiProviderNotFound,
+    #[error("다시 인증해야 하는 AI 연결은 켤 수 없습니다")]
+    #[strum(props(status = 409))]
+    #[allow(dead_code, reason = "the administration of AI connections uses it")]
+    AiProviderNeedsReauth,
     #[error("AI 프로바이더 자격증명이 유효하지 않습니다")]
     #[strum(props(status = 401))]
     AiCredentialsInvalid(String),
@@ -175,7 +204,7 @@ pub enum AppError {
     DriveInvalidMimeType,
     #[error("동일한 파일이 이미 존재합니다")]
     #[strum(props(status = 409))]
-    DriveDuplicateFile,
+    DriveDuplicateFile(Option<ExistingFile>),
     #[error("저장 공간 한도를 초과했습니다")]
     #[strum(props(status = 413))]
     DriveQuotaExceeded,
@@ -204,6 +233,10 @@ pub enum AppError {
     #[error("메일 계정을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     MailAccountNotFound,
+    #[error("사용이 중지된 메일 계정입니다")]
+    #[strum(props(status = 409))]
+    #[allow(dead_code, reason = "sending and synchronizing mail use it")]
+    MailAccountInactive,
     #[error("메일 계정 등록 한도를 초과했습니다")]
     #[strum(props(status = 400))]
     MailAccountLimitExceeded,
@@ -254,6 +287,14 @@ pub enum AppError {
     #[error("이력서를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     ResumeNotFound,
+    #[error("다른 곳에서 이력서가 바뀌었습니다")]
+    #[strum(props(status = 409))]
+    #[allow(dead_code, reason = "saving resumes uses it")]
+    ResumeConflict,
+    #[error("사이트에 표시 중인 이력서입니다")]
+    #[strum(props(status = 409))]
+    #[allow(dead_code, reason = "the administration of resumes uses it")]
+    ResumeShownOnSite,
 
     #[error("로그 이벤트를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
@@ -276,6 +317,72 @@ pub enum AppError {
     InternalError(#[source] Box<dyn Error + Send + Sync>),
 }
 
+/// What is wrong with the input of a request.
+#[derive(Debug, Default)]
+pub struct Invalid {
+    /// For the log only. It does not repeat the values of a body, because some of them are passwords and keys.
+    pub reason: String,
+    /// The values that a form can point to, as far as they are known.
+    pub fields: Vec<InvalidField>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct InvalidField {
+    /// Where the value is, as in `tools[3].label`.
+    pub path: String,
+    pub reason: Reason,
+    /// The length or number that the value has to keep to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<Number>,
+}
+
+impl Invalid {
+    /// Describes values in the log by the same names as in the answer.
+    pub fn values(fields: Vec<InvalidField>) -> Self {
+        let reasons: Vec<_> = fields.iter().map(ToString::to_string).collect();
+        Self {
+            reason: reasons.join(", "),
+            fields,
+        }
+    }
+}
+
+impl Display for InvalidField {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self.path.as_str() {
+            "" => write!(formatter, "{}", self.reason),
+            path => write!(formatter, "{path}: {}", self.reason),
+        }
+    }
+}
+
+impl InvalidField {
+    pub fn new(path: impl Into<String>, reason: Reason) -> Self {
+        Self {
+            path: path.into(),
+            reason,
+            limit: None,
+        }
+    }
+
+    pub fn with_limit(self, limit: impl Into<Number>) -> Self {
+        Self {
+            limit: Some(limit.into()),
+            ..self
+        }
+    }
+}
+
+/// The file that the user already has instead of the one they sent.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code, reason = "preparing uploads uses it")]
+pub struct ExistingFile {
+    pub asset_id: i32,
+    pub original_name: String,
+    pub folder_id: Option<String>,
+}
+
 /// What the log keeps about a failed request. It never reaches the client.
 #[derive(Clone, Debug)]
 pub struct ErrorReport {
@@ -293,9 +400,11 @@ impl ErrorReport {
             StatusCode::METHOD_NOT_ALLOWED => AppError::MethodNotAllowed,
             StatusCode::TOO_MANY_REQUESTS => AppError::RateLimitExceeded,
             _ if status.is_client_error() => {
-                let code = (&AppError::ValidationError(String::new())).into();
-                let description = AppError::ValidationError(String::new()).to_string();
-                return Self { code, description };
+                let error = AppError::ValidationError(Invalid::default());
+                return Self {
+                    code: error.code(),
+                    description: error.to_string(),
+                };
             }
             _ => AppError::InternalError(format!("HTTP {status}").into()),
         };
@@ -313,9 +422,31 @@ struct ErrorBody {
 struct ErrorDetail {
     code: &'static str,
     message: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    fields: Vec<InvalidField>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    existing: Option<ExistingFile>,
 }
 
 impl AppError {
+    /// Refuses input. The reason only goes to the log.
+    pub fn invalid(reason: impl Into<String>) -> Self {
+        Self::ValidationError(Invalid {
+            reason: reason.into(),
+            fields: Vec::new(),
+        })
+    }
+
+    /// Refuses one value and tells the client which one it is.
+    pub fn invalid_field(path: impl Into<String>, reason: Reason) -> Self {
+        Self::invalid_fields(vec![InvalidField::new(path, reason)])
+    }
+
+    /// Refuses several values and tells the client which ones they are.
+    pub fn invalid_fields(fields: Vec<InvalidField>) -> Self {
+        Self::ValidationError(Invalid::values(fields))
+    }
+
     fn status(&self) -> StatusCode {
         self.get_int("status")
             .and_then(|status| StatusCode::from_u16(status.try_into().ok()?).ok())
@@ -329,7 +460,7 @@ impl AppError {
 
     pub fn report(&self) -> ErrorReport {
         let description = match self {
-            Self::ValidationError(reason)
+            Self::ValidationError(Invalid { reason, .. })
             | Self::WeatherKmaApiError(reason)
             | Self::SpotifyApiError(reason)
             | Self::AiCredentialsInvalid(reason)
@@ -355,16 +486,28 @@ impl IntoResponse for AppError {
         if let Self::InternalError(source) = &self {
             tracing::error!(error = source.as_ref() as &dyn Error, "unhandled error");
         }
-        let report = self.report();
+        let (status, report, message) = (self.status(), self.report(), self.to_string());
+        let (fields, existing) = match self {
+            Self::ValidationError(invalid) => (invalid.fields, None),
+            Self::DriveDuplicateFile(existing) => (Vec::new(), existing),
+            _ => (Vec::new(), None),
+        };
         let body = ErrorBody {
             success: false,
             error: ErrorDetail {
                 code: report.code,
-                message: self.to_string(),
+                message,
+                fields,
+                existing,
             },
         };
-        (self.status(), Extension(report), Json(body)).into_response()
+        (status, Extension(report), Json(body)).into_response()
     }
+}
+
+/// Whether something was not stored because the same is there already, maybe since another request has just added it.
+pub fn is_duplicate(error: &sqlx::Error) -> bool {
+    error.as_database_error().is_some_and(DatabaseError::is_unique_violation)
 }
 
 /// Failures of the infrastructure are never the client's fault, so all of them become internal errors.
@@ -386,3 +529,82 @@ internal!(
     sqlx::Error,
     std::io::Error
 );
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    async fn body(error: AppError) -> (StatusCode, Value) {
+        let response = error.into_response();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn answers_as_before_when_there_is_nothing_to_add() {
+        let (status, body) = body(AppError::invalid("the value 'secret' is wrong")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body,
+            json!({ "success": false, "error": { "code": "VALIDATION_ERROR", "message": "요청 데이터가 유효하지 않습니다" } })
+        );
+    }
+
+    #[tokio::test]
+    async fn names_the_values_that_were_refused() {
+        let (_, body) = body(AppError::invalid_field("dtend", Reason::BeforeStart)).await;
+        assert_eq!(body["error"]["fields"], json!([{ "path": "dtend", "reason": "before_start" }]));
+    }
+
+    #[tokio::test]
+    async fn names_several_values_and_their_limits() {
+        let error = AppError::invalid_fields(vec![
+            InvalidField::new("title", Reason::Required),
+            InvalidField::new("keyword", Reason::TooLong).with_limit(100),
+        ]);
+        assert!(error.report().description.ends_with("(title: required, keyword: too_long)"));
+        let (_, body) = body(error).await;
+        assert_eq!(
+            body["error"]["fields"],
+            json!([{ "path": "title", "reason": "required" }, { "path": "keyword", "reason": "too_long", "limit": 100 }])
+        );
+    }
+
+    #[tokio::test]
+    async fn names_the_file_that_exists() {
+        let existing = ExistingFile {
+            asset_id: 1,
+            original_name: "가.txt".to_owned(),
+            folder_id: None,
+        };
+        let (status, found) = body(AppError::DriveDuplicateFile(Some(existing))).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            found["error"]["existing"],
+            json!({ "assetId": 1, "originalName": "가.txt", "folderId": null })
+        );
+        let (_, unknown) = body(AppError::DriveDuplicateFile(None)).await;
+        assert_eq!(unknown["error"].as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn gives_new_codes_their_status() {
+        for (error, code, status) in [
+            (AppError::CredentialLimitExceeded, "CREDENTIAL_LIMIT_EXCEEDED", 400),
+            (AppError::BlogCategoryDuplicate, "BLOG_CATEGORY_DUPLICATE", 409),
+            (AppError::BlogCategoryHasPosts, "BLOG_CATEGORY_HAS_POSTS", 409),
+            (AppError::BlogTagDuplicate, "BLOG_TAG_DUPLICATE", 409),
+            (AppError::BlogImageInUse, "BLOG_IMAGE_IN_USE", 409),
+            (AppError::AiProviderNeedsReauth, "AI_PROVIDER_NEEDS_REAUTH", 409),
+            (AppError::MailAccountInactive, "MAIL_ACCOUNT_INACTIVE", 409),
+            (AppError::ResumeConflict, "RESUME_CONFLICT", 409),
+            (AppError::ResumeShownOnSite, "RESUME_SHOWN_ON_SITE", 409),
+        ] {
+            assert_eq!((error.code(), error.status().as_u16()), (code, status));
+        }
+    }
+}

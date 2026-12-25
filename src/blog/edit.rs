@@ -8,14 +8,16 @@ use super::{
     post::{PostStatus, format_revision},
 };
 use crate::{
-    error::{AppError, Result},
-    extract::Patch,
+    error::{AppError, InvalidField, Result},
+    extract::{Patch, Reason},
     time::Timestamp,
 };
 
 const EARLIEST_PUBLICATION: DateTime<Utc> = DateTime::from_timestamp(946_684_800, 0).expect("2000-01-01 is a valid date");
 const MAX_SCHEDULE_AHEAD: TimeDelta = TimeDelta::days(366);
 const FIRST_DRAFT_REVISION: i32 = 1;
+/// The name that requests have for the time at which a post becomes public.
+const PUBLICATION_TIME: &str = "publishedAt";
 
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -101,7 +103,7 @@ impl PostChanges {
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
-struct PostContent {
+pub struct PostContent {
     #[garde(length(chars, max = 255))]
     title: String,
     #[garde(length(chars, max = 300_000))]
@@ -115,19 +117,10 @@ struct PostContent {
     is_comment: bool,
 }
 
-/// The complete content of the editor. It is only stored when nobody else changed the post since `revision`.
+/// Comes with the complete content of the editor, which is only stored when nobody else changed the post since `revision`.
 #[derive(Deserialize, Validate)]
 #[garde(allow_unvalidated)]
-pub struct SavedDraft {
-    #[serde(flatten)]
-    #[garde(dive)]
-    content: PostContent,
-    #[serde(flatten)]
-    based_on: BasedOn,
-}
-
-#[derive(Deserialize)]
-struct BasedOn {
+pub struct BasedOn {
     revision: String,
     #[serde(default)]
     force: bool,
@@ -140,17 +133,12 @@ pub struct Publication {
     #[garde(dive)]
     content: PostContent,
     published_at: Option<Timestamp>,
-    #[serde(flatten)]
-    based_on: BasedOn,
 }
 
 #[derive(Deserialize, Validate)]
-#[garde(allow_unvalidated)]
-pub struct ContentRevision {
+pub struct EditedContent {
     #[garde(dive)]
     content: PostContent,
-    #[serde(flatten)]
-    based_on: BasedOn,
 }
 
 #[derive(Serialize)]
@@ -288,8 +276,8 @@ impl LockedPost {
         }
     }
 
-    fn check_publishable(&self) -> Result<()> {
-        check_publishable(&self.title, &self.description, self.category_id)
+    fn check_publishable(&self, parent: &str) -> Result<()> {
+        check_publishable(parent, &self.title, &self.description, self.category_id)
     }
 
     fn set_content(&mut self, content: PostContent) {
@@ -306,7 +294,7 @@ impl LockedPost {
         let is_public_already = self.status(now) == PostStatus::Published;
         self.published_at = match requested {
             Some(requested) if is_public_already && requested > now => {
-                return Err(AppError::ValidationError("a public post cannot be scheduled".to_owned()));
+                return Err(AppError::invalid_field(PUBLICATION_TIME, Reason::InvalidValue));
             }
             Some(requested) => Some(check_publication_time(requested, now)?),
             None => self.published_at.filter(|published_at| *published_at <= now).or(Some(now)),
@@ -396,18 +384,27 @@ impl LockedPost {
     }
 }
 
-fn check_publishable(title: &str, description: &str, category_id: Option<i32>) -> Result<()> {
-    if title.trim().is_empty() || description.trim().is_empty() || category_id.is_none() {
-        return Err(AppError::ValidationError(
-            "public posts need a title, a text and a category".to_owned(),
-        ));
+/// Public posts need a title, a text and a category. The request has them in `parent`, or else at the top.
+fn check_publishable(parent: &str, title: &str, description: &str, category_id: Option<i32>) -> Result<()> {
+    let missing: Vec<_> = [
+        ("title", title.trim().is_empty()),
+        ("description", description.trim().is_empty()),
+        ("categoryId", category_id.is_none()),
+    ]
+    .into_iter()
+    .filter(|(_, is_missing)| *is_missing)
+    .map(|(name, _)| InvalidField::new(format!("{parent}{name}"), Reason::Required))
+    .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::invalid_fields(missing))
     }
-    Ok(())
 }
 
 fn check_publication_time(requested: Timestamp, now: Timestamp) -> Result<Timestamp> {
     if requested.utc() < EARLIEST_PUBLICATION || requested > now + MAX_SCHEDULE_AHEAD {
-        return Err(AppError::ValidationError("the time of publication is out of range".to_owned()));
+        return Err(AppError::invalid_field(PUBLICATION_TIME, Reason::OutOfRange));
     }
     Ok(requested.whole_second())
 }
@@ -480,7 +477,7 @@ impl Blog {
     pub async fn create_post(&self, post: NewPost) -> Result<WrittenPost> {
         let now = Timestamp::now().whole_second();
         let published_at = if post.is_published {
-            check_publishable(&post.title, &post.description, post.category_id)?;
+            check_publishable("", &post.title, &post.description, post.category_id)?;
             let requested = post
                 .published_at
                 .map(|requested| check_publication_time(requested, now))
@@ -566,7 +563,7 @@ impl Blog {
             post.updated_at = now;
         }
         if is_published && (has_new_content || !was_published) {
-            post.check_publishable()?;
+            post.check_publishable("")?;
         }
         match changes.published_at {
             _ if !is_published => post.unpublish(now),
@@ -592,18 +589,18 @@ impl Blog {
         })
     }
 
-    pub async fn save_draft(&self, id: i32, SavedDraft { content, based_on }: SavedDraft) -> Result<StoredDraft> {
+    pub async fn save_draft(&self, id: i32, content: PostContent, based_on: &BasedOn) -> Result<StoredDraft> {
         let now = Timestamp::now().whole_second();
         let mut transaction = self.database.begin().await?;
         let mut post = LockedPost::load(&mut transaction, id).await?;
-        post.check_revision(&based_on)?;
+        post.check_revision(based_on)?;
 
         let status = post.status(now);
         let (target, revision) = if status == PostStatus::Published {
             (DraftTarget::Draft, post.store_draft(&mut transaction, content, now).await?)
         } else {
             if status == PostStatus::Scheduled {
-                check_publishable(&content.title, &content.description, content.category_id)?;
+                check_publishable("", &content.title, &content.description, content.category_id)?;
             }
             let tag_ids = content.tag_ids.clone();
             post.set_content(content);
@@ -637,15 +634,15 @@ impl Blog {
         })
     }
 
-    pub async fn publish_post(&self, id: i32, publication: Publication) -> Result<WrittenPost> {
+    pub async fn publish_post(&self, id: i32, publication: Publication, based_on: &BasedOn) -> Result<WrittenPost> {
         let now = Timestamp::now().whole_second();
         let mut transaction = self.database.begin().await?;
         let mut post = LockedPost::load(&mut transaction, id).await?;
-        post.check_revision(&publication.based_on)?;
+        post.check_revision(based_on)?;
 
         let tag_ids = publication.content.tag_ids.clone();
         post.set_content(publication.content);
-        post.check_publishable()?;
+        post.check_publishable("content.")?;
         post.publish(publication.published_at, now)?;
         post.updated_at = now;
         post.overwrite(&mut transaction, &tag_ids).await?;
@@ -659,11 +656,11 @@ impl Blog {
         })
     }
 
-    pub async fn unpublish_post(&self, id: i32, ContentRevision { content, based_on }: ContentRevision) -> Result<UnpublishedPost> {
+    pub async fn unpublish_post(&self, id: i32, EditedContent { content }: EditedContent, based_on: &BasedOn) -> Result<UnpublishedPost> {
         let now = Timestamp::now().whole_second();
         let mut transaction = self.database.begin().await?;
         let mut post = LockedPost::load(&mut transaction, id).await?;
-        post.check_revision(&based_on)?;
+        post.check_revision(based_on)?;
 
         let tag_ids = content.tag_ids.clone();
         post.set_content(content);
@@ -717,6 +714,13 @@ mod tests {
         }
     }
 
+    fn fields(result: Result<()>) -> Vec<(String, Reason)> {
+        match result {
+            Err(AppError::ValidationError(invalid)) => invalid.fields.into_iter().map(|field| (field.path, field.reason)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     #[test]
     fn keeps_the_first_publication_time() {
         let now = Timestamp::now().whole_second();
@@ -741,17 +745,41 @@ mod tests {
     #[test]
     fn refuses_impossible_publication_times() {
         let now = Timestamp::now().whole_second();
-        assert!(post(true, Some(now)).publish(Some(now + TimeDelta::days(1)), now).is_err());
-        assert!(post(false, None).publish(Some(now + TimeDelta::days(367)), now).is_err());
-        assert!(post(false, None).publish("1999-12-31T23:59:59Z".parse().ok(), now).is_err());
-        assert!(post(false, None).publish(Some(now + TimeDelta::days(366)), now).is_ok());
+        let refuse = |mut post: LockedPost, requested| fields(post.publish(requested, now));
+        let expected = |reason| vec![("publishedAt".to_owned(), reason)];
+        assert_eq!(
+            refuse(post(true, Some(now)), Some(now + TimeDelta::days(1))),
+            expected(Reason::InvalidValue)
+        );
+        for requested in [
+            now + TimeDelta::days(366) + TimeDelta::seconds(1),
+            "1999-12-31T23:59:59Z".parse().unwrap(),
+        ] {
+            assert_eq!(refuse(post(false, None), Some(requested)), expected(Reason::OutOfRange));
+        }
+        for requested in [now + TimeDelta::days(366), "2000-01-01T00:00:00Z".parse().unwrap()] {
+            assert_eq!(refuse(post(false, None), Some(requested)), []);
+        }
     }
 
     #[test]
     fn needs_everything_to_publish() {
-        assert!(check_publishable("제목", "본문", Some(1)).is_ok());
-        for (title, description, category_id) in [(" ", "본문", Some(1)), ("제목", "\n", Some(1)), ("제목", "본문", None)] {
-            assert!(check_publishable(title, description, category_id).is_err());
+        assert!(check_publishable("", "제목", "본문", Some(1)).is_ok());
+        for (parent, title, description, category_id, missing) in [
+            ("", " ", "본문", Some(1), &["title"][..]),
+            ("", "제목", "\n", Some(1), &["description"]),
+            ("", "제목", "본문", None, &["categoryId"]),
+            (
+                "content.",
+                "",
+                "",
+                None,
+                &["content.title", "content.description", "content.categoryId"],
+            ),
+        ] {
+            let found = fields(check_publishable(parent, title, description, category_id));
+            let expected: Vec<_> = missing.iter().map(|path| ((*path).to_owned(), Reason::Required)).collect();
+            assert_eq!(found, expected);
         }
     }
 

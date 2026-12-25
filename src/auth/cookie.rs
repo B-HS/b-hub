@@ -6,7 +6,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use sha2::Sha256;
 
-use super::AuthConfig;
+use super::{Auth, AuthConfig, session::SESSION_COOKIE};
 use crate::uri::COMPONENT;
 
 const COOKIE_PREFIX: &str = "better-auth";
@@ -56,6 +56,13 @@ impl AuthConfig {
         Hmac::<Sha256>::new_from_slice(self.secret.as_bytes())
             .expect("keys may have any length")
             .chain_update(value)
+    }
+}
+
+impl Auth {
+    /// Whether a request claims to be from somebody who is signed in, without looking up the session.
+    pub fn has_session_cookie(&self, headers: &HeaderMap) -> bool {
+        self.config.signed_cookie(headers, SESSION_COOKIE).is_some()
     }
 }
 

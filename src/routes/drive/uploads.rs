@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::{
     drive::{CompletedUpload, Drive, DriveAccess, FinishedUpload, NewUpload, PreparedUpload, StartedUpload, UploadedFile},
     error::{AppError, Result},
-    extract::{CurrentUser, FromUploadServer, Id, ValidJson},
+    extract::{CurrentUser, FormData, FromUploadServer, Id, Reason, ValidJson},
     response::Success,
 };
 
@@ -62,13 +62,9 @@ async fn read_form(mut multipart: Multipart) -> Result<Form, MultipartError> {
     Ok(form)
 }
 
-pub async fn upload(CurrentUser(user): CurrentUser, State(drive): State<Drive>, multipart: Multipart) -> Result<Success<UploadedFile>> {
-    let form = read_form(multipart)
-        .await
-        .map_err(|error| AppError::ValidationError(error.body_text()))?;
-    let file = form
-        .file
-        .ok_or_else(|| AppError::ValidationError("a file is required".to_owned()))?;
+pub async fn upload(CurrentUser(user): CurrentUser, State(drive): State<Drive>, FormData(form): FormData) -> Result<Success<UploadedFile>> {
+    let form = read_form(form).await.map_err(|error| AppError::invalid(error.body_text()))?;
+    let file = form.file.ok_or_else(|| AppError::invalid_field("file", Reason::Required))?;
     drive
         .upload(&user.id, &file.name, file.mime_type, form.folder_id, file.content)
         .await
@@ -90,7 +86,7 @@ pub async fn start(
     ValidJson(change): ValidJson<StatusChange>,
 ) -> Result<Success<StartedUpload>> {
     if change.status != UPLOADING {
-        return Err(AppError::ValidationError("uploads can only be started".to_owned()));
+        return Err(AppError::invalid_field("status", Reason::InvalidValue));
     }
     drive.start_upload(id, &change.upload_token).await.map(Success)
 }

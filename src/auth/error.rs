@@ -5,7 +5,7 @@ use std::{
 
 use axum::{
     Json,
-    http::StatusCode,
+    http::{StatusCode, header::RETRY_AFTER},
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
@@ -127,9 +127,24 @@ impl IntoResponse for AuthError {
         });
         match self {
             Self::TooManyRequests { retry_after_seconds } => {
-                (status, [("x-retry-after", retry_after_seconds.to_string())], body).into_response()
+                let seconds = retry_after_seconds.to_string();
+                (status, [("x-retry-after", seconds.clone()), (RETRY_AFTER.as_str(), seconds)], body).into_response()
             }
             _ => (status, body).into_response(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_when_to_try_again() {
+        let response = AuthError::TooManyRequests { retry_after_seconds: 7 }.into_response();
+        for name in ["x-retry-after", "retry-after"] {
+            assert_eq!(response.headers()[name], "7", "{name}");
+        }
+        assert!(!AuthError::Unauthorized.into_response().headers().contains_key(RETRY_AFTER));
     }
 }

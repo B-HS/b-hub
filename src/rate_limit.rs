@@ -9,7 +9,7 @@ use std::{
 
 use axum::{
     extract::Request,
-    http::HeaderValue,
+    http::{HeaderValue, header::RETRY_AFTER},
     middleware::Next,
     response::{IntoResponse, IntoResponseParts, Response, ResponseParts},
 };
@@ -21,6 +21,7 @@ use crate::{error::AppError, time::Timestamp};
 const MAX_TRACKED_CLIENTS: u64 = 100_000;
 const MINUTE: Duration = Duration::from_mins(1);
 const DAY: Duration = Duration::from_hours(24);
+const MILLIS_PER_SECOND: i64 = 1000;
 
 /// The quotas of everything that is limited.
 pub struct RateLimits {
@@ -95,14 +96,30 @@ impl Usage {
         self.requests > self.limit
     }
 
+    /// Picks the quota that a client has to wait for the longest. If it has to wait for neither, that is the second one.
+    pub fn stricter(self, other: Self) -> Self {
+        if self.is_exceeded() && !(other.is_exceeded() && other.resets_at > self.resets_at) {
+            self
+        } else {
+            other
+        }
+    }
+
     /// Answers a request, unless its client has used up the quota.
     pub async fn enforce(self, request: Request, next: Next) -> Response {
-        let response = if self.is_exceeded() {
-            AppError::RateLimitExceeded.into_response()
+        if self.is_exceeded() {
+            self.refusal(Timestamp::now())
         } else {
-            next.run(request).await
-        };
-        (self, response).into_response()
+            (self, next.run(request).await).into_response()
+        }
+    }
+
+    /// Tells a client how long it has to wait, in whole seconds that are never too short.
+    fn refusal(self, now: Timestamp) -> Response {
+        let remaining = (self.resets_at - now).num_milliseconds().max(1);
+        let seconds = remaining.saturating_add(MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND;
+        let retry_after = [(RETRY_AFTER, HeaderValue::from(seconds))];
+        (self, retry_after, AppError::RateLimitExceeded).into_response()
     }
 }
 
@@ -124,6 +141,8 @@ impl IntoResponseParts for Usage {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::StatusCode;
+
     use super::*;
 
     #[test]
@@ -133,6 +152,46 @@ mod tests {
         assert!(!limiter.count("a").is_exceeded());
         assert!(limiter.count("a").is_exceeded());
         assert!(!limiter.count("b").is_exceeded());
+    }
+
+    #[test]
+    fn says_how_long_to_wait() {
+        let now = Timestamp::now();
+        let wait = |remaining: TimeDelta| {
+            let usage = Usage {
+                limit: 1,
+                requests: 2,
+                resets_at: now + remaining,
+            };
+            let response = usage.refusal(now);
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(response.headers()["x-ratelimit-remaining"], "0");
+            response.headers()[RETRY_AFTER].to_str().unwrap().to_owned()
+        };
+        assert_eq!(wait(TimeDelta::milliseconds(59_001)), "60");
+        assert_eq!(wait(TimeDelta::seconds(59)), "59");
+        assert_eq!(wait(TimeDelta::days(1)), "86400");
+        assert_eq!(wait(TimeDelta::zero()), "1");
+        assert_eq!(wait(TimeDelta::seconds(-5)), "1");
+    }
+
+    #[test]
+    fn makes_clients_wait_for_the_last_of_two_quotas() {
+        let now = Timestamp::now();
+        let usage = |limit, requests, seconds| Usage {
+            limit,
+            requests,
+            resets_at: now + TimeDelta::seconds(seconds),
+        };
+        for (first, second, expected) in [
+            (usage(5, 5, 60), usage(50, 50, 9000), 50),
+            (usage(5, 6, 60), usage(50, 50, 9000), 5),
+            (usage(5, 5, 60), usage(50, 51, 9000), 50),
+            (usage(5, 6, 60), usage(50, 51, 9000), 50),
+            (usage(5, 6, 60), usage(50, 51, 10), 5),
+        ] {
+            assert_eq!(first.stricter(second).limit, expected, "{first:?} {second:?}");
+        }
     }
 
     #[test]

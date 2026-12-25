@@ -1,15 +1,20 @@
-use axum::extract::State;
+use axum::{Router, extract::State, routing::get};
 use chrono::Utc;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
 
 use crate::{
+    AppState,
     access::{Action, Resource, action, resource},
-    error::Result,
+    error::{Result, is_duplicate},
     extract::{CurrentUser, Permitted, ValidJson},
     response::Success,
 };
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/tags", get(list).post(create))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,12 +65,34 @@ pub async fn list(user: Option<CurrentUser>, State(database): State<MySqlPool>) 
     Ok(Success(TagList { tags }))
 }
 
+/// Finds the tag of a name, whatever its case. Accents and the marks of kana make another name.
+/// The query says so itself, because the column might not do so yet.
+async fn find(database: &MySqlPool, tag: &str) -> sqlx::Result<Option<Tag>> {
+    sqlx::query_as!(
+        Tag,
+        "SELECT tagId AS tag_id, tag FROM tags WHERE tag = ? COLLATE utf8mb4_0900_as_ci ORDER BY tagId LIMIT 1",
+        tag
+    )
+    .fetch_optional(database)
+    .await
+}
+
+/// Creates a tag unless there is one of that name, which is returned instead.
 pub async fn create(
     _: Permitted<resource::Taxonomy, action::Write>,
     State(database): State<MySqlPool>,
     ValidJson(NewTag { tag }): ValidJson<NewTag>,
 ) -> Result<Success<Tag>> {
-    let inserted = sqlx::query!("INSERT INTO tags (tag) VALUES (?)", tag).execute(&database).await?;
+    if let Some(existing) = find(&database, &tag).await? {
+        return Ok(Success(existing));
+    }
+    let inserted = match sqlx::query!("INSERT INTO tags (tag) VALUES (?)", tag).execute(&database).await {
+        Err(error) if is_duplicate(&error) => {
+            let existing = find(&database, &tag).await?.ok_or(error)?;
+            return Ok(Success(existing));
+        }
+        inserted => inserted?,
+    };
     let tag_id = i32::try_from(inserted.last_insert_id()).expect("tagId is an INT column");
     Ok(Success(Tag { tag_id, tag }))
 }

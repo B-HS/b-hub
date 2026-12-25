@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use crate::{
     AppState,
     error::{AppError, Result},
-    extract::{Id, Scheduler, ValidJson, ValidQuery, bearer_token, header},
+    extract::{Id, Reason, Scheduler, ValidJson, ValidQuery, bearer_token, header},
     metrics::{
         Archived, Device, LogFilter, LogRecord, Metrics, MetricsToken, NewMetricsToken, Point, Report, Scope, SeriesQuery, TokenSummary,
     },
@@ -185,7 +185,7 @@ fn is_field_path(field: &str, (): &()) -> garde::Result {
     if field.split('.').all(is_segment) {
         Ok(())
     } else {
-        Err(garde::Error::new("must be a path of names separated by dots"))
+        Err(Reason::InvalidFormat.into())
     }
 }
 

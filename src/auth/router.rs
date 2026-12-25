@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use axum::{
     Json, Router,
     body::Bytes,
@@ -15,7 +17,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use super::{
-    Auth, AuthError, ProviderId, Session, SignIn, SignInRequest,
+    Auth, AuthError, ProviderId, Session, SessionWithUser, SignIn, SignInRequest,
     account::LinkedAccount,
     admin,
     error::Refusal,
@@ -24,7 +26,14 @@ use super::{
     tokens,
     user::UserChanges,
 };
-use crate::time::Timestamp;
+use crate::{access, extract::may_read_json, time::Timestamp, uri};
+
+const ADMIN_PREFIX: &str = "/admin/";
+const NOT_JSON: Refusal = Refusal::new(
+    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+    "UNSUPPORTED_MEDIA_TYPE",
+    "The body must be sent as application/json",
+);
 
 /// The endpoints, to be mounted where the clients of better-auth expect them.
 pub fn router<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
@@ -53,9 +62,17 @@ pub fn router<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
 /// Limits request rates and refuses requests that foreign sites make with the cookies of a user.
 async fn protect(State(auth): State<Auth>, request: Request, next: Next) -> Result<Response, AuthError> {
     let client = client_ip(request.headers()).unwrap_or_default();
-    auth.limiter.check(client, request.uri().path())?;
-    if !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+    let path = request.uri().path();
+    auth.limiter.check(client, path)?;
+    let is_writing = !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    if is_writing {
         auth.config.check_origin(request.headers())?;
+    }
+    if path.starts_with(ADMIN_PREFIX) {
+        auth.config.check_manager(request.headers())?;
+    }
+    if is_writing && !may_read_json(&request) {
+        return Err(NOT_JSON.into());
     }
     Ok(next.run(request).await)
 }
@@ -107,6 +124,15 @@ struct SessionQuery {
     disable_refresh: bool,
 }
 
+/// A session with what an application needs to know to show the right things to its user.
+#[derive(Serialize)]
+struct ShownSession {
+    #[serde(flatten)]
+    current: SessionWithUser,
+    permissions: BTreeMap<&'static str, Vec<&'static str>>,
+    timezone: String,
+}
+
 async fn show_session(State(auth): State<Auth>, headers: HeaderMap, Query(query): Query<SessionQuery>) -> Result<Response, AuthError> {
     let uncached = [
         (CACHE_CONTROL, HeaderValue::from_static("no-store")),
@@ -115,9 +141,18 @@ async fn show_session(State(auth): State<Auth>, headers: HeaderMap, Query(query)
     let response = match auth.look_up_session(&headers, !query.disable_refresh).await? {
         Lookup::Anonymous => (uncached, Json(Value::Null)).into_response(),
         Lookup::Ended => (uncached, set_cookies(auth.expired_session_cookies()), Json(Value::Null)).into_response(),
-        Lookup::Active { found, is_extended } => {
+        Lookup::Active {
+            found,
+            timezone,
+            is_extended,
+        } => {
             let cookie = is_extended.then(|| auth.session_cookie(&found.session.token));
-            (uncached, set_cookies(cookie), Json(found)).into_response()
+            let shown = ShownSession {
+                permissions: access::permissions(found.user.role.as_deref()),
+                current: *found,
+                timezone,
+            };
+            (uncached, set_cookies(cookie), Json(shown)).into_response()
         }
     };
     Ok(response)
@@ -178,11 +213,8 @@ async fn callback(
     headers: HeaderMap,
 ) -> Result<Response, AuthError> {
     let arrival = auth.finish(&provider, callback, &headers).await?;
-    let location: HeaderValue = arrival
-        .location
-        .parse()
-        .map_err(|_| AuthError::InvalidInput("the address to return to is invalid".to_owned()))?;
-    Ok((StatusCode::FOUND, [(LOCATION, location)], set_cookies(arrival.cookies)).into_response())
+    let location = [(LOCATION, uri::location(&arrival.location))];
+    Ok((StatusCode::FOUND, location, set_cookies(arrival.cookies)).into_response())
 }
 
 async fn sign_out(State(auth): State<Auth>, headers: HeaderMap) -> Result<Response, AuthError> {
@@ -262,12 +294,13 @@ struct Explanation {
     error_description: Option<String>,
 }
 
-/// Sends users who could not sign in to the start page, which is the only page everyone may see.
-async fn explain_error(Query(explanation): Query<Explanation>) -> Response {
+/// Sends users who could not sign in to the console. Without one, the start page is the only page that everyone may see.
+async fn explain_error(State(auth): State<Auth>, Query(explanation): Query<Explanation>) -> Response {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     query.append_pair("error", explanation.error.as_deref().unwrap_or("UNKNOWN"));
     if let Some(description) = &explanation.error_description {
         query.append_pair("error_description", description);
     }
-    (StatusCode::FOUND, [(LOCATION, format!("/?{}", query.finish()))]).into_response()
+    let page = auth.config.console.login().unwrap_or_else(|| "/".to_owned());
+    (StatusCode::FOUND, [(LOCATION, format!("{page}?{}", query.finish()))]).into_response()
 }
