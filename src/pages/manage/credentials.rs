@@ -119,12 +119,12 @@ async fn tokens(ManagePage(mut page): ManagePage, State(tokens): State<ApiTokens
 }
 
 async fn create_token(ManagePage(page): ManagePage, State(tokens): State<ApiTokens>, form: Form) -> Response {
-    let created = tokens.create(&page.user.id, form.text("name")).await;
-    issued(TOKENS, created.map_err(Problem::from))
+    let created = tokens.create(&page.user.id, form.text("name").map(str::to_owned), None).await;
+    issued(TOKENS, created.map(|created| created.token).map_err(Problem::from))
 }
 
 async fn delete_token(ManagePage(page): ManagePage, State(tokens): State<ApiTokens>, Id(id): Id, _: Form) -> Response {
-    finish(TOKENS, tokens.delete(&page.user.id, id).await.map_err(Problem::from))
+    finish(TOKENS, tokens.delete(&page.user.id, id).await.map(drop).map_err(Problem::from))
 }
 
 async fn weather_keys(ManagePage(mut page): ManagePage, State(keys): State<WeatherKeys>) -> Result<Response> {

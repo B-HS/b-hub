@@ -8,6 +8,7 @@ const PASSWORDS_DISABLED = { status: 400, reason: '비밀번호 로그인을 꺼
 const KNOWN_ROLES = { status: 400, reason: '정의된 역할만 줄 수 있다' }
 const COOKIES_ONCE = { status: 200, reason: '지웠다가 바로 다시 쓰는 쿠키는 한 번만 보낸다' }
 const KEEPS_COOKIES = { status: 401, reason: '끝난 세션의 쿠키는 세션 조회 때 지운다' }
+const LAST_ADMIN = { status: 409, reason: '관리자가 한 명은 남아야 한다' }
 const NOT_FOUND_FIRST = { status: 200, reason: '없는 필드로 거른 결과는 비어 있다' }
 
 const UPSTREAM: UpstreamFixture[] = [
@@ -171,5 +172,7 @@ export const authAdminSuite: CompareSuite = {
         get('계정 정보 토큰 없음', '/account-info?accountId=compare-account-github', ADMIN),
         post('세션 수정', '/update-session', { nothing: 1 }, USER),
         post('세션 수정 비로그인', '/update-session', {}),
+        // The original has no administrator from here on.
+        admin('/set-role', { userId: 'compare-user-admin', role: 'user' }, { intended: LAST_ADMIN }),
     ],
 }

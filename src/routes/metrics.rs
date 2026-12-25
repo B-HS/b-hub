@@ -1,7 +1,9 @@
+use std::marker::PhantomData;
+
 use axum::{
     Router,
     extract::{DefaultBodyLimit, FromRequestParts, State},
-    http::request::Parts,
+    http::{HeaderMap, request::Parts},
     routing::{delete, get, post},
 };
 use chrono::TimeDelta;
@@ -11,8 +13,9 @@ use serde_json::{Map, Value};
 
 use crate::{
     AppState,
+    access::{Action, Stands, action, resource},
     error::{AppError, Result},
-    extract::{Id, Reason, Scheduler, ValidJson, ValidQuery, bearer_token, header},
+    extract::{Id, Permitted, Reason, Scheduler, ValidJson, ValidQuery, bearer_token, header},
     metrics::{
         Archived, Device, LogFilter, LogRecord, Metrics, MetricsToken, NewMetricsToken, Point, Report, Scope, SeriesQuery, TokenSummary,
     },
@@ -49,35 +52,50 @@ struct Agent {
     token: MetricsToken,
 }
 
-/// Someone whose token may read reports and manage tokens.
-struct Operator(SharedMetrics);
+/// Someone who may read reports and manage tokens, either with a token for that or signed in with a role that permits the action.
+struct Operator<A> {
+    metrics: SharedMetrics,
+    action: PhantomData<A>,
+}
 
-async fn authenticate(parts: &Parts, state: &AppState) -> Result<(SharedMetrics, MetricsToken)> {
-    let metrics = state.metrics.clone().ok_or(AppError::ServiceNotConfigured)?;
-    let provided = bearer_token(&parts.headers).or_else(|| header(&parts.headers, "x-metrics-token"));
-    let token = metrics.authenticate(provided.ok_or(AppError::MetricsTokenInvalid)?).await?;
-    Ok((metrics, token))
+fn configured_metrics(state: &AppState) -> Result<SharedMetrics> {
+    state.metrics.clone().ok_or(AppError::ServiceNotConfigured)
+}
+
+fn provided_token(headers: &HeaderMap) -> Option<&str> {
+    bearer_token(headers).or_else(|| header(headers, "x-metrics-token"))
 }
 
 impl FromRequestParts<AppState> for Agent {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
-        let (metrics, token) = authenticate(parts, state).await?;
+        let metrics = configured_metrics(state)?;
+        let token = provided_token(&parts.headers).ok_or(AppError::MetricsTokenInvalid)?;
+        let token = metrics.authenticate(token).await?;
         metrics.check_quota(&token).await?;
         Ok(Self { metrics, token })
     }
 }
 
-impl FromRequestParts<AppState> for Operator {
+impl<A: Stands<Action>> FromRequestParts<AppState> for Operator<A> {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
-        let (metrics, token) = authenticate(parts, state).await?;
-        if token.scope != Scope::Admin {
-            return Err(AppError::MetricsTokenForbidden);
+        let metrics = configured_metrics(state)?;
+        if let Some(token) = provided_token(&parts.headers) {
+            if metrics.authenticate(token).await?.scope != Scope::Admin {
+                return Err(AppError::MetricsTokenForbidden);
+            }
+        } else if state.auth.has_session_cookie(&parts.headers) {
+            Permitted::<resource::Metrics, A>::from_request_parts(parts, state).await?;
+        } else {
+            return Err(AppError::MetricsTokenInvalid);
         }
-        Ok(Self(metrics))
+        Ok(Self {
+            metrics,
+            action: PhantomData,
+        })
     }
 }
 
@@ -143,7 +161,7 @@ async fn ingest_batch(agent: Agent, ValidJson(batch): ValidJson<BatchBody>) -> R
     Ok(Success(Ingested { count }))
 }
 
-async fn list_devices(Operator(metrics): Operator) -> Result<Success<Vec<Device>>> {
+async fn list_devices(Operator { metrics, .. }: Operator<action::Read>) -> Result<Success<Vec<Device>>> {
     Ok(Success(metrics.devices().await?))
 }
 
@@ -163,7 +181,7 @@ struct ListQuery {
     offset: u32,
 }
 
-async fn list_logs(Operator(metrics): Operator, ValidQuery(query): ValidQuery<ListQuery>) -> Result<Page<LogRecord>> {
+async fn list_logs(Operator { metrics, .. }: Operator<action::Read>, ValidQuery(query): ValidQuery<ListQuery>) -> Result<Page<LogRecord>> {
     let limit = query.limit.unwrap_or(DEFAULT_LIST_LIMIT);
     let filter = LogFilter {
         device_id: query.device_id,
@@ -208,7 +226,10 @@ struct Series {
     points: Vec<Point>,
 }
 
-async fn series(Operator(metrics): Operator, ValidQuery(query): ValidQuery<SeriesParameters>) -> Result<Success<Series>> {
+async fn series(
+    Operator { metrics, .. }: Operator<action::Read>,
+    ValidQuery(query): ValidQuery<SeriesParameters>,
+) -> Result<Success<Series>> {
     let query = SeriesQuery {
         device_id: query.device_id,
         field: query.field,
@@ -223,7 +244,7 @@ async fn series(Operator(metrics): Operator, ValidQuery(query): ValidQuery<Serie
     Ok(Success(Series { points }))
 }
 
-async fn list_tokens(Operator(metrics): Operator) -> Result<Success<Vec<TokenSummary>>> {
+async fn list_tokens(Operator { metrics, .. }: Operator<action::Read>) -> Result<Success<Vec<TokenSummary>>> {
     Ok(Success(metrics.tokens().await?))
 }
 
@@ -247,7 +268,10 @@ struct CreatedToken {
     token: String,
 }
 
-async fn create_token(Operator(metrics): Operator, ValidJson(body): ValidJson<NewTokenBody>) -> Result<Success<CreatedToken>> {
+async fn create_token(
+    Operator { metrics, .. }: Operator<action::Write>,
+    ValidJson(body): ValidJson<NewTokenBody>,
+) -> Result<Success<CreatedToken>> {
     let new = NewMetricsToken {
         alias: body.alias,
         scope: body.scope,
@@ -263,7 +287,7 @@ struct Revoked {
     revoked: bool,
 }
 
-async fn revoke_token(Operator(metrics): Operator, Id(id): Id) -> Result<Success<Revoked>> {
+async fn revoke_token(Operator { metrics, .. }: Operator<action::Delete>, Id(id): Id) -> Result<Success<Revoked>> {
     if !metrics.revoke_token(id).await? {
         return Err(AppError::MetricsTokenNotFound);
     }
