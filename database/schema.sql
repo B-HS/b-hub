@@ -603,6 +603,81 @@ CREATE TABLE `tags` (
 	`tag` varchar(255) NOT NULL,
 	CONSTRAINT `tags_tagId` PRIMARY KEY(`tagId`)
 );
+CREATE TABLE `trender_article_bookmarks` (
+	`user_id` varchar(36) NOT NULL,
+	`article_id` bigint NOT NULL,
+	CONSTRAINT `trender_article_bookmarks_user_id_article_id_unique` UNIQUE(`user_id`,`article_id`)
+);
+CREATE TABLE `trender_article_keywords` (
+	`id` bigint AUTO_INCREMENT NOT NULL,
+	`article_id` bigint NOT NULL,
+	`keyword` varchar(191) NOT NULL,
+	CONSTRAINT `trender_article_keywords_id` PRIMARY KEY(`id`)
+);
+CREATE TABLE `trender_article_views` (
+	`user_id` varchar(36) NOT NULL,
+	`article_id` bigint NOT NULL,
+	CONSTRAINT `trender_article_views_user_id_article_id_unique` UNIQUE(`user_id`,`article_id`)
+);
+CREATE TABLE `trender_articles` (
+	`id` bigint AUTO_INCREMENT NOT NULL,
+	`source_id` bigint NOT NULL,
+	`url` varchar(768) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+	`lang` varchar(10) NOT NULL,
+	`title_original` varchar(512) NOT NULL,
+	`title_translated_ko` varchar(512),
+	`content_original` longtext,
+	`published_at` datetime(3),
+	`fetched_at` timestamp(3) NOT NULL DEFAULT (now()),
+	`sort_at` datetime(3) NOT NULL,
+	CONSTRAINT `trender_articles_id` PRIMARY KEY(`id`),
+	CONSTRAINT `trender_articles_url_unique` UNIQUE(`url`)
+);
+CREATE TABLE `trender_legacy_marks` (
+	`legacy_user_id` varchar(36) NOT NULL,
+	`kind` varchar(20) NOT NULL,
+	`target_id` bigint NOT NULL,
+	`is_added` boolean NOT NULL DEFAULT false,
+	CONSTRAINT `trender_legacy_marks_legacy_user_id_kind_target_id_unique` UNIQUE(`legacy_user_id`,`kind`,`target_id`)
+);
+CREATE TABLE `trender_legacy_users` (
+	`id` varchar(36) NOT NULL,
+	`name` varchar(64) NOT NULL,
+	`user_id` varchar(36),
+	CONSTRAINT `trender_legacy_users_id` PRIMARY KEY(`id`)
+);
+CREATE TABLE `trender_report_bookmarks` (
+	`user_id` varchar(36) NOT NULL,
+	`report_id` bigint NOT NULL,
+	CONSTRAINT `trender_report_bookmarks_user_id_report_id_unique` UNIQUE(`user_id`,`report_id`)
+);
+CREATE TABLE `trender_report_items` (
+	`report_id` bigint NOT NULL,
+	`citation_number` int NOT NULL,
+	`article_id` bigint NOT NULL,
+	CONSTRAINT `uq_trender_report_items_report_number` UNIQUE(`report_id`,`citation_number`)
+);
+CREATE TABLE `trender_reports` (
+	`id` bigint AUTO_INCREMENT NOT NULL,
+	`kind` varchar(20) NOT NULL,
+	`lang` varchar(10) NOT NULL,
+	`vendor` varchar(20),
+	`period_start` date NOT NULL,
+	`period_end` date NOT NULL,
+	`title` varchar(512) NOT NULL,
+	`markdown` longtext NOT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now()),
+	CONSTRAINT `trender_reports_id` PRIMARY KEY(`id`)
+);
+CREATE TABLE `trender_sources` (
+	`id` bigint AUTO_INCREMENT NOT NULL,
+	`provider_key` varchar(64),
+	`value` varchar(512) NOT NULL,
+	`vendor` varchar(20),
+	`last_received_at` timestamp(3),
+	CONSTRAINT `trender_sources_id` PRIMARY KEY(`id`),
+	CONSTRAINT `trender_sources_provider_key_unique` UNIQUE(`provider_key`)
+);
 CREATE TABLE `user` (
 	`id` varchar(36) NOT NULL,
 	`name` text NOT NULL,
@@ -694,4 +769,28 @@ CREATE TABLE `weather_ultra` (
 	CONSTRAINT `weather_ultra_id` PRIMARY KEY(`id`)
 );
 ALTER TABLE `account` ADD CONSTRAINT `account_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `ai_attachments` ADD CONSTRAINT `ai_attachments_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `ai_messages` ADD CONSTRAINT `ai_messages_session_id_ai_sessions_id_fk` FOREIGN KEY (`session_id`) REFERENCES `ai_sessions`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `ai_models` ADD CONSTRAINT `ai_models_provider_id_ai_providers_id_fk` FOREIGN KEY (`provider_id`) REFERENCES `ai_providers`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `ai_prompts` ADD CONSTRAINT `ai_prompts_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `ai_providers` ADD CONSTRAINT `ai_providers_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `ai_sessions` ADD CONSTRAINT `ai_sessions_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `ai_sessions` ADD CONSTRAINT `ai_sessions_provider_id_ai_providers_id_fk` FOREIGN KEY (`provider_id`) REFERENCES `ai_providers`(`id`) ON DELETE set null ON UPDATE no action;ALTER TABLE `api_token` ADD CONSTRAINT `api_token_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `calendar_event` ADD CONSTRAINT `calendar_event_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `calendar_event` ADD CONSTRAINT `calendar_event_group_id_calendar_group_id_fk` FOREIGN KEY (`group_id`) REFERENCES `calendar_group`(`id`) ON DELETE set null ON UPDATE no action;ALTER TABLE `calendar_group` ADD CONSTRAINT `calendar_group_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `calendar_subscription` ADD CONSTRAINT `calendar_subscription_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `cloud_assets` ADD CONSTRAINT `cloud_assets_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `comments` ADD CONSTRAINT `comments_postId_posts_postId_fk` FOREIGN KEY (`postId`) REFERENCES `posts`(`postId`) ON DELETE no action ON UPDATE no action;ALTER TABLE `comments` ADD CONSTRAINT `comments_userId_user_id_fk` FOREIGN KEY (`userId`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `deleted_calendar_event` ADD CONSTRAINT `deleted_calendar_event_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `drive_folders` ADD CONSTRAINT `drive_folders_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `follows` ADD CONSTRAINT `follows_followerId_user_id_fk` FOREIGN KEY (`followerId`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `follows` ADD CONSTRAINT `follows_followingId_user_id_fk` FOREIGN KEY (`followingId`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `image_assets` ADD CONSTRAINT `image_assets_uploaded_by_user_id_fk` FOREIGN KEY (`uploaded_by`) REFERENCES `user`(`id`) ON DELETE set null ON UPDATE no action;ALTER TABLE `images` ADD CONSTRAINT `images_userId_user_id_fk` FOREIGN KEY (`userId`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `mail_accounts` ADD CONSTRAINT `mail_accounts_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `mail_attachments` ADD CONSTRAINT `mail_attachments_message_id_mail_messages_id_fk` FOREIGN KEY (`message_id`) REFERENCES `mail_messages`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `mail_folders` ADD CONSTRAINT `mail_folders_account_id_mail_accounts_id_fk` FOREIGN KEY (`account_id`) REFERENCES `mail_accounts`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `mail_messages` ADD CONSTRAINT `mail_messages_account_id_mail_accounts_id_fk` FOREIGN KEY (`account_id`) REFERENCES `mail_accounts`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `mail_messages` ADD CONSTRAINT `mail_messages_folder_id_mail_folders_id_fk` FOREIGN KEY (`folder_id`) REFERENCES `mail_folders`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `mail_sync_logs` ADD CONSTRAINT `mail_sync_logs_account_id_mail_accounts_id_fk` FOREIGN KEY (`account_id`) REFERENCES `mail_accounts`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `mail_sync_sessions` ADD CONSTRAINT `mail_sync_sessions_account_id_mail_accounts_id_fk` FOREIGN KEY (`account_id`) REFERENCES `mail_accounts`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `mail_uploads` ADD CONSTRAINT `mail_uploads_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `message_bookmarks` ADD CONSTRAINT `message_bookmarks_messageId_messages_id_fk` FOREIGN KEY (`messageId`) REFERENCES `messages`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `message_bookmarks` ADD CONSTRAINT `message_bookmarks_userId_user_id_fk` FOREIGN KEY (`userId`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `message_images` ADD CONSTRAINT `message_images_messageId_messages_id_fk` FOREIGN KEY (`messageId`) REFERENCES `messages`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `message_images` ADD CONSTRAINT `message_images_imageId_image_assets_id_fk` FOREIGN KEY (`imageId`) REFERENCES `image_assets`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `message_likes` ADD CONSTRAINT `message_likes_messageId_messages_id_fk` FOREIGN KEY (`messageId`) REFERENCES `messages`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `message_likes` ADD CONSTRAINT `message_likes_userId_user_id_fk` FOREIGN KEY (`userId`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `messages` ADD CONSTRAINT `messages_userId_user_id_fk` FOREIGN KEY (`userId`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `post_drafts` ADD CONSTRAINT `post_drafts_post_id_posts_postId_fk` FOREIGN KEY (`post_id`) REFERENCES `posts`(`postId`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `post_drafts` ADD CONSTRAINT `post_drafts_category_id_categories_categoryId_fk` FOREIGN KEY (`category_id`) REFERENCES `categories`(`categoryId`) ON DELETE set null ON UPDATE no action;ALTER TABLE `post_tags` ADD CONSTRAINT `post_tags_postId_posts_postId_fk` FOREIGN KEY (`postId`) REFERENCES `posts`(`postId`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `post_tags` ADD CONSTRAINT `post_tags_tagId_tags_tagId_fk` FOREIGN KEY (`tagId`) REFERENCES `tags`(`tagId`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `posts` ADD CONSTRAINT `posts_categoryId_categories_categoryId_fk` FOREIGN KEY (`categoryId`) REFERENCES `categories`(`categoryId`) ON DELETE no action ON UPDATE no action;ALTER TABLE `resumes` ADD CONSTRAINT `resumes_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `session` ADD CONSTRAINT `session_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `spotify_accounts` ADD CONSTRAINT `spotify_accounts_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `spotify_api_keys` ADD CONSTRAINT `spotify_api_keys_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `spotify_api_keys` ADD CONSTRAINT `spotify_api_keys_spotify_account_id_spotify_accounts_id_fk` FOREIGN KEY (`spotify_account_id`) REFERENCES `spotify_accounts`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `spotify_widget_tokens` ADD CONSTRAINT `spotify_widget_tokens_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `spotify_widget_tokens` ADD CONSTRAINT `spotify_widget_tokens_spotify_account_id_spotify_accounts_id_fk` FOREIGN KEY (`spotify_account_id`) REFERENCES `spotify_accounts`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `storage_lifecycle_logs` ADD CONSTRAINT `storage_lifecycle_logs_asset_id_cloud_assets_id_fk` FOREIGN KEY (`asset_id`) REFERENCES `cloud_assets`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `weather_api_key` ADD CONSTRAINT `weather_api_key_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;ALTER TABLE `weather_api_log` ADD CONSTRAINT `weather_api_log_key_id_weather_api_key_id_fk` FOREIGN KEY (`key_id`) REFERENCES `weather_api_key`(`id`) ON DELETE set null ON UPDATE no action;ALTER TABLE `weather_api_log` ADD CONSTRAINT `weather_api_log_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE set null ON UPDATE no action;CREATE INDEX `idx_ai_attachments_user` ON `ai_attachments` (`user_id`);CREATE INDEX `idx_ai_attachments_message` ON `ai_attachments` (`message_id`);CREATE INDEX `idx_ai_messages_session_created` ON `ai_messages` (`session_id`,`created_at`);CREATE INDEX `idx_ai_models_provider` ON `ai_models` (`provider_id`);CREATE INDEX `idx_ai_prompts_user` ON `ai_prompts` (`user_id`);CREATE INDEX `idx_ai_prompts_user_feature` ON `ai_prompts` (`user_id`,`feature_key`);CREATE INDEX `idx_ai_providers_user` ON `ai_providers` (`user_id`);CREATE INDEX `idx_ai_sessions_user` ON `ai_sessions` (`user_id`);CREATE INDEX `idx_ai_sessions_user_last` ON `ai_sessions` (`user_id`,`last_message_at`);CREATE INDEX `idx_request_log_user` ON `api_request_log` (`user_id`);CREATE INDEX `idx_request_log_created` ON `api_request_log` (`created_at`);CREATE INDEX `idx_api_token_user` ON `api_token` (`user_id`);CREATE INDEX `idx_calendar_event_user` ON `calendar_event` (`user_id`);CREATE INDEX `idx_calendar_event_user_dtstart` ON `calendar_event` (`user_id`,`dtstart`);CREATE INDEX `idx_calendar_event_group` ON `calendar_event` (`group_id`);CREATE INDEX `idx_calendar_group_user` ON `calendar_group` (`user_id`);CREATE INDEX `idx_subscription_user` ON `calendar_subscription` (`user_id`);CREATE INDEX `idx_cloud_assets_user` ON `cloud_assets` (`user_id`);CREATE INDEX `idx_cloud_assets_user_created` ON `cloud_assets` (`user_id`,`created_at`);CREATE INDEX `idx_cloud_assets_folder` ON `cloud_assets` (`folder_id`);CREATE INDEX `idx_cloud_assets_storage_tiers` ON `cloud_assets` (`storage_tiers`);CREATE INDEX `idx_cloud_assets_access_count` ON `cloud_assets` (`access_count`);CREATE INDEX `idx_comments_post_created` ON `comments` (`postId`,`created_at`);CREATE INDEX `idx_deleted_event_user_sync` ON `deleted_calendar_event` (`user_id`,`sync_token`);CREATE INDEX `idx_device_key_device` ON `device_key` (`device_id`);CREATE INDEX `idx_drive_folders_user` ON `drive_folders` (`user_id`);CREATE INDEX `idx_drive_folders_user_parent` ON `drive_folders` (`user_id`,`parent_id`);CREATE INDEX `idx_image_assets_created` ON `image_assets` (`created_at`);CREATE INDEX `idx_log_events_service_created` ON `log_events` (`service`,`created_at`);CREATE INDEX `idx_log_events_device_created` ON `log_events` (`device_id`,`created_at`);CREATE INDEX `idx_log_events_code_resolved` ON `log_events` (`error_code`,`resolved_at`);CREATE INDEX `idx_log_events_severity_created` ON `log_events` (`severity`,`created_at`);CREATE INDEX `idx_log_events_created` ON `log_events` (`created_at`);CREATE INDEX `idx_mail_accounts_user` ON `mail_accounts` (`user_id`);CREATE INDEX `idx_mail_attachments_message` ON `mail_attachments` (`message_id`);CREATE INDEX `idx_mail_folders_account` ON `mail_folders` (`account_id`);CREATE INDEX `idx_mail_messages_account_remote` ON `mail_messages` (`account_id`,`remote_message_id`);CREATE INDEX `idx_mail_messages_folder` ON `mail_messages` (`folder_id`);CREATE INDEX `idx_mail_messages_sent_at` ON `mail_messages` (`sent_at`);CREATE INDEX `idx_mail_messages_thread` ON `mail_messages` (`thread_id`);CREATE INDEX `idx_mail_messages_account_read` ON `mail_messages` (`account_id`,`is_read`);CREATE INDEX `idx_mail_messages_account_starred_received` ON `mail_messages` (`account_id`,`is_starred`,`received_at`);CREATE INDEX `idx_mail_messages_account_folder_received` ON `mail_messages` (`account_id`,`folder_id`,`received_at`);CREATE INDEX `idx_mail_messages_account_received` ON `mail_messages` (`account_id`,`received_at`);CREATE INDEX `idx_mail_sync_logs_account` ON `mail_sync_logs` (`account_id`);CREATE INDEX `idx_mail_sync_logs_account_created` ON `mail_sync_logs` (`account_id`,`created_at`);CREATE INDEX `idx_mail_sync_sessions_account_status` ON `mail_sync_sessions` (`account_id`,`status`);CREATE INDEX `idx_mail_uploads_user` ON `mail_uploads` (`user_id`);CREATE INDEX `idx_messages_user_deleted_created` ON `messages` (`userId`,`deleted_at`,`created_at`);CREATE INDEX `idx_metrics_token_scope` ON `metrics_token` (`scope`);CREATE INDEX `idx_posts_published_hide_created` ON `posts` (`isPublished`,`isHide`,`created_at`);CREATE INDEX `idx_posts_public_published` ON `posts` (`isPublished`,`isHide`,`published_at`);CREATE INDEX `idx_resumes_user` ON `resumes` (`user_id`);CREATE INDEX `idx_resumes_type_updated` ON `resumes` (`type`,`updated_at`);CREATE INDEX `idx_site_tools_hide_sort` ON `site_tools` (`is_hide`,`sort_order`);CREATE INDEX `idx_spotify_accounts_user` ON `spotify_accounts` (`user_id`);CREATE INDEX `idx_spotify_api_keys_user` ON `spotify_api_keys` (`user_id`);CREATE INDEX `idx_spotify_api_keys_account` ON `spotify_api_keys` (`spotify_account_id`);CREATE INDEX `idx_spotify_widget_tokens_user` ON `spotify_widget_tokens` (`user_id`);CREATE INDEX `idx_spotify_widget_tokens_account` ON `spotify_widget_tokens` (`spotify_account_id`);CREATE INDEX `idx_storage_lifecycle_logs_asset` ON `storage_lifecycle_logs` (`asset_id`);CREATE INDEX `idx_weather_api_key_user` ON `weather_api_key` (`user_id`);CREATE INDEX `idx_weather_api_log_user` ON `weather_api_log` (`user_id`);CREATE INDEX `idx_weather_api_log_key_created` ON `weather_api_log` (`key_id`,`created_at`);CREATE INDEX `idx_weather_api_log_created` ON `weather_api_log` (`created_at`);CREATE INDEX `idx_weather_current_grid` ON `weather_current` (`nx`,`ny`,`base_date`,`base_time`);CREATE INDEX `idx_weather_short_grid` ON `weather_short` (`nx`,`ny`,`base_date`,`base_time`);CREATE INDEX `idx_weather_ultra_grid` ON `weather_ultra` (`nx`,`ny`,`base_date`,`base_time`);
+ALTER TABLE `trender_article_bookmarks` ADD CONSTRAINT `trender_article_bookmarks_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;
+ALTER TABLE `trender_article_bookmarks` ADD CONSTRAINT `trender_article_bookmarks_article_id_trender_articles_id_fk` FOREIGN KEY (`article_id`) REFERENCES `trender_articles`(`id`) ON DELETE cascade ON UPDATE no action;
+ALTER TABLE `trender_article_keywords` ADD CONSTRAINT `trender_article_keywords_article_id_trender_articles_id_fk` FOREIGN KEY (`article_id`) REFERENCES `trender_articles`(`id`) ON DELETE cascade ON UPDATE no action;
+ALTER TABLE `trender_article_views` ADD CONSTRAINT `trender_article_views_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;
+ALTER TABLE `trender_article_views` ADD CONSTRAINT `trender_article_views_article_id_trender_articles_id_fk` FOREIGN KEY (`article_id`) REFERENCES `trender_articles`(`id`) ON DELETE cascade ON UPDATE no action;
+ALTER TABLE `trender_articles` ADD CONSTRAINT `trender_articles_source_id_trender_sources_id_fk` FOREIGN KEY (`source_id`) REFERENCES `trender_sources`(`id`) ON DELETE no action ON UPDATE no action;
+ALTER TABLE `trender_legacy_marks` ADD CONSTRAINT `trender_legacy_marks_legacy_user_id_trender_legacy_users_id_fk` FOREIGN KEY (`legacy_user_id`) REFERENCES `trender_legacy_users`(`id`) ON DELETE cascade ON UPDATE no action;
+ALTER TABLE `trender_legacy_users` ADD CONSTRAINT `trender_legacy_users_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE set null ON UPDATE no action;
+ALTER TABLE `trender_report_bookmarks` ADD CONSTRAINT `trender_report_bookmarks_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;
+ALTER TABLE `trender_report_bookmarks` ADD CONSTRAINT `trender_report_bookmarks_report_id_trender_reports_id_fk` FOREIGN KEY (`report_id`) REFERENCES `trender_reports`(`id`) ON DELETE cascade ON UPDATE no action;
+ALTER TABLE `trender_report_items` ADD CONSTRAINT `trender_report_items_report_id_trender_reports_id_fk` FOREIGN KEY (`report_id`) REFERENCES `trender_reports`(`id`) ON DELETE cascade ON UPDATE no action;
+ALTER TABLE `trender_report_items` ADD CONSTRAINT `trender_report_items_article_id_trender_articles_id_fk` FOREIGN KEY (`article_id`) REFERENCES `trender_articles`(`id`) ON DELETE no action ON UPDATE no action;
+CREATE INDEX `idx_trender_article_bookmarks_article` ON `trender_article_bookmarks` (`article_id`);
+CREATE INDEX `idx_trender_article_keywords_article` ON `trender_article_keywords` (`article_id`);
+CREATE INDEX `idx_trender_article_views_article` ON `trender_article_views` (`article_id`);
+CREATE INDEX `idx_trender_articles_lang_sort` ON `trender_articles` (`lang`,`sort_at`);
+CREATE INDEX `idx_trender_articles_source_sort` ON `trender_articles` (`source_id`,`sort_at`);
+CREATE INDEX `idx_trender_articles_source_lang_sort` ON `trender_articles` (`source_id`,`lang`,`sort_at`);
+CREATE INDEX `idx_trender_articles_fetched_source` ON `trender_articles` (`fetched_at`,`source_id`);
+CREATE INDEX `idx_trender_legacy_users_user` ON `trender_legacy_users` (`user_id`);
+CREATE INDEX `idx_trender_report_bookmarks_report` ON `trender_report_bookmarks` (`report_id`);
+CREATE INDEX `idx_trender_report_items_article` ON `trender_report_items` (`article_id`);
+CREATE INDEX `idx_trender_reports_vendor_lang_created` ON `trender_reports` (`vendor`,`lang`,`created_at`);
+CREATE INDEX `idx_trender_reports_kind_created` ON `trender_reports` (`kind`,`created_at`);
 ALTER TABLE `mail_messages` ADD FULLTEXT INDEX `ft_mail_messages_subject_body` (`subject`, `body_text`) WITH PARSER ngram;

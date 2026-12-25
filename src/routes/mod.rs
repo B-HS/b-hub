@@ -11,6 +11,7 @@ mod mail;
 mod metrics;
 mod resume;
 mod spotify;
+mod trender;
 mod weather;
 
 use axum::{
@@ -52,6 +53,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/metrics", metrics::router())
         .nest("/resume", resume::router())
         .nest("/spotify", spotify::router(state.clone()))
+        .nest("/trender", trender::router(state.clone()))
         .nest("/weather", weather::router(state.clone()))
         .fallback(async || AppError::NotFound)
         .method_not_allowed_fallback(async || AppError::MethodNotAllowed)

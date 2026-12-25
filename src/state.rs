@@ -22,6 +22,7 @@ use crate::{
     resume::Resumes,
     spotify::Spotify,
     storage::Storage,
+    trender::Trender,
     weather::{Kma, WeatherKeys},
 };
 
@@ -59,6 +60,7 @@ pub struct AppState {
     pub calendar: Calendar,
     pub drive: Drive,
     pub spotify: Spotify,
+    pub trender: Trender,
     pub ai: Ai,
     pub mail: Mail,
     pub kma: SharedKma,
@@ -167,6 +169,7 @@ impl AppState {
             calendar: Calendar::new(database.clone(), background.clone()),
             badges: Badges::new(outbound.clone()),
             blog: Blog::new(database.clone(), background.clone(), storage.clone()),
+            trender: Trender::new(database.clone(), background.clone(), config.trender_webhook_secret),
             drive: Drive::new(database.clone(), background.clone(), storage.clone(), google_drive),
             storage,
             database,
