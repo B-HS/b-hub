@@ -1,8 +1,15 @@
-use super::Drive;
+use std::time::Duration;
 
+use super::{Drive, upload::new_key};
+use crate::{storage::StorageError, time::Timestamp};
+
+/// Larger files are only kept on Google Drive.
+pub const MAX_OBJECT_BYTES: i64 = 100 * 1024 * 1024;
 const OBJECT_STORAGE: &str = "L1";
-const GOOGLE_DRIVE: &str = "L3";
+pub(super) const GOOGLE_DRIVE: &str = "L3";
 const SEPARATOR: char = ',';
+const STORAGE_ATTEMPTS: usize = 3;
+const STORAGE_PAUSE: Duration = Duration::from_millis(200);
 
 /// Where a file is stored, kept in the database as a list such as `L1,L3`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -21,25 +28,72 @@ impl Tiers {
     }
 }
 
+/// What has to be known about a file to move or delete it.
+///
+/// Requests for the same file may overlap. So its record is only changed as long as it still says where the file was found.
+pub(super) struct StoredFile {
+    pub id: i32,
+    pub user_id: String,
+    pub s3_key: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub is_public: bool,
+    pub storage_tiers: String,
+    pub google_drive_id: Option<String>,
+    /// Present while the file is still on its way.
+    pub upload_token: Option<String>,
+    pub updated_at: Timestamp,
+}
+
+impl StoredFile {
+    /// Creates a key for the same file that nobody has seen.
+    pub fn new_key(&self) -> String {
+        new_key(&self.user_id, self.s3_key.rsplit('/').next().unwrap_or_default())
+    }
+}
+
+/// Asks object storage again when it fails. Its failures are mostly short, and each one may lose a file or leave one open.
+pub(super) async fn persist<T, F: Future<Output = Result<T, StorageError>>>(request: impl Fn() -> F) -> Result<T, StorageError> {
+    for attempt in 1..STORAGE_ATTEMPTS {
+        match request().await {
+            Err(error) => tracing::warn!(%error, attempt, "object storage failed and is asked again"),
+            done => return done,
+        }
+        tokio::time::sleep(STORAGE_PAUSE).await;
+    }
+    request().await
+}
+
 impl Drive {
-    /// Deletes a file from everywhere it is stored. Failures leave an unreachable object behind, which does no harm.
-    pub(super) async fn delete_stored(&self, s3_key: &str, tiers: Tiers, google_drive_id: Option<&str>) {
-        let from_storage = async {
-            if tiers.object_storage
-                && let Err(error) = self.storage.delete(s3_key).await
-            {
-                tracing::warn!(%error, s3_key, "a stored file could not be deleted");
-            }
+    /// Deletes a file from everywhere it may be. The record does not know everything that is in object storage, because uploads and
+    /// copies can break off after the file has arrived. What a failure leaves behind of a private file does no harm, because nobody
+    /// can reach it. But the caller learns whether object storage has nothing left.
+    pub(super) async fn delete_stored(&self, s3_key: &str, google_drive_id: Option<&str>) -> Result<(), StorageError> {
+        let (deleted, ()) = tokio::join!(self.delete_object(s3_key), self.delete_from_google_drive(google_drive_id));
+        deleted
+    }
+
+    pub(super) async fn delete_object(&self, s3_key: &str) -> Result<(), StorageError> {
+        let deleted = self.storage.delete(s3_key).await;
+        deleted.inspect_err(|error| tracing::warn!(%error, s3_key, "a stored file could not be deleted"))
+    }
+
+    pub(super) async fn delete_from_google_drive(&self, id: Option<&str>) {
+        if let Some(id) = id
+            && let Err(error) = self.google_drive.delete(id).await
+        {
+            tracing::warn!(%error, id, "a file on Google Drive could not be deleted");
+        }
+    }
+
+    /// Empties a key before it is forgotten. Returns whether nothing is left there, or a failure when nobody can tell.
+    pub(super) async fn empty_key(&self, s3_key: &str) -> Result<bool, StorageError> {
+        let Err(error) = persist(|| self.storage.delete(s3_key)).await else {
+            return Ok(true);
         };
-        let from_google_drive = async {
-            if tiers.google_drive
-                && let Some(id) = google_drive_id
-                && let Err(error) = self.google_drive.delete(id).await
-            {
-                tracing::warn!(%error, id, "a file on Google Drive could not be deleted");
-            }
-        };
-        tokio::join!(from_storage, from_google_drive);
+        tracing::warn!(%error, s3_key, "a file could not be deleted from its old key");
+        // What looks like a failure may have been a lost answer.
+        Ok(self.storage.open(s3_key).await?.is_none())
     }
 }
 

@@ -11,7 +11,7 @@ use crate::{
     AppState,
     access::{action, resource},
     drive::Drive,
-    error::Result,
+    error::{AppError, Result},
     extract::Id,
     pages::{
         admin::identity::{short_id, user_link},
@@ -129,8 +129,10 @@ async fn assets(AdminPage(page, ..): AdminPage<resource::Drive, action::Read>, S
 }
 
 async fn delete(_: AdminPage<resource::Drive, action::Delete>, State(drive): State<Drive>, Id(id): Id, _: Form) -> Result<Response> {
-    drive.delete_asset_of_anyone(id).await?;
-    Ok(finish(ASSETS, Ok(())))
+    match drive.delete_asset_of_anyone(id).await {
+        Ok(()) | Err(AppError::DriveAssetNotFound) => Ok(finish(ASSETS, Ok(()))),
+        Err(error) => Err(error),
+    }
 }
 
 #[derive(FromRow)]

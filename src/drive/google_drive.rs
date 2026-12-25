@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
+use moka::future::Cache;
 use reqwest::{Method, Response, StatusCode};
 use serde::Serialize;
 use sqlx::MySqlPool;
@@ -14,6 +15,8 @@ use crate::{
 
 const FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
 const TOKEN_EXPIRY_MARGIN: Duration = Duration::from_mins(1);
+/// Every upload depends on whether a drive is connected, which hardly ever changes.
+const CONNECTION_LIFETIME: Duration = Duration::from_mins(1);
 
 /// The Google Drive of the administrator, where large files are kept.
 #[derive(Clone)]
@@ -23,11 +26,17 @@ pub struct GoogleDrive {
     credentials: Option<Arc<ProviderCredentials>>,
     root_folder_id: Arc<str>,
     token: Arc<Mutex<Option<AccessToken>>>,
+    connection: Cache<(), bool>,
 }
 
 struct AccessToken {
     value: String,
     expires_at: Instant,
+}
+
+fn download_failed(error: &reqwest::Error) -> AppError {
+    tracing::error!(%error, "Google Drive did not send a file");
+    AppError::DriveL3DownloadFailed
 }
 
 /// What the upload server needs to store a file on Google Drive itself.
@@ -46,7 +55,19 @@ impl GoogleDrive {
             credentials: credentials.map(Arc::new),
             root_folder_id: root_folder_id.into(),
             token: Arc::default(),
+            connection: Cache::builder().max_capacity(1).time_to_live(CONNECTION_LIFETIME).build(),
         }
+    }
+
+    pub async fn is_connected(&self) -> bool {
+        let find = async { self.refresh_token().await.is_some() };
+        self.credentials.is_some() && self.connection.get_with((), find).await
+    }
+
+    /// Makes sure that files can be read. Returns `false` when no drive is connected.
+    pub async fn is_readable(&self) -> Result<bool> {
+        let token = self.access_token().await.map_err(|error| download_failed(&error))?;
+        Ok(token.is_some())
     }
 
     pub async fn access(&self) -> Result<DriveAccess> {
@@ -65,11 +86,7 @@ impl GoogleDrive {
 
     /// Opens a file for reading. Returns `None` when no drive is connected.
     pub async fn open(&self, id: &str) -> Result<Option<Response>> {
-        let failed = |error: reqwest::Error| {
-            tracing::error!(%error, "Google Drive did not send a file");
-            AppError::DriveL3DownloadFailed
-        };
-        let Some(token) = self.access_token().await.map_err(failed)? else {
+        let Some(token) = self.access_token().await.map_err(|error| download_failed(&error))? else {
             return Ok(None);
         };
         let response = self
@@ -79,7 +96,7 @@ impl GoogleDrive {
             .send()
             .await
             .and_then(Response::error_for_status)
-            .map_err(failed)?;
+            .map_err(|error| download_failed(&error))?;
         Ok(Some(response))
     }
 

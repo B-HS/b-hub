@@ -113,7 +113,7 @@ async fn assets(ManagePage(mut page): ManagePage, State(drive): State<Drive>) ->
 }
 
 async fn asset(ManagePage(page): ManagePage, State(drive): State<Drive>, Id(id): Id) -> Response {
-    let asset = match drive.asset(id, &page.user.id).await {
+    let asset = match drive.asset(id, &page.user.id, true).await {
         Ok(detail) => detail.asset,
         Err(error) => return finish(ASSETS, Err(error.into())),
     };
@@ -288,7 +288,11 @@ async fn update_folder(ManagePage(page): ManagePage, State(drive): State<Drive>,
         .with("parentId", form.text("parentId"))
         .check();
     let outcome = match changes {
-        Ok(changes) => drive.change_folder(&id, &page.user.id, changes).await.map_err(Problem::from),
+        Ok(changes) => drive
+            .change_folder(&id, &page.user.id, changes)
+            .await
+            .map(drop)
+            .map_err(Problem::from),
         Err(problem) => Err(problem),
     };
     finish(&folder_path(form.text("returnParentId")), outcome)
@@ -296,5 +300,5 @@ async fn update_folder(ManagePage(page): ManagePage, State(drive): State<Drive>,
 
 async fn delete_folder(ManagePage(page): ManagePage, State(drive): State<Drive>, Path(id): Path<String>, form: Form) -> Response {
     let deleted = drive.delete_folder(&id, &page.user.id).await;
-    finish(&folder_path(form.text("returnParentId")), deleted.map_err(Problem::from))
+    finish(&folder_path(form.text("returnParentId")), deleted.map(drop).map_err(Problem::from))
 }

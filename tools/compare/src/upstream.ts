@@ -6,8 +6,13 @@ const UNEXPECTED_UPSTREAM_STATUS = 599
 const STORAGE_PATH = '/r2/'
 const STORAGE_LIST_PATTERN = /^\/r2\/[^/]+\/?$/
 const GZIP_CONTENT_TYPE = 'application/gzip'
+const COPY_SOURCE_HEADER = 'x-amz-copy-source'
+const METADATA_DIRECTIVE_HEADER = 'x-amz-metadata-directive'
+const REPLACE_METADATA = 'REPLACE'
+const COPY_XML =
+    '<?xml version="1.0" encoding="UTF-8"?><CopyObjectResult><LastModified>2026-01-01T00:00:00.000Z</LastModified><ETag>&quot;e&quot;</ETag></CopyObjectResult>'
 
-type StoredObject = { body: Uint8Array<ArrayBuffer>; contentType: string }
+type StoredObject = { body: Uint8Array<ArrayBuffer>; contentType: string; disposition: string | null }
 
 const createListXml = (keys: string[]) =>
     `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>compare-bucket</Name><IsTruncated>false</IsTruncated><KeyCount>${keys.length}</KeyCount><MaxKeys>1000</MaxKeys>${keys
@@ -16,6 +21,25 @@ const createListXml = (keys: string[]) =>
                 `<Contents><Key>${key}</Key><LastModified>2026-01-01T00:00:00.000Z</LastModified><ETag>&quot;e&quot;</ETag><Size>1</Size><StorageClass>STANDARD</StorageClass></Contents>`,
         )
         .join('')}</ListBucketResult>`
+
+const createStorageError = (status: number, code: string) =>
+    new Response(`<Error><Code>${code}</Code></Error>`, { status, headers: { 'content-type': 'application/xml' } })
+const createMissingObject = () => createStorageError(404, 'NoSuchKey')
+
+const findSourceKey = (copySource: string) => decodeURIComponent(`${STORAGE_PATH.slice(0, -1)}${copySource}`)
+
+/** Finds what the real storage refuses about a request that stores something. */
+const findStorageError = ({ headers }: Request, { pathname, searchParams }: URL) => {
+    if (headers.get('content-length') === null) return createStorageError(411, 'MissingContentLength')
+    const copySource = headers.get(COPY_SOURCE_HEADER)
+    if (copySource === null) return undefined
+    const signed = searchParams.get('X-Amz-SignedHeaders')?.split(';') ?? []
+    const needed = [COPY_SOURCE_HEADER, METADATA_DIRECTIVE_HEADER].filter((name) => headers.has(name))
+    if (needed.some((name) => !signed.includes(name))) return createStorageError(403, 'AccessDenied')
+    const isOntoItself = findSourceKey(copySource) === decodeURIComponent(pathname)
+    if (isOntoItself && headers.get(METADATA_DIRECTIVE_HEADER) !== REPLACE_METADATA) return createStorageError(400, 'InvalidRequest')
+    return undefined
+}
 
 const describeBody = (body: Uint8Array<ArrayBuffer>, contentType: string) => {
     if (body.length === 0) return ''
@@ -62,26 +86,47 @@ export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) =>
 export const createUpstreamServerAt = (port: number, fixtures: UpstreamFixture[]) => {
     const state = { requests: [] as string[], objects: new Map<string, StoredObject>() }
 
-    const findAnswer = async (requestLine: string) => {
+    const findFixture = async (requestLine: string) => {
         const fixture = fixtures.find(({ match }) => match.test(requestLine))
-        if (!fixture) return undefined
-        await fixture.hold?.()
-        return new Response(fixture.body, { status: fixture.status ?? 200, headers: fixture.headers ?? { 'content-type': 'application/json' } })
+        if (fixture?.delayMs) await Bun.sleep(fixture.delayMs)
+        await fixture?.hold?.()
+        return fixture
     }
+    const createAnswer = ({ body, status = 200, headers = { 'content-type': 'application/json' } }: UpstreamFixture) =>
+        new Response(body, { status, headers })
 
     const handleStorage = async (request: Request, url: URL) => {
         const body = new Uint8Array(await request.arrayBuffer())
         const contentType = request.headers.get('content-type') ?? ''
         const prefix = url.searchParams.get('prefix')
-        const target = [request.method, url.pathname, prefix ?? '', contentType, describeBody(body, contentType)].filter(Boolean).join(' ')
+        const copySource = request.headers.get(COPY_SOURCE_HEADER)
+        const details = [prefix ?? '', copySource ? `copy:${copySource}` : '', contentType, describeBody(body, contentType)]
+        const target = [request.method, url.pathname, ...details].filter(Boolean).join(' ')
         state.requests = [...state.requests, target]
-        const answer = await findAnswer(`${request.method} ${url.pathname}${url.search}`)
-        if (answer) return answer
+        // A copy that takes long still has what was there in the beginning.
+        const original = copySource ? state.objects.get(findSourceKey(copySource)) : undefined
+        const fixture = await findFixture(`${request.method} ${url.pathname}${url.search}`)
+        if (fixture && !fixture.isCarriedOut) return createAnswer(fixture)
+        const answer = carryOut(request, url, body, original)
+        return fixture ? createAnswer(fixture) : answer
+    }
 
+    const carryOut = (request: Request, url: URL, body: Uint8Array<ArrayBuffer>, original: StoredObject | undefined) => {
+        const contentType = request.headers.get('content-type') ?? ''
+        const prefix = url.searchParams.get('prefix')
         const key = decodeURIComponent(url.pathname)
         if (request.method === 'PUT') {
-            state.objects.set(key, { body, contentType })
-            return new Response(null, { headers: { etag: '"e"' } })
+            const error = findStorageError(request, url)
+            if (error) return error
+            const sent = { body, contentType, disposition: request.headers.get('content-disposition') }
+            if (!request.headers.has(COPY_SOURCE_HEADER)) {
+                state.objects.set(key, sent)
+                return new Response(null, { headers: { etag: '"e"' } })
+            }
+            if (!original) return createMissingObject()
+            const isReplaced = request.headers.get(METADATA_DIRECTIVE_HEADER) === REPLACE_METADATA
+            state.objects.set(key, isReplaced ? { ...sent, body: original.body } : original)
+            return new Response(COPY_XML, { headers: { 'content-type': 'application/xml' } })
         }
         if (request.method === 'DELETE') {
             state.objects.delete(key)
@@ -93,8 +138,11 @@ export const createUpstreamServerAt = (port: number, fixtures: UpstreamFixture[]
             return new Response(createListXml(keys.toSorted()), { headers: { 'content-type': 'application/xml' } })
         }
         const stored = state.objects.get(key)
-        if (stored) return new Response(stored.body, { headers: { 'content-type': stored.contentType } })
-        return new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404, headers: { 'content-type': 'application/xml' } })
+        if (!stored) return createMissingObject()
+        const disposition = url.searchParams.get('response-content-disposition') ?? stored.disposition
+        return new Response(stored.body, {
+            headers: { 'content-type': stored.contentType, ...(disposition ? { 'content-disposition': disposition } : {}) },
+        })
     }
 
     const server = Bun.serve({
@@ -109,8 +157,8 @@ export const createUpstreamServerAt = (port: number, fixtures: UpstreamFixture[]
             state.requests = [...state.requests, ...described]
             const requestLine = `${target}${text ? ` ${text}` : ''}`
             const token = request.headers.get('authorization')?.replace('Bearer ', '')
-            const answer = await findAnswer(token ? `${requestLine}#${token}` : requestLine)
-            return answer ?? new Response(`예상하지 않은 외부 요청: ${target}`, { status: UNEXPECTED_UPSTREAM_STATUS })
+            const fixture = await findFixture(token ? `${requestLine}#${token}` : requestLine)
+            return fixture ? createAnswer(fixture) : new Response(`예상하지 않은 외부 요청: ${target}`, { status: UNEXPECTED_UPSTREAM_STATUS })
         },
     })
 
