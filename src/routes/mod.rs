@@ -21,14 +21,14 @@ use axum::{
     extract::DefaultBodyLimit,
     http::{HeaderValue, header::CACHE_CONTROL},
     middleware::{from_fn, from_fn_with_state},
-    routing::get,
+    routing::{delete, get},
 };
 use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLayer};
 
 use crate::{
     AppState, auth,
     error::AppError,
-    middleware::{cors, log_capture, origin_guard, private_cache, security_headers},
+    middleware::{cors, log_capture, origin_guard, private_cache, request_log, security_headers},
     pages,
 };
 
@@ -44,6 +44,7 @@ pub fn router(state: AppState) -> Router {
             "/auth/token",
             get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),
         )
+        .route("/auth/token/{id}", delete(api_tokens::delete))
         .nest("/admin", admin::router())
         .nest("/ai", ai::router(&state))
         .nest("/badge", badge::router(&state))
@@ -65,6 +66,7 @@ pub fn router(state: AppState) -> Router {
         .fallback(async || AppError::NotFound)
         .method_not_allowed_fallback(async || AppError::MethodNotAllowed)
         .layer(from_fn_with_state(state.auth.clone(), private_cache))
+        .layer(from_fn_with_state(state.clone(), request_log))
         .layer(cors(state.console.clone()));
 
     Router::new()
