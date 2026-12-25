@@ -3,7 +3,18 @@ import { CACHE_DIR, SIDES, type Side } from './config'
 import { connectMailAccounts, createDatabaseReader, resetDatabases } from './database'
 import { readMailbox, resetMailboxes } from './mailbox'
 import { createMongoReader } from './mongo'
-import { FIRST_ERROR_STATUS, MISSING, compareResponses, compareTables, findChangedRows, type Difference, type TableRows } from './diff'
+import {
+    FIRST_ERROR_STATUS,
+    MISSING,
+    compareResponses,
+    compareTables,
+    findChangedRows,
+    isKeptPrivate,
+    isOwnOrigin,
+    isPersonal,
+    type Difference,
+    type TableRows,
+} from './diff'
 import { buildOrigin, startServer } from './servers'
 import { createSessionCookie } from './session'
 import { MISSING_CONTENT_TYPE_HEADER } from './platform'
@@ -26,8 +37,9 @@ const args = process.argv.slice(2)
 const isSelfCheck = args.includes(SELF_FLAG)
 const suiteFilters = args.filter((arg) => arg !== SELF_FLAG)
 
-const sendRequest = async (baseUrl: string, spec: RequestSpec): Promise<CapturedResponse> => {
-    const headers = new Headers({ 'accept-encoding': 'identity', ...spec.headers })
+const sendRequest = async (side: Side, baseUrl: string, spec: RequestSpec): Promise<CapturedResponse> => {
+    const isRust = side === 'rust' && !isSelfCheck
+    const headers = new Headers({ 'accept-encoding': 'identity', ...spec.headers, ...(isRust ? spec.rustHeaders : {}) })
     if (spec.actor) headers.set('cookie', [headers.get('cookie'), createSessionCookie(spec.actor)].filter(Boolean).join('; '))
     if (spec.json !== undefined) headers.set('content-type', 'application/json')
     const response = await fetch(`${baseUrl}${spec.path}`, {
@@ -86,7 +98,7 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
 
     const run = async ({ request, save }: CompareCase) => {
         const spec = typeof request === 'function' ? request(state.saved) : request
-        const response = await sendRequest(server.baseUrl, spec)
+        const response = await sendRequest(side, server.baseUrl, spec)
         if (save) state.saved = { ...state.saved, ...save(response) }
         const statements = await waitForBackgroundWrites(reader)
         const tables = await readAllTables()
@@ -94,7 +106,7 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
         state.statements = statements
         const changes = findChangedRows(state.tables, tables)
         state.tables = tables
-        return { method: spec.method ?? 'GET', response, changes, statementCount, upstreamRequests: upstream.takeRequests() }
+        return { spec, method: spec.method ?? 'GET', response, changes, statementCount, upstreamRequests: upstream.takeRequests() }
     }
 
     return { run, stop }
@@ -126,7 +138,10 @@ const findDifferences = (
     return [
         ...statementDifference,
         ...compareResponses(origin.response, rust.response, normalize, origin.method, pictureTolerance).filter(
-            ({ field, origin: value }) => !(value === MISSING && additions.includes(field)),
+            (difference) =>
+                !(difference.origin === MISSING && additions.includes(difference.field)) &&
+                !(isPersonal(rust.spec, rust.response) && isKeptPrivate(difference)) &&
+                !isOwnOrigin(rust.spec, difference),
         ),
         ...compareTables(origin.changes, rust.changes, [...DATABASE_NORMALIZERS, ...normalize]).filter(
             ({ field }) => !ignoredTables.some((table) => field === `table ${table}`),

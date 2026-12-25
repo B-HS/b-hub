@@ -56,8 +56,17 @@ const describeRequest = async (method: string, path: string, text: string) => {
     return [`${method} ${path} ${canonicalizeText(text)}`.trimEnd()]
 }
 
-export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) => {
+export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) => createUpstreamServerAt(SIDE_CONFIG[side].upstreamPort, fixtures)
+
+/** The storage works like the real one unless a fixture answers in its place, for example with a failure. */
+export const createUpstreamServerAt = (port: number, fixtures: UpstreamFixture[]) => {
     const state = { requests: [] as string[], objects: new Map<string, StoredObject>() }
+
+    const findAnswer = (requestLine: string) => {
+        const fixture = fixtures.find(({ match }) => match.test(requestLine))
+        if (!fixture) return undefined
+        return new Response(fixture.body, { status: fixture.status ?? 200, headers: fixture.headers ?? { 'content-type': 'application/json' } })
+    }
 
     const handleStorage = async (request: Request, url: URL) => {
         const body = new Uint8Array(await request.arrayBuffer())
@@ -65,6 +74,8 @@ export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) =>
         const prefix = url.searchParams.get('prefix')
         const target = [request.method, url.pathname, prefix ?? '', contentType, describeBody(body, contentType)].filter(Boolean).join(' ')
         state.requests = [...state.requests, target]
+        const answer = findAnswer(`${request.method} ${url.pathname}${url.search}`)
+        if (answer) return answer
 
         const key = decodeURIComponent(url.pathname)
         if (request.method === 'PUT') {
@@ -87,7 +98,7 @@ export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) =>
 
     const server = Bun.serve({
         hostname: '127.0.0.1',
-        port: SIDE_CONFIG[side].upstreamPort,
+        port,
         fetch: async (request) => {
             const url = new URL(request.url)
             if (url.pathname.startsWith(STORAGE_PATH)) return handleStorage(request, url)
@@ -97,9 +108,8 @@ export const createUpstreamServer = (side: Side, fixtures: UpstreamFixture[]) =>
             state.requests = [...state.requests, ...described]
             const requestLine = `${target}${text ? ` ${text}` : ''}`
             const token = request.headers.get('authorization')?.replace('Bearer ', '')
-            const fixture = fixtures.find(({ match }) => match.test(token ? `${requestLine}#${token}` : requestLine))
-            if (!fixture) return new Response(`예상하지 않은 외부 요청: ${target}`, { status: UNEXPECTED_UPSTREAM_STATUS })
-            return new Response(fixture.body, { status: fixture.status ?? 200, headers: fixture.headers ?? { 'content-type': 'application/json' } })
+            const answer = findAnswer(token ? `${requestLine}#${token}` : requestLine)
+            return answer ?? new Response(`예상하지 않은 외부 요청: ${target}`, { status: UNEXPECTED_UPSTREAM_STATUS })
         },
     })
 

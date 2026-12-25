@@ -1,9 +1,28 @@
+import { ACCOUNT_ENDPOINTS } from './endpoints/account'
+import { BLOG_ENDPOINTS } from './endpoints/blog'
+import { CALENDAR_ENDPOINTS } from './endpoints/calendar'
+import { DRIVE_ENDPOINTS } from './endpoints/drive'
+import { EXTRA_ENDPOINTS } from './endpoints/extra'
+import { MAIL_ENDPOINTS } from './endpoints/mail'
+import { RESUME_ENDPOINTS } from './endpoints/resume'
+import type { HubEndpoint } from './endpoints/types'
 import { ROUTES_PATH } from './platform'
 
 const SAMPLE_VALUE = 'sample'
 const CALDAV_TOKEN = 'caldav-token-user'
 
 export type Endpoint = { method: string; path: string }
+
+/** Endpoints that the original does not have. */
+export const HUB_ENDPOINTS: HubEndpoint[] = [
+    ...ACCOUNT_ENDPOINTS,
+    ...BLOG_ENDPOINTS,
+    ...CALENDAR_ENDPOINTS,
+    ...DRIVE_ENDPOINTS,
+    ...EXTRA_ENDPOINTS,
+    ...MAIL_ENDPOINTS,
+    ...RESUME_ENDPOINTS,
+]
 
 /** Turns the pattern of a route into an address that it answers. */
 export const toSamplePath = (path: string) =>

@@ -6,7 +6,7 @@ export const ORIGIN_DIR = process.env.ORIGIN_DIR ?? resolve(homedir(), 'developm
 /** The folder that holds the original hub and the projects that use it. */
 export const PROJECTS_DIR = resolve(ORIGIN_DIR, '..')
 export const CACHE_DIR = resolve(REPOSITORY_DIR, '.cache')
-export const RUST_BINARY = resolve(REPOSITORY_DIR, 'target/debug/hub')
+export const RUST_BINARY = resolve(process.env.CARGO_TARGET_DIR ?? resolve(REPOSITORY_DIR, 'target'), 'debug/hub')
 
 export const MYSQL_ROOT_PASSWORD = 'compare'
 export const SCHEMA_DATABASE = 'hub_schema'
@@ -30,35 +30,47 @@ export const PUBLIC_BASE_URL = 'https://api.gumyo.net'
 export const AUTH_SECRET = 'compare-only-auth-secret-8f1b6f0d3a7c4e52'
 export const CRON_SECRET = 'compare-only-cron-secret'
 
+type ServerAddresses = { port: number; upstreamPort: number; databaseUrl: string; mongoUri: string }
+
+/** Everything a server needs to run on this machine without reaching a real service. */
+export const createEnvironment = ({ port, upstreamPort, databaseUrl, mongoUri }: ServerAddresses) => ({
+    PATH: process.env.PATH ?? '',
+    HOME: CACHE_DIR,
+    TZ: 'UTC',
+    PORT: String(port),
+    BASE_URL: PUBLIC_BASE_URL,
+    COOKIE_DOMAIN: '.gumyo.net',
+    DATABASE_URL: databaseUrl,
+    MONGODB_URI: mongoUri,
+    BETTER_AUTH_SECRET: AUTH_SECRET,
+    MAIL_ENCRYPTION_KEY: 'compare-only-mail-encryption-key-000',
+    AI_ENCRYPTION_KEY: 'compare-only-ai-encryption-key-00000',
+    UPLOAD_SERVER_SECRET: CRON_SECRET,
+    UPLOAD_SERVER_URL: 'https://upload.example.test',
+    GITHUB_CLIENT_ID: 'compare-github-id',
+    GITHUB_CLIENT_SECRET: 'compare-github-secret',
+    GOOGLE_CLIENT_ID: 'compare-google-id',
+    GOOGLE_CLIENT_SECRET: 'compare-google-secret',
+    SPOTIFY_CLIENT_ID: 'compare-spotify-id',
+    SPOTIFY_CLIENT_SECRET: 'compare-spotify-secret',
+    KMA_API_KEY: 'compare-kma-key',
+    R2_END_POINT: `http://127.0.0.1:${upstreamPort}/r2`,
+    R2_ACCESS_KEY_ID: 'compare-r2-id',
+    R2_SECRET_ACCESS_KEY: 'compare-r2-secret',
+    R2_BUCKET: 'compare-bucket',
+    UPSTREAM_ORIGIN: `http://127.0.0.1:${upstreamPort}`,
+})
+
 export const createServerEnv = (side: Side) => {
     const { port, upstreamPort, database, redisIndex } = SIDE_CONFIG[side]
     return {
-        PATH: process.env.PATH ?? '',
-        HOME: CACHE_DIR,
+        ...createEnvironment({
+            port,
+            upstreamPort,
+            databaseUrl: `mysql://${database}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${database}`,
+            mongoUri: getMongoUri(side),
+        }),
         NODE_ENV: 'production',
-        TZ: 'UTC',
-        PORT: String(port),
-        BASE_URL: PUBLIC_BASE_URL,
-        COOKIE_DOMAIN: '.gumyo.net',
-        DATABASE_URL: `mysql://${database}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${database}`,
-        MONGODB_URI: getMongoUri(side),
         REDIS_URL: `redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`,
-        BETTER_AUTH_SECRET: AUTH_SECRET,
-        MAIL_ENCRYPTION_KEY: 'compare-only-mail-encryption-key-000',
-        AI_ENCRYPTION_KEY: 'compare-only-ai-encryption-key-00000',
-        UPLOAD_SERVER_SECRET: CRON_SECRET,
-        UPLOAD_SERVER_URL: 'https://upload.example.test',
-        GITHUB_CLIENT_ID: 'compare-github-id',
-        GITHUB_CLIENT_SECRET: 'compare-github-secret',
-        GOOGLE_CLIENT_ID: 'compare-google-id',
-        GOOGLE_CLIENT_SECRET: 'compare-google-secret',
-        SPOTIFY_CLIENT_ID: 'compare-spotify-id',
-        SPOTIFY_CLIENT_SECRET: 'compare-spotify-secret',
-        KMA_API_KEY: 'compare-kma-key',
-        R2_END_POINT: `http://127.0.0.1:${upstreamPort}/r2`,
-        R2_ACCESS_KEY_ID: 'compare-r2-id',
-        R2_SECRET_ACCESS_KEY: 'compare-r2-secret',
-        R2_BUCKET: 'compare-bucket',
-        UPSTREAM_ORIGIN: `http://127.0.0.1:${upstreamPort}`,
     }
 }

@@ -1,4 +1,4 @@
-import type { Scenario } from './types'
+import { SESSION_ADDITIONS, type Scenario } from './types'
 
 const EVENT = { title: '연동 일정', startDate: '2026-09-01', endDate: '2026-09-01', startTime: '10:00', endTime: '11:30', isAllDay: false }
 const QUESTION = { provider: 'anthropic', modelId: 'claude-1', messages: [{ role: 'user', content: '오늘 일정' }], featureKey: 'calendar' }
@@ -6,6 +6,7 @@ const QUESTION = { provider: 'anthropic', modelId: 'claude-1', messages: [{ role
 export const calendarScenario: Scenario = {
     directory: 'gumyo.net/apps/calendar',
     origin: 'https://calendar.gumyo.net',
+    additions: [SESSION_ADDITIONS],
     run: async ({ signIn, load, step }) => {
         const [calendar, ai, auth] = await Promise.all([
             load(

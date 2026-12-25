@@ -2,19 +2,19 @@ import { resolve } from 'node:path'
 import { SQL } from 'bun'
 import { CACHE_DIR, MYSQL_PORT, MYSQL_ROOT_PASSWORD, REPOSITORY_DIR, SIDES, SIDE_CONFIG, type Side } from './config'
 import { resetDatabases, runMysql } from './database'
-import { readEndpoints, toSamplePath, type Endpoint } from './endpoints'
+import { HUB_ENDPOINTS, readEndpoints, toSamplePath, type Endpoint } from './endpoints'
 import { createCsrfToken } from './page-requests'
+import { ADD_ROLES, ROLE_SESSIONS, VISITORS, expectOutcome, type Outcome, type Visitor } from './roles'
 import { buildOrigin, startServer } from './servers'
 import { ACTOR_SESSION_TOKEN, createSessionCookie } from './session'
 import { createUpstreamServer } from './upstream'
 
 const WRITE_DOCS_FLAG = '--write-docs'
 const DOCS_PATH = 'docs/memory/endpoint-permissions.md'
-const ACTORS = ['nobody', 'expired', 'user', 'editor', 'operator', 'admin'] as const
-type Actor = (typeof ACTORS)[number]
+/** Each hub lets another site manage it. The original does not know the console, and the new hub only lets the console do that. */
+const ORIGINS = { origin: 'https://blog.gumyo.net', rust: 'https://gumyo.net' } as const satisfies Record<Side, string>
 /** The original does not know the other roles. */
-const SHARED_ACTORS = ['nobody', 'expired', 'user', 'admin'] as const satisfies Actor[]
-type Outcome = 'login' | 'denied' | 'open'
+const SHARED_ACTORS = ['nobody', 'expired', 'user', 'admin'] as const satisfies Visitor[]
 type Answer = { status: number; outcome: Outcome }
 
 const EDITOR_ENDPOINTS = [/^\/api\/blog\/(?!admin\/users)/, /^\/admin\/blog\//, /^\/admin\/messages/, /^\/admin$/]
@@ -30,19 +30,6 @@ const REVIVED = new Set(['GET /api/auth/token', 'POST /api/auth/token'])
 
 const addressOf = (index: number) => `203.0.${Math.floor(index / HOSTS_PER_SUBNET)}.${(index % HOSTS_PER_SUBNET) + 1}`
 
-const ADD_ROLES = `
-    INSERT INTO user (id, name, email, email_verified, role, banned) VALUES
-        ('compare-user-editor', '편집자', 'editor@example.test', 1, 'editor', 0),
-        ('compare-user-operator', '운영자', 'operator@example.test', 1, 'operator', 0);
-`
-const SESSIONS = [
-    ['admin', 'compare-user-admin', '2036-01-01'],
-    ['user', 'compare-user-normal', '2036-01-01'],
-    ['expired', 'compare-user-normal', '2026-01-06'],
-    ['editor', 'compare-user-editor', '2036-01-01'],
-    ['operator', 'compare-user-operator', '2036-01-01'],
-] as const
-
 await resetDatabases()
 await Promise.all(SIDES.map((side) => runMysql(ADD_ROLES, SIDE_CONFIG[side].database)))
 await buildOrigin()
@@ -55,8 +42,8 @@ const databases = {
 }
 
 /** Endpoints may end sessions, so every request starts with fresh ones. */
-const restoreSession = async (side: Side, actor: Actor) => {
-    const session = SESSIONS.find(([name]) => name === actor)
+const restoreSession = async (side: Side, actor: Visitor) => {
+    const session = ROLE_SESSIONS.find(([name]) => name === actor)
     if (!session) return
     const [name, userId, expiresAt] = session
     await databases[side]`
@@ -64,18 +51,18 @@ const restoreSession = async (side: Side, actor: Actor) => {
         VALUES (${`permission-${name}`}, ${ACTOR_SESSION_TOKEN[name]}, ${userId}, ${expiresAt}, NOW(), NOW())`
 }
 
-const createBody = ({ method, path }: Endpoint, actor: Actor) => {
+const createBody = ({ method, path }: Endpoint, actor: Visitor) => {
     if (method === 'GET' || method === 'HEAD') return {}
     if (!PAGE_PATTERN.test(path)) return { body: '{}', type: 'application/json' }
     const isKnown = actor !== 'nobody' && actor !== 'expired'
     return { body: new URLSearchParams(isKnown ? { _csrf: createCsrfToken(actor) } : {}).toString(), type: 'application/x-www-form-urlencoded' }
 }
 
-const ask = async (side: Side, endpoint: Endpoint, actor: Actor, index: number): Promise<Answer> => {
+const ask = async (side: Side, endpoint: Endpoint, actor: Visitor, index: number): Promise<Answer> => {
     await restoreSession(side, actor)
     const { body, type } = createBody(endpoint, actor)
     const headers = {
-        origin: 'https://blog.gumyo.net',
+        origin: ORIGINS[side],
         'x-forwarded-for': addressOf(index),
         ...(type ? { 'content-type': type } : {}),
         ...(actor === 'nobody' ? {} : { cookie: createSessionCookie(actor) }),
@@ -93,33 +80,36 @@ const ask = async (side: Side, endpoint: Endpoint, actor: Actor, index: number):
 }
 
 const matches = (patterns: RegExp[], path: string) => patterns.some((pattern) => pattern.test(path))
-const expectRole = (actor: 'editor' | 'operator', { path }: Endpoint, answers: Record<Actor, Answer>): Outcome => {
+const expectRole = (actor: 'editor' | 'operator', { path }: Endpoint, answers: Record<Visitor, Answer>): Outcome => {
     const isRestricted = answers.user.outcome === 'denied' && answers.admin.outcome === 'open'
     if (!isRestricted) return answers.user.outcome
     return matches(actor === 'editor' ? EDITOR_ENDPOINTS : OPERATOR_ENDPOINTS, path) ? 'open' : 'denied'
 }
 
-const describe = (answers: Record<Actor, Answer>) => {
+const describe = (answers: Record<Visitor, Answer>) => {
     if (answers.nobody.outcome === 'open') return '공개'
     if (answers.admin.outcome === 'login') return '키·토큰'
     if (answers.user.outcome === 'open') return '로그인'
-    return ['admin', 'editor', 'operator'].filter((actor) => answers[actor as Actor].outcome === 'open').join(', ')
+    return ['admin', 'editor', 'operator'].filter((actor) => answers[actor as Visitor].outcome === 'open').join(', ')
 }
 
 const problems: string[] = []
 const rows: { name: string; access: string }[] = []
 const counts = { checked: 0, guardedEarlier: 0 }
 try {
-    const endpoints = (await readEndpoints(origin.baseUrl)).filter(({ method, path }) => !LEFT_OUT.has(`${method} ${path}`))
-    for (const [index, endpoint] of endpoints.entries()) {
+    const shared = (await readEndpoints(origin.baseUrl)).filter(({ method, path }) => !LEFT_OUT.has(`${method} ${path}`))
+    const askRust = async (endpoint: Endpoint, index: number) => {
+        const entries: [Visitor, Answer][] = []
+        for (const [offset, actor] of VISITORS.entries()) entries.push([actor, await ask('rust', endpoint, actor, index * VISITORS.length + offset)])
+        counts.checked += VISITORS.length
+        return Object.fromEntries(entries) as Record<Visitor, Answer>
+    }
+    for (const [index, endpoint] of shared.entries()) {
         const name = `${endpoint.method} ${endpoint.path}`
-        const entries: [Actor, Answer][] = []
-        for (const [offset, actor] of ACTORS.entries()) entries.push([actor, await ask('rust', endpoint, actor, index * ACTORS.length + offset)])
-        const answers = Object.fromEntries(entries) as Record<Actor, Answer>
-        counts.checked += ACTORS.length
+        const answers = await askRust(endpoint, index)
 
         for (const [offset, actor] of SHARED_ACTORS.entries()) {
-            const expected = await ask('origin', endpoint, actor, index * ACTORS.length + offset)
+            const expected = await ask('origin', endpoint, actor, index * VISITORS.length + offset)
             const actual = answers[actor]
             if (expected.outcome === actual.outcome || REVIVED.has(name)) continue
             if (expected.status === BAD_REQUEST && actual.outcome !== 'open') counts.guardedEarlier += 1
@@ -129,6 +119,17 @@ try {
             const expected = expectRole(actor, endpoint, answers)
             if (expected !== answers[actor].outcome)
                 problems.push(`${name} [${actor}] 권한표 ${expected} / Rust ${answers[actor].outcome}(${answers[actor].status})`)
+        }
+        rows.push({ name, access: describe(answers) })
+    }
+    // The original does not have these, so only the list says who may use them.
+    for (const [offset, endpoint] of HUB_ENDPOINTS.entries()) {
+        const name = `${endpoint.method} ${endpoint.path}`
+        const answers = await askRust(endpoint, shared.length + offset)
+        for (const visitor of VISITORS) {
+            const expected = expectOutcome(endpoint, visitor)
+            const { outcome, status } = answers[visitor]
+            if (expected !== outcome) problems.push(`${name} [${visitor}] 목록 ${expected} / Rust ${outcome}(${status})`)
         }
         rows.push({ name, access: describe(answers) })
     }

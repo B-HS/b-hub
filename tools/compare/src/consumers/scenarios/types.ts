@@ -29,4 +29,14 @@ export type Consumer = {
     step: (name: string, action: () => unknown) => Promise<Answer | undefined>
 }
 
-export type Scenario = { directory: string; origin: string; replacesReact?: boolean; run: (consumer: Consumer) => Promise<void> }
+export type Scenario = {
+    directory: string
+    origin: string
+    replacesReact?: boolean
+    /** What only the new hub returns, as the name of a step and the path of the field. */
+    additions?: RegExp[]
+    run: (consumer: Consumer) => Promise<void>
+}
+
+/** What the new hub adds to a session. */
+export const SESSION_ADDITIONS = /세션\.value\.(?:data\.)?(?:permissions|timezone)$/

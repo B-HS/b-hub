@@ -1,7 +1,8 @@
 import { normalizeNumber, normalizeText } from './normalize'
 import { describeMarkup, hasGeneratedStyle, isMarkup } from './markup'
 import { comparePictures } from './picture'
-import type { CapturedResponse, Normalizer } from './types'
+import { PLATFORM_CACHE_CONTROL } from './platform'
+import type { CapturedResponse, Normalizer, RequestSpec } from './types'
 
 const CORS_HEADERS = ['access-control-allow-credentials', 'access-control-allow-origin']
 const CONTRACT_HEADERS = [
@@ -165,6 +166,24 @@ export const compareResponses = (
         ...(isFailure ? compareFailureBodies(origin, rust, normalizers) : compareSuccessBodies(origin, rust, normalizers, pictureTolerance)),
     ]
 }
+
+const PRIVATE_CACHE_CONTROL = 'private, no-store'
+const ADMINISTRATION_PATTERN = /^\/api\/(?:[^/]+\/)?admin(?:\/|$)/
+
+/** Whether only one user may see the answer to a request, which includes the cookies of somebody who signs in. */
+export const isPersonal = ({ actor, headers, path }: RequestSpec, answer: Pick<CapturedResponse, 'headers'>) =>
+    actor !== undefined ||
+    headers?.cookie !== undefined ||
+    ADMINISTRATION_PATTERN.test(path.split('?')[0] ?? '') ||
+    answer.headers.some(([name]) => name === 'set-cookie')
+
+/** The new hub keeps personal answers out of shared caches. The original lets every cache store them. */
+export const isKeptPrivate = ({ field, origin, rust }: Difference) =>
+    field === 'header cache-control' && origin === describe(PLATFORM_CACHE_CONTROL) && rust === describe(PRIVATE_CACHE_CONTROL)
+
+/** A request that comes from another site on each side is also allowed for another site. */
+export const isOwnOrigin = ({ rustHeaders }: RequestSpec, { field, rust }: Difference) =>
+    rustHeaders?.origin !== undefined && field === 'header access-control-allow-origin' && rust === describe(rustHeaders.origin)
 
 export type TableRows = ReadonlyMap<string, string[]>
 

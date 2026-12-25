@@ -3,6 +3,7 @@ import type { CompareCase, CompareSuite } from '../types'
 const GUARD_FIRST = { status: 401, reason: '가드가 본문 검증보다 먼저' }
 const JSON_HEADERS = { 'content-type': 'application/json' }
 const MAX_NAME_LENGTH = 255
+const LOOKS_FIRST = { count: 1, reason: '같은 이름이 있는지 먼저 찾는다' }
 
 const createWriteCases = (path: string, field: string): CompareCase[] => [
     { name: `${field} 비로그인`, request: { method: 'POST', path, json: { [field]: '새 항목' } } },
@@ -12,7 +13,11 @@ const createWriteCases = (path: string, field: string): CompareCase[] => [
     { name: `${field} 잘못된 타입`, request: { method: 'POST', path, json: { [field]: 1 }, actor: 'admin' } },
     { name: `${field} 필드 누락`, request: { method: 'POST', path, json: {}, actor: 'admin' } },
     { name: `${field} 빈 문자열`, request: { method: 'POST', path, json: { [field]: '' }, actor: 'admin' } },
-    { name: `${field} 최대 길이`, request: { method: 'POST', path, json: { [field]: '가'.repeat(MAX_NAME_LENGTH) }, actor: 'admin' } },
+    {
+        name: `${field} 최대 길이`,
+        request: { method: 'POST', path, json: { [field]: '가'.repeat(MAX_NAME_LENGTH) }, actor: 'admin' },
+        extraStatements: LOOKS_FIRST,
+    },
     { name: `${field} 최대 길이 초과`, request: { method: 'POST', path, json: { [field]: '가'.repeat(MAX_NAME_LENGTH + 1) }, actor: 'admin' } },
     { name: `${field} 배열 본문`, request: { method: 'POST', path, json: ['새 항목'], actor: 'admin' } },
     { name: `${field} null 본문`, request: { method: 'POST', path, json: null, actor: 'admin' } },
@@ -22,7 +27,11 @@ const createWriteCases = (path: string, field: string): CompareCase[] => [
         name: `${field} JSON 이 아닌 본문`,
         request: { method: 'POST', path, body: `${field}=a`, headers: { 'content-type': 'text/plain' }, actor: 'admin' },
     },
-    { name: `${field} 관리자 생성과 알 수 없는 키`, request: { method: 'POST', path, json: { [field]: '새 "항목" <1>', extra: 1 }, actor: 'admin' } },
+    {
+        name: `${field} 관리자 생성과 알 수 없는 키`,
+        request: { method: 'POST', path, json: { [field]: '새 "항목" <1>', extra: 1 }, actor: 'admin' },
+        extraStatements: LOOKS_FIRST,
+    },
 ]
 
 export const blogTaxonomySuite: CompareSuite = {

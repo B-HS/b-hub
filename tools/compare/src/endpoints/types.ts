@@ -1,0 +1,30 @@
+import type { Endpoint } from '../endpoints'
+
+/** The roles that a permission can be given to. */
+export type StaffRole = 'admin' | 'editor' | 'operator'
+
+/** An endpoint that the original does not have, with what its tests need to know. */
+export type HubEndpoint = Endpoint & {
+    /** `key` stands for endpoints that never look at a session. */
+    access: 'public' | 'login' | 'key' | StaffRole[]
+    /** Sites below the cookie domain that manage this part of the hub themselves, such as `blog`. */
+    sites?: string[]
+    /**
+     * A request for something that belongs to the administrator. A normal user sends it and must not get anywhere.
+     * Every endpoint for signed-in users needs one. Lists without a parameter are asked for at their own address with the status
+     * 200, and must show the user something else than the administrator. `none` states that the endpoint neither shows nor changes
+     * what belongs to anybody.
+     */
+    foreign?: ForeignRequest | 'none'
+    /** The tests have no MongoDB. Whoever may use an endpoint that needs it hears of a failure of the server instead. */
+    needsMongo?: boolean
+}
+
+export type ForeignRequest = {
+    path: string
+    json?: Record<string, unknown>
+    /** What strangers hear. Lists, and endpoints for several things at once, answer with 200. */
+    status?: number
+    /** Why even the owner is refused here, such as a mail server that the tests do not have. */
+    ownerIsRefused?: string
+}

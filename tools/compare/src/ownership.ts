@@ -1,9 +1,10 @@
 import { resolve } from 'node:path'
+import { OWNER_SECRETS, canNameBelongings } from './belongings'
 import { CACHE_DIR } from './config'
 import { AI_UPSTREAM } from './cases/ai'
 import { resetDatabases, createDatabaseReader } from './database'
 import { findChangedRows } from './diff'
-import { readEndpoints, type Endpoint } from './endpoints'
+import { HUB_ENDPOINTS, readEndpoints, type Endpoint } from './endpoints'
 import { createCsrfToken } from './page-requests'
 import { buildOrigin, startServer } from './servers'
 import { createSessionCookie } from './session'
@@ -17,8 +18,6 @@ const SHOWN_LENGTH = 200
 const PAGE_PATTERN = /^\/manage\//
 /** Changes to these do not concern anybody's belongings. */
 const IGNORED_TABLES = new Set(['log_events', 'api_request_log', 'session', 'weather_api_log'])
-/** Texts that only occur in what belongs to the owner. */
-const SECRETS = ['secret@example.test', 'admin@naver.test', '관리자 회의', '관리자 일정', 'admin.txt', '관리자 지시']
 const SETTLE_MS = 40
 
 type Fields = Record<string, unknown>
@@ -110,7 +109,15 @@ const BELONGINGS: Belonging[] = [
 /** Parameters that do not name something that somebody owns. */
 const NOT_OWNED = [/^\/api\/ai\/:provider\//]
 
-type Attempt = { name: string; method: string; path: string; body?: Fields; ownerIsRefused?: string }
+type Attempt = {
+    name: string
+    method: string
+    path: string
+    body?: Fields
+    ownerIsRefused?: string
+    /** Everybody gets an answer, as from a list of what belongs to them. */
+    isForEverybody?: boolean
+}
 
 const MAIL = { subject: '제목', bodyText: '본문' }
 /** Requests that name belongings of others in the query or the body instead of the path. */
@@ -173,7 +180,7 @@ const send = async ({ method, path, body = {} }: Attempt, actor: typeof OWNER | 
         method,
         redirect: 'manual',
         headers: {
-            origin: 'https://blog.gumyo.net',
+            origin: 'https://gumyo.net',
             cookie: createSessionCookie(actor),
             'content-type': isPage ? 'application/x-www-form-urlencoded' : 'application/json',
         },
@@ -208,8 +215,8 @@ const observe = async (attempt: Attempt, actor: typeof OWNER | typeof STRANGER) 
 
 const examineStranger = async (attempt: Attempt) => {
     const { status, isRefused, text, answer, changed, outgoing } = await observe(attempt, STRANGER)
-    const leaked = SECRETS.filter((secret) => text.includes(secret))
-    const namesOneThing = attempt.method === 'GET' && !attempt.path.includes('?')
+    const leaked = OWNER_SECRETS.filter((secret) => text.includes(secret))
+    const namesOneThing = attempt.method === 'GET' && !attempt.path.includes('?') && !attempt.isForEverybody
     const problems = [
         changed.length > 0 && `남이 바꿨다 (${status}, ${changed.join(', ')})`,
         leaked.length > 0 && `남에게 보였다 (${status}, ${leaked.join(', ')})`,
@@ -241,6 +248,14 @@ try {
         else problems.push(`${name}: 남의 자원으로 시험하는 요청이 없다`)
     }
     attempts.push(...HIDDEN_REFERENCES)
+    for (const endpoint of HUB_ENDPOINTS) {
+        const { method, path, foreign } = endpoint
+        const name = `${method} ${path}`
+        if (foreign === undefined && canNameBelongings(endpoint)) problems.push(`${name}: 남의 자원으로 시험하는 요청이 없다`)
+        if (foreign === undefined || foreign === 'none') continue
+        const isForEverybody = foreign.status !== undefined && foreign.status < FIRST_ERROR_STATUS
+        attempts.push({ name, method, path: foreign.path, ...(foreign.json ? { body: foreign.json } : {}), isForEverybody })
+    }
 
     for (const attempt of attempts) {
         const stranger = await examineStranger(attempt)

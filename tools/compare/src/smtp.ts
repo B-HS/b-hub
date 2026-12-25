@@ -9,7 +9,9 @@ type Session = { buffer: string; isReceivingData: boolean; from: string; to: str
 
 const readAddress = (line: string) => line.match(/<([^>]*)>/)?.[1] ?? ''
 
-export const createSmtpServer = (side: Side, record: (request: string) => void) => {
+export const createSmtpServer = (side: Side, record: (request: string) => void) => createSmtpServerAt(SIDE_CONFIG[side].smtpPort, record)
+
+export const createSmtpServerAt = (port: number, record: (request: string) => void) => {
     const finish = async ({ from, to }: Session, data: string) => {
         const source = Buffer.from(data.replaceAll(/^\.\./gm, '.'), 'latin1')
         record(`SMTP ${JSON.stringify({ from, recipients: to.toSorted(), ...(await describeMail(source)) })}`)
@@ -45,7 +47,7 @@ export const createSmtpServer = (side: Side, record: (request: string) => void) 
 
     const server = Bun.listen<Session>({
         hostname: '127.0.0.1',
-        port: SIDE_CONFIG[side].smtpPort,
+        port,
         socket: {
             open: (socket) => {
                 socket.data = { buffer: '', isReceivingData: false, from: '', to: [] }
