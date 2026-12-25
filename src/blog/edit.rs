@@ -2,13 +2,14 @@ use chrono::{DateTime, TimeDelta, Utc};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, types::Json};
+use uuid::Uuid;
 
 use super::{
     Blog,
     post::{PostStatus, format_revision},
 };
 use crate::{
-    error::{AppError, InvalidField, Result},
+    error::{AppError, InvalidField, Result, is_duplicate},
     extract::{Patch, Reason},
     time::Timestamp,
 };
@@ -42,6 +43,8 @@ pub struct NewPost {
     #[serde(default)]
     is_published: bool,
     published_at: Option<Timestamp>,
+    /// Editors choose one for each new post, so that sending it again does not create another.
+    create_key: Option<Uuid>,
 }
 
 fn yes() -> bool {
@@ -474,7 +477,13 @@ async fn add_tags(connection: &mut MySqlConnection, post_id: i32, tag_ids: &str)
 }
 
 impl Blog {
+    /// Creates a post. If there is already one with the same key, that one is returned as it is now.
     pub async fn create_post(&self, post: NewPost) -> Result<WrittenPost> {
+        let create_key = post.create_key.map(|key| key.to_string());
+        if let Some(existing) = self.find_created(create_key.as_deref()).await? {
+            return Ok(existing);
+        }
+
         let now = Timestamp::now().whole_second();
         let published_at = if post.is_published {
             check_publishable("", &post.title, &post.description, post.category_id)?;
@@ -491,8 +500,9 @@ impl Blog {
         check_category(&mut transaction, post.category_id).await?;
         let inserted = sqlx::query!(
             "
-            INSERT INTO posts (title, description, categoryId, isNotice, isHide, isComment, isPublished, published_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO posts (title, description, categoryId, isNotice, isHide, isComment, isPublished, published_at, created_at,
+                               updated_at, create_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ",
             post.title,
             post.description,
@@ -503,10 +513,18 @@ impl Blog {
             post.is_published,
             published_at,
             now,
-            now
+            now,
+            create_key
         )
         .execute(&mut *transaction)
-        .await?;
+        .await;
+        let inserted = match inserted {
+            Err(error) if is_duplicate(&error) => {
+                transaction.rollback().await?;
+                return Ok(self.find_created(create_key.as_deref()).await?.ok_or(error)?);
+            }
+            inserted => inserted?,
+        };
         let post_id = i32::try_from(inserted.last_insert_id()).expect("postId is an INT column");
         if !post.tag_ids.is_empty() {
             add_tags(&mut transaction, post_id, &serde_json::to_string(&post.tag_ids)?).await?;
@@ -519,6 +537,30 @@ impl Blog {
             published_at,
             revision: format_revision(0, None),
         })
+    }
+
+    async fn find_created(&self, create_key: Option<&str>) -> sqlx::Result<Option<WrittenPost>> {
+        let Some(create_key) = create_key else {
+            return Ok(None);
+        };
+        let row = sqlx::query!(
+            r#"
+            SELECT posts.postId AS post_id, posts.isPublished AS "is_published: bool", posts.published_at, posts.revision,
+                   post_drafts.revision AS "draft_revision?"
+            FROM posts
+            LEFT JOIN post_drafts ON post_drafts.post_id = posts.postId
+            WHERE posts.create_key = ?
+            "#,
+            create_key
+        )
+        .fetch_optional(&self.database)
+        .await?;
+        Ok(row.map(|row| WrittenPost {
+            post_id: row.post_id,
+            status: PostStatus::at(Timestamp::now(), row.is_published, row.published_at),
+            published_at: row.published_at,
+            revision: format_revision(row.revision, row.draft_revision),
+        }))
     }
 
     pub async fn update_post(&self, id: i32, changes: PostChanges) -> Result<WrittenPost> {
@@ -780,6 +822,20 @@ mod tests {
             let found = fields(check_publishable(parent, title, description, category_id));
             let expected: Vec<_> = missing.iter().map(|path| ((*path).to_owned(), Reason::Required)).collect();
             assert_eq!(found, expected);
+        }
+    }
+
+    #[test]
+    fn takes_new_posts_with_and_without_a_key() {
+        let key = |body: &str| serde_json::from_str::<NewPost>(body).map(|post| post.create_key.map(|key| key.to_string()));
+        assert_eq!(key("{}").unwrap(), None);
+        assert_eq!(key(r#"{"createKey":null}"#).unwrap(), None);
+        assert_eq!(
+            key(r#"{"createKey":"0F8FAD5B-D9CB-469F-A165-70867728950E"}"#).unwrap().as_deref(),
+            Some("0f8fad5b-d9cb-469f-a165-70867728950e")
+        );
+        for body in [r#"{"createKey":""}"#, r#"{"createKey":"first"}"#, r#"{"createKey":1}"#] {
+            assert!(key(body).is_err(), "{body}");
         }
     }
 
