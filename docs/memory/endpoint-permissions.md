@@ -519,3 +519,28 @@
 | `REPORT /caldav/:token/` | 공개 |
 | `REPORT /caldav/:token/default` | 공개 |
 | `REPORT /caldav/:token/default/` | 공개 |
+
+## trender
+
+위의 표에는 trender 가 없다. 도구가 원본에 등록된 경로를 읽는데 원본에는 trender 가 없기 때문이다. 아래 표는 `src/routes/trender/mod.rs` 를 보고 손으로 적었고, 권한은 `src/routes/trender/` 의 `cargo test` 가 확인한다. 도구로 위의 표를 다시 만들면 이 절이 지워지므로, 도구에 trender 를 더하기 전까지는 다시 넣는다.
+
+| 엔드포인트 | 누가 쓸 수 있나 |
+| --- | --- |
+| `DELETE /api/trender/articles/:id/bookmark` | 로그인 |
+| `DELETE /api/trender/reports/:id/bookmark` | 로그인 |
+| `GET /api/trender/articles` | 공개 |
+| `GET /api/trender/articles/:id` | 공개 |
+| `GET /api/trender/bookmarks` | 로그인 |
+| `GET /api/trender/marks` | 로그인 |
+| `GET /api/trender/reports` | 공개 |
+| `GET /api/trender/reports/:id` | 공개 |
+| `GET /api/trender/sources` | 공개 |
+| `GET /api/trender/sources/status` | admin, operator |
+| `GET /api/trender/summary` | 공개 |
+| `POST /api/trender/ingest` | 키·토큰 |
+| `POST /api/trender/ingest/check` | 키·토큰 |
+| `PUT /api/trender/articles/:id/bookmark` | 로그인 |
+| `PUT /api/trender/articles/:id/view` | 로그인 |
+| `PUT /api/trender/reports/:id/bookmark` | 로그인 |
+
+수집 요청 두 개의 "키·토큰" 은 `TRENDER_WEBHOOK_SECRET` 으로 만든 서명이다. 이전 사용자의 이름과 기록을 주는 엔드포인트는 없다.

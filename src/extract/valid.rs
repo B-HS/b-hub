@@ -118,7 +118,8 @@ pub fn may_read_json(request: &Request) -> bool {
     !headers.contains_key(COOKIE) || request.body().is_end_stream() || is_json(headers)
 }
 
-async fn read_body<S: Send + Sync>(request: Request, state: &S) -> Result<Bytes> {
+/// Reads a whole body, up to the limit that applies to the route.
+pub async fn read_body<S: Send + Sync>(request: Request, state: &S) -> Result<Bytes> {
     if !may_read_json(&request) {
         return Err(AppError::invalid("the body must be sent as application/json"));
     }
@@ -135,6 +136,11 @@ fn is_json(headers: &HeaderMap) -> bool {
     let content_type = headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or_default();
     let (essence, _) = content_type.split_once(';').unwrap_or((content_type, ""));
     essence.trim().eq_ignore_ascii_case(JSON)
+}
+
+/// Reads a JSON object and checks its `Validate` rules.
+pub fn parse_json<T: DeserializeOwned + Validate<Context = ()>>(body: &[u8]) -> Result<T> {
+    parse(body).map_err(AppError::ValidationError)
 }
 
 /// Derived `Deserialize` implementations also accept arrays in place of objects, so those are rejected first.
@@ -206,7 +212,10 @@ mod tests {
 
     #[test]
     fn accepts_a_valid_object() {
-        assert_eq!(parse::<Named>(r#" {"name":"가나","extra":1}"#.as_bytes()).unwrap().name, "가나");
+        assert_eq!(
+            parse_json::<Named>(r#" {"name":"가나","extra":1}"#.as_bytes()).unwrap().name,
+            "가나"
+        );
     }
 
     #[test]

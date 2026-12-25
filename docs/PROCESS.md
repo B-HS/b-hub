@@ -1,6 +1,6 @@
 # b-hub Rust 포팅 계획
 
-기준 원본: `/Users/hyunseokbyun/development/b-hub` `dev` 브랜치 `bd027b5` (운영 배포 2026-12-18). 작성: 2026-12-22. 상태: 1~8단계 완료(API, 이미지, 화면, 권한, 앱 연동 테스트). 남은 것은 0단계의 배포 실증과 9단계 전환이다. 배포는 아직 하지 않았다.
+기준 원본: `/Users/hyunseokbyun/development/b-hub` `dev` 브랜치 `bd027b5` (운영 배포 2026-12-18). 작성: 2026-12-22. 상태: 1~8단계 완료(API, 이미지, 화면, 권한, 앱 연동 테스트). 남은 것은 0단계의 배포 실증과 9단계 전환이다. 운영에는 아직 배포하지 않았다. 원본에 없는 trender 는 구현했고 배포와 데이터 이전이 남았다. 아래 "trender" 참고
 
 ## 다른 컴퓨터에서 이어서 하기
 
@@ -192,7 +192,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | `src/extract` | 가드(`CurrentUser`, `Permitted<자원, 동작>`)와 입력 검증(`ValidJson`). axum extractor 라서 핸들러 인자 순서가 곧 검사 순서다. `flatten` 과 `tag` 를 쓴 형은 틀린 값의 위치를 잃으므로, 두 형을 합친 본문은 `ValidParts`, 종류에 따라 모양이 다른 부분은 `read_part` 로 읽는다 |
 | `src/routes` | 경로와 핸들러. 입력을 읽고 도메인 모듈을 부른 뒤 응답 모양으로 바꾼다 |
 | `src/pages` | 서버가 그리는 화면. 틀·양식·표는 공용이고 `admin/`, `manage/` 에 화면별 파일이 있다 |
-| `src/{ai,blog,calendar,drive,logs,mail,metrics,resume,spotify,weather}` | 도메인 로직과 SQL |
+| `src/{ai,blog,calendar,drive,logs,mail,metrics,resume,spotify,trender,weather}` | 도메인 로직과 SQL |
 | `src/error.rs` | `AppError`. 변형 이름이 응답의 `error.code` 가 된다 |
 | `src/auth` | better-auth 호환 로그인·세션·연결 계정·사용자 관리 |
 | `tools/compare` | 원본과 Rust 비교 도구 |
@@ -209,10 +209,10 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 | --- | --- |
 | `admin` | 전부. 원본의 관리자와 같다 |
 | `editor` | 블로그 글, 댓글, 카테고리·태그, 이미지, 사이트 설정, 메시지 |
-| `operator` | 로그, 기기 키, metrics, 날씨 키·캐시. 사용자의 메일·일정·파일은 볼 수 없다 |
+| `operator` | 로그, 기기 키, metrics, 날씨 키·캐시, trender 의 수집 상태. 사용자의 메일·일정·파일은 볼 수 없다 |
 | `user` | 자기 것만. 원본의 일반 사용자와 같다 |
 
-`editor` 와 `operator` 는 새로 정한 역할이고 아직 아무에게도 주지 않았다. 엔드포인트별 표는 `docs/memory/endpoint-permissions.md` 에 있다.
+`editor` 와 `operator` 는 새로 정한 역할이고 아직 아무에게도 주지 않았다. 엔드포인트별 표는 `docs/memory/endpoint-permissions.md` 에 있다. trender 의 표는 그 문서의 끝에 따로 있다.
 
 ### 자동 검사
 
@@ -253,9 +253,9 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 
 ### 환경변수
 
-값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 로컬이 아니면 비우지 않는다. 비우면 `TRUSTED_ORIGINS` 에 적은 출처가 블로그와 이력서를 관리할 수 있다. `CONSOLE_URL`(관리 화면의 주소), `CALDAV_PUBLIC_URL`(구독 주소의 앞부분), `MAX_UPLOAD_SIZE_BYTES`(업로드 상한, 기본 10GiB)도 새 값이고 모두 비워도 된다. 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
+값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 로컬이 아니면 비우지 않는다. 비우면 `TRUSTED_ORIGINS` 에 적은 출처가 블로그와 이력서를 관리할 수 있다. `CONSOLE_URL`(관리 화면의 주소), `CALDAV_PUBLIC_URL`(구독 주소의 앞부분), `MAX_UPLOAD_SIZE_BYTES`(업로드 상한, 기본 10GiB)도 새 값이고 모두 비워도 된다. `TRENDER_WEBHOOK_SECRET` 도 새 값이고 시험과 운영에 서로 다른 값을 넣는다. 비우면 수집 요청이 모두 503 이므로 운영에는 반드시 넣는다. 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
 
-`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KMA_API_KEY`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
+`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KMA_API_KEY`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRENDER_WEBHOOK_SECRET`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
 
 ### 배포 구성 (Lightsail)
 
@@ -266,6 +266,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 - 이미지는 서버에서 빌드하지 않는다. 밖에서 `linux/amd64` 로 빌드해 올린다.
 - 메모리 실측: 원본은 운영에서 평균 344MB(최대 372MB). Rust 뼈대 시험 서버는 20~28MB, 완성본 추정 30~100MB.
 - MongoDB 는 Atlas 에 그대로 둔다.
+- 서버에 필요한 프로그램과 설치 여부는 `docs/memory/server-programs.md` 에 적는다. KiCad 는 설치하지 않는다(사용자 결정 2026-12-25).
 
 ### 배포 방법
 
@@ -414,6 +415,51 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
     - [ ] 운영 DB 백업 → 스키마 변경 → DNS 를 Lightsail 로 변경 → 크론 이전 → 소비자별 확인
     - [ ] Vercel b-hub 는 그대로 두었다가 안정된 뒤 중지(중지 전 사용자 확인). 문제가 생기면 DNS 를 되돌린다. 스키마는 되돌리지 않아도 된다. 숨긴 댓글만 "배포 전에 운영 DB 에 넣을 스키마 변경" 의 마지막 문단대로 처리한다
     - [ ] 다른 외부 앱이 쓰지 않으면 DB 접속 경로 정리
+
+## trender
+
+기사 모음 사이트 trender 가 자기 DB 대신 hub 의 API 를 쓰게 한다. 원본에 없는 기능이다. 2026-12-25 에 API, 수집 webhook, 이전 사용자 연결 도구를 구현했고 아직 어디에도 배포하지 않았다. 테이블 만들기, 환경변수, 데이터 이전, 수집기 등록, 연결 도구의 사용법은 `docs/memory/trender-operations.md` 에 있다. 설계의 이유와 API 전체는 `gumyo.net` 저장소의 `docs/memory/single-app/trender-hub-spec.md` 에 있다.
+
+- 테이블 10개의 이름은 모두 `trender_` 로 시작한다. 이미 있는 DB 에는 `database/schema.sql` 에서 이 이름이 든 문장만 뽑아 실행한다. 시험 서버와 운영 DB 에는 아직 실행하지 않았다.
+- 비교할 원본이 없으므로 시험은 `cargo test` 에서 DB 를 쓴다. `src/trender/testing.rs` 가 시험마다 `DATABASE_URL` 의 서버에 `trender_test_<이름>` DB 를 만들어 `schema.sql` 과 `seed.sql` 을 넣고, 라우터를 띄워 요청을 보낸다. 주소가 이 컴퓨터가 아니면 멈춘다. 통과한 시험의 DB 는 지우고, 실패한 시험의 DB 는 다음 실행까지 남는다.
+- `trender_` 테이블의 언어, 기업, 리포트 주기는 varchar 다. sqlx 가 enum 에 만들어 주는 `Type` 은 MySQL 의 `enum` 컬럼만 읽으므로 `src/trender/mod.rs` 의 `stored_as_text!` 로 바꿨다. varchar 를 읽을 enum 을 더하면 여기에 넣는다.
+
+- [x] 1. 테이블과 뼈대
+    - [x] `schema.sql` 의 테이블과 `seed.sql` 의 합성 데이터
+    - [x] 권한 자원 `Trender`. 동작은 읽기뿐이고 `admin` 과 `operator` 가 쓴다
+    - [x] `GET /api/trender/sources`, `GET /api/trender/sources/status`
+    - [x] DB 를 쓰는 시험의 도우미
+- [x] 2. 공개 조회
+    - [x] `GET /api/trender/articles`(조건, 커서, 검색), `/articles/{id}`, `/summary`, `/reports`, `/reports/{id}`
+    - [x] 검색어가 있는 기사 목록은 IP 마다 분당 30회
+    - [x] 기사 목록이 인덱스 순서로 읽는지 실행 계획을 보는 시험. SQL 의 힌트 두 개 중 하나라도 없으면 MySQL 이 언어 하나의 기사를 모두 정렬한다
+- [x] 3. 로그인한 사용자의 북마크와 읽음
+    - [x] `GET /api/trender/marks`, `GET /api/trender/bookmarks`, 기사와 리포트의 `PUT`·`DELETE .../bookmark`, `PUT /api/trender/articles/{id}/view`. 역할은 보지 않고 로그인만 본다
+    - [x] 개인 응답과 `/sources/status` 는 `src/routes/trender/mod.rs` 의 한 묶음에서 `private, no-store` 를 붙인다. 401 응답에도 붙는다
+    - [x] 이전 사용자의 이름과 기록이 어떤 조회에도 나오지 않는지 보는 시험
+- [x] 4. 수집 webhook
+    - [x] `POST /api/trender/ingest`, `POST /api/trender/ingest/check`. 서명을 헤더만으로 확인한 뒤에 본문을 읽는다. `TRENDER_WEBHOOK_SECRET` 이 없으면 503 이다
+    - [x] 소스를 찾은 뒤 저장하기 전에 그 소스가 지워지면 404 다. `INSERT IGNORE` 가 FK 오류를 무시하므로 소스의 시각을 고친 행 수로 확인한다
+    - [x] 거절한 항목은 `log_events` 에 `TRENDER_ITEMS_REJECTED` 경고로 필드마다의 개수만 남는다
+    - [x] 저장은 한 번에 하나씩 한다. 같은 새 글을 두 트랜잭션이 함께 넣으면 순서를 맞춰도 MySQL 이 교착 상태로 하나를 취소한다. 서버를 두 대로 늘리면 다시 정해야 한다
+    - [x] 수집기가 응답을 기다리다 연결을 끊어도 시작한 저장은 끝까지 한다(`Background::complete`). 중간에 멈추면 MySQL 이 앞 트랜잭션을 정리하기 전에 다음 저장이 시작돼 교착 상태가 될 수 있다
+- [x] 5. 이전 사용자를 hub 계정에 연결하는 명령 `/hub trender-link`
+    - [x] 서버에서 `docker exec -it hub /hub trender-link` 로 실행하고 질문에 답한다. 연결, 되돌리기, 목록 보기만 한다. `-it` 없이 실행하면 목록만 나온다
+    - [x] 이름이 서버 로그와 Sentry 에 남지 않도록 둘을 켜기 전에 갈라진다. 인자가 없으면 서버를 시작하고, 모르는 인자는 오류로 끝난다
+    - [ ] 배포 이미지에서 `docker exec` 로 실행해 본다. 지금까지는 macOS 에서 만든 실행 파일로만 확인했다
+- [ ] 6. `tools/compare` 의 권한·소유권 검사에 새 주소를 넣고 `docs/memory/endpoint-permissions.md` 를 다시 만든다. 도구가 경로를 원본에서 읽으므로 새 주소는 따로 적어야 한다. 지금 그 문서의 trender 표는 손으로 적은 것이다. 시드에 trender 를 더한 뒤로 `tools/compare` 를 실행하지 않았으므로 다른 검사도 함께 다시 돌린다
+- [ ] 7. 운영 크기의 데이터로 기사 목록의 실행 계획을 다시 본다. 시험은 기사 5,600개로 본다
+- [ ] 8. 시험 서버가 운영의 `TRENDER_WEBHOOK_SECRET` 을 쓰지 않게 한다. `HUB_ENV` 에 이 값을 넣기 전에 서버의 `database.env` 에 같은 이름의 빈 줄을 더한다. 자세한 것은 `trender-operations.md` 3절
+- [ ] 9. 시험 서버에 배포한다
+    - [ ] `hub_test` 에 테이블을 먼저 만든다. `rust-migration` 에 합치면 자동으로 배포된다. CI 도 그 브랜치에서만 돌므로 `feat/trender` 를 push 해도 검사가 실행되지 않는다
+    - [ ] `GET /api/trender/sources?lang=ko` 가 200 인지, `/hub trender-link` 가 목록을 보이는지 확인한다
+    - [ ] nginx 를 거친 수집 요청을 확인한다. `deploy/nginx/hub.conf` 의 본문 한도는 30MB 라 5MiB 를 막지 않는다
+- [ ] 10. `hub_test` 에서 데이터 이전을 처음부터 끝까지 해 본다. 원본에 접속한 적이 없어 행 수, 정렬 규칙, 정해지지 않은 기업 값이 있는지를 모른다
+- [ ] 11. 수집기를 만들어 연결한다. `gumyo.net` 쪽의 일이다
+- [ ] 12. 9단계의 전환이 안정된 뒤 운영에 적용한다. 테이블 만들기, 데이터 이전, 화면 전환의 순서이고 사용자 확인을 받는다. 그 전에 예전 TypeScript 판의 `db:push` 가 새 테이블을 지우지 않게 막는다
+- [ ] 13. 사용자가 이전 사용자를 연결한다. 모두 확인하면 이전 사용자의 이름과 기록을 지운다
+
+2026-12-25 의 검사: `cargo fmt --check` 와 `cargo clippy` 통과, `cargo test` 234개 통과(trender 67개). `trender-operations.md` 의 명령과 SQL 은 문서에서 뽑아 자리표시와 컨테이너 이름만 바꾸고 합성 데이터로 끝까지 실행했다.
 
 ## 위험
 

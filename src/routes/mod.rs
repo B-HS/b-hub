@@ -14,6 +14,7 @@ mod me;
 mod metrics;
 mod resume;
 mod spotify;
+mod trender;
 mod weather;
 
 use axum::{
@@ -57,6 +58,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/metrics", metrics::router())
         .nest("/resume", resume::router())
         .nest("/spotify", spotify::router(state.clone()))
+        .nest("/trender", trender::router(state.clone()))
         .nest("/weather", weather::router(state.clone()))
         .layer(from_fn_with_state(state.auth.clone(), origin_guard));
     // The endpoints of better-auth check where requests come from themselves, and refuse them in their own words.
