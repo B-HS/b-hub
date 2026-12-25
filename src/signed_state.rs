@@ -40,9 +40,13 @@ pub fn verify<T: DeserializeOwned>(state: &str, secret: &str) -> Option<T> {
     (Timestamp::now().millis() <= payload.exp).then_some(payload.data)
 }
 
-/// Reads data without checking who wrote it. Only use it for values that are harmless when forged.
-pub fn peek<T: DeserializeOwned>(state: &str) -> Option<T> {
-    read(state.split('.').next()?)
+/// Reads where the user wanted to return to, without checking who wrote it. Nobody may be sent there before the address is checked.
+pub fn requested_redirect(state: Option<&str>) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Wish {
+        redirect: Option<String>,
+    }
+    read::<Payload<Wish>>(state?.split('.').next()?)?.data.redirect
 }
 
 fn read<T: DeserializeOwned>(payload: &str) -> Option<T> {
@@ -99,7 +103,25 @@ mod tests {
         assert_eq!(verify::<State>(&signed, "other"), None);
         assert_eq!(verify::<State>(&signed[1..], "secret"), None);
         assert_eq!(verify::<State>("", "secret"), None);
-        assert_eq!(peek(&signed), Some(state()));
+    }
+
+    #[test]
+    fn reads_the_way_back_from_any_state() {
+        let state = |json: &str| BASE64_URL_SAFE_NO_PAD.encode(json);
+        let signed = sign(serde_json::json!({ "userId": "a", "redirect": "https://a.test/b" }), "secret");
+        let forged = state(r#"{"redirect":"https://evil.test","exp":1}"#);
+        for (state, expected) in [
+            (signed.as_str(), Some("https://a.test/b")),
+            (&format!("{forged}.x"), Some("https://evil.test")),
+            (&forged, Some("https://evil.test")),
+            (&state(r#"{"redirect":null,"exp":1}"#), None),
+            (&state("{}"), None),
+            ("", None),
+            ("?", None),
+        ] {
+            assert_eq!(requested_redirect(Some(state)).as_deref(), expected, "{state}");
+        }
+        assert_eq!(requested_redirect(None), None);
     }
 
     #[test]

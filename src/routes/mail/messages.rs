@@ -208,7 +208,7 @@ pub async fn download(
     State(mail): State<Mail>,
     path: Result<Path<(i32, i32)>, axum::extract::rejection::PathRejection>,
 ) -> Result<Response> {
-    let Path((message_id, attachment_id)) = path.map_err(|rejection| AppError::ValidationError(rejection.body_text()))?;
+    let Path((message_id, attachment_id)) = path.map_err(|rejection| AppError::invalid(rejection.body_text()))?;
     let file = mail.download(&user.id, message_id, attachment_id).await?;
     let content_type = HeaderValue::from_str(&file.mime_type).unwrap_or(HeaderValue::from_static("application/octet-stream"));
     let headers = [

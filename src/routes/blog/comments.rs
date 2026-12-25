@@ -1,15 +1,18 @@
 use std::sync::Arc;
 
 use axum::{
+    Router,
     extract::{Request, State},
-    middleware::Next,
+    middleware::{Next, from_fn_with_state},
     response::Response,
+    routing::{delete, get, patch, post},
 };
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
 
 use crate::{
+    AppState,
     access::{Action, Resource},
     error::{AppError, Result},
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
@@ -17,6 +20,18 @@ use crate::{
     response::Success,
     time::Timestamp,
 };
+
+pub fn router(state: AppState) -> Router<AppState> {
+    let limited = Router::new()
+        .route("/comments", post(create))
+        .route("/comments/{id}", patch(update))
+        .route_layer(from_fn_with_state(state, limit_writes));
+
+    Router::new()
+        .route("/comments", get(list))
+        .route("/comments/{id}", delete(remove))
+        .merge(limited)
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,8 +102,7 @@ pub async fn limit_writes(user: CurrentUser, State(limits): State<Arc<RateLimits
     }
     let per_minute = limits.comments_per_minute.count(&client);
     let per_day = limits.comments_per_day.count(&client);
-    let usage = if per_minute.is_exceeded() { per_minute } else { per_day };
-    usage.enforce(request, next).await
+    per_minute.stricter(per_day).enforce(request, next).await
 }
 
 /// Whether comments on a post may be read, and whether new ones are accepted.

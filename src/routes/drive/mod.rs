@@ -1,5 +1,7 @@
+mod admin;
 mod assets;
 mod folders;
+mod items;
 mod lifecycle;
 mod uploads;
 
@@ -25,4 +27,6 @@ pub fn router() -> Router<AppState> {
         .route("/lifecycle/evict-r2", get(lifecycle::evict).post(lifecycle::evict))
         .route("/lifecycle/evict-local", get(lifecycle::evict_local).post(lifecycle::evict_local))
         .route("/lifecycle/auto-promote", get(lifecycle::promote).post(lifecycle::promote))
+        .nest("/admin", admin::router())
+        .nest("/items", items::router())
 }

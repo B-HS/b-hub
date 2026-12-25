@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::{
-    Auth, AuthError, ProviderId,
+    Auth, AuthConfig, AuthError, ProviderId,
     provider::{AuthorizationRequest, Profile, Tokens},
     random,
 };
@@ -19,6 +19,8 @@ const STATE_COOKIE_LIFETIME: Duration = Duration::from_mins(5);
 const STATE_LIFETIME: TimeDelta = TimeDelta::minutes(10);
 const STATE_LENGTH: usize = 32;
 const CODE_VERIFIER_LENGTH: usize = 128;
+/// The first page of the console that everyone may open.
+const START_PATH: &str = "/manage";
 pub const BANNED_MESSAGE: &str = "You have been banned from this application. Please contact support if you believe this is an error.";
 
 /// Asks to sign in with a provider.
@@ -102,6 +104,13 @@ struct Owner {
     email: String,
 }
 
+impl AuthConfig {
+    /// Where users go after signing in unless they came from somewhere else.
+    fn default_destination(&self) -> String {
+        self.console.page(START_PATH).unwrap_or_else(|| self.base_url.to_string())
+    }
+}
+
 impl Auth {
     /// Starts signing in with a provider.
     pub async fn begin_sign_in(&self, request: SignInRequest) -> Result<SignIn, AuthError> {
@@ -119,7 +128,7 @@ impl Auth {
         let expires_at = Timestamp::now() + STATE_LIFETIME;
         let state = random::url_safe(STATE_LENGTH);
         let data = State {
-            callback_url: request.callback_url.unwrap_or_else(|| self.config.base_url.to_string()),
+            callback_url: request.callback_url.unwrap_or_else(|| self.config.default_destination()),
             code_verifier: random::url_safe(CODE_VERIFIER_LENGTH),
             error_url: request.error_callback_url,
             new_user_url: request.new_user_callback_url,
@@ -463,6 +472,15 @@ impl Arrival {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{auth::config::tests::config, console::Console};
+
+    #[test]
+    fn sends_users_to_the_console_once_there_is_one() {
+        let mut config = config();
+        assert_eq!(config.default_destination(), "https://api.example.test/");
+        config.console = Console::new(Some("https://example.test".parse().unwrap()));
+        assert_eq!(config.default_destination(), "https://example.test/manage");
+    }
 
     #[test]
     fn explains_failures_in_the_address() {

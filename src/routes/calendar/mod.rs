@@ -1,3 +1,4 @@
+mod admin;
 mod events;
 mod groups;
 mod ics;
@@ -25,4 +26,5 @@ pub fn router() -> Router<AppState> {
         .route("/subscription/regenerate", post(subscription::replace_token))
         .route("/subscription/regenerate-ics", post(subscription::replace_ics_token))
         .route("/{token}", get(ics::feed))
+        .nest("/admin", admin::router())
 }

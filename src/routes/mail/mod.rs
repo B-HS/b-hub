@@ -1,4 +1,5 @@
 mod accounts;
+mod admin;
 mod drafts;
 mod messages;
 mod sync;
@@ -85,6 +86,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/uploads/{id}", delete(uploads::remove))
         .merge(sending)
         .merge(synchronizing)
+        .nest("/admin", admin::router())
         .layer(DefaultBodyLimit::max(MAX_MESSAGE_BYTES))
         .merge(uploads)
 }

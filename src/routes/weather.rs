@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use axum::{
     Router,
-    extract::{OriginalUri, Path, Request, State},
+    extract::{OriginalUri, Request, State},
     http::{
         HeaderMap, HeaderValue, StatusCode,
         header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, USER_AGENT},
@@ -19,8 +19,8 @@ use serde_json::Value;
 use crate::{
     AppState,
     access::{action, resource},
-    error::{AppError, ErrorReport, Result},
-    extract::{CurrentUser, ForwardedFor, Id, Permitted, ValidJson, ValidQuery},
+    error::{AppError, ErrorReport, InvalidField, Result},
+    extract::{CurrentUser, ForwardedFor, Id, Permitted, Reason, ValidJson, ValidQuery},
     response::Success,
     state::SharedKma,
     weather::{
@@ -238,9 +238,10 @@ async fn convert(ValidQuery(query): ValidQuery<ConvertQuery>) -> Result<Success<
     }))
 }
 
-async fn search_locations(Path(keyword): Path<String>) -> Result<Success<Vec<&'static Location>>> {
+async fn search_locations(Id(keyword): Id<String>) -> Result<Success<Vec<&'static Location>>> {
     if keyword.chars().count() > MAX_KEYWORD_LENGTH {
-        return Err(AppError::ValidationError("the keyword is too long".to_owned()));
+        let keyword = InvalidField::new("keyword", Reason::TooLong).with_limit(MAX_KEYWORD_LENGTH);
+        return Err(AppError::invalid_fields(vec![keyword]));
     }
     Ok(Success(Locations::get().search(&keyword).collect()))
 }

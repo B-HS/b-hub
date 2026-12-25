@@ -10,7 +10,8 @@ use uuid::Uuid;
 
 use super::Blog;
 use crate::{
-    error::{AppError, Result},
+    error::{AppError, InvalidField, Result},
+    extract::Reason,
     time::Timestamp,
 };
 
@@ -137,6 +138,7 @@ struct SiteProfile {
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
+#[garde(context(Section))]
 struct NewLink {
     /// `null` adds a link.
     id: Option<i32>,
@@ -144,7 +146,7 @@ struct NewLink {
     #[garde(length(chars, min = 1, max = 100))]
     label: String,
     #[serde(deserialize_with = "trimmed")]
-    #[garde(length(chars, max = 500))]
+    #[garde(length(chars, max = 500), custom(is_allowed_in))]
     href: String,
     #[garde(custom(is_known_icon))]
     icon: String,
@@ -157,19 +159,17 @@ struct NewLink {
 pub struct SiteLinkReplacement {
     #[garde(length(min = 1, max = 128))]
     version: String,
-    #[garde(length(max = 30), custom(are_allowed_in(Section::About)), dive)]
+    #[garde(length(max = 30), dive(Section::About))]
     about: Vec<NewLink>,
-    #[garde(length(max = 30), custom(are_allowed_in(Section::Tools)), dive)]
+    #[garde(length(max = 30), dive(Section::Tools))]
     tools: Vec<NewLink>,
 }
 
+/// Comes with a [`SiteLinkReplacement`] when all of the settings are saved together.
 #[derive(Deserialize, Validate)]
-pub struct SiteSettingsReplacement {
+pub struct SiteProfileReplacement {
     #[garde(dive)]
     profile: SiteProfile,
-    #[serde(flatten)]
-    #[garde(dive)]
-    links: SiteLinkReplacement,
 }
 
 fn trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -184,21 +184,19 @@ fn single_line<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::
     Ok(text.trim().to_owned())
 }
 
-fn is_known_icon(icon: &str, _: &()) -> garde::Result {
+fn is_known_icon(icon: &str, _: &Section) -> garde::Result {
     if ICONS.contains(&icon) {
         Ok(())
     } else {
-        Err(garde::Error::new("unknown icon"))
+        Err(Reason::InvalidValue.into())
     }
 }
 
-fn are_allowed_in(section: Section) -> impl FnOnce(&Vec<NewLink>, &()) -> garde::Result {
-    move |links, ()| {
-        if links.iter().all(|link| section.accepts(&link.href)) {
-            Ok(())
-        } else {
-            Err(garde::Error::new("an address is not allowed in this section"))
-        }
+fn is_allowed_in(href: &str, section: &Section) -> garde::Result {
+    if section.accepts(href) {
+        Ok(())
+    } else {
+        Err(Reason::InvalidValue.into())
     }
 }
 
@@ -404,16 +402,16 @@ impl SiteLinkReplacement {
     /// Every existing link may appear once.
     fn check_ids(&self) -> Result<()> {
         let mut seen = HashSet::new();
-        if self
-            .about
-            .iter()
-            .chain(&self.tools)
-            .filter_map(|link| link.id)
-            .all(|id| seen.insert(id))
-        {
+        let repeated: Vec<_> = [(Section::About, &self.about), (Section::Tools, &self.tools)]
+            .into_iter()
+            .flat_map(|(section, links)| links.iter().enumerate().map(move |(index, link)| (section, index, link.id)))
+            .filter(|(_, _, id)| id.is_some_and(|id| !seen.insert(id)))
+            .map(|(section, index, _)| InvalidField::new(format!("{}[{index}].id", section.name()), Reason::InvalidValue))
+            .collect();
+        if repeated.is_empty() {
             Ok(())
         } else {
-            Err(AppError::ValidationError("a link appears more than once".to_owned()))
+            Err(AppError::invalid_fields(repeated))
         }
     }
 }
@@ -469,10 +467,8 @@ impl Blog {
 
     pub async fn replace_site_settings(
         &self,
-        SiteSettingsReplacement {
-            profile: new,
-            links: replacement,
-        }: SiteSettingsReplacement,
+        SiteProfileReplacement { profile: new }: SiteProfileReplacement,
+        replacement: SiteLinkReplacement,
     ) -> Result<SiteSettings> {
         replacement.check_ids()?;
         let mut transaction = self.database.begin().await?;
@@ -511,6 +507,50 @@ mod tests {
             assert_eq!(Section::About.accepts(href), in_about, "{href}");
             assert_eq!(Section::Tools.accepts(href), in_tools, "{href}");
         }
+    }
+
+    fn link(id: Option<i32>, href: &str) -> NewLink {
+        NewLink {
+            id,
+            label: "이름".to_owned(),
+            href: href.to_owned(),
+            icon: "link".to_owned(),
+            is_hide: false,
+        }
+    }
+
+    #[test]
+    fn points_to_addresses_that_a_section_does_not_accept() {
+        let (web, mail) = ("https://example.test", "mailto:me@example.test");
+        let replacement = SiteLinkReplacement {
+            version: "1".to_owned(),
+            about: vec![link(None, web), link(None, mail)],
+            tools: vec![link(None, web), link(None, mail), link(None, "http://example.test")],
+        };
+        let report = replacement.validate().unwrap_err();
+        let paths: Vec<_> = report.iter().map(|(path, _)| path.to_string()).collect();
+        assert_eq!(paths, ["tools[1].href", "tools[2].href"]);
+    }
+
+    #[test]
+    fn points_to_links_that_appear_again() {
+        let replacement = |about, tools| SiteLinkReplacement {
+            version: "1".to_owned(),
+            about,
+            tools,
+        };
+        let link = |id| link(id, "https://example.test");
+        assert!(
+            replacement(vec![link(None), link(Some(1))], vec![link(None), link(Some(2))])
+                .check_ids()
+                .is_ok()
+        );
+        let repeated = replacement(vec![link(Some(1)), link(Some(1))], vec![link(Some(2)), link(None), link(Some(1))]);
+        let Err(AppError::ValidationError(invalid)) = repeated.check_ids() else {
+            panic!("the links are accepted");
+        };
+        let paths: Vec<_> = invalid.fields.into_iter().map(|field| field.path).collect();
+        assert_eq!(paths, ["about[1].id", "tools[2].id"]);
     }
 
     #[test]

@@ -1,16 +1,19 @@
 use garde::Validate;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-/// What a resume contains, depending on its type.
-#[derive(Deserialize, Serialize)]
-#[serde(tag = "type", content = "data", rename_all = "lowercase")]
-pub enum TypedContent {
-    Resume(Box<JapaneseResume>),
-    Cv(Box<CareerHistory>),
-    Web(Box<WebResume>),
+use crate::{error::Result, extract::read_part};
+
+#[derive(Clone, Copy, Deserialize, strum::AsRefStr)]
+#[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
+pub enum ResumeType {
+    Resume,
+    Cv,
+    Web,
 }
 
-/// The same contents without the type, as sent when updating.
+/// What a resume contains, depending on its type.
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Content {
@@ -19,13 +22,14 @@ pub enum Content {
     Web(Box<WebResume>),
 }
 
-impl TypedContent {
-    pub fn into_parts(self) -> (&'static str, Content) {
-        match self {
-            Self::Resume(content) => ("resume", Content::Resume(content)),
-            Self::Cv(content) => ("cv", Content::Cv(content)),
-            Self::Web(content) => ("web", Content::Web(content)),
-        }
+impl Content {
+    /// Reads the `data` of a request as the content of a resume of this type.
+    pub fn read(kind: ResumeType, data: Value) -> Result<Self> {
+        Ok(match kind {
+            ResumeType::Resume => Self::Resume(read_part("data", data)?),
+            ResumeType::Cv => Self::Cv(read_part("data", data)?),
+            ResumeType::Web => Self::Web(read_part("data", data)?),
+        })
     }
 }
 
@@ -65,7 +69,8 @@ struct HistoryLine {
     content: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Validate)]
+#[garde(allow_unvalidated)]
 pub struct JapaneseResume {
     name_furigana: String,
     name: String,
@@ -122,7 +127,8 @@ struct Job {
     tools: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Validate)]
+#[garde(allow_unvalidated)]
 pub struct CareerHistory {
     name: String,
     kana: String,
@@ -219,4 +225,56 @@ pub struct WebResume {
     additional_experiences: Vec<AdditionalExperience>,
     #[serde(default)]
     custom_sections: Vec<CustomSection>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::{error::AppError, extract::Reason};
+
+    fn field(kind: ResumeType, data: Value) -> Option<(String, Reason)> {
+        match Content::read(kind, data) {
+            Err(AppError::ValidationError(invalid)) => invalid.fields.into_iter().map(|field| (field.path, field.reason)).next(),
+            _ => None,
+        }
+    }
+
+    fn career(jobs: &Value) -> Value {
+        json!({
+            "name": "이름", "kana": "かな", "summary": "요약", "overview": [], "jobs": jobs,
+            "experience": { "environments": "", "languages": "", "frameworks": "", "infrastructure": "", "tools": "" },
+        })
+    }
+
+    #[test]
+    fn reads_content_by_the_type_of_the_resume() {
+        assert_eq!(field(ResumeType::Cv, career(&json!([]))), None);
+        for (kind, data, path, reason) in [
+            (
+                ResumeType::Cv,
+                career(&json!([{ "title": 1 }])),
+                "data.jobs[0].title",
+                Reason::InvalidType,
+            ),
+            (
+                ResumeType::Cv,
+                career(&json!([{ "title": "" }])),
+                "data.jobs[0].period_from",
+                Reason::Required,
+            ),
+            (ResumeType::Resume, career(&json!([])), "data.name_furigana", Reason::Required),
+            (
+                ResumeType::Web,
+                json!({ "profile": {} }),
+                "data.profile.firstName",
+                Reason::Required,
+            ),
+            (ResumeType::Web, json!("text"), "data", Reason::InvalidType),
+            (ResumeType::Web, Value::Null, "data", Reason::InvalidType),
+        ] {
+            assert_eq!(field(kind, data), Some((path.to_owned(), reason)));
+        }
+    }
 }

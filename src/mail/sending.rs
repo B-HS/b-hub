@@ -11,7 +11,10 @@ use super::{
     remote::EmailAddress,
     text::{self, escape_html},
 };
-use crate::error::{AppError, Result};
+use crate::{
+    error::{AppError, Result},
+    extract::Reason,
+};
 
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -85,7 +88,7 @@ pub struct Sent {
 
 pub fn single_line(text: &str, _: &()) -> garde::Result {
     if text.contains(['\r', '\n']) {
-        return Err(garde::Error::new("line breaks are not allowed"));
+        return Err(Reason::InvalidFormat.into());
     }
     Ok(())
 }

@@ -37,6 +37,12 @@ pub struct SessionWithUser {
     pub user: User,
 }
 
+/// A session as it is stored, with settings of the user that only the session itself is told about.
+struct StoredSession {
+    current: SessionWithUser,
+    timezone: String,
+}
+
 pub struct NewSession<'a> {
     pub user_id: &'a str,
     pub lifetime: TimeDelta,
@@ -53,14 +59,17 @@ pub enum Lookup {
     Ended,
     Active {
         found: Box<SessionWithUser>,
+        /// The time zone in which the user lives.
+        timezone: String,
         is_extended: bool,
     },
 }
 
 impl Auth {
-    /// Resolves the session of a request, extending it once it is more than a day old.
+    /// Resolves the session of a request. It is not extended here, because the browser would not hear about it:
+    /// only looking up the session itself also renews the cookie.
     pub async fn session(&self, headers: &HeaderMap) -> Result<Option<SessionWithUser>, AuthError> {
-        match self.look_up_session(headers, true).await? {
+        match self.look_up_session(headers, false).await? {
             Lookup::Active { found, .. } => Ok(Some(*found)),
             Lookup::Anonymous | Lookup::Ended => Ok(None),
         }
@@ -79,11 +88,16 @@ impl Auth {
         Ok(current)
     }
 
+    /// Finds the session of a request, and extends it once it is more than a day old.
     pub async fn look_up_session(&self, headers: &HeaderMap, may_extend: bool) -> Result<Lookup, AuthError> {
         let Some(token) = self.config.signed_cookie(headers, SESSION_COOKIE) else {
             return Ok(Lookup::Anonymous);
         };
-        let Some(mut found) = self.find_session(&token).await? else {
+        let Some(StoredSession {
+            current: mut found,
+            timezone,
+        }) = self.find_session(&token).await?
+        else {
             return Ok(Lookup::Ended);
         };
 
@@ -109,6 +123,7 @@ impl Auth {
         }
         Ok(Lookup::Active {
             found: Box::new(found),
+            timezone,
             is_extended,
         })
     }
@@ -177,7 +192,7 @@ impl Auth {
             return Ok(None);
         };
         let (token, is_temporary) = cookie.split_once(':').unwrap_or((&cookie, ""));
-        let found = self.find_session(token).await?;
+        let found = self.find_session(token).await?.map(|stored| stored.current);
         let Some(own) = found.filter(|own| own.user.id == user_id && own.session.expires_at > Timestamp::now()) else {
             return Ok(None);
         };
@@ -249,14 +264,14 @@ impl Auth {
         Ok(())
     }
 
-    async fn find_session(&self, token: &str) -> Result<Option<SessionWithUser>, AuthError> {
+    async fn find_session(&self, token: &str) -> Result<Option<StoredSession>, AuthError> {
         let row = sqlx::query!(
             r#"
             SELECT session.id, session.token, session.user_id, session.expires_at, session.created_at, session.updated_at,
                    session.ip_address, session.user_agent, session.impersonated_by,
                    user.name, user.email, user.email_verified AS "email_verified: bool", user.image,
                    user.created_at AS user_created_at, user.updated_at AS user_updated_at,
-                   user.role, user.banned AS "banned: bool", user.ban_reason, user.ban_expires
+                   user.role, user.banned AS "banned: bool", user.ban_reason, user.ban_expires, user.timezone
             FROM session
             JOIN user ON user.id = session.user_id
             WHERE session.token = ?
@@ -266,31 +281,34 @@ impl Auth {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(row.map(|row| SessionWithUser {
-            user: User {
-                id: row.user_id.clone(),
-                name: row.name,
-                email: row.email,
-                email_verified: row.email_verified,
-                image: row.image,
-                created_at: row.user_created_at,
-                updated_at: row.user_updated_at,
-                role: row.role,
-                banned: row.banned,
-                ban_reason: row.ban_reason,
-                ban_expires: row.ban_expires,
+        Ok(row.map(|row| StoredSession {
+            current: SessionWithUser {
+                user: User {
+                    id: row.user_id.clone(),
+                    name: row.name,
+                    email: row.email,
+                    email_verified: row.email_verified,
+                    image: row.image,
+                    created_at: row.user_created_at,
+                    updated_at: row.user_updated_at,
+                    role: row.role,
+                    banned: row.banned,
+                    ban_reason: row.ban_reason,
+                    ban_expires: row.ban_expires,
+                },
+                session: Session {
+                    id: row.id,
+                    token: row.token,
+                    user_id: row.user_id,
+                    expires_at: row.expires_at,
+                    created_at: row.created_at,
+                    updated_at: row.updated_at,
+                    ip_address: row.ip_address,
+                    user_agent: row.user_agent,
+                    impersonated_by: row.impersonated_by,
+                },
             },
-            session: Session {
-                id: row.id,
-                token: row.token,
-                user_id: row.user_id,
-                expires_at: row.expires_at,
-                created_at: row.created_at,
-                updated_at: row.updated_at,
-                ip_address: row.ip_address,
-                user_agent: row.user_agent,
-                impersonated_by: row.impersonated_by,
-            },
+            timezone: row.timezone,
         }))
     }
 }

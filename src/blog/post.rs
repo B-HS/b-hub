@@ -166,7 +166,7 @@ impl PostFilter {
                 .push_bind(pattern.clone())
                 .push(
                     " OR EXISTS (SELECT 1 FROM post_tags JOIN tags ON tags.tagId = post_tags.tagId \
-                     WHERE post_tags.postId = posts.postId AND tags.tag LIKE ",
+                     WHERE post_tags.postId = posts.postId AND tags.tag COLLATE utf8mb4_0900_ai_ci LIKE ",
                 )
                 .push_bind(pattern)
                 .push("))");
@@ -244,6 +244,12 @@ fn escape_like(text: &str) -> String {
 pub struct PostTag {
     tag_id: i32,
     tag: String,
+}
+
+/// Sorts the tags of a post, because the database returns them in the order of whichever index it reads.
+fn sorted(Json(mut tags): Json<Vec<PostTag>>) -> Vec<PostTag> {
+    tags.sort_unstable_by_key(|tag| tag.tag_id);
+    tags
 }
 
 #[derive(FromRow)]
@@ -416,7 +422,7 @@ impl PostRow {
             is_hide: self.is_hide,
             is_notice: self.is_notice,
             is_comment: self.is_comment,
-            tags: self.tags.0,
+            tags: sorted(self.tags),
             comment_count: self.comment_count,
             has_draft: self.has_draft,
         }
@@ -541,7 +547,7 @@ impl Blog {
             excerpt: text::excerpt(&row.beginning),
             category_id: row.category_id,
             category_name: row.category_name,
-            tags: row.tags.0,
+            tags: sorted(row.tags),
             updated_at: row.updated_at,
             published_at: row.published_at,
         });
@@ -710,6 +716,15 @@ fn storage_key(url: &str, public_url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_tags_in_the_same_order() {
+        let tags = |json: &str| {
+            let tags = sorted(Json(serde_json::from_str(json).unwrap()));
+            tags.iter().map(|tag| tag.tag_id).collect::<Vec<_>>()
+        };
+        assert_eq!(tags(r#"[{"tagId":3,"tag":"a"},{"tagId":2,"tag":"b"}]"#), [2, 3]);
+    }
 
     #[test]
     fn derives_the_status_from_the_publication() {

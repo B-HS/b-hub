@@ -1,6 +1,7 @@
 use url::Url;
 
 use super::ProviderId;
+use crate::console::Console;
 
 /// Where the endpoints are mounted below the base address.
 pub const BASE_PATH: &str = "/api/auth";
@@ -12,10 +13,13 @@ pub struct AuthConfig {
     pub secret: String,
     /// Shares cookies between all hosts below this domain.
     pub cookie_domain: Option<String>,
-    /// Sites below these domains may use the endpoints with cookies and receive users after signing in.
+    /// Sites at or below these domains may use the endpoints with cookies and receive users after signing in.
     pub trusted_domains: Vec<String>,
-    /// Additional complete origins, such as a local development server.
+    /// Additional complete origins whose users may sign in. Without a shared domain they also stand for the sites that manage a part
+    /// of the hub, as local development servers do.
     pub trusted_origins: Vec<Url>,
+    /// Receives users who did not say where to go, and may manage the hub.
+    pub console: Console,
     pub github: Option<ProviderCredentials>,
     pub google: Option<ProviderCredentials>,
 }
@@ -59,6 +63,7 @@ pub mod tests {
             cookie_domain: Some(".example.test".to_owned()),
             trusted_domains: vec!["example.test".to_owned()],
             trusted_origins: vec!["http://localhost:3000".parse().unwrap()],
+            console: Console::default(),
             github: None,
             google: None,
         }

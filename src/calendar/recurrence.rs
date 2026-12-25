@@ -1,7 +1,8 @@
+use garde::Validate;
 use rrule::{RRule, RRuleSet, Tz, Unvalidated};
 use serde::{Deserialize, Serialize};
 
-use crate::time::Timestamp;
+use crate::{extract::Reason, time::Timestamp};
 
 const MAX_OCCURRENCES: u16 = 10_000;
 const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
@@ -17,21 +18,27 @@ pub enum Frequency {
 }
 
 /// How an event repeats, following the rules of iCalendar.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
 pub struct Recurrence {
     pub freq: Frequency,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[garde(inner(range(min = 1)))]
     pub interval: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[garde(inner(range(min = 1)))]
     pub count: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[garde(inner(inner(custom(names_weekday))))]
     pub by_day: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[garde(inner(inner(range(min = 1, max = 12))))]
     pub by_month: Option<Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[garde(inner(inner(range(min = 1, max = 31))))]
     pub by_month_day: Option<Vec<i8>>,
 }
 
@@ -44,15 +51,15 @@ pub fn is_weekday(text: &str) -> bool {
     WEEKDAYS.contains(&weekday) && (position.is_empty() && text.len() == 2 || matches!(position, "1" | "2" | "3" | "4" | "5"))
 }
 
-impl Recurrence {
-    pub fn is_valid(&self) -> bool {
-        self.interval != Some(0)
-            && self.count != Some(0)
-            && self.by_day.iter().flatten().all(|day| is_weekday(day))
-            && self.by_month.iter().flatten().all(|month| (1..=12).contains(month))
-            && self.by_month_day.iter().flatten().all(|day| (1..=31).contains(day))
+fn names_weekday(text: &str, _: &()) -> garde::Result {
+    if is_weekday(text) {
+        Ok(())
+    } else {
+        Err(Reason::InvalidValue.into())
     }
+}
 
+impl Recurrence {
     /// Writes the rule as the value of an `RRULE` property.
     pub fn to_ics(&self, is_all_day: bool) -> String {
         let join = |numbers: Vec<String>| numbers.join(",");
@@ -128,6 +135,35 @@ mod tests {
         }
         for day in ["", "M", "XX", "0MO", "6MO", "--1MO", "-MO", "1", "월요"] {
             assert!(!is_weekday(day), "{day}");
+        }
+    }
+
+    #[test]
+    fn points_to_the_wrong_part_of_a_rule() {
+        for (json, paths) in [
+            (r#"{"freq":"DAILY","interval":1,"count":1}"#, &[][..]),
+            (r#"{"freq":"DAILY","interval":0,"count":0}"#, &["count", "interval"]),
+            (r#"{"freq":"WEEKLY","byDay":["MO","XX"]}"#, &["by_day[1]"]),
+            (r#"{"freq":"YEARLY","byMonth":[1,12],"byMonthDay":[1,31]}"#, &[]),
+            (
+                r#"{"freq":"YEARLY","byMonth":[0,13],"byMonthDay":[0,32,-1]}"#,
+                &[
+                    "by_month[0]",
+                    "by_month[1]",
+                    "by_month_day[0]",
+                    "by_month_day[1]",
+                    "by_month_day[2]",
+                ],
+            ),
+        ] {
+            let report = rule(json).validate().err();
+            let mut found: Vec<_> = report
+                .iter()
+                .flat_map(garde::Report::iter)
+                .map(|(path, _)| path.to_string())
+                .collect();
+            found.sort_unstable();
+            assert_eq!(found, paths, "{json}");
         }
     }
 

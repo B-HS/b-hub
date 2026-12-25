@@ -4,7 +4,7 @@ use axum::http::{
 };
 use url::Url;
 
-use super::{AuthConfig, AuthError};
+use super::{Auth, AuthConfig, AuthError};
 
 impl AuthConfig {
     /// Protects requests that carry cookies from being made by foreign sites.
@@ -23,12 +23,49 @@ impl AuthConfig {
         }
     }
 
+    /// Lets only the pages for managing the hub manage users. Reading is protected as well, because the answers are personal.
+    /// Servers do not send an origin.
+    pub fn check_manager(&self, headers: &HeaderMap) -> Result<(), AuthError> {
+        match headers.get(ORIGIN) {
+            Some(origin) if headers.contains_key(COOKIE) && !origin.to_str().is_ok_and(|origin| self.may_manage(origin, &[])) => {
+                Err(AuthError::InvalidOrigin)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the pages of an origin may manage the hub. `sites` names those next to the console that manage a part of it.
+    ///
+    /// Without a shared domain, as while developing, such a site is one of the additional origins, which never manage the rest.
+    /// Everywhere else the users of those only get at what is their own.
+    fn may_manage(&self, origin: &str, sites: &[&str]) -> bool {
+        let Ok(url) = Url::parse(origin) else {
+            return false;
+        };
+        if self.console.contains(&url) {
+            return true;
+        }
+        let Some(domain) = self.cookie_domain.as_deref() else {
+            return url.origin() == self.base_url.origin() || (!sites.is_empty() && self.is_additional_origin(&url));
+        };
+        let domain = domain.trim_start_matches('.');
+        let is_managing = |host: &str| {
+            let site = host.strip_suffix(domain).and_then(|rest| rest.strip_suffix('.'));
+            host == domain || site.is_some_and(|site| sites.contains(&site))
+        };
+        url.scheme() == "https" && url.port().is_none() && url.host_str().is_some_and(is_managing)
+    }
+
     /// Makes sure that users are only ever sent to trusted sites. `field` names the parameter in the error.
     pub fn check_redirect(&self, target: Option<&str>, field: &'static str) -> Result<(), AuthError> {
         match target {
             Some(target) if !is_local_path(target) && !self.is_trusted_url(target) => Err(AuthError::InvalidRedirect(field)),
             _ => Ok(()),
         }
+    }
+
+    fn is_additional_origin(&self, url: &Url) -> bool {
+        self.trusted_origins.iter().any(|trusted| trusted.origin() == url.origin())
     }
 
     fn is_trusted_url(&self, url: &str) -> bool {
@@ -38,14 +75,27 @@ impl AuthConfig {
         if !matches!(url.scheme(), "http" | "https") {
             return false;
         }
-        let is_subdomain = |domain: &String| {
+        let is_within = |domain: &String| {
             url.host_str()
                 .and_then(|host| host.strip_suffix(domain.as_str()))
-                .is_some_and(|subdomain| subdomain.ends_with('.'))
+                .is_some_and(|subdomain| subdomain.is_empty() || subdomain.ends_with('.'))
         };
         url.origin() == self.base_url.origin()
-            || self.trusted_origins.iter().any(|trusted| trusted.origin() == url.origin())
-            || self.trusted_domains.iter().any(is_subdomain)
+            || self.console.contains(&url)
+            || self.is_additional_origin(&url)
+            || self.trusted_domains.iter().any(is_within)
+    }
+}
+
+impl Auth {
+    /// Whether the pages of an origin may send requests with the cookies of a user.
+    pub fn trusts(&self, origin: &str) -> bool {
+        self.config.is_trusted_url(origin)
+    }
+
+    /// Whether the pages of an origin may manage the hub, including those of the sites that manage a part of it.
+    pub fn may_manage(&self, origin: &str, sites: &[&str]) -> bool {
+        self.config.may_manage(origin, sites)
     }
 }
 
@@ -62,12 +112,84 @@ fn is_local_path(target: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::config::tests::config;
+    use crate::{auth::config::tests::config, console::Console};
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        pairs
+            .iter()
+            .map(|(name, value)| (name.parse().unwrap(), value.parse().unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn lets_only_the_console_manage_users() {
+        let check = |origin: &str| config().check_manager(&headers(&[("cookie", "a=1"), ("origin", origin)]));
+        assert!(check("https://example.test").is_ok());
+        for origin in [
+            "https://blog.example.test",
+            "https://api.example.test",
+            "http://example.test",
+            "https://example.test:8443",
+            "https://evilexample.test",
+            "https://example.test.evil.test",
+            "http://localhost:3000",
+            "null",
+            "",
+        ] {
+            assert!(matches!(check(origin), Err(AuthError::InvalidOrigin)), "{origin}");
+        }
+        assert!(config().check_manager(&headers(&[("cookie", "a=1")])).is_ok());
+        assert!(config().check_manager(&headers(&[("origin", "https://evil.test")])).is_ok());
+    }
+
+    #[test]
+    fn lets_named_sites_manage_a_part() {
+        assert!(config().may_manage("https://blog.example.test", &["blog"]));
+        for origin in ["https://mail.example.test", "https://a.blog.example.test", "https://blog.evil.test"] {
+            assert!(!config().may_manage(origin, &["blog"]), "{origin}");
+        }
+    }
+
+    #[test]
+    fn lets_additional_origins_manage_what_sites_manage_without_a_shared_domain() {
+        let mut config = config();
+        config.cookie_domain = None;
+        assert!(config.may_manage("http://localhost:3000", &["blog"]));
+        assert!(!config.may_manage("http://localhost:3000", &[]));
+        for origin in ["http://localhost:4000", "https://localhost:3000", "http://localhost"] {
+            assert!(!config.may_manage(origin, &["blog"]), "{origin}");
+        }
+    }
+
+    #[test]
+    fn lets_additional_origins_manage_nothing_next_to_a_shared_domain() {
+        let mut config = config();
+        config.trusted_origins.push("https://mail.example.test".parse().unwrap());
+        for origin in ["http://localhost:3000", "https://mail.example.test"] {
+            assert!(config.is_trusted_url(origin), "{origin}");
+            for sites in [&["blog"][..], &[]] {
+                assert!(!config.may_manage(origin, sites), "{origin} {sites:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn finds_the_console_where_it_is_configured() {
+        let mut config = config();
+        config.console = Console::new(Some("http://localhost:3400".parse().unwrap()));
+        assert!(config.may_manage("http://localhost:3400", &[]));
+        assert!(config.is_trusted_url("http://localhost:3400/manage"));
+        assert!(!config.may_manage("http://localhost:3000", &[]));
+        config.cookie_domain = None;
+        assert!(config.may_manage("https://api.example.test", &[]));
+        assert!(!config.may_manage("https://example.test", &[]));
+    }
 
     #[test]
     fn trusts_only_configured_sites() {
         for url in [
             "https://api.example.test/x",
+            "https://example.test",
             "https://blog.example.test/done?a=1",
             "http://localhost:3000/",
         ] {
@@ -105,12 +227,6 @@ mod tests {
 
     #[test]
     fn requires_a_trusted_origin_only_with_cookies() {
-        let headers = |pairs: &[(&'static str, &str)]| -> HeaderMap {
-            pairs
-                .iter()
-                .map(|(name, value)| (name.parse().unwrap(), value.parse().unwrap()))
-                .collect()
-        };
         assert!(config().check_origin(&headers(&[("origin", "https://evil.test")])).is_ok());
         assert!(
             config()

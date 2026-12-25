@@ -1,12 +1,17 @@
 use std::collections::HashMap;
 
-use axum::extract::State;
+use axum::{
+    Router,
+    extract::State,
+    routing::{delete, get, post},
+};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, MySqlPool, QueryBuilder};
 use uuid::Uuid;
 
 use crate::{
+    AppState,
     access::{action, resource},
     error::{AppError, Result},
     extract::{CurrentUser, Id, Permitted, ValidJson, ValidQuery},
@@ -16,6 +21,14 @@ use crate::{
 };
 
 const DEFAULT_SIZE: u32 = 20;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/messages", post(create))
+        .route("/messages/{id}", delete(remove))
+        .route("/messages/user/{id}", get(list))
+        .route("/messages/user/{id}/profile", get(profile))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

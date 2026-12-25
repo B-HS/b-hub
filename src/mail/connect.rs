@@ -9,7 +9,7 @@ use super::Mail;
 use crate::{
     error::{AppError, Result},
     google,
-    signed_state::{self, is_allowed_redirect, with_parameter},
+    signed_state::{self, with_parameter},
     time::Timestamp,
 };
 
@@ -18,6 +18,8 @@ const PROFILE_URL: &str = "https://www.googleapis.com/oauth2/v3/userinfo";
 const CALLBACK_PATH: &str = "/api/mail/accounts/connect/google/callback";
 const SCOPES: &str = "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send";
 const PROVIDER: &str = "google";
+/// The page of the console that lists the connected accounts.
+const ACCOUNTS_PAGE: &str = "/manage/mail/accounts";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,12 +93,21 @@ fn merged_scopes(granted: &str, added: &str) -> String {
 }
 
 impl Mail {
+    fn destination(&self, requested: Option<String>) -> String {
+        self.console.destination(requested, ACCOUNTS_PAGE, &self.public_url)
+    }
+
+    /// Where users go who have to sign in before they can connect an account. There is no such place without a console.
+    pub fn sign_in_to_connect(&self, redirect: Option<String>) -> Option<String> {
+        self.console.detour(&self.destination(redirect))
+    }
+
     /// Creates the address at which users permit access to their mailbox.
     pub fn authorization_url(&self, user_id: String, redirect: Option<String>) -> Result<Url> {
         let credentials = self.google.as_deref().ok_or(AppError::ServiceNotConfigured)?;
         let state = State {
             user_id,
-            redirect: redirect.filter(|address| is_allowed_redirect(address)),
+            redirect: redirect.filter(|address| self.console.may_return_to(address)),
         };
         let mut url = Url::parse(AUTHORIZE_URL).expect("the address is valid");
         url.query_pairs_mut()
@@ -113,15 +124,12 @@ impl Mail {
 
     /// Connects a mailbox and returns the address to which the user returns. The address tells how it went.
     pub async fn finish_connecting(&self, user_id: &str, code: Option<&str>, state: Option<&str>) -> String {
-        let requested = state.and_then(|state| signed_state::peek::<State>(state)?.redirect);
-        let target = requested
-            .filter(|address| is_allowed_redirect(address))
-            .unwrap_or_else(|| self.public_url.to(""));
+        let target = self.destination(signed_state::requested_redirect(state));
         let Some((code, state)) = code.zip(state) else {
             return with_parameter(&target, "error", "oauth_denied");
         };
         match self.connect(user_id, code, state).await {
-            Ok(email) => with_parameter(&with_parameter(&target, "success", "true"), "email", &email),
+            Ok(email) => self.console.connected(&target, "email", &email),
             Err(error) => {
                 tracing::warn!(%error, "a mailbox could not be connected");
                 with_parameter(&target, "error", error.code())

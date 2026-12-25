@@ -5,7 +5,6 @@ mod filters;
 mod format;
 mod home;
 mod input;
-mod listing;
 mod login;
 mod manage;
 mod page;
@@ -14,7 +13,7 @@ mod widgets;
 
 use axum::{Router, routing::get};
 
-use crate::{AppState, routes::caldav_discovery};
+use crate::{AppState, listing, routes::caldav_discovery};
 use page::Site;
 
 pub use csrf::Csrf;

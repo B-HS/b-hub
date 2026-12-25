@@ -26,6 +26,7 @@ use crate::{
     auth::ProviderCredentials,
     background::Background,
     cipher::Cipher,
+    console::Console,
     error::{AppError, Result},
     outbound::Outbound,
     storage::Storage,
@@ -53,6 +54,7 @@ pub struct Mail {
     cipher: Option<Cipher>,
     state_secret: Arc<str>,
     public_url: PublicUrl,
+    console: Console,
 }
 
 pub struct MailConfig<'a> {
@@ -62,6 +64,7 @@ pub struct MailConfig<'a> {
     /// Signs the state of connections that users are about to permit.
     pub state_secret: &'a str,
     pub public_url: PublicUrl,
+    pub console: Console,
 }
 
 impl Mail {
@@ -75,7 +78,14 @@ impl Mail {
             cipher: config.encryption_secret.map(Cipher::new),
             state_secret: config.state_secret.into(),
             public_url: config.public_url,
+            console: config.console,
         }
+    }
+
+    /// Whether Gmail accounts can be connected.
+    #[allow(dead_code, reason = "the overview of a user uses it")]
+    pub fn is_google_configured(&self) -> bool {
+        self.google.is_some()
     }
 
     fn cipher(&self) -> Result<&Cipher> {

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{Path, Query, Request, State},
+    extract::{Request, State},
     http::{
         HeaderValue,
         header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE},
@@ -12,7 +12,7 @@ use axum::{
 
 use crate::{
     error::Result,
-    extract::{ForwardedFor, Id},
+    extract::{ForwardedFor, Id, ValidQuery},
     rate_limit::RateLimits,
     response::Success,
     spotify::{Spotify, Theme, ThemeQuery},
@@ -24,7 +24,7 @@ const REVALIDATE: HeaderValue = HeaderValue::from_static("no-cache, max-age=0");
 const ANYONE: HeaderValue = HeaderValue::from_static("*");
 
 pub async fn limit(
-    Path(token): Path<String>,
+    Id(token): Id<String>,
     client: ForwardedFor,
     State(limits): State<Arc<RateLimits>>,
     request: Request,
@@ -34,14 +34,22 @@ pub async fn limit(
     usage.enforce(request, next).await
 }
 
-pub async fn image(Id(token): Id<String>, State(spotify): State<Spotify>, Query(theme): Query<ThemeQuery>) -> Result<impl IntoResponse> {
+pub async fn image(
+    Id(token): Id<String>,
+    State(spotify): State<Spotify>,
+    ValidQuery(theme): ValidQuery<ThemeQuery>,
+) -> Result<impl IntoResponse> {
     let access = spotify.access_with_widget_token(&token).await?;
     let image = spotify.draw_widget(access, &Theme::from(theme)).await?;
     let kind = HeaderValue::from_static("image/svg+xml");
     Ok(([(CONTENT_TYPE, kind), (CACHE_CONTROL, NEVER_STORE)], image))
 }
 
-pub async fn page(Id(token): Id<String>, State(spotify): State<Spotify>, Query(theme): Query<ThemeQuery>) -> Result<impl IntoResponse> {
+pub async fn page(
+    Id(token): Id<String>,
+    State(spotify): State<Spotify>,
+    ValidQuery(theme): ValidQuery<ThemeQuery>,
+) -> Result<impl IntoResponse> {
     spotify.check_widget_token(&token).await?;
     let page = spotify.widget_page(&token, &Theme::from(theme));
     let kind = HeaderValue::from_static("text/html; charset=utf-8");

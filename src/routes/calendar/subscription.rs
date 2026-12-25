@@ -1,11 +1,12 @@
-use axum::{body::Bytes, extract::State};
+use axum::extract::State;
 use serde::Serialize;
 
 use crate::{
     PublicUrl,
     calendar::{Calendar, NewSubscription, Subscription},
     error::Result,
-    extract::CurrentUser,
+    extract::{CurrentUser, JsonBytes},
+    public_url::CaldavUrl,
     response::Success,
 };
 
@@ -31,9 +32,9 @@ pub struct IcsToken {
 }
 
 impl SubscriptionAddresses {
-    fn new(subscription: Subscription, public_url: &PublicUrl) -> Self {
+    fn new(subscription: Subscription, public_url: &PublicUrl, caldav_url: &CaldavUrl) -> Self {
         Self {
-            caldav_url: public_url.to(&format!("/caldav/{}/", subscription.token)),
+            caldav_url: caldav_url.calendar(&subscription.token),
             ics_url: public_url.to(&format!("/api/calendar/{}", subscription.ics_token)),
             token: subscription.token,
             ics_token: subscription.ics_token,
@@ -46,9 +47,10 @@ pub async fn show(
     CurrentUser(user): CurrentUser,
     State(calendar): State<Calendar>,
     State(public_url): State<PublicUrl>,
+    State(caldav_url): State<CaldavUrl>,
 ) -> Result<Success<SubscriptionAddresses>> {
     let subscription = calendar.subscription(&user.id).await?;
-    Ok(Success(SubscriptionAddresses::new(subscription, &public_url)))
+    Ok(Success(SubscriptionAddresses::new(subscription, &public_url, &caldav_url)))
 }
 
 /// Clients may leave out the body, in which case the calendar gets a default name.
@@ -56,11 +58,12 @@ pub async fn create(
     CurrentUser(user): CurrentUser,
     State(calendar): State<Calendar>,
     State(public_url): State<PublicUrl>,
-    body: Bytes,
+    State(caldav_url): State<CaldavUrl>,
+    JsonBytes(body): JsonBytes,
 ) -> Result<Success<SubscriptionAddresses>> {
     let new: NewSubscription = serde_json::from_slice(&body).unwrap_or_default();
     let subscription = calendar.subscribe(&user.id, new).await?;
-    Ok(Success(SubscriptionAddresses::new(subscription, &public_url)))
+    Ok(Success(SubscriptionAddresses::new(subscription, &public_url, &caldav_url)))
 }
 
 pub async fn replace_token(CurrentUser(user): CurrentUser, State(calendar): State<Calendar>) -> Result<Success<Token>> {

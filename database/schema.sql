@@ -172,9 +172,10 @@ CREATE TABLE `calendar_subscription` (
 );
 CREATE TABLE `categories` (
 	`categoryId` int AUTO_INCREMENT NOT NULL,
-	`category` varchar(255) NOT NULL,
+	`category` varchar(255) COLLATE utf8mb4_0900_as_ci NOT NULL,
 	`isHide` boolean NOT NULL DEFAULT false,
-	CONSTRAINT `categories_categoryId` PRIMARY KEY(`categoryId`)
+	CONSTRAINT `categories_categoryId` PRIMARY KEY(`categoryId`),
+	CONSTRAINT `uq_categories_category` UNIQUE(`category`)
 );
 CREATE TABLE `cloud_assets` (
 	`id` int AUTO_INCREMENT NOT NULL,
@@ -208,6 +209,7 @@ CREATE TABLE `comments` (
 	`updated_at` datetime NOT NULL,
 	`created_at` datetime NOT NULL,
 	`isHide` boolean NOT NULL DEFAULT false,
+	`moderated_at` datetime,
 	CONSTRAINT `comments_commentId` PRIMARY KEY(`commentId`)
 );
 CREATE TABLE `deleted_calendar_event` (
@@ -498,7 +500,9 @@ CREATE TABLE `posts` (
 	`isHide` boolean NOT NULL DEFAULT false,
 	`isNotice` boolean NOT NULL DEFAULT false,
 	`isComment` boolean NOT NULL DEFAULT true,
-	CONSTRAINT `posts_postId` PRIMARY KEY(`postId`)
+	`create_key` varchar(36),
+	CONSTRAINT `posts_postId` PRIMARY KEY(`postId`),
+	CONSTRAINT `uq_posts_create_key` UNIQUE(`create_key`)
 );
 CREATE TABLE `resumes` (
 	`id` int AUTO_INCREMENT NOT NULL,
@@ -600,8 +604,9 @@ CREATE TABLE `storage_lifecycle_logs` (
 );
 CREATE TABLE `tags` (
 	`tagId` int AUTO_INCREMENT NOT NULL,
-	`tag` varchar(255) NOT NULL,
-	CONSTRAINT `tags_tagId` PRIMARY KEY(`tagId`)
+	`tag` varchar(255) COLLATE utf8mb4_0900_as_ci NOT NULL,
+	CONSTRAINT `tags_tagId` PRIMARY KEY(`tagId`),
+	CONSTRAINT `uq_tags_tag` UNIQUE(`tag`)
 );
 CREATE TABLE `user` (
 	`id` varchar(36) NOT NULL,

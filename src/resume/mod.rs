@@ -9,7 +9,7 @@ use crate::{
     error::{AppError, Result},
     time::Timestamp,
 };
-use content::{Content, TypedContent};
+use content::{Content, ResumeType};
 
 pub use content::WebResume;
 
@@ -32,15 +32,6 @@ pub struct Resume {
     pub is_public: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-}
-
-#[derive(Clone, Copy, Deserialize, strum::AsRefStr)]
-#[serde(rename_all = "lowercase")]
-#[strum(serialize_all = "lowercase")]
-enum ResumeType {
-    Resume,
-    Cv,
-    Web,
 }
 
 #[derive(Deserialize, Validate)]
@@ -71,8 +62,9 @@ pub struct NewResume {
     title: String,
     #[serde(default)]
     is_public: bool,
-    #[serde(flatten)]
-    content: TypedContent,
+    r#type: ResumeType,
+    /// Its type depends on that of the resume.
+    data: Value,
 }
 
 #[derive(Deserialize, Validate)]
@@ -134,11 +126,11 @@ impl Resumes {
     }
 
     pub async fn create(&self, user_id: &str, resume: NewResume) -> Result<u64> {
-        let (kind, content) = resume.content.into_parts();
+        let content = Content::read(resume.r#type, resume.data)?;
         let inserted = sqlx::query!(
             "INSERT INTO resumes (user_id, type, title, data, is_public) VALUES (?, ?, ?, ?, ?)",
             user_id,
-            kind,
+            resume.r#type.as_ref(),
             resume.title,
             Json(content),
             resume.is_public

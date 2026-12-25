@@ -16,11 +16,11 @@ use crate::{background::Background, storage::Storage};
 use cover::Cover;
 
 pub use edit::{
-    ContentRevision, DeletedPost, DiscardedDraft, NewPost, PostChanges, PostFlag, Publication, SavedDraft, StoredDraft, UnpublishedPost,
-    WrittenPost,
+    BasedOn, DeletedPost, DiscardedDraft, EditedContent, NewPost, PostChanges, PostContent, PostFlag, Publication, StoredDraft,
+    UnpublishedPost, WrittenPost,
 };
 pub use post::{Audience, FeedPost, PostCounts, PostDetail, PostEditor, PostFilter, PostItem, PostOverview, PostStatus, format_revision};
-pub use site::{SiteLinkReplacement, SiteLinks, SiteSettings, SiteSettingsReplacement, SiteTool};
+pub use site::{SiteLinkReplacement, SiteLinks, SiteProfileReplacement, SiteSettings, SiteTool};
 pub use tool::{Direction, ToolContent, ToolRow};
 pub use upload_token::{UploadToken, UploadTokens, image_key};
 

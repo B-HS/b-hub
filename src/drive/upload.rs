@@ -6,9 +6,9 @@ use sha2::{Digest, Sha256};
 use std::io::Cursor;
 use uuid::Uuid;
 
-use super::{Drive, is_duplicate, tiers::Tiers};
+use super::{Drive, tiers::Tiers};
 use crate::{
-    error::{AppError, Result},
+    error::{AppError, Result, is_duplicate},
     filename, image_type,
     time::Timestamp,
     token,
@@ -174,7 +174,7 @@ impl Drive {
         let mut allowance = self.allowance(user_id, upload.folder_id.as_deref(), &upload.file_hash).await?;
         if let Some((id, status)) = allowance.duplicate_id.zip(allowance.duplicate_status) {
             if !matches!(status, UploadStatus::Preparing | UploadStatus::Failed) {
-                return Err(AppError::DriveDuplicateFile);
+                return Err(AppError::DriveDuplicateFile(None));
             }
             sqlx::query!("DELETE FROM cloud_assets WHERE id = ?", id)
                 .execute(&self.database)
@@ -213,7 +213,7 @@ impl Drive {
         .await
         .map_err(|error| {
             if is_duplicate(&error) {
-                AppError::DriveDuplicateFile
+                AppError::DriveDuplicateFile(None)
             } else {
                 error.into()
             }
@@ -302,7 +302,7 @@ impl Drive {
             Ok(_) => Ok(FinishedUpload { id, upload_status }),
             Err(error) if is_duplicate(&error) => {
                 self.reject_upload(id, &upload, tiers, google_drive_id).await?;
-                Err(AppError::DriveDuplicateFile)
+                Err(AppError::DriveDuplicateFile(None))
             }
             Err(error) => Err(error.into()),
         }
@@ -328,7 +328,7 @@ impl Drive {
         let file_hash = hex::encode(Sha256::digest(&content));
         let allowance = self.allowance(user_id, folder_id.as_deref(), &file_hash).await?;
         if allowance.duplicate_id.is_some() {
-            return Err(AppError::DriveDuplicateFile);
+            return Err(AppError::DriveDuplicateFile(None));
         }
         let size_bytes = i64::try_from(content.len()).expect("the length is limited");
         if allowance.used + size_bytes > allowance.quota {
@@ -366,7 +366,7 @@ impl Drive {
             Err(error) => {
                 self.delete_stored(&s3_key, Tiers::parse("L1"), None).await;
                 return Err(if is_duplicate(&error) {
-                    AppError::DriveDuplicateFile
+                    AppError::DriveDuplicateFile(None)
                 } else {
                     error.into()
                 });

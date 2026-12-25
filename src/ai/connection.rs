@@ -1,5 +1,6 @@
 use garde::Validate;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
 use super::{
     Ai, ProviderName,
@@ -8,6 +9,7 @@ use super::{
 };
 use crate::{
     error::{AppError, Result},
+    extract::read_part,
     time::Timestamp,
 };
 
@@ -48,27 +50,14 @@ pub struct Connection {
 }
 
 #[derive(Deserialize, Validate)]
-#[serde(tag = "provider", rename_all = "lowercase", rename_all_fields = "camelCase")]
+#[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
-pub enum NewConnection {
-    Codex {
-        #[garde(inner(length(chars, max = 100)))]
-        display_name: Option<String>,
-        #[garde(dive)]
-        credentials: NewCodexCredentials,
-    },
-    Anthropic {
-        #[garde(inner(length(chars, max = 100)))]
-        display_name: Option<String>,
-        #[garde(dive)]
-        credentials: ApiKey,
-    },
-    Ollama {
-        #[garde(inner(length(chars, max = 100)))]
-        display_name: Option<String>,
-        #[garde(dive)]
-        credentials: ApiKey,
-    },
+pub struct NewConnection {
+    provider: ProviderName,
+    #[garde(inner(length(chars, max = 100)))]
+    display_name: Option<String>,
+    /// [`NewCodexCredentials`] or an [`ApiKey`], depending on the provider.
+    credentials: Value,
 }
 
 /// Either the complete tokens of a sign-in or a single access token.
@@ -137,18 +126,11 @@ impl Ai {
 
     /// Stores credentials that the provider accepts, replacing those of an earlier connection.
     pub async fn connect(&self, user_id: &str, new: NewConnection) -> Result<Connection> {
-        let (provider, display_name, checked) = match new {
-            NewConnection::Codex { display_name, credentials } => (ProviderName::Codex, display_name, self.check_codex(credentials).await?),
-            NewConnection::Anthropic { display_name, credentials } => (
-                ProviderName::Anthropic,
-                display_name,
-                self.check_key(ProviderName::Anthropic, credentials).await?,
-            ),
-            NewConnection::Ollama { display_name, credentials } => (
-                ProviderName::Ollama,
-                display_name,
-                self.check_key(ProviderName::Ollama, credentials).await?,
-            ),
+        let checked = match new.provider {
+            ProviderName::Codex => self.check_codex(read_part("credentials", new.credentials)?).await?,
+            ProviderName::Anthropic | ProviderName::Ollama => {
+                self.check_key(new.provider, read_part("credentials", new.credentials)?).await?
+            }
         };
         sqlx::query!(
             "
@@ -158,15 +140,15 @@ impl Ai {
                                     display_name = COALESCE(new.display_name, ai_providers.display_name), updated_at = ?
             ",
             user_id,
-            provider.as_str(),
+            new.provider.as_str(),
             checked.auth_type,
             checked.encrypted,
-            display_name,
+            new.display_name,
             Timestamp::now()
         )
         .execute(&self.database)
         .await?;
-        select_connections!("user_id = ? AND provider = ?", user_id, provider.as_str())
+        select_connections!("user_id = ? AND provider = ?", user_id, new.provider.as_str())
             .fetch_one(&self.database)
             .await
             .map_err(AppError::from)

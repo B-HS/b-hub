@@ -1,4 +1,5 @@
 mod accounts;
+mod admin;
 mod data;
 mod keys;
 mod playing;
@@ -35,4 +36,5 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/now-playing", get(data::now_playing))
         .route("/playlists", get(data::playlists))
         .merge(widgets)
+        .nest("/admin", admin::router())
 }

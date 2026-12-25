@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
     error::{AppError, Result},
+    extract::Reason,
     time::Timestamp,
 };
 
@@ -49,7 +50,7 @@ fn required_without(other: Option<&i32>) -> impl FnOnce(&Option<i32>, &()) -> ga
     let is_missing = other.is_none();
     move |value, ()| {
         if is_missing && value.is_none() {
-            return Err(garde::Error::new("accountId or folderId is required"));
+            return Err(Reason::Required.into());
         }
         Ok(())
     }
