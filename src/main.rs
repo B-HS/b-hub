@@ -1,12 +1,28 @@
-use std::{error::Error, net::Ipv4Addr};
+use std::{env, error::Error, io, net::Ipv4Addr};
 
 use hub::{AppState, Config};
 use sentry::{ClientOptions, integrations::tracing::ErrorLayer};
+use sqlx::MySqlPool;
 use tokio::{net::TcpListener, runtime::Runtime, signal};
 use tracing_subscriber::{EnvFilter, Layer, filter::LevelFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
-/// Sentry has to be ready before the runtime starts its threads, so this function is not asynchronous.
 fn main() -> Result<(), Box<dyn Error>> {
+    let arguments: Vec<_> = env::args().skip(1).collect();
+    match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => start_server(),
+        // Shows names that must not reach the logs or Sentry, so neither of them is started.
+        ["trender-link"] => Runtime::new()?.block_on(link_previous_users()),
+        _ => Err("the only command is trender-link; without one, the server starts".into()),
+    }
+}
+
+async fn link_previous_users() -> Result<(), Box<dyn Error>> {
+    let database = MySqlPool::connect(&Config::from_env()?.database_url).await?;
+    hub::link_previous_users(database, io::stdin().lock(), io::stdout().lock()).await
+}
+
+/// Sentry has to be ready before the runtime starts its threads, so this function is not asynchronous.
+fn start_server() -> Result<(), Box<dyn Error>> {
     let config = Config::from_env()?;
     let mut options = ClientOptions::new().maybe_release(sentry::release_name!());
     options.dsn.clone_from(&config.sentry_dsn);

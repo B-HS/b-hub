@@ -7,6 +7,7 @@ use serde::{Deserialize, Deserializer, de::Error as _};
 use sqlx::{Encode, FromRow, MySql, MySqlPool, QueryBuilder, Type, mysql::MySqlRow, types::Json};
 
 use crate::{
+    like,
     response::Page,
     time::{InvalidTimestamp, Timestamp},
 };
@@ -133,7 +134,7 @@ impl<'a> Conditions<'a> {
     pub fn contains_any(&mut self, columns: &[&str], spellings: &[&str]) {
         let texts = spellings.iter().filter(|text| !text.is_empty());
         let mut places = texts
-            .flat_map(|text| columns.iter().map(|column| (*column, containing(text))))
+            .flat_map(|text| columns.iter().map(|column| (*column, like::containing(text))))
             .peekable();
         if places.peek().is_none() {
             return;
@@ -195,12 +196,6 @@ impl<'a> Conditions<'a> {
             self.begin().push(condition);
         }
     }
-}
-
-/// Creates a pattern that finds a text as it is written, even when it contains the wildcards of patterns.
-fn containing(text: &str) -> String {
-    let escaped = text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_");
-    format!("%{escaped}%")
 }
 
 /// A list of rows, of which one page is shown.
@@ -295,9 +290,9 @@ mod tests {
 
     #[test]
     fn finds_wildcards_as_they_are_written() {
-        assert_eq!(containing("100%"), r"%100\%%");
-        assert_eq!(containing("a_b"), r"%a\_b%");
-        assert_eq!(containing(r"C:\dir"), r"%C:\\dir%");
+        assert_eq!(like::containing("100%"), r"%100\%%");
+        assert_eq!(like::containing("a_b"), r"%a\_b%");
+        assert_eq!(like::containing(r"C:\dir"), r"%C:\\dir%");
     }
 
     #[test]

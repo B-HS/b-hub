@@ -51,6 +51,8 @@ pub struct Config {
     pub upload_server_url: String,
     /// The largest file that the upload server accepts.
     pub max_upload_bytes: u64,
+    /// Shared with the collector of trender, which signs what it sends.
+    pub trender_webhook_secret: Option<String>,
     pub google_drive_root_folder_id: String,
     pub discord_webhook_url: Option<Url>,
     pub kma_api_key: Option<String>,
@@ -82,6 +84,7 @@ impl Config {
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
             upload_server_url: optional("UPLOAD_SERVER_URL")?.unwrap_or_default(),
             max_upload_bytes: optional("MAX_UPLOAD_SIZE_BYTES")?.unwrap_or(DEFAULT_MAX_UPLOAD_BYTES),
+            trender_webhook_secret: optional("TRENDER_WEBHOOK_SECRET")?,
             google_drive_root_folder_id: optional("GDRIVE_ROOT_FOLDER_ID")?.unwrap_or_default(),
             discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
             kma_api_key: optional("KMA_API_KEY")?,

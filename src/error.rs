@@ -295,6 +295,22 @@ pub enum AppError {
     #[strum(props(status = 409))]
     ResumeShownOnSite,
 
+    #[error("기사를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    TrenderArticleNotFound,
+    #[error("리포트를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    TrenderReportNotFound,
+    #[error("등록되지 않은 수집 대상입니다")]
+    #[strum(props(status = 404))]
+    TrenderProviderNotFound,
+    #[error("수집 요청의 서명이 유효하지 않습니다")]
+    #[strum(props(status = 401))]
+    TrenderSignatureInvalid,
+    #[error("수집 배치 크기가 허용 한도를 초과했습니다")]
+    #[strum(props(status = 413))]
+    TrenderBatchTooLarge,
+
     #[error("로그 이벤트를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     LogEventNotFound,

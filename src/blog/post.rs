@@ -2,13 +2,15 @@ use std::collections::HashMap;
 
 use garde::Validate;
 use regex::Regex;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, MySql, QueryBuilder, types::Json};
 use url::Url;
 
 use super::{Blog, text};
 use crate::{
     error::{AppError, Result},
+    extract::comma_separated,
+    like,
     listing::Order,
     time::Timestamp,
 };
@@ -149,15 +151,6 @@ fn default_limit() -> u32 {
     DEFAULT_LIMIT
 }
 
-fn comma_separated<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<i32>, D::Error> {
-    String::deserialize(deserializer)?
-        .split(',')
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(|id| id.parse().map_err(serde::de::Error::custom))
-        .collect()
-}
-
 impl PostFilter {
     pub fn keyword(&self) -> Option<&str> {
         self.keyword.as_deref().map(str::trim).filter(|keyword| !keyword.is_empty())
@@ -191,7 +184,7 @@ impl PostFilter {
             query.push(" AND posts.isHide = ").push_bind(is_hide);
         }
         if let Some(keyword) = self.keyword() {
-            let pattern = like_pattern(keyword);
+            let pattern = like::containing(keyword);
             query
                 .push(" AND (posts.title LIKE ")
                 .push_bind(pattern.clone())
@@ -276,14 +269,6 @@ fn push_status(query: &mut QueryBuilder<MySql>, status: StatusFilter, now: Times
     }
 }
 
-fn escape_like(text: &str) -> String {
-    text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")
-}
-
-fn like_pattern(keyword: &str) -> String {
-    format!("%{}%", escape_like(keyword))
-}
-
 /// Begins a query for posts. More columns may follow before [`FROM_POSTS`].
 fn select_posts(audience: Audience) -> QueryBuilder<MySql> {
     let mut query = QueryBuilder::new(SELECT_POSTS);
@@ -297,7 +282,7 @@ fn select_posts(audience: Audience) -> QueryBuilder<MySql> {
 
 /// Asks the database where it finds a keyword, because it tells fewer characters apart than a search in the text.
 fn push_places(query: &mut QueryBuilder<MySql>, keyword: &str) {
-    let pattern = like_pattern(keyword);
+    let pattern = like::containing(keyword);
     query
         .push(", posts.title LIKE ")
         .push_bind(pattern.clone())
@@ -998,10 +983,5 @@ mod tests {
             order("status=draft", Audience::Admin),
             " ORDER BY posts.updated_at DESC, posts.postId DESC"
         );
-    }
-
-    #[test]
-    fn escapes_wildcards_in_keywords() {
-        assert_eq!(escape_like(r"100%_\"), r"100\%\_\\");
     }
 }

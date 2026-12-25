@@ -319,3 +319,56 @@ INSERT INTO `storage_lifecycle_logs` (`asset_id`, `action`, `from_tier`, `to_tie
 
 INSERT INTO `deleted_calendar_event` (`id`, `user_id`, `uid`, `deleted_at`, `sync_token`) VALUES
     ('compare-deleted-event', 'compare-user-banned', 'deleted-uid@example.test', '2026-05-02 00:00:00', '0');
+
+INSERT INTO `trender_sources` (`id`, `provider_key`, `value`, `vendor`, `last_received_at`) VALUES
+    (1, 'sample-news', 'https://news.example.test/rss.xml', NULL, '2026-11-20 03:00:00.000'),
+    (2, NULL, 'https://archive.example.test/feed', NULL, '2026-06-30 00:00:00.000'),
+    (3, 'sample-topic', 'zenn:topic:sample', NULL, '2026-11-20 01:00:00.000'),
+    (4, 'sample-google-blog', 'https://google-blog.example.test/rss.xml', 'google', '2026-11-20 02:00:00.000'),
+    (5, 'sample-google-research', 'https://google-research.example.test/rss.xml', 'google', '2026-11-19 02:00:00.000'),
+    (6, 'sample-openai', 'https://openai.example.test/rss.xml', 'openai', '2026-11-20 03:00:00.000'),
+    (7, 'sample-silent', 'https://silent.example.test/atom.xml', NULL, NULL);
+
+INSERT INTO `trender_articles` (`id`, `source_id`, `url`, `lang`, `title_original`, `title_translated_ko`, `content_original`, `published_at`, `fetched_at`, `sort_at`) VALUES
+    (1, 1, 'https://news.example.test/1', 'ko', '첫 기사', NULL, '<p>첫 <b>본문</b></p><script>alert(1)</script>', '2026-11-01 00:00:00.000', '2026-11-01 00:30:00.000', '2026-11-01 00:00:00.000'),
+    (2, 1, 'https://news.example.test/2', 'ko', '같은 시각 하나', NULL, '본문', '2026-11-02 00:00:00.000', '2026-11-02 00:30:00.000', '2026-11-02 00:00:00.000'),
+    (3, 1, 'https://news.example.test/3', 'ko', '같은 시각 둘', NULL, '본문', '2026-11-02 00:00:00.000', '2026-11-02 00:30:00.000', '2026-11-02 00:00:00.000'),
+    (4, 2, 'https://archive.example.test/4', 'ko', '같은 시각 셋', NULL, '본문', '2026-11-02 00:00:00.000', '2026-11-02 01:30:00.000', '2026-11-02 00:00:00.000'),
+    (5, 1, 'https://news.example.test/5', 'ko', '발행 시각이 없는 기사', NULL, '본문', NULL, '2026-11-03 00:00:00.500', '2026-11-03 00:00:00.500'),
+    (6, 1, 'https://news.example.test/6', 'ko', '할인 100% 와 snake_case', NULL, '본문', '2026-11-04 00:00:00.000', '2026-11-04 00:30:00.000', '2026-11-04 00:00:00.000'),
+    (7, 2, 'https://archive.example.test/7', 'ko', '할인 1000 과 snake case', NULL, NULL, '2026-11-05 00:00:00.000', '2026-11-05 00:30:00.000', '2026-11-05 00:00:00.000'),
+    (8, 3, 'https://topic.example.test/8', 'ja', 'サンプル記事', '번역으로만 찾는 기사', '# 見出し', '2026-11-06 00:00:00.000', '2026-11-06 00:30:00.000', '2026-11-06 00:00:00.000'),
+    (9, 3, 'https://topic.example.test/9', 'ja', 'もう一つの記事', NULL, NULL, '2026-11-07 00:00:00.000', '2026-11-07 00:30:00.000', '2026-11-07 00:00:00.000'),
+    (10, 2, 'https://archive.example.test/10', 'en', 'Research &amp; <b>development</b>', NULL, '<p>Text</p>', '2026-11-08 00:00:00.000', '2026-11-08 00:30:00.000', '2026-11-08 00:00:00.000'),
+    (11, 4, 'https://google-blog.example.test/11', 'en', 'A product', NULL, '<p>Text</p>', '2026-11-09 00:00:00.000', '2026-11-09 00:30:00.000', '2026-11-09 00:00:00.000'),
+    (12, 5, 'https://google-research.example.test/12', 'en', 'A paper', NULL, '<p>Text</p>', '2026-11-09 00:00:00.000', '2026-11-09 01:30:00.000', '2026-11-09 00:00:00.000'),
+    (13, 6, 'https://openai.example.test/13', 'en', 'A model', NULL, '<p>Text</p>', '2026-11-10 00:00:00.000', '2026-11-10 00:30:00.000', '2026-11-10 00:00:00.000'),
+    (14, 6, 'https://openai.example.test/14', 'ko', '새 모델', NULL, '<p>본문</p>', DATE(NOW()) - INTERVAL 5 DAY, DATE(NOW()) - INTERVAL 5 DAY + INTERVAL 1 HOUR, DATE(NOW()) - INTERVAL 5 DAY),
+    (15, 4, 'https://google-blog.example.test/15', 'en', 'Another product', NULL, '<p>Text</p>', DATE(NOW()) - INTERVAL 2 DAY, DATE(NOW()) - INTERVAL 2 DAY + INTERVAL 1 HOUR, DATE(NOW()) - INTERVAL 2 DAY),
+    (16, 1, 'https://news.example.test/16', 'ko', '최근 기사', NULL, '본문', DATE(NOW()) - INTERVAL 1 DAY, DATE(NOW()) - INTERVAL 1 DAY + INTERVAL 1 HOUR, DATE(NOW()) - INTERVAL 1 DAY);
+
+INSERT INTO `trender_article_keywords` (`id`, `article_id`, `keyword`) VALUES (1, 1, '하드웨어'), (2, 1, 'AI'), (3, 1, '가격'), (4, 8, '見出し');
+
+INSERT INTO `trender_reports` (`id`, `kind`, `lang`, `vendor`, `period_start`, `period_end`, `title`, `markdown`, `created_at`) VALUES
+    (1, 'daily', 'ko', NULL, '2026-11-02', '2026-11-02', '일간 리포트', '# 요약\n\n첫 소식 [#1], 다음 소식 [#2][#5]', '2026-11-03 00:00:00.000'),
+    (2, 'weekly', 'ko', NULL, '2026-10-27', '2026-11-02', '주간 리포트', '인용 없음', '2026-11-03 00:00:00.000'),
+    (3, 'weekly', 'en', 'google', '2026-11-03', '2026-11-09', 'Google weekly', 'Products [#1] and papers [#2]', '2026-11-10 00:00:00.000'),
+    (4, 'daily', 'en', 'openai', '2026-11-10', '2026-11-10', 'OpenAI daily', 'A model [#1]', '2026-11-11 00:00:00.000'),
+    (5, 'daily', 'ja', NULL, '2026-11-06', '2026-11-06', '日報', '記事 [#1]', '2026-11-07 00:00:00.000');
+
+INSERT INTO `trender_report_items` (`report_id`, `citation_number`, `article_id`) VALUES (1, 1, 1), (1, 2, 3), (1, 5, 2), (3, 1, 11), (3, 2, 12), (4, 1, 13), (5, 1, 8);
+
+INSERT INTO `trender_article_bookmarks` (`user_id`, `article_id`) VALUES
+    ('compare-user-normal', 1), ('compare-user-normal', 5), ('compare-user-normal', 11), ('compare-user-admin', 1), ('compare-user-admin', 13);
+
+INSERT INTO `trender_report_bookmarks` (`user_id`, `report_id`) VALUES ('compare-user-normal', 1), ('compare-user-admin', 1), ('compare-user-admin', 3);
+
+INSERT INTO `trender_article_views` (`user_id`, `article_id`) VALUES ('compare-user-normal', 1), ('compare-user-normal', 2), ('compare-user-admin', 2);
+
+INSERT INTO `trender_legacy_users` (`id`, `name`) VALUES ('legacy-user-0001', 'legacy-sample-a'), ('legacy-user-0002', 'legacy-sample-b');
+
+INSERT INTO `trender_legacy_marks` (`legacy_user_id`, `kind`, `target_id`) VALUES
+    ('legacy-user-0001', 'article_bookmark', 1), ('legacy-user-0001', 'article_bookmark', 3),
+    ('legacy-user-0001', 'report_bookmark', 2), ('legacy-user-0001', 'report_bookmark', 99),
+    ('legacy-user-0001', 'article_view', 1), ('legacy-user-0001', 'article_view', 4),
+    ('legacy-user-0002', 'article_bookmark', 3), ('legacy-user-0002', 'article_bookmark', 8), ('legacy-user-0002', 'article_view', 4);
