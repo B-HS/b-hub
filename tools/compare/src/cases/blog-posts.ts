@@ -9,12 +9,21 @@ const COMMENT_LIMIT = 5
 const NON_NUMERIC_ID = { status: 400, reason: '숫자가 아닌 식별자는 검증 오류' }
 const GUARD_FIRST = { status: 401, reason: '가드가 본문 검증보다 먼저' }
 const TITLE_LIMIT = 255
+const DEFAULT_LIMIT = 20
 
 const send = (name: string, method: string, path: string, json?: unknown, actor?: Actor, extra: Partial<RequestSpec> = {}): CompareCase => ({
     name,
     request: { method, path, ...(json === undefined ? {} : { json }), ...(actor ? { actor } : {}), ...extra },
 })
 const get = (name: string, path: string, actor?: Actor) => send(name, 'GET', path, undefined, actor)
+
+/** What the new hub adds to each post of a list. */
+const addToPosts = (...fields: ('match' | 'revision')[]) => ({
+    additions: Array.from({ length: DEFAULT_LIMIT }, (_, index) => fields.map((field) => `body.data[${index}].${field}`)).flat(),
+})
+/** What the new hub adds to the draft of a post in the editor. */
+const DRAFT_ADDITIONS = ['categoryName', 'images', 'readingMinutes', 'tags'].map((field) => `body.data.draft.${field}`)
+const getEditor = (name: string, id: number): CompareCase => ({ ...get(name, `${ADMIN_POSTS}/${id}`, 'admin'), additions: DRAFT_ADDITIONS })
 
 const CONTENT = {
     title: '편집한 제목',
@@ -34,7 +43,7 @@ const withRevision = (name: string, method: string, path: string, json: Record<s
     request: (saved) => ({ method, path, actor: 'admin', json: { ...json, revision: saved[REVISION_KEY] } }),
     save: readRevision,
 })
-const loadRevision = (id: number): CompareCase => ({ ...get(`편집 상태 ${id}`, `${ADMIN_POSTS}/${id}`, 'admin'), save: readRevision })
+const loadRevision = (id: number): CompareCase => ({ ...getEditor(`편집 상태 ${id}`, id), save: readRevision })
 
 const LIST_QUERIES = [
     '',
@@ -78,8 +87,14 @@ const INVALID_LIST_QUERIES = [
 ]
 
 const listCases = [...LIST_QUERIES, ...INVALID_LIST_QUERIES].flatMap((query, index) => [
-    send(`목록 ${query}`, 'GET', `${POSTS}${query}`, undefined, undefined, { headers: { 'x-forwarded-for': `198.51.100.${index + 1}` } }),
-    get(`관리자 목록 ${query}`, `${POSTS}${query}`, 'admin'),
+    {
+        ...send(`목록 ${query}`, 'GET', `${POSTS}${query}`, undefined, undefined, { headers: { 'x-forwarded-for': `198.51.100.${index + 1}` } }),
+        ...addToPosts(...(query.includes('keyword=') ? (['match'] as const) : [])),
+    },
+    {
+        ...get(`관리자 목록 ${query}`, `${POSTS}${query}`, 'admin'),
+        ...addToPosts('revision', ...(query.includes('keyword=') ? (['match'] as const) : [])),
+    },
 ])
 
 const guardCases = (
@@ -143,7 +158,7 @@ const updateCases = [
     send('글 수정 없는 글', 'PUT', `${POSTS}/999`, { title: '제목' }, 'admin'),
     send('글 수정 빈 본문', 'PUT', `${POSTS}/1`, {}, 'admin'),
     send('초안 있는 글 내리기', 'PUT', `${POSTS}/2`, { isPublished: false }, 'admin'),
-    get('내린 글', `${ADMIN_POSTS}/2`, 'admin'),
+    getEditor('내린 글', 2),
     send('내린 글 다시 발행', 'PUT', `${POSTS}/2`, { isPublished: true }, 'admin'),
     send('미완성 초안 발행', 'PUT', `${POSTS}/4`, { isPublished: true }, 'admin'),
     send('초안 채워 발행', 'PUT', `${POSTS}/4`, { isPublished: true, categoryId: 2 }, 'admin'),
@@ -157,8 +172,8 @@ const draftCases = [
     loadRevision(1),
     withRevision('공개 글 초안 저장', 'PUT', `${POSTS}/1/draft`, { ...CONTENT, title: '초안 제목' }),
     withRevision('공개 글 초안 다시 저장', 'PUT', `${POSTS}/1/draft`, { ...CONTENT, title: '', categoryId: null, tagIds: [] }),
-    get('초안이 생긴 글', `${ADMIN_POSTS}/1`, 'admin'),
-    get('초안이 생긴 목록', `${POSTS}?status=revising&view=summary`, 'admin'),
+    getEditor('초안이 생긴 글', 1),
+    { ...get('초안이 생긴 목록', `${POSTS}?status=revising&view=summary`, 'admin'), ...addToPosts('revision') },
     get('상태별 수', `${ADMIN_POSTS}/counts`, 'admin'),
     send('초안 옛 판', 'PUT', `${POSTS}/1/draft`, { ...CONTENT, revision: '0.0' }, 'admin'),
     send('초안 옛 판 강제', 'PUT', `${POSTS}/1/draft`, { ...CONTENT, revision: '0.0', force: true }, 'admin'),
@@ -226,7 +241,7 @@ export const blogPostsSuite: CompareSuite = {
         get('피드 잘못된 개수', `${POSTS}/feed?limit=0`),
         ...[1, 2, 3, 4, 5, 6, 999].flatMap((id) => [get(`글 ${id}`, `${POSTS}/${id}`), get(`관리자 글 ${id}`, `${POSTS}/${id}`, 'admin')]),
         { ...get('숫자가 아닌 글', `${POSTS}/abc`), intended: NON_NUMERIC_ID },
-        ...[1, 2, 6, 999].map((id) => get(`편집 상태 확인 ${id}`, `${ADMIN_POSTS}/${id}`, 'admin')),
+        ...[1, 2, 6, 999].map((id) => getEditor(`편집 상태 확인 ${id}`, id)),
         get('관리자 글 목록', ADMIN_POSTS, 'admin'),
         get('관리자 글 수', `${ADMIN_POSTS}/counts`, 'admin'),
         ...guardCases,
@@ -239,11 +254,12 @@ export const blogPostsSuite: CompareSuite = {
         get('관리자 사용자 목록', '/api/blog/admin/users', 'admin'),
         send('사용자 지우기', 'DELETE', '/api/blog/admin/users/compare-user-other', undefined, 'admin'),
         send('없는 사용자 지우기', 'DELETE', '/api/blog/admin/users/unknown', undefined, 'admin'),
-        ...Array.from({ length: SEARCH_LIMIT + 1 }, (_, index) =>
-            send(`검색 ${index + 1}번째`, 'GET', `${POSTS}?keyword=rust&view=summary&limit=1`, undefined, undefined, {
+        ...Array.from({ length: SEARCH_LIMIT + 1 }, (_, index) => ({
+            ...send(`검색 ${index + 1}번째`, 'GET', `${POSTS}?keyword=rust&view=summary&limit=1`, undefined, undefined, {
                 headers: { 'x-forwarded-for': '203.0.113.77, 10.0.0.1' },
             }),
-        ),
-        get('마지막 목록', `${POSTS}?view=summary`, 'admin'),
+            ...addToPosts('match'),
+        })),
+        { ...get('마지막 목록', `${POSTS}?view=summary`, 'admin'), ...addToPosts('revision') },
     ],
 }
