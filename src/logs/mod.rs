@@ -2,6 +2,7 @@ mod alert;
 mod device_key;
 mod event;
 mod purge;
+mod request;
 
 use std::sync::Arc;
 
@@ -9,19 +10,22 @@ use sqlx::MySqlPool;
 use url::Url;
 
 use alert::Alerter;
+use request::WaitingRequests;
 
 use crate::{background::Background, outbound::Outbound};
 
 pub use device_key::DeviceKeySummary;
-pub use event::{EventFilter, LogEvent, NewLogEvent, Severity};
+pub use event::{EventCount, EventFilter, EventGroup, LogEvent, NewLogEvent, Severity};
 pub use purge::{PurgedEvents, PurgedRecords};
+pub use request::{HourlyRequests, NewRequest};
 
-/// Stores log events and the keys of the devices that send them.
+/// Stores log events, the keys of the devices that send them, and the requests to the API.
 #[derive(Clone)]
 pub struct Logs {
     database: MySqlPool,
     background: Background,
     alerter: Option<Arc<Alerter>>,
+    requests: Arc<WaitingRequests>,
 }
 
 impl Logs {
@@ -30,6 +34,7 @@ impl Logs {
             database,
             background,
             alerter: webhook.map(|webhook| Arc::new(Alerter::new(webhook, outbound))),
+            requests: Arc::default(),
         }
     }
 }

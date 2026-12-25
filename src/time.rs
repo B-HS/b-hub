@@ -1,9 +1,11 @@
-use std::str::FromStr;
+use std::{ops::RangeInclusive, str::FromStr};
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, SubsecRound, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SecondsFormat, SubsecRound, TimeDelta, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 const MILLISECOND_DIGITS: u16 = 3;
+/// The years that the database understands. It fails on all others.
+const YEARS: RangeInclusive<i32> = 0..=9999;
 const LOCAL_FORMATS: [&str; 3] = ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M"];
 
 /// A UTC instant with millisecond precision, written as `2026-01-01T00:00:00.000Z` in every response.
@@ -25,8 +27,17 @@ impl Timestamp {
         Self(self.0.trunc_subsecs(0))
     }
 
+    /// Refuses years that the database does not understand. Everything that a request names has to be checked.
+    pub fn checked(instant: DateTime<Utc>) -> Result<Self, InvalidTimestamp> {
+        if YEARS.contains(&instant.year()) {
+            Ok(instant.into())
+        } else {
+            Err(InvalidTimestamp)
+        }
+    }
+
     pub fn from_millis(millis: i64) -> Option<Self> {
-        DateTime::from_timestamp_millis(millis).map(Self)
+        Self::checked(DateTime::from_timestamp_millis(millis)?).ok()
     }
 
     pub fn millis(self) -> i64 {
@@ -74,14 +85,13 @@ impl FromStr for Timestamp {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         if let Ok(instant) = DateTime::parse_from_rfc3339(text) {
-            return Ok(instant.to_utc().into());
+            return Self::checked(instant.to_utc());
         }
-        LOCAL_FORMATS
+        let local = LOCAL_FORMATS
             .iter()
             .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
-            .or_else(|| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0))
-            .map(|local| local.and_utc().into())
-            .ok_or(InvalidTimestamp)
+            .or_else(|| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0));
+        Self::checked(local.ok_or(InvalidTimestamp)?.and_utc())
     }
 }
 
@@ -132,6 +142,31 @@ mod tests {
         }
         assert_eq!("2026-01-02".parse::<Timestamp>().unwrap().to_string(), "2026-01-02T00:00:00.000Z");
         assert!("yesterday".parse::<Timestamp>().is_err());
+    }
+
+    #[test]
+    fn refuses_what_the_database_cannot_store() {
+        for text in [
+            r#""0000-01-01""#,
+            r#""0000-01-01T00:00:00Z""#,
+            r#""9999-12-31T23:59:59.999""#,
+            "-62167219200000",
+            "253402300799999",
+        ] {
+            assert!(serde_json::from_str::<Timestamp>(text).is_ok(), "{text}");
+        }
+        for text in [
+            r#""-0001-12-31""#,
+            r#""+10000-01-01""#,
+            r#""+262142-12-31T00:00""#,
+            r#""9999-12-31T23:59:59-00:01""#,
+            r#""0000-01-01T00:00:00+00:01""#,
+            "-62167219200001",
+            "253402300800000",
+            "9223372036854775807",
+        ] {
+            assert!(serde_json::from_str::<Timestamp>(text).is_err(), "{text}");
+        }
     }
 
     #[test]
