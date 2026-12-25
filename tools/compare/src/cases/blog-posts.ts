@@ -9,6 +9,21 @@ const COMMENT_LIMIT = 5
 const NON_NUMERIC_ID = { status: 400, reason: '숫자가 아닌 식별자는 검증 오류' }
 const GUARD_FIRST = { status: 401, reason: '가드가 본문 검증보다 먼저' }
 const TITLE_LIMIT = 255
+const MAX_LISTED_COMMENTS = 20
+const COMMENT_MARKS = ['isModerated', 'isSecret', 'isMasked', 'isAuthor']
+/** What the original leaves out of comments. */
+const COMMENT_ADDITIONS = {
+    additions: [
+        ...Array.from({ length: MAX_LISTED_COMMENTS }).flatMap((_, index) => COMMENT_MARKS.map((mark) => `body.data.comments[${index}].${mark}`)),
+        'body.data.comment',
+        'body.data.commentCount',
+        'body.data.isModerated',
+    ],
+    extraStatements: { count: 2, reason: '쓴 댓글과 댓글 수를 다시 읽는다' },
+}
+/** The original also changes the time when the text stays the same, and hides comments as if their author had asked for it. */
+const KEEPS_CHOICES = { ignoredTables: ['comments'] }
+const KEEPS_ADMINISTRATORS = { extraStatements: { count: 2, reason: '지울 사용자와 남는 관리자를 확인한다' } }
 
 const send = (name: string, method: string, path: string, json?: unknown, actor?: Actor, extra: Partial<RequestSpec> = {}): CompareCase => ({
     name,
@@ -184,7 +199,7 @@ const draftCases = [
     withRevision('다시 공개', 'POST', `${POSTS}/1/publish`, { content: CONTENT, publishedAt: null }),
 ]
 
-const commentCases = [
+const commentCases: CompareCase[] = [
     get('댓글 비로그인', `${COMMENTS}?postId=1`),
     get('댓글 작성자', `${COMMENTS}?postId=1`, 'other'),
     get('댓글 관리자', `${COMMENTS}?postId=1`, 'admin'),
@@ -200,7 +215,7 @@ const commentCases = [
     send('댓글 작성 숨긴 글 관리자', 'POST', COMMENTS, { postId: 3, comment: '댓글' }, 'admin'),
     send('댓글 작성 빈 내용', 'POST', COMMENTS, { postId: 1, comment: '' }, 'admin'),
     send('댓글 수정', 'PATCH', `${COMMENTS}/2`, { comment: '고친 댓글' }, 'other'),
-    send('댓글 공개 전환', 'PATCH', `${COMMENTS}/2`, { isHide: false }, 'other'),
+    { ...send('댓글 공개 전환', 'PATCH', `${COMMENTS}/2`, { isHide: false }, 'other'), ...KEEPS_CHOICES },
     send('남의 댓글 수정', 'PATCH', `${COMMENTS}/2`, { comment: '고친 댓글' }, 'admin'),
     send('없는 댓글 수정', 'PATCH', `${COMMENTS}/999`, { comment: '고친 댓글' }, 'admin'),
     ...Array.from({ length: COMMENT_LIMIT + 1 }, (_, index) =>
@@ -211,11 +226,11 @@ const commentCases = [
     send('댓글 지우기', 'DELETE', `${COMMENTS}/2`, undefined, 'other'),
     send('댓글 지우기 비로그인', 'DELETE', `${COMMENTS}/1`),
     get('관리자 댓글 목록', '/api/blog/admin/comments', 'admin'),
-    send('관리자 댓글 숨기기', 'PATCH', '/api/blog/admin/comments/1', { isHide: true }, 'admin'),
+    { ...send('관리자 댓글 숨기기', 'PATCH', '/api/blog/admin/comments/1', { isHide: true }, 'admin'), ...KEEPS_CHOICES },
     send('관리자 없는 댓글 숨기기', 'PATCH', '/api/blog/admin/comments/999', { isHide: true }, 'admin'),
-    send('관리자 댓글 지우기', 'DELETE', '/api/blog/admin/comments/1', undefined, 'admin'),
+    { ...send('관리자 댓글 지우기', 'DELETE', '/api/blog/admin/comments/1', undefined, 'admin'), ...KEEPS_CHOICES },
     send('관리자 없는 댓글 지우기', 'DELETE', '/api/blog/admin/comments/999', undefined, 'admin'),
-]
+].map((compareCase) => ({ ...compareCase, ...COMMENT_ADDITIONS }))
 
 export const blogPostsSuite: CompareSuite = {
     name: 'blog-posts',
@@ -237,8 +252,8 @@ export const blogPostsSuite: CompareSuite = {
         send('글 지우기', 'DELETE', `${ADMIN_POSTS}/7`, undefined, 'admin'),
         send('없는 글 지우기', 'DELETE', `${ADMIN_POSTS}/7`, undefined, 'admin'),
         get('관리자 사용자 목록', '/api/blog/admin/users', 'admin'),
-        send('사용자 지우기', 'DELETE', '/api/blog/admin/users/compare-user-other', undefined, 'admin'),
-        send('없는 사용자 지우기', 'DELETE', '/api/blog/admin/users/unknown', undefined, 'admin'),
+        { ...send('사용자 지우기', 'DELETE', '/api/blog/admin/users/compare-user-other', undefined, 'admin'), ...KEEPS_ADMINISTRATORS },
+        { ...send('없는 사용자 지우기', 'DELETE', '/api/blog/admin/users/unknown', undefined, 'admin'), ...KEEPS_ADMINISTRATORS },
         ...Array.from({ length: SEARCH_LIMIT + 1 }, (_, index) =>
             send(`검색 ${index + 1}번째`, 'GET', `${POSTS}?keyword=rust&view=summary&limit=1`, undefined, undefined, {
                 headers: { 'x-forwarded-for': '203.0.113.77, 10.0.0.1' },

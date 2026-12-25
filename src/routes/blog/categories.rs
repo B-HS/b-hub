@@ -7,6 +7,7 @@ use sqlx::MySqlPool;
 use crate::{
     AppState,
     access::{action, resource},
+    blog::trimmed,
     error::{Result, is_duplicate},
     extract::{Permitted, ValidJson},
     response::Success,
@@ -16,12 +17,21 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/categories", get(list).post(create))
 }
 
+/// The name of a category or a tag. Spaces around it do not make another name.
+#[derive(Deserialize, Validate)]
+#[garde(transparent)]
+pub struct Name(
+    #[serde(deserialize_with = "trimmed")]
+    #[garde(length(chars, min = 1, max = 255))]
+    pub String,
+);
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Category {
-    category_id: i32,
-    category: String,
-    is_hide: bool,
+    pub category_id: i32,
+    pub category: String,
+    pub is_hide: bool,
 }
 
 #[derive(Serialize)]
@@ -39,10 +49,9 @@ pub struct CategoryList {
 }
 
 #[derive(Deserialize, Validate)]
-#[garde(allow_unvalidated)]
 pub struct NewCategory {
-    #[garde(length(chars, min = 1, max = 255))]
-    category: String,
+    #[garde(dive)]
+    category: Name,
 }
 
 pub async fn list(State(database): State<MySqlPool>) -> Result<Success<CategoryList>> {
@@ -87,7 +96,7 @@ async fn find(database: &MySqlPool, category: &str) -> sqlx::Result<Option<Categ
 pub async fn create(
     _: Permitted<resource::Taxonomy, action::Write>,
     State(database): State<MySqlPool>,
-    ValidJson(NewCategory { category }): ValidJson<NewCategory>,
+    ValidJson(NewCategory { category: Name(category) }): ValidJson<NewCategory>,
 ) -> Result<Success<Category>> {
     if let Some(existing) = find(&database, &category).await? {
         return Ok(Success(existing));

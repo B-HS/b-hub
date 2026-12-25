@@ -18,6 +18,7 @@ use crate::{
 const PROFILE_ID: i32 = 1;
 const SORT_STEP: i32 = 10;
 const SLUG_SUFFIX_LENGTH: usize = 8;
+const MAX_REMOVED_LINKS: usize = 100;
 pub const ICONS: [&str; 22] = [
     "box",
     "mail",
@@ -110,6 +111,37 @@ pub struct SiteSettings {
     links: SiteLinks,
 }
 
+/// The settings together with the links that the blog does not show, because they were stored under other rules.
+#[derive(Serialize)]
+pub struct EditableSettings {
+    #[serde(flatten)]
+    settings: SiteSettings,
+    invalid: Vec<InvalidLink>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InvalidLink {
+    id: i32,
+    slug: String,
+    section: String,
+    label: String,
+    href: String,
+    icon: String,
+    sort_order: i32,
+    is_hide: bool,
+    reason: Fault,
+}
+
+/// The first value of a link that the rules do not accept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Fault {
+    Section,
+    Href,
+    Icon,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
@@ -153,7 +185,8 @@ struct NewLink {
     is_hide: bool,
 }
 
-/// The complete list of links. Existing links that are missing here are deleted.
+/// The complete list of links. Existing links that are missing here are deleted, except for those that administrators are not
+/// shown among the others.
 #[derive(Deserialize, Validate)]
 #[garde(allow_unvalidated)]
 pub struct SiteLinkReplacement {
@@ -167,12 +200,22 @@ pub struct SiteLinkReplacement {
 
 /// Comes with a [`SiteLinkReplacement`] when all of the settings are saved together.
 #[derive(Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
 pub struct SiteProfileReplacement {
     #[garde(dive)]
     profile: SiteProfile,
+    /// Saves even if somebody else has changed the settings. Links that they deleted are added again.
+    #[serde(default)]
+    force: bool,
+    /// Which of the links that break the rules to delete.
+    #[serde(default)]
+    #[garde(length(max = MAX_REMOVED_LINKS))]
+    remove_invalid_ids: Vec<i32>,
 }
 
-fn trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+/// Reads a text without the spaces around it.
+pub fn trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     Ok(String::deserialize(deserializer)?.trim().to_owned())
 }
 
@@ -200,11 +243,21 @@ fn is_allowed_in(href: &str, section: &Section) -> garde::Result {
     }
 }
 
-/// Links that were stored under other rules are not shown.
+impl LinkRow {
+    /// Finds out why a link is not shown. The rules may have been others when it was stored.
+    fn fault(&self) -> Option<Fault> {
+        match self.section.parse::<Section>() {
+            Err(_) => Some(Fault::Section),
+            Ok(section) if !section.accepts(&self.href) => Some(Fault::Href),
+            Ok(_) if !ICONS.contains(&self.icon.as_str()) => Some(Fault::Icon),
+            Ok(_) => None,
+        }
+    }
+}
+
 fn links_in(section: Section, rows: &[LinkRow], is_admin: bool) -> Vec<SiteTool> {
     rows.iter()
-        .filter(|row| row.section == section.name() && (is_admin || !row.is_hide))
-        .filter(|row| section.accepts(&row.href) && ICONS.contains(&row.icon.as_str()))
+        .filter(|row| row.section == section.name() && (is_admin || !row.is_hide) && row.fault().is_none())
         .map(|row| SiteTool {
             id: row.id,
             slug: row.slug.clone(),
@@ -231,6 +284,24 @@ fn admin_links(rows: &[LinkRow], version: String) -> SiteLinks {
         about: links_in(Section::About, rows, true),
         tools: links_in(Section::Tools, rows, true),
     }
+}
+
+fn invalid_links(rows: Vec<LinkRow>) -> Vec<InvalidLink> {
+    rows.into_iter()
+        .filter_map(|row| {
+            Some(InvalidLink {
+                reason: row.fault()?,
+                id: row.id,
+                slug: row.slug,
+                section: row.section,
+                label: row.label,
+                href: row.href,
+                icon: row.icon,
+                sort_order: row.sort_order,
+                is_hide: row.is_hide,
+            })
+        })
+        .collect()
 }
 
 fn fingerprint(rows: &[LinkRow]) -> impl Serialize {
@@ -293,18 +364,50 @@ async fn lock(connection: &mut MySqlConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
-async fn replace_links(connection: &mut MySqlConnection, current: &[LinkRow], replacement: SiteLinkReplacement) -> Result<()> {
+/// How to deal with links that the replacement does not name as they are.
+#[derive(Clone, Copy)]
+struct Options<'a> {
+    /// Adds links that no longer exist again.
+    force: bool,
+    remove_invalid_ids: &'a [i32],
+    may_delete: bool,
+}
+
+/// Picks the links to delete, which not everybody may do. Those that break the rules are only deleted when they are named, since
+/// nobody saw that they were missing among the others.
+fn removed_links(current: &[LinkRow], kept: &HashSet<i32>, options: Options<'_>) -> Result<Vec<i32>> {
+    let is_removed = |row: &&LinkRow| !kept.contains(&row.id) && (row.fault().is_none() || options.remove_invalid_ids.contains(&row.id));
+    let removed: Vec<_> = current.iter().filter(is_removed).map(|row| row.id).collect();
+    if removed.is_empty() || options.may_delete {
+        Ok(removed)
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+async fn replace_links(
+    connection: &mut MySqlConnection,
+    current: &[LinkRow],
+    replacement: SiteLinkReplacement,
+    options: Options<'_>,
+) -> Result<()> {
+    let is_current = |id: i32| current.iter().any(|row| row.id == id);
     let sections = [(Section::About, replacement.about), (Section::Tools, replacement.tools)];
-    let requested: Vec<(Section, i32, NewLink)> = sections
+    let mut requested: Vec<(Section, i32, NewLink)> = sections
         .into_iter()
         .flat_map(|(section, links)| (1..).zip(links).map(move |(position, link)| (section, position * SORT_STEP, link)))
         .collect();
+    if options.force {
+        for (_, _, link) in &mut requested {
+            link.id = link.id.filter(|id| is_current(*id));
+        }
+    }
 
     let kept: HashSet<i32> = requested.iter().filter_map(|(_, _, link)| link.id).collect();
-    if kept.iter().any(|id| current.iter().all(|row| row.id != *id)) {
+    if !kept.iter().all(|id| is_current(*id)) {
         return Err(AppError::BlogSiteLinkConflict);
     }
-    let removed: Vec<i32> = current.iter().map(|row| row.id).filter(|id| !kept.contains(id)).collect();
+    let removed = removed_links(current, &kept, options)?;
     if !removed.is_empty() {
         let mut query = QueryBuilder::new("DELETE FROM site_tools WHERE id IN (");
         let mut ids = query.separated(", ");
@@ -399,15 +502,17 @@ async fn replace_profile(connection: &mut MySqlConnection, current: Option<&Site
 }
 
 impl SiteLinkReplacement {
-    /// Every existing link may appear once.
-    fn check_ids(&self) -> Result<()> {
+    /// Every existing link may appear once, and not among those to delete as well.
+    fn check_ids(&self, removed: &[i32]) -> Result<()> {
         let mut seen = HashSet::new();
-        let repeated: Vec<_> = [(Section::About, &self.about), (Section::Tools, &self.tools)]
+        let mut repeated: Vec<_> = [(Section::About, &self.about), (Section::Tools, &self.tools)]
             .into_iter()
             .flat_map(|(section, links)| links.iter().enumerate().map(move |(index, link)| (section, index, link.id)))
             .filter(|(_, _, id)| id.is_some_and(|id| !seen.insert(id)))
             .map(|(section, index, _)| InvalidField::new(format!("{}[{index}].id", section.name()), Reason::InvalidValue))
             .collect();
+        let kept = removed.iter().enumerate().filter(|(_, id)| seen.contains(id));
+        repeated.extend(kept.map(|(index, _)| InvalidField::new(format!("removeInvalidIds[{index}]"), Reason::InvalidValue)));
         if repeated.is_empty() {
             Ok(())
         } else {
@@ -432,15 +537,21 @@ impl Blog {
         Ok(admin_links(&rows, version_of(fingerprint(&rows))?))
     }
 
-    pub async fn replace_site_links(&self, replacement: SiteLinkReplacement) -> Result<SiteLinks> {
-        replacement.check_ids()?;
+    /// Replaces the links. Only those who `may_delete` can leave some of them out.
+    pub async fn replace_site_links(&self, replacement: SiteLinkReplacement, may_delete: bool) -> Result<SiteLinks> {
+        replacement.check_ids(&[])?;
         let mut transaction = self.database.begin().await?;
         lock(&mut transaction).await?;
         let current = links(&mut transaction).await?;
         if version_of(fingerprint(&current))? != replacement.version {
             return Err(AppError::BlogSiteLinkConflict);
         }
-        replace_links(&mut transaction, &current, replacement).await?;
+        let options = Options {
+            force: false,
+            remove_invalid_ids: &[],
+            may_delete,
+        };
+        replace_links(&mut transaction, &current, replacement, options).await?;
         let rows = links(&mut transaction).await?;
         transaction.commit().await?;
         Ok(admin_links(&rows, version_of(fingerprint(&rows))?))
@@ -454,31 +565,45 @@ impl Blog {
         })
     }
 
-    pub async fn site_settings_for_admin(&self) -> Result<SiteSettings> {
+    pub async fn site_settings_for_admin(&self) -> Result<EditableSettings> {
         let mut connection = self.database.acquire().await?;
         let profile = profile(&mut connection).await?;
         let rows = links(&mut connection).await?;
         let version = settings_version(profile.as_ref(), &rows)?;
-        Ok(SiteSettings {
-            profile,
-            links: admin_links(&rows, version),
+        Ok(EditableSettings {
+            settings: SiteSettings {
+                profile,
+                links: admin_links(&rows, version),
+            },
+            invalid: invalid_links(rows),
         })
     }
 
+    /// Replaces the profile and the links. Only those who `may_delete` can leave some of the links out.
     pub async fn replace_site_settings(
         &self,
-        SiteProfileReplacement { profile: new }: SiteProfileReplacement,
+        SiteProfileReplacement {
+            profile: new,
+            force,
+            remove_invalid_ids,
+        }: SiteProfileReplacement,
         replacement: SiteLinkReplacement,
+        may_delete: bool,
     ) -> Result<SiteSettings> {
-        replacement.check_ids()?;
+        replacement.check_ids(&remove_invalid_ids)?;
         let mut transaction = self.database.begin().await?;
         lock(&mut transaction).await?;
         let current_profile = profile(&mut transaction).await?;
         let current_links = links(&mut transaction).await?;
-        if settings_version(current_profile.as_ref(), &current_links)? != replacement.version {
+        if !force && settings_version(current_profile.as_ref(), &current_links)? != replacement.version {
             return Err(AppError::BlogSiteLinkConflict);
         }
-        replace_links(&mut transaction, &current_links, replacement).await?;
+        let options = Options {
+            force,
+            remove_invalid_ids: &remove_invalid_ids,
+            may_delete,
+        };
+        replace_links(&mut transaction, &current_links, replacement, options).await?;
         replace_profile(&mut transaction, current_profile.as_ref(), &new).await?;
         let rows = links(&mut transaction).await?;
         transaction.commit().await?;
@@ -542,28 +667,85 @@ mod tests {
         let link = |id| link(id, "https://example.test");
         assert!(
             replacement(vec![link(None), link(Some(1))], vec![link(None), link(Some(2))])
-                .check_ids()
+                .check_ids(&[3])
                 .is_ok()
         );
         let repeated = replacement(vec![link(Some(1)), link(Some(1))], vec![link(Some(2)), link(None), link(Some(1))]);
-        let Err(AppError::ValidationError(invalid)) = repeated.check_ids() else {
+        let Err(AppError::ValidationError(invalid)) = repeated.check_ids(&[3, 2]) else {
             panic!("the links are accepted");
         };
         let paths: Vec<_> = invalid.fields.into_iter().map(|field| field.path).collect();
-        assert_eq!(paths, ["about[1].id", "tools[2].id"]);
+        assert_eq!(paths, ["about[1].id", "tools[2].id", "removeInvalidIds[1]"]);
+    }
+
+    fn row(id: i32, section: &str, href: &str, icon: &str) -> LinkRow {
+        LinkRow {
+            id,
+            slug: String::new(),
+            section: section.to_owned(),
+            label: "이름".to_owned(),
+            href: href.to_owned(),
+            icon: icon.to_owned(),
+            sort_order: 10,
+            is_hide: false,
+        }
+    }
+
+    #[test]
+    fn names_the_first_fault_of_a_link() {
+        let (web, mail) = ("https://example.test", "mailto:me@example.test");
+        for (section, href, icon, expected) in [
+            ("tools", web, "box", None),
+            ("about", mail, "mail", None),
+            ("tools", mail, "mail", Some(Fault::Href)),
+            ("tools", "http://example.test", "rocket", Some(Fault::Href)),
+            ("tools", web, "rocket", Some(Fault::Icon)),
+            ("footer", web, "box", Some(Fault::Section)),
+        ] {
+            assert_eq!(row(1, section, href, icon).fault(), expected, "{section} {href} {icon}");
+        }
+    }
+
+    #[test]
+    fn deletes_links_that_break_the_rules_only_when_they_are_named_and_only_for_those_who_may() {
+        let (web, insecure) = ("https://example.test", "http://example.test");
+        let current = [
+            row(1, "tools", web, "box"),
+            row(2, "tools", web, "box"),
+            row(3, "tools", insecure, "box"),
+            row(4, "tools", web, "rocket"),
+            row(5, "footer", web, "box"),
+        ];
+        let removed = |kept: &[i32], remove_invalid_ids: &[i32], may_delete| {
+            let options = Options {
+                force: false,
+                remove_invalid_ids,
+                may_delete,
+            };
+            removed_links(&current, &kept.iter().copied().collect(), options)
+        };
+        for (kept, named, expected) in [
+            (&[1, 2][..], &[][..], &[][..]),
+            (&[1, 2], &[99], &[]),
+            (&[1], &[], &[2]),
+            (&[], &[4, 99], &[1, 2, 4]),
+            (&[1, 2, 3], &[5], &[5]),
+        ] {
+            assert_eq!(removed(kept, named, true).unwrap(), expected, "{kept:?} {named:?}");
+            let refused = removed(kept, named, false);
+            if expected.is_empty() {
+                assert!(refused.unwrap().is_empty(), "{kept:?} {named:?}");
+            } else {
+                assert!(matches!(refused, Err(AppError::Forbidden)), "{kept:?} {named:?}");
+            }
+        }
     }
 
     #[test]
     fn versions_match_those_of_the_original_server() {
         let row = |id, label: &str| LinkRow {
-            id,
-            slug: String::new(),
-            section: "tools".to_owned(),
             label: label.to_owned(),
-            href: "https://a.test".to_owned(),
-            icon: "box".to_owned(),
-            sort_order: 10,
-            is_hide: false,
+            ..row(id, "tools", "https://a.test", "box")
         };
         let expected =
             Sha256::digest(r#"[[1,"tools","가 \"나\"","https://a.test","box",10,false],[2,"tools","b","https://a.test","box",10,false]]"#);

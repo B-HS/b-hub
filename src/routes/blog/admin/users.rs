@@ -4,13 +4,13 @@ use axum::{
     routing::{delete, get},
 };
 use serde::Serialize;
-use sqlx::MySqlPool;
+use sqlx::{MySqlConnection, MySqlPool};
 
 use crate::{
     AppState,
-    access::{action, resource},
-    error::Result,
-    extract::{Id, Permitted},
+    access::{self, Action, Resource, action, resource},
+    error::{AppError, Result},
+    extract::{CurrentUser, Id, Permitted, Reason},
     response::Success,
     time::Timestamp,
 };
@@ -60,11 +60,46 @@ async fn users(_: Permitted<resource::User, action::List>, State(database): Stat
     Ok(Success(Users { users }))
 }
 
+/// Lists who can sign in and appoint others. They stay the same until the transaction ends, because two of them may be deleting
+/// each other.
+async fn lock_administrators(connection: &mut MySqlConnection) -> sqlx::Result<Vec<String>> {
+    let users = sqlx::query!(
+        "
+        SELECT id, role
+        FROM user
+        WHERE role IS NOT NULL AND NOT (COALESCE(banned, FALSE) AND (ban_expires IS NULL OR ban_expires > ?))
+        FOR UPDATE
+        ",
+        Timestamp::now()
+    )
+    .fetch_all(connection)
+    .await?;
+    let administrators = users
+        .into_iter()
+        .filter(|user| access::allows(user.role.as_deref(), Resource::User, Action::SetRole));
+    Ok(administrators.map(|user| user.id).collect())
+}
+
+/// Deletes somebody else with everything they own. Somebody always remains who can manage the users.
 async fn remove_user(
     _: Permitted<resource::User, action::Delete>,
+    CurrentUser(current): CurrentUser,
     State(database): State<MySqlPool>,
     Id(id): Id<String>,
 ) -> Result<Success<DeletedUser>> {
-    sqlx::query!("DELETE FROM user WHERE id = ?", id).execute(&database).await?;
+    let mut transaction = database.begin().await?;
+    let administrators = lock_administrators(&mut transaction).await?;
+    // The database does not tell the case of ids apart, so this compares the one that it finds.
+    let found = sqlx::query_scalar!("SELECT id FROM user WHERE id = ?", id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+    if found.as_ref() == Some(&current.id) {
+        return Err(AppError::invalid_field("id", Reason::InvalidValue));
+    }
+    if administrators.iter().all(|administrator| Some(administrator) == found.as_ref()) {
+        return Err(AppError::LastAdmin);
+    }
+    sqlx::query!("DELETE FROM user WHERE id = ?", id).execute(&mut *transaction).await?;
+    transaction.commit().await?;
     Ok(Success(DeletedUser { id }))
 }
