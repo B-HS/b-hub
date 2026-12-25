@@ -4,14 +4,14 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeDelta, T
 use chrono_tz::Tz;
 
 use super::{
-    CalendarEvent, EventContent, EventStatus, Recurrence, Transparency,
+    CalendarEvent, EventContent, EventStatus, Recurrence, Transparency, clock_reading, closest_storable,
     event::BusyTime,
     recurrence::{Frequency, is_weekday},
 };
 use crate::time::Timestamp;
 
-const DATE: &str = "%Y%m%d";
-const DATE_TIME: &str = "%Y%m%dT%H%M%S";
+pub(super) const DATE: &str = "%Y%m%d";
+pub(super) const DATE_TIME: &str = "%Y%m%dT%H%M%S";
 const ALL_DAY: TimeDelta = TimeDelta::days(1);
 const DEFAULT_DURATION: TimeDelta = TimeDelta::hours(1);
 
@@ -150,9 +150,13 @@ fn write_event(lines: &mut Lines, event: &CalendarEvent, timezone: &str) {
     lines.text("LOCATION", content.location.as_deref());
     if let Some(rule) = &content.rrule {
         let zone = timezone.parse().unwrap_or(Tz::UTC);
-        let until = rule
-            .until
-            .map(|until| if content.is_all_day { until } else { instant_of(until, zone) });
+        let until = rule.until.map(|until| {
+            if content.is_all_day {
+                until
+            } else {
+                closest_storable(instant_of(until, zone))
+            }
+        });
         lines.property("RRULE", Recurrence { until, ..rule.clone() }.to_ics(content.is_all_day));
     }
     for date in content.exdate.iter().flatten() {
@@ -338,7 +342,7 @@ pub fn parse_time(value: &str, timezone: &str) -> Option<Timestamp> {
 }
 
 /// Returns a clock reading in the given timezone, and whether the value was a date without a time.
-fn parse_date_time(value: &str, parameters: &str, zone: Tz) -> Option<(Timestamp, bool)> {
+pub(super) fn parse_date_time(value: &str, parameters: &str, zone: Tz) -> Option<(Timestamp, bool)> {
     let is_date = value.len() == 8 || parameters.split(';').any(|parameter| parameter == "VALUE=DATE");
     if is_date {
         let date = NaiveDate::parse_from_str(value.get(..8)?, DATE).ok()?;
@@ -355,7 +359,7 @@ fn parse_date_time(value: &str, parameters: &str, zone: Tz) -> Option<(Timestamp
         return Some((local.and_utc().into(), false));
     }
     let instant = source.from_local_datetime(&local).earliest()?;
-    Some((instant.with_timezone(&zone).naive_local().and_utc().into(), false))
+    Some((clock_reading(instant.to_utc().into(), zone), false))
 }
 
 /// Reads when a repetition is left out, as a clock reading like the start of the event. Dates and instants stay as they are.
@@ -494,6 +498,23 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn writes_only_ends_that_can_be_read_again() {
+        let event = parse("UID:a\r\nSUMMARY:b\r\nDTSTART:20260505T090000\r\nRRULE:FREQ=DAILY;UNTIL=99991231T145959Z").unwrap();
+        assert_eq!(
+            event.content.rrule.as_ref().unwrap().until.unwrap().to_string(),
+            "9999-12-31T23:59:59.000Z"
+        );
+        // The clocks in New York show this time in the year after.
+        for (timezone, line) in [
+            (SEOUL, "RRULE:FREQ=DAILY;UNTIL=99991231T145959Z"),
+            ("America/New_York", "RRULE:FREQ=DAILY;UNTIL=99991231T235959Z"),
+        ] {
+            let ics = write(&event, timezone);
+            assert!(ics.contains(&format!("\r\n{line}\r\n")), "{timezone}\n{ics}");
+        }
     }
 
     #[test]

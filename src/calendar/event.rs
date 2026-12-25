@@ -1,15 +1,16 @@
+use chrono::NaiveDate;
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, MySqlConnection, QueryBuilder, types::Json};
-use uuid::Uuid;
+use sqlx::{FromRow, MySqlExecutor, QueryBuilder, types::Json};
 
-use super::{Calendar, Recurrence, change_tag, mark_changed};
+use super::{Calendar, Recurrence, change_tag, closest_storable, group::find_group};
 use crate::{
     error::{AppError, Result},
     time::Timestamp,
 };
 
 /// Older clients leave this out when they refer to an event.
-const UID_SUFFIX: &str = "@b-calendar";
+pub(super) const UID_SUFFIX: &str = "@b-calendar";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, strum::IntoStaticStr, strum::EnumString)]
 #[serde(rename_all = "UPPERCASE")]
@@ -19,6 +20,13 @@ pub enum EventStatus {
     Tentative,
     Confirmed,
     Cancelled,
+}
+
+impl EventStatus {
+    /// Answers that have dates and times apart write it like this.
+    pub fn in_lowercase(self) -> String {
+        <&str>::from(self).to_lowercase()
+    }
 }
 
 /// Whether an event blocks the time it takes.
@@ -59,8 +67,20 @@ pub struct CalendarEvent {
     pub updated_at: Timestamp,
 }
 
+/// The dates and times of an event apart, as forms show them. What lasts all day has no times.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Schedule {
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    end_time: Option<String>,
+}
+
 #[derive(FromRow)]
-struct EventRow {
+pub(super) struct EventRow {
     uid: String,
     summary: String,
     description: Option<String>,
@@ -134,6 +154,18 @@ impl From<EventRow> for CalendarEvent {
     }
 }
 
+impl Schedule {
+    pub fn new(start: Timestamp, end: Timestamp, is_all_day: bool) -> Self {
+        let time = |at: Timestamp| (!is_all_day).then(|| at.utc().format("%H:%M").to_string());
+        Self {
+            start_date: start.utc().date_naive(),
+            end_date: end.utc().date_naive(),
+            start_time: time(start),
+            end_time: time(end),
+        }
+    }
+}
+
 impl CalendarEvent {
     /// Changes whenever the event does.
     pub fn etag(&self) -> String {
@@ -168,13 +200,19 @@ impl EventContent {
         }
     }
 
-    /// Replaces empty values, which mean the same as missing ones, before the event is stored.
-    fn normalized(self) -> Self {
+    /// Replaces empty values, which mean the same as missing ones, before the event is stored. Rules that would end at a time that
+    /// cannot be stored end as close to it as possible, because nobody could read the event any more.
+    pub(super) fn normalized(self) -> Self {
         let text = |text: Option<String>| text.filter(|text| !text.is_empty());
         let list = |list: Option<Vec<String>>| list.filter(|list| !list.is_empty());
+        let ending = |rule: Recurrence| Recurrence {
+            until: rule.until.map(closest_storable),
+            ..rule
+        };
         Self {
             description: text(self.description),
             location: text(self.location),
+            rrule: self.rrule.map(ending),
             exdate: list(self.exdate),
             categories: list(self.categories),
             color: text(self.color),
@@ -185,26 +223,41 @@ impl EventContent {
 }
 
 /// Repeats every event as often as it takes place between two instants, both included.
-fn expand(events: Vec<CalendarEvent>, from: Timestamp, to: Timestamp) -> Vec<CalendarEvent> {
+fn expand(events: Vec<CalendarEvent>, from: Timestamp, to: Timestamp, zone: Tz) -> Vec<CalendarEvent> {
     let repeat = |event: CalendarEvent| {
-        let EventContent { dtstart, dtend, rrule, .. } = &event.content;
-        let duration = *dtend - *dtstart;
-        let starts = match rrule {
-            Some(rule) => rule.occurrences(*dtstart, from, to),
-            None => vec![*dtstart],
+        if event.content.rrule.is_none() {
+            return vec![event];
+        }
+        let duration = event.content.duration();
+        let starts = event.content.starts_during(Some(from), Some(to), zone);
+        let occurrence = |start| CalendarEvent {
+            content: EventContent {
+                dtstart: start,
+                dtend: start + duration,
+                ..event.content.clone()
+            },
+            ..event.clone()
         };
-        starts.into_iter().map(move |start| {
-            let mut occurrence = event.clone();
-            occurrence.content.dtstart = start;
-            occurrence.content.dtend = start + duration;
-            occurrence
-        })
+        starts.map(occurrence).collect()
     };
     events.into_iter().flat_map(repeat).collect()
 }
 
-fn into_events(rows: Vec<EventRow>) -> Vec<CalendarEvent> {
+pub(super) fn into_events(rows: Vec<EventRow>) -> Vec<CalendarEvent> {
     rows.into_iter().map(CalendarEvent::from).collect()
+}
+
+pub(super) async fn find_event(database: impl MySqlExecutor<'_>, user_id: &str, uid: &str) -> sqlx::Result<Option<CalendarEvent>> {
+    select_events!(
+        "user_id = ? AND uid IN (?, ?) ORDER BY uid = ? DESC LIMIT 1",
+        user_id,
+        uid,
+        format!("{uid}{UID_SUFFIX}"),
+        uid
+    )
+    .fetch_optional(database)
+    .await
+    .map(|row| row.map(CalendarEvent::from))
 }
 
 impl Calendar {
@@ -224,9 +277,17 @@ impl Calendar {
             group_id,
             group_id
         )
-        .fetch_all(&self.database)
-        .await?;
-        Ok(expand(into_events(rows), from, to))
+        .fetch_all(&self.database);
+        let (rows, zone) = tokio::try_join!(rows, self.zone(user_id))?;
+        Ok(expand(into_events(rows), from, to, zone))
+    }
+
+    /// The timezone whose clocks a user reads.
+    pub(super) async fn zone(&self, user_id: &str) -> sqlx::Result<Tz> {
+        let timezone = sqlx::query_scalar!("SELECT timezone FROM user WHERE id = ?", user_id)
+            .fetch_one(&self.database)
+            .await?;
+        Ok(timezone.parse().unwrap_or(Tz::UTC))
     }
 
     pub async fn events(&self, user_id: &str) -> sqlx::Result<Vec<CalendarEvent>> {
@@ -237,20 +298,9 @@ impl Calendar {
     }
 
     pub async fn event(&self, user_id: &str, uid: &str) -> Result<CalendarEvent> {
-        self.find_event(user_id, uid).await?.ok_or(AppError::CalendarEventNotFound)
-    }
-
-    async fn find_event(&self, user_id: &str, uid: &str) -> sqlx::Result<Option<CalendarEvent>> {
-        select_events!(
-            "user_id = ? AND uid IN (?, ?) ORDER BY uid = ? DESC LIMIT 1",
-            user_id,
-            uid,
-            format!("{uid}{UID_SUFFIX}"),
-            uid
-        )
-        .fetch_optional(&self.database)
-        .await
-        .map(|row| row.map(CalendarEvent::from))
+        find_event(&self.database, user_id, uid)
+            .await?
+            .ok_or(AppError::CalendarEventNotFound)
     }
 
     /// Finds several events at once. The result is in no particular order.
@@ -266,137 +316,6 @@ impl Calendar {
         }
         query.push(")");
         query.build_query_as().fetch_all(&self.database).await.map(into_events)
-    }
-
-    pub async fn create_event(&self, user_id: &str, content: EventContent) -> Result<CalendarEvent> {
-        let uid = format!("{}{UID_SUFFIX}", Uuid::new_v4());
-        self.insert_event(user_id, uid, content).await
-    }
-
-    async fn insert_event(&self, user_id: &str, uid: String, content: EventContent) -> Result<CalendarEvent> {
-        let content = content.normalized();
-        let now = Timestamp::now();
-        let mut transaction = self.database.begin().await?;
-        sqlx::query!(
-            "
-            INSERT INTO calendar_event (id, user_id, uid, summary, description, location, dtstart, dtend, is_all_day, rrule, exdate,
-                                        status, transp, priority, categories, color, group_id, dtstamp, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ",
-            Uuid::new_v4().to_string(),
-            user_id,
-            uid,
-            content.summary,
-            content.description,
-            content.location,
-            content.dtstart,
-            content.dtend,
-            content.is_all_day,
-            content.rrule.as_ref().map(Json),
-            content.exdate.as_ref().map(Json),
-            content.status,
-            content.transp,
-            content.priority,
-            content.categories.as_ref().map(Json),
-            content.color,
-            content.group_id,
-            now,
-            now,
-            now
-        )
-        .execute(&mut *transaction)
-        .await?;
-        mark_changed(&mut transaction, user_id, &change_tag(now)).await?;
-        transaction.commit().await?;
-        Ok(CalendarEvent {
-            uid,
-            content,
-            sequence: 0,
-            created_at: now,
-            updated_at: now,
-        })
-    }
-
-    pub async fn update_event(&self, user_id: &str, current: CalendarEvent, content: EventContent) -> Result<CalendarEvent> {
-        let content = content.normalized();
-        let now = Timestamp::now();
-        let sequence = current.sequence.saturating_add(1);
-        let mut transaction = self.database.begin().await?;
-        sqlx::query!(
-            "
-            UPDATE calendar_event
-            SET summary = ?, description = ?, location = ?, dtstart = ?, dtend = ?, is_all_day = ?, rrule = ?, exdate = ?, status = ?,
-                transp = ?, priority = ?, categories = ?, color = ?, group_id = ?, sequence = ?, dtstamp = ?, updated_at = ?
-            WHERE user_id = ? AND uid = ?
-            ",
-            content.summary,
-            content.description,
-            content.location,
-            content.dtstart,
-            content.dtend,
-            content.is_all_day,
-            content.rrule.as_ref().map(Json),
-            content.exdate.as_ref().map(Json),
-            content.status,
-            content.transp,
-            content.priority,
-            content.categories.as_ref().map(Json),
-            content.color,
-            content.group_id,
-            sequence,
-            now,
-            now,
-            user_id,
-            current.uid
-        )
-        .execute(&mut *transaction)
-        .await?;
-        mark_changed(&mut transaction, user_id, &change_tag(now)).await?;
-        transaction.commit().await?;
-        Ok(CalendarEvent {
-            content,
-            sequence,
-            updated_at: now,
-            ..current
-        })
-    }
-
-    /// Stores an event sent by a calendar application. Returns whether it is new.
-    pub async fn put_event(&self, user_id: &str, uid: &str, content: EventContent) -> Result<(CalendarEvent, bool)> {
-        match self.find_event(user_id, uid).await? {
-            Some(current) => {
-                let content = EventContent {
-                    group_id: current.content.group_id.clone(),
-                    ..content
-                };
-                Ok((self.update_event(user_id, current, content).await?, false))
-            }
-            None => Ok((self.insert_event(user_id, uid.to_owned(), content).await?, true)),
-        }
-    }
-
-    /// Deletes an event and remembers that it existed, so that subscribed clients delete it as well.
-    pub async fn delete_event(&self, user_id: &str, uid: &str) -> Result<()> {
-        let Some(event) = self.find_event(user_id, uid).await? else {
-            return Ok(());
-        };
-        let tag = change_tag(Timestamp::now());
-        let mut transaction = self.database.begin().await?;
-        sqlx::query!(
-            "INSERT INTO deleted_calendar_event (id, user_id, uid, sync_token) VALUES (?, ?, ?, ?)",
-            Uuid::new_v4().to_string(),
-            user_id,
-            event.uid,
-            tag
-        )
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query!("DELETE FROM calendar_event WHERE user_id = ? AND uid = ?", user_id, event.uid)
-            .execute(&mut *transaction)
-            .await?;
-        mark_changed(&mut transaction, user_id, &tag).await?;
-        transaction.commit().await?;
-        Ok(())
     }
 
     /// Lists what changed after a change tag. Without a valid one, everything counts as changed.
@@ -437,20 +356,38 @@ impl Calendar {
         .await
     }
 
-    /// Makes sure that events are only put into groups of the same user.
+    /// Makes sure that a group belongs to the user.
     pub async fn check_group(&self, user_id: &str, group_id: Option<&str>) -> Result<()> {
         let Some(group_id) = group_id.filter(|id| !id.is_empty()) else {
             return Ok(());
         };
-        let mut connection = self.database.acquire().await?;
-        check_group(&mut connection, user_id, group_id).await
+        find_group(&self.database, user_id, group_id).await.map(drop)
     }
 }
 
-async fn check_group(connection: &mut MySqlConnection, user_id: &str, group_id: &str) -> Result<()> {
-    sqlx::query_scalar!("SELECT id FROM calendar_group WHERE id = ? AND user_id = ?", group_id, user_id)
-        .fetch_optional(connection)
-        .await?
-        .map(drop)
-        .ok_or(AppError::CalendarGroupNotFound)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_every_event_however_often_others_repeat() {
+        const DAYS: usize = 365;
+        const HABITS: usize = 40;
+        let at = |text: &str| text.parse::<Timestamp>().unwrap();
+        let event = |uid: &str, rule: &str| CalendarEvent {
+            uid: uid.to_owned(),
+            content: EventContent {
+                rrule: serde_json::from_str(rule).unwrap(),
+                ..EventContent::new("제목".to_owned(), at("2027-01-01T09:00:00Z"), at("2027-01-01T10:00:00Z"))
+            },
+            sequence: 0,
+            created_at: at("2027-01-01"),
+            updated_at: at("2027-01-01"),
+        };
+        let mut events = vec![event("habit", r#"{"freq":"DAILY"}"#); HABITS];
+        events.push(event("appointment", "null"));
+        let listed = expand(events, at("2027-01-01"), at("2027-12-31T23:59:59Z"), Tz::UTC);
+        assert_eq!(listed.len(), HABITS * DAYS + 1);
+        assert_eq!(listed.last().unwrap().uid, "appointment");
+    }
 }

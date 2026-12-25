@@ -1,15 +1,18 @@
 use chrono::TimeDelta;
+use garde::Validate;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::Calendar;
 use crate::{
-    error::{AppError, Result},
+    error::{AppError, InvalidField, Result},
+    extract::Reason,
     time::Timestamp,
     token,
 };
 
 const DEFAULT_NAME: &str = "Schedule";
+const MAX_NAME_LENGTH: usize = 255;
 /// Applications poll often, so most of their requests are not recorded.
 const ACCESS_RECORD_INTERVAL: TimeDelta = TimeDelta::minutes(5);
 
@@ -24,11 +27,18 @@ pub struct Subscription {
     pub timezone: String,
     pub is_active: bool,
     pub last_accessed_at: Option<Timestamp>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Default, Deserialize)]
 pub struct NewSubscription {
     pub name: Option<String>,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct SubscriptionChanges {
+    #[garde(length(chars, min = 1, max = MAX_NAME_LENGTH))]
+    name: String,
 }
 
 #[cfg(test)]
@@ -43,6 +53,7 @@ impl Subscription {
             timezone: "Asia/Seoul".to_owned(),
             is_active: true,
             last_accessed_at: None,
+            created_at: Timestamp::now(),
         }
     }
 }
@@ -53,7 +64,7 @@ macro_rules! select_subscription {
             Subscription,
             "SELECT subscription.user_id, subscription.token, subscription.ics_token, subscription.name, subscription.ctag, user.timezone,
                     subscription.is_active AS `is_active: bool`,
-                    subscription.last_accessed_at
+                    subscription.last_accessed_at, subscription.created_at
              FROM calendar_subscription AS subscription
              JOIN user ON user.id = subscription.user_id
              WHERE "
@@ -79,6 +90,10 @@ impl Calendar {
         if let Some(existing) = self.find_subscription(user_id).await? {
             return Ok(existing);
         }
+        if new.name.as_ref().is_some_and(|name| name.chars().count() > MAX_NAME_LENGTH) {
+            let too_long = InvalidField::new("name", Reason::TooLong).with_limit(MAX_NAME_LENGTH);
+            return Err(AppError::invalid_fields(vec![too_long]));
+        }
         sqlx::query!(
             "
             INSERT INTO calendar_subscription (id, user_id, token, ics_token, name)
@@ -93,6 +108,17 @@ impl Calendar {
         )
         .execute(&self.database)
         .await?;
+        self.subscription(user_id).await
+    }
+
+    /// Renames a calendar. Subscribed clients learn the new name when they notice that something has changed.
+    pub async fn change_subscription(&self, user_id: &str, SubscriptionChanges { name }: SubscriptionChanges) -> Result<Subscription> {
+        let mut calendar = self.begin_change(user_id).await?;
+        sqlx::query!("UPDATE calendar_subscription SET name = ? WHERE user_id = ?", name, user_id)
+            .execute(calendar.connection())
+            .await?;
+        calendar.notify_clients();
+        calendar.finish().await?;
         self.subscription(user_id).await
     }
 
@@ -119,36 +145,30 @@ impl Calendar {
             .ok_or(AppError::CalendarSubscriptionNotFound)
     }
 
-    pub async fn replace_token(&self, user_id: &str) -> Result<String> {
-        let token = token::generate();
-        let updated = sqlx::query!(
+    /// Closes the address for calendar applications and opens another one. A calendar that was turned off stays that way.
+    pub async fn replace_token(&self, user_id: &str) -> Result<Subscription> {
+        sqlx::query!(
             "UPDATE calendar_subscription SET token = ?, updated_at = ? WHERE user_id = ?",
-            token,
+            token::generate(),
             Timestamp::now(),
             user_id
         )
         .execute(&self.database)
         .await?;
-        if updated.rows_affected() == 0 {
-            return Err(AppError::CalendarSubscriptionNotFound);
-        }
-        Ok(token)
+        self.subscription(user_id).await
     }
 
-    pub async fn replace_ics_token(&self, user_id: &str) -> Result<String> {
-        let token = token::generate();
-        let updated = sqlx::query!(
+    /// Does the same for the address that only shows the calendar.
+    pub async fn replace_ics_token(&self, user_id: &str) -> Result<Subscription> {
+        sqlx::query!(
             "UPDATE calendar_subscription SET ics_token = ?, updated_at = ? WHERE user_id = ?",
-            token,
+            token::generate(),
             Timestamp::now(),
             user_id
         )
         .execute(&self.database)
         .await?;
-        if updated.rows_affected() == 0 {
-            return Err(AppError::CalendarSubscriptionNotFound);
-        }
-        Ok(token)
+        self.subscription(user_id).await
     }
 
     fn record_access(&self, token: String, now: Timestamp) {
