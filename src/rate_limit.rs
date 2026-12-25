@@ -26,6 +26,8 @@ const DAY: Duration = Duration::from_hours(24);
 pub struct RateLimits {
     /// For addresses that anyone may open.
     pub public: RateLimiter,
+    /// Pages show many badges at once, and GitHub asks for those of all its visitors.
+    pub badges: RateLimiter,
     pub ai: RateLimiter,
     pub mail: RateLimiter,
     pub blog_search: RateLimiter,
@@ -37,6 +39,7 @@ impl Default for RateLimits {
     fn default() -> Self {
         Self {
             public: RateLimiter::new(60, MINUTE),
+            badges: RateLimiter::new(300, MINUTE),
             ai: RateLimiter::new(30, MINUTE),
             mail: RateLimiter::new(20, MINUTE),
             blog_search: RateLimiter::new(30, MINUTE),

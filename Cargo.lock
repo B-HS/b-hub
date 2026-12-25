@@ -4352,6 +4352,7 @@ checksum = "3643f4aa127499a4348ee2d776b7cf1575471cbe961b7c4f269275a061c2ed32"
 dependencies = [
  "takumi-core",
  "takumi-raster",
+ "takumi-svg",
 ]
 
 [[package]]
@@ -4412,6 +4413,19 @@ dependencies = [
  "serde",
  "skrifa",
  "smallvec",
+ "takumi-core",
+ "typed-builder 0.23.2",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "takumi-svg"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29da6fe4393153ebb7b16bd48a832fea5d706d8860e6dbf6b70a8097b5946a58"
+dependencies = [
+ "itoa",
+ "rustc-hash",
  "takumi-core",
  "typed-builder 0.23.2",
  "xxhash-rust",

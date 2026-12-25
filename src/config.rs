@@ -1,4 +1,4 @@
-use std::{env, str::FromStr};
+use std::{env, path::PathBuf, str::FromStr};
 
 use sentry::types::Dsn;
 use url::Url;
@@ -52,6 +52,8 @@ pub struct Config {
     pub mongodb_uri: Option<String>,
     pub storage: Option<StorageConfig>,
     pub storage_public_url: String,
+    /// Keeps the fonts that badges needed between restarts.
+    pub font_directory: Option<PathBuf>,
     /// Replaces every external service in tests.
     pub stand_in: Option<Url>,
 }
@@ -81,6 +83,7 @@ impl Config {
             storage_public_url: optional("R2_CUSTOM_DOMAIN")?
                 .or(optional("R2_CUSTOME_DOMAIN")?)
                 .unwrap_or_else(|| DEFAULT_STORAGE_PUBLIC_URL.to_owned()),
+            font_directory: optional("FONT_DIRECTORY")?,
             stand_in: optional("UPSTREAM_ORIGIN")?,
         })
     }

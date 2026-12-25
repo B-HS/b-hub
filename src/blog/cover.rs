@@ -100,7 +100,7 @@ impl Blog {
         if let Some(picture) = self.covers.get(&cover).await {
             return Ok(picture);
         }
-        let picture = painter::draw(cover.node(), WIDTH, HEIGHT, painter::local_fonts()).await?;
+        let picture = painter::draw(cover.node(), WIDTH, HEIGHT, painter::cover_fonts()).await?;
         self.covers.insert(cover, picture.clone()).await;
         Ok(picture)
     }
@@ -118,7 +118,7 @@ mod tests {
                 category: category.map(str::to_owned),
                 tag: tag.map(str::to_owned),
             };
-            let png = painter::draw(cover.node(), WIDTH, HEIGHT, painter::local_fonts()).await.unwrap();
+            let png = painter::draw(cover.node(), WIDTH, HEIGHT, painter::cover_fonts()).await.unwrap();
             let picture = image::load_from_memory(&png).unwrap();
             assert_eq!((picture.width(), picture.height()), (WIDTH, HEIGHT));
         }

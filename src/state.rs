@@ -165,7 +165,7 @@ impl AppState {
             spotify,
             public_url,
             calendar: Calendar::new(database.clone(), background.clone()),
-            badges: Badges::new(outbound.clone()),
+            badges: Badges::new(background.clone(), outbound.clone(), config.font_directory),
             blog: Blog::new(database.clone(), background.clone(), storage.clone()),
             drive: Drive::new(database.clone(), background.clone(), storage.clone(), google_drive),
             storage,

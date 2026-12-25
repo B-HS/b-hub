@@ -76,7 +76,7 @@ fn service_name(path: &str) -> &'static str {
         (Some("api"), Some("drive")) => "b-hub-drive",
         (Some("api"), Some("blog")) => "b-hub-blog",
         (Some("api"), Some("resume")) => "b-hub-resume",
-        (Some("api"), Some("badge")) => "b-hub-badge",
+        (Some("api"), Some("badge" | "image")) => "b-hub-badge",
         (Some("api"), Some("auth")) => "b-hub-auth",
         (Some("api"), Some("ai")) => "b-hub-ai",
         (Some("caldav" | ".well-known"), _) => "b-hub-caldav",
@@ -109,6 +109,14 @@ fn mask_token(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_service_of_every_badge_address() {
+        for path in ["/api/badge/image", "/api/badge/fonts", "/api/image"] {
+            assert_eq!(service_name(path), "b-hub-badge", "{path}");
+        }
+        assert_eq!(service_name("/api/health"), "b-hub-api");
+    }
 
     #[test]
     fn masks_only_credential_segments() {
