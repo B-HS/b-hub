@@ -405,7 +405,7 @@ describe('기록', () => {
             ['to=9999-12-31T23:59:59-01:00', 400],
         ] as const)
             expect([query, (await manage(`${path}?${query}`)).status]).toEqual([query, expected])
-        expect(await manage(`${path}?from=%2B10000-01-01`)).toMatchObject({ fields: [{ path: 'from', reason: 'out_of_range' }] })
+        expect(await manage(`${path}?from=%2B10000-01-01`)).toMatchObject({ fields: [{ path: 'from', reason: 'invalid_format' }] })
     })
 
     test.each(['status=paused', 'status=', 'syncType=full', 'accountId=0', 'from=yesterday', 'to=2026-02-30', 'limit=201', 'page=-1', 'userId='])(
