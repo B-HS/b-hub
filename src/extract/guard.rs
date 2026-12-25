@@ -20,7 +20,6 @@ use crate::{
 pub struct CurrentUser(pub User);
 
 /// The signed-in user together with the session that the request was made with.
-#[allow(dead_code, reason = "the sessions of a user use it")]
 pub struct CurrentSession(pub SessionWithUser);
 
 /// Proof that the request was made by somebody who may do something, as in `Permitted<resource::Post, action::Write>`.

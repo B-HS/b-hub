@@ -4,13 +4,21 @@
 
 | 엔드포인트 | 누가 쓸 수 있나 |
 | --- | --- |
+| `DELETE /api/admin/api-tokens/:id` | admin |
+| `DELETE /api/admin/sessions/:id` | admin |
+| `DELETE /api/ai/admin/providers/:id` | admin |
 | `DELETE /api/ai/attachments/:attachmentId` | 로그인 |
 | `DELETE /api/ai/prompts/:promptId` | 로그인 |
 | `DELETE /api/ai/providers/:providerId` | 로그인 |
 | `DELETE /api/ai/sessions/:sessionId` | 로그인 |
 | `DELETE /api/auth/token` | 로그인 |
+| `DELETE /api/auth/token/:id` | 로그인 |
+| `DELETE /api/blog/admin/categories/:id` | admin, editor |
 | `DELETE /api/blog/admin/comments/:id` | admin, editor |
+| `DELETE /api/blog/admin/images/:id` | admin, editor |
+| `DELETE /api/blog/admin/messages/:id` | admin, editor |
 | `DELETE /api/blog/admin/posts/:id` | admin, editor |
+| `DELETE /api/blog/admin/tags/:id` | admin, editor |
 | `DELETE /api/blog/admin/users/:id` | admin |
 | `DELETE /api/blog/comments/:id` | 로그인 |
 | `DELETE /api/blog/images/:id` | admin, editor |
@@ -18,17 +26,24 @@
 | `DELETE /api/blog/posts/:id/draft` | admin, editor |
 | `DELETE /api/calendar/events/:uid` | 로그인 |
 | `DELETE /api/calendar/groups/:id` | 로그인 |
+| `DELETE /api/drive/admin/assets/:assetId` | admin |
 | `DELETE /api/drive/assets/:assetId` | 로그인 |
 | `DELETE /api/drive/folders/:folderId` | 로그인 |
+| `DELETE /api/logs/:id/resolve` | admin, operator |
 | `DELETE /api/logs/device-keys/:id` | admin, operator |
 | `DELETE /api/mail/accounts/:accountId` | 로그인 |
+| `DELETE /api/mail/admin/uploads/:id` | admin |
 | `DELETE /api/mail/drafts/:id` | 로그인 |
 | `DELETE /api/mail/uploads/:uploadId` | 로그인 |
-| `DELETE /api/metrics/tokens/:id` | 키·토큰 |
+| `DELETE /api/metrics/tokens/:id` | admin, operator |
 | `DELETE /api/resume/:id` | 로그인 |
+| `DELETE /api/resume/admin/:id` | admin |
 | `DELETE /api/spotify/accounts/:accountId` | 로그인 |
+| `DELETE /api/spotify/admin/keys/:id` | admin |
 | `DELETE /api/spotify/keys/:id` | 로그인 |
 | `DELETE /api/spotify/widget-tokens/:id` | 로그인 |
+| `DELETE /api/weather/admin/cache` | admin, operator |
+| `DELETE /api/weather/admin/keys/:id` | admin, operator |
 | `DELETE /api/weather/keys/:id` | 로그인 |
 | `DELETE /caldav/:token/:uid` | 공개 |
 | `DELETE /caldav/:token/default/:uid` | 공개 |
@@ -81,7 +96,16 @@
 | `GET /admin/weather/cache` | admin, operator |
 | `GET /admin/weather/keys` | admin, operator |
 | `GET /admin/weather/logs` | admin, operator |
+| `GET /api/admin/api-tokens` | admin |
+| `GET /api/admin/dashboard` | admin, editor, operator |
+| `GET /api/admin/requests` | admin, operator |
+| `GET /api/admin/sessions` | admin |
+| `GET /api/admin/users` | admin |
+| `GET /api/admin/users/:id` | admin |
 | `GET /api/ai/:provider/models` | 로그인 |
+| `GET /api/ai/admin/prompts` | admin |
+| `GET /api/ai/admin/providers` | admin |
+| `GET /api/ai/admin/sessions` | admin |
 | `GET /api/ai/prompts` | 로그인 |
 | `GET /api/ai/providers` | 로그인 |
 | `GET /api/ai/sessions` | 로그인 |
@@ -97,7 +121,12 @@
 | `GET /api/auth/token` | 로그인 |
 | `GET /api/badge/fonts` | 공개 |
 | `GET /api/badge/image` | 공개 |
+| `GET /api/blog/admin/categories` | admin, editor |
 | `GET /api/blog/admin/comments` | admin, editor |
+| `GET /api/blog/admin/follows` | admin, editor |
+| `GET /api/blog/admin/images` | admin, editor |
+| `GET /api/blog/admin/messages` | admin, editor |
+| `GET /api/blog/admin/messages/:id` | admin, editor |
 | `GET /api/blog/admin/posts` | admin, editor |
 | `GET /api/blog/admin/posts/:id` | admin, editor |
 | `GET /api/blog/admin/posts/counts` | admin, editor |
@@ -107,39 +136,63 @@
 | `GET /api/blog/categories` | 공개 |
 | `GET /api/blog/comments` | 공개 |
 | `GET /api/blog/images` | admin, editor |
+| `GET /api/blog/images/:id` | admin, editor |
+| `GET /api/blog/lifecycle/purge-messages` | 키·토큰 |
+| `GET /api/blog/messages` | 공개 |
 | `GET /api/blog/messages/user/:userId` | 공개 |
 | `GET /api/blog/messages/user/:userId/profile` | 공개 |
 | `GET /api/blog/posts` | 공개 |
 | `GET /api/blog/posts/:id` | 공개 |
+| `GET /api/blog/posts/:id/related` | 공개 |
 | `GET /api/blog/posts/:id/thumbnail` | 공개 |
+| `GET /api/blog/posts/facets` | 공개 |
 | `GET /api/blog/posts/feed` | 공개 |
 | `GET /api/blog/site-links` | 공개 |
 | `GET /api/blog/site-settings` | 공개 |
 | `GET /api/blog/tags` | 공개 |
 | `GET /api/blog/tools` | 공개 |
 | `GET /api/calendar/:icsToken` | 공개 |
+| `GET /api/calendar/admin/deleted-events` | admin |
+| `GET /api/calendar/admin/events` | admin |
+| `GET /api/calendar/admin/groups` | admin |
+| `GET /api/calendar/admin/subscriptions` | admin |
 | `GET /api/calendar/events` | 로그인 |
 | `GET /api/calendar/events/detail/:uid` | 로그인 |
 | `GET /api/calendar/events/range` | 로그인 |
+| `GET /api/calendar/events/search` | 로그인 |
 | `GET /api/calendar/groups` | 로그인 |
 | `GET /api/calendar/subscription` | 로그인 |
+| `GET /api/drive/admin/assets` | admin |
+| `GET /api/drive/admin/folders` | admin |
+| `GET /api/drive/admin/lifecycle-logs` | admin |
 | `GET /api/drive/assets` | 로그인 |
 | `GET /api/drive/assets/:assetId` | 로그인 |
 | `GET /api/drive/assets/:assetId/download` | 로그인 |
+| `GET /api/drive/assets/:assetId/download-url` | 로그인 |
 | `GET /api/drive/folders` | 로그인 |
 | `GET /api/drive/folders/:folderId` | 로그인 |
 | `GET /api/drive/lifecycle/auto-promote` | 키·토큰 |
+| `GET /api/drive/lifecycle/clean-uploads` | 키·토큰 |
 | `GET /api/drive/lifecycle/evict-local` | 키·토큰 |
 | `GET /api/drive/lifecycle/evict-r2` | 키·토큰 |
 | `GET /api/drive/quota` | 로그인 |
+| `GET /api/drive/usage` | 로그인 |
 | `GET /api/health` | 공개 |
 | `GET /api/logs` | admin, operator |
+| `GET /api/logs/:id` | admin, operator |
 | `GET /api/logs/device-keys` | admin, operator |
 | `GET /api/logs/purge` | 키·토큰 |
+| `GET /api/logs/stats` | admin, operator |
 | `GET /api/mail/accounts` | 로그인 |
 | `GET /api/mail/accounts/:accountId` | 로그인 |
 | `GET /api/mail/accounts/connect/google` | 로그인 |
 | `GET /api/mail/accounts/connect/google/callback` | 로그인 |
+| `GET /api/mail/admin/accounts` | admin |
+| `GET /api/mail/admin/accounts/:id` | admin |
+| `GET /api/mail/admin/sync-logs` | admin |
+| `GET /api/mail/admin/sync-sessions` | admin |
+| `GET /api/mail/admin/uploads` | admin |
+| `GET /api/mail/admin/uploads/summary` | admin |
 | `GET /api/mail/folders` | 로그인 |
 | `GET /api/mail/messages` | 로그인 |
 | `GET /api/mail/messages/:messageId` | 로그인 |
@@ -147,19 +200,28 @@
 | `GET /api/mail/messages/search` | 로그인 |
 | `GET /api/mail/messages/senders` | 로그인 |
 | `GET /api/mail/messages/thread` | 로그인 |
+| `GET /api/mail/providers` | 로그인 |
+| `GET /api/mail/sync/logs` | 로그인 |
 | `GET /api/mail/sync/status` | 로그인 |
+| `GET /api/mail/uploads` | 로그인 |
+| `GET /api/me/overview` | 로그인 |
 | `GET /api/metrics/archive` | 키·토큰 |
-| `GET /api/metrics/devices` | 키·토큰 |
-| `GET /api/metrics/logs` | 키·토큰 |
-| `GET /api/metrics/series` | 키·토큰 |
-| `GET /api/metrics/tokens` | 키·토큰 |
+| `GET /api/metrics/devices` | admin, operator |
+| `GET /api/metrics/logs` | admin, operator |
+| `GET /api/metrics/series` | admin, operator |
+| `GET /api/metrics/tokens` | admin, operator |
 | `GET /api/resume` | 로그인 |
 | `GET /api/resume/:id` | 로그인 |
+| `GET /api/resume/admin` | admin |
+| `GET /api/resume/admin/:id` | admin |
 | `GET /api/resume/public/web` | 공개 |
 | `GET /api/spotify/accounts` | 로그인 |
 | `GET /api/spotify/accounts/:accountId` | 로그인 |
 | `GET /api/spotify/accounts/connect` | 로그인 |
 | `GET /api/spotify/accounts/connect/callback` | 로그인 |
+| `GET /api/spotify/admin/accounts` | admin |
+| `GET /api/spotify/admin/keys` | admin |
+| `GET /api/spotify/admin/widget-tokens` | admin |
 | `GET /api/spotify/keys` | 로그인 |
 | `GET /api/spotify/now-playing` | 로그인 |
 | `GET /api/spotify/playing/:token` | 공개 |
@@ -167,6 +229,9 @@
 | `GET /api/spotify/playing/:token/widget` | 공개 |
 | `GET /api/spotify/playlists` | 로그인 |
 | `GET /api/spotify/widget-tokens` | 로그인 |
+| `GET /api/weather/admin/cache` | admin, operator |
+| `GET /api/weather/admin/keys` | admin, operator |
+| `GET /api/weather/admin/logs` | admin, operator |
 | `GET /api/weather/current` | 키·토큰 |
 | `GET /api/weather/keys` | 로그인 |
 | `GET /api/weather/locations` | 키·토큰 |
@@ -212,21 +277,31 @@
 | `MKCALENDAR /caldav/:token/*` | 공개 |
 | `OPTIONS /caldav/:token` | 공개 |
 | `OPTIONS /caldav/:token/*` | 공개 |
+| `PATCH /api/admin/users/:id` | admin |
+| `PATCH /api/ai/admin/providers/:id` | admin |
 | `PATCH /api/ai/prompts/:promptId` | 로그인 |
 | `PATCH /api/ai/providers/:providerId` | 로그인 |
 | `PATCH /api/ai/sessions/:sessionId` | 로그인 |
+| `PATCH /api/blog/admin/categories/:id` | admin, editor |
 | `PATCH /api/blog/admin/comments/:id` | admin, editor |
 | `PATCH /api/blog/admin/posts/:id` | admin, editor |
+| `PATCH /api/blog/admin/tags/:id` | admin, editor |
 | `PATCH /api/blog/comments/:id` | 로그인 |
+| `PATCH /api/calendar/admin/subscriptions/:id` | admin |
 | `PATCH /api/calendar/events/:uid` | 로그인 |
 | `PATCH /api/calendar/groups/:id` | 로그인 |
+| `PATCH /api/calendar/subscription` | 로그인 |
 | `PATCH /api/drive/assets/:assetId` | 로그인 |
 | `PATCH /api/drive/folders/:folderId` | 로그인 |
 | `PATCH /api/logs/:id/resolve` | admin, operator |
 | `PATCH /api/mail/accounts/:accountId` | 로그인 |
+| `PATCH /api/mail/accounts/:accountId/connection` | 로그인 |
+| `PATCH /api/mail/admin/accounts/:id` | admin |
 | `PATCH /api/resume/:id` | 로그인 |
+| `PATCH /api/resume/admin/:id` | admin |
 | `PATCH /api/resume/web` | admin |
 | `PATCH /api/spotify/accounts/:accountId` | 로그인 |
+| `PATCH /api/spotify/admin/widget-tokens/:id` | admin |
 | `PATCH /api/spotify/widget-tokens/:id/active` | 로그인 |
 | `PATCH /api/weather/keys/:id/limit` | admin, operator |
 | `POST /admin/ai/providers/:id/delete` | admin |
@@ -308,14 +383,17 @@
 | `POST /api/auth/unlink-account` | 로그인 |
 | `POST /api/auth/update-session` | 로그인 |
 | `POST /api/auth/update-user` | 로그인 |
+| `POST /api/blog/admin/messages/:id/restore` | admin, editor |
 | `POST /api/blog/categories` | admin, editor |
 | `POST /api/blog/comments` | 로그인 |
 | `POST /api/blog/images/complete` | 공개 |
 | `POST /api/blog/images/prepare` | admin, editor |
+| `POST /api/blog/lifecycle/purge-messages` | 키·토큰 |
 | `POST /api/blog/messages` | admin, editor |
 | `POST /api/blog/posts` | admin, editor |
 | `POST /api/blog/posts/:id/publish` | admin, editor |
 | `POST /api/blog/posts/:id/unpublish` | admin, editor |
+| `POST /api/blog/posts/:id/view` | 공개 |
 | `POST /api/blog/tags` | admin, editor |
 | `POST /api/calendar/events` | 로그인 |
 | `POST /api/calendar/events/create` | 로그인 |
@@ -329,15 +407,22 @@
 | `POST /api/drive/assets/:assetId/status` | 키·토큰 |
 | `POST /api/drive/assets/prepare` | 로그인 |
 | `POST /api/drive/folders` | 로그인 |
+| `POST /api/drive/items/delete` | 로그인 |
+| `POST /api/drive/items/move` | 로그인 |
+| `POST /api/drive/items/visibility` | 로그인 |
 | `POST /api/drive/lifecycle/auto-promote` | 키·토큰 |
+| `POST /api/drive/lifecycle/clean-uploads` | 키·토큰 |
 | `POST /api/drive/lifecycle/evict-local` | 키·토큰 |
 | `POST /api/drive/lifecycle/evict-r2` | 키·토큰 |
 | `POST /api/logs` | 키·토큰 |
 | `POST /api/logs/batch` | 키·토큰 |
 | `POST /api/logs/device-keys` | admin, operator |
 | `POST /api/logs/purge` | admin, operator |
+| `POST /api/logs/resolve` | admin, operator |
 | `POST /api/mail/accounts` | 로그인 |
 | `POST /api/mail/accounts/:accountId/test` | 로그인 |
+| `POST /api/mail/accounts/test` | 로그인 |
+| `POST /api/mail/admin/accounts/:id/sync` | admin |
 | `POST /api/mail/drafts` | 로그인 |
 | `POST /api/mail/messages/:messageId/forward` | 로그인 |
 | `POST /api/mail/messages/:messageId/reply` | 로그인 |
@@ -355,7 +440,7 @@
 | `POST /api/metrics/archive` | 키·토큰 |
 | `POST /api/metrics/ingest` | 키·토큰 |
 | `POST /api/metrics/ingest/batch` | 키·토큰 |
-| `POST /api/metrics/tokens` | 키·토큰 |
+| `POST /api/metrics/tokens` | admin, operator |
 | `POST /api/resume` | 로그인 |
 | `POST /api/spotify/keys` | 로그인 |
 | `POST /api/spotify/widget-tokens` | 로그인 |
@@ -425,6 +510,7 @@
 | `PUT /api/blog/posts/:id` | admin, editor |
 | `PUT /api/blog/posts/:id/draft` | admin, editor |
 | `PUT /api/calendar/events/:uid` | 로그인 |
+| `PUT /api/calendar/groups/order` | 로그인 |
 | `PUT /api/mail/accounts/order` | 로그인 |
 | `PUT /api/mail/drafts/:id` | 로그인 |
 | `PUT /caldav/:token/:uid` | 공개 |
