@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Deserializer, de::Error as _};
-use sqlx::{Encode, FromRow, MySql, MySqlPool, QueryBuilder, Type, mysql::MySqlRow};
+use sqlx::{Encode, FromRow, MySql, MySqlPool, QueryBuilder, Type, mysql::MySqlRow, types::Json};
 
 use crate::{
     response::Page,
@@ -159,6 +159,16 @@ impl<'a> Conditions<'a> {
         }
     }
 
+    /// Keeps the rows that have one of some values in a column, or else those that have none of them.
+    pub fn among(&mut self, column: &str, values: &[String], is_among: bool) {
+        self.begin()
+            .push(if is_among { "" } else { "NOT " })
+            .push(column)
+            .push(" MEMBER OF(")
+            .push_bind(Json(values))
+            .push(")");
+    }
+
     pub fn between(&mut self, column: &str, since: Option<Timestamp>, until: Option<Timestamp>) {
         if let Some(since) = since {
             self.begin().push(column).push(" >= ").push_bind(since);
@@ -268,12 +278,15 @@ mod tests {
             rows.equals("a", Some(1));
             rows.contains(&["b", "c"], Some("x"));
             rows.in_set("d", Some("admin"));
+            rows.among("g", &[], true);
+            rows.among("h", &[], false);
             rows.between("e", Some(Timestamp::now()), Some(Timestamp::now()));
             rows.when(true, "f IS NULL");
         });
         assert_eq!(
             everything,
-            " WHERE a = ? AND (b LIKE ? OR c LIKE ?) AND FIND_IN_SET(?, d) AND e >= ? AND e <= ? AND f IS NULL"
+            " WHERE a = ? AND (b LIKE ? OR c LIKE ?) AND FIND_IN_SET(?, d) AND g MEMBER OF(?) AND NOT h MEMBER OF(?) \
+             AND e >= ? AND e <= ? AND f IS NULL"
         );
     }
 

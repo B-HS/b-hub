@@ -4,6 +4,7 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
 
+use super::categories::Name;
 use crate::{
     AppState,
     access::{Action, Resource, action, resource},
@@ -19,8 +20,8 @@ pub fn router() -> Router<AppState> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tag {
-    tag_id: i32,
-    tag: String,
+    pub tag_id: i32,
+    pub tag: String,
 }
 
 #[derive(Serialize)]
@@ -37,10 +38,9 @@ pub struct TagList {
 }
 
 #[derive(Deserialize, Validate)]
-#[garde(allow_unvalidated)]
 pub struct NewTag {
-    #[garde(length(chars, min = 1, max = 255))]
-    tag: String,
+    #[garde(dive)]
+    pub tag: Name,
 }
 
 /// Lists tags with their number of public posts. Tags without one are visible to administrators only.
@@ -81,7 +81,7 @@ async fn find(database: &MySqlPool, tag: &str) -> sqlx::Result<Option<Tag>> {
 pub async fn create(
     _: Permitted<resource::Taxonomy, action::Write>,
     State(database): State<MySqlPool>,
-    ValidJson(NewTag { tag }): ValidJson<NewTag>,
+    ValidJson(NewTag { tag: Name(tag) }): ValidJson<NewTag>,
 ) -> Result<Success<Tag>> {
     if let Some(existing) = find(&database, &tag).await? {
         return Ok(Success(existing));

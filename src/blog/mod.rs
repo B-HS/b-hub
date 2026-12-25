@@ -24,7 +24,7 @@ pub use facets::PostFacets;
 pub use post::{
     Audience, FeedPost, FoundPost, PostCounts, PostDetail, PostEditor, PostFilter, PostItem, PostOverview, PostStatus, format_revision,
 };
-pub use site::{SiteLinkReplacement, SiteLinks, SiteProfileReplacement, SiteSettings, SiteTool};
+pub use site::{EditableSettings, SiteLinkReplacement, SiteLinks, SiteProfileReplacement, SiteSettings, SiteTool, trimmed};
 pub use tool::{Direction, ToolContent, ToolRow};
 pub use upload_token::{UploadToken, UploadTokens, image_key};
 
