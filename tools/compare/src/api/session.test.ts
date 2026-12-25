@@ -5,7 +5,7 @@ import { useHub } from './server'
 
 const ALL = ['read', 'write', 'delete']
 const EDITOR = { comment: ALL, dashboard: ['read'], image: ALL, message: ALL, post: ALL, site: ALL, taxonomy: ALL }
-const OPERATOR = { dashboard: ['read'], 'device-key': ALL, log: ALL, metrics: ALL, weather: ALL }
+const OPERATOR = { dashboard: ['read'], 'device-key': ALL, log: ALL, metrics: ALL, trender: ['read'], weather: ALL }
 const USER_ACTIONS = ['get', 'list', 'create', 'update', 'delete', 'set-role', 'set-email', 'ban', 'impersonate']
 const GET_SESSION = '/api/auth/get-session'
 

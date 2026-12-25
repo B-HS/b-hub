@@ -452,7 +452,7 @@ describe('요청 기록', () => {
         expect(new Set(rows.map(({ path }) => path)).size).toBe(total)
     })
 
-    test('사용자를 볼 수 있는 사람만 이메일과 브라우저를 본다', async () => {
+    test('사용자를 볼 수 있는 사람만 누가 어디서 보냈는지 본다', async () => {
         await getHub().request('/api/nowhere/viewed', { actor: 'user', headers: { 'user-agent': 'viewed-agent' } })
         await getHub().request('/api/calendar/events/detail/viewed', { actor: 'user', headers: { 'user-agent': 'viewed-agent' } })
         await findStored('/api/calendar/events/detail/viewed')
@@ -462,7 +462,7 @@ describe('요청 기록', () => {
         expect(Object.keys(seen ?? {}).toSorted()).toEqual(
             ['id', 'method', 'path', 'statusCode', 'userId', 'userEmail', 'ip', 'userAgent', 'durationMs', 'errorCode', 'createdAt'].toSorted(),
         )
-        expect(await read('operator')).toEqual({ ...seen, userEmail: null, userAgent: null } as Row)
+        expect(await read('operator')).toEqual({ ...seen, userId: null, userEmail: null, ip: null, userAgent: null } as Row)
     })
 
     test('경로, 상태, 실패, 사용자, 기간으로 거르고 최근 것부터 나온다', async () => {
@@ -479,7 +479,9 @@ describe('요청 기록', () => {
         expect(await find('status=404')).toEqual([900002])
         expect(await find('failedOnly=true')).toEqual([900003, 900002])
         expect(await find('failedOnly=true&status=200')).toEqual([])
-        expect(await find(`userId=${ADMIN}`)).toEqual([900001])
+        const byUser = `/api/admin/requests?path=/api/filter&userId=${ADMIN}`
+        expect((await list(byUser, 'admin')).data.map(({ id }) => id)).toEqual([900001])
+        expect((await getHub().request(byUser, { actor: 'operator' })).status).toBe(403)
         expect(await find('from=2031-05-05&to=2031-05-05')).toEqual([900001])
         expect(await find('from=2031-05-06')).toEqual([900003, 900002])
         expect(await find('limit=1&page=3')).toEqual([900001])

@@ -92,10 +92,17 @@ describe('사용자 목록', () => {
         expect(data[0]?.roles).toEqual(['editor', 'operator'])
     })
 
-    test('차단 여부로 거른다. 값이 없으면 차단되지 않은 것이다', async () => {
+    test('차단 여부로 거른다. 값이 없거나 기간이 끝났으면 차단되지 않은 것이다', async () => {
         await getHub().sql`UPDATE user SET banned = NULL WHERE id = ${OTHER}`
-        expect(await listIds('/api/admin/users?banned=true')).toEqual(['compare-user-released', BANNED])
-        expect(await listIds('/api/admin/users?banned=false')).toEqual(['compare-user-operator', 'compare-user-editor', OTHER, NORMAL, ADMIN])
+        expect(await listIds('/api/admin/users?banned=true')).toEqual([BANNED])
+        expect(await listIds('/api/admin/users?banned=false')).toEqual([
+            'compare-user-operator',
+            'compare-user-editor',
+            'compare-user-released',
+            OTHER,
+            NORMAL,
+            ADMIN,
+        ])
     })
 
     test('정렬과 쪽', async () => {
