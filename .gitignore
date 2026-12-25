@@ -5,6 +5,7 @@ node_modules/
 .env
 .env.*
 !.env.example
+database.env
 secrets/
 *.pem
 .DS_Store
