@@ -120,9 +120,14 @@ impl Spotify {
         ))
     }
 
+    /// The address of a widget, or of something below it.
+    pub(super) fn widget_address(&self, token: &str, path: &str) -> String {
+        self.public_url.to(&format!("/api/spotify/playing/{token}{path}"))
+    }
+
     /// Creates a page that keeps showing what an account is playing.
     pub fn widget_page(&self, token: &str, theme: &Theme) -> String {
-        let address = self.public_url.to(&format!("/api/spotify/playing/{token}/data"));
+        let address = self.widget_address(token, "/data");
         let address = serde_json::to_string(&address).expect("text can always be written as JSON");
         theme.fill(PLAYER, &[("data_url", &address.replace('<', "\\x3c"))])
     }

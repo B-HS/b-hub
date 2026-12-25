@@ -384,7 +384,7 @@ impl Ai {
     }
 
     async fn record_failure(&self, prepared: &Prepared, error: &AppError) {
-        self.note_refusal(prepared.connection.id, error).await;
+        self.note_refusal(&prepared.connection, error).await;
         let (_, code) = prepared.usage.kind.codes();
         let description = error.report().description;
         self.record(code, Severity::Error, Some(description), prepared.usage.details.clone());

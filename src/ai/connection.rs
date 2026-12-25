@@ -1,39 +1,57 @@
 use garde::Validate;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
+use sqlx::FromRow;
 
 use super::{
     Ai, ProviderName,
     codex::{CodexClient, CodexCredentials},
-    provider::Client,
+    model::replace_models,
+    provider::{Client, ModelInfo},
 };
 use crate::{
-    error::{AppError, Result},
+    error::{AppError, Result, retry_deadlocks},
     extract::read_part,
     time::Timestamp,
 };
 
 const MAX_DETAIL_CHARS: usize = 255;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, strum::IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum ConnectionStatus {
     Active,
     Disabled,
     /// The provider no longer accepts the credentials.
-    #[serde(skip_deserializing)]
     ReauthRequired,
 }
 
+/// What people may set the status of a connection to. Only its provider decides whether it has to be set up again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewStatus {
+    Active,
+    Disabled,
+}
+
 impl ConnectionStatus {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         self.into()
     }
 }
 
+impl From<NewStatus> for ConnectionStatus {
+    fn from(status: NewStatus) -> Self {
+        match status {
+            NewStatus::Active => Self::Active,
+            NewStatus::Disabled => Self::Disabled,
+        }
+    }
+}
+
 /// The connection of a user to a provider. There is one per provider.
-#[derive(Serialize)]
+#[derive(Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Connection {
     pub id: i32,
@@ -89,20 +107,22 @@ pub struct ApiKey {
 pub struct ConnectionChanges {
     #[garde(inner(length(chars, max = 100)))]
     display_name: Option<String>,
-    status: Option<ConnectionStatus>,
+    status: Option<NewStatus>,
 }
 
 /// A connection that may be used, with its credentials still encrypted.
 pub struct UsableConnection {
     pub id: i32,
     pub provider: ProviderName,
+    pub models_fetched_at: Option<Timestamp>,
     credentials: String,
 }
 
-/// Credentials to store, with how the user obtained them.
+/// Credentials to store, with how the user obtained them and what they give access to.
 struct Checked {
     encrypted: String,
     auth_type: &'static str,
+    models: Vec<ModelInfo>,
 }
 
 macro_rules! select_connections {
@@ -124,7 +144,7 @@ impl Ai {
             .await
     }
 
-    /// Stores credentials that the provider accepts, replacing those of an earlier connection.
+    /// Stores credentials that the provider accepts together with the models it offers, replacing those of an earlier connection.
     pub async fn connect(&self, user_id: &str, new: NewConnection) -> Result<Connection> {
         let checked = match new.provider {
             ProviderName::Codex => self.check_codex(read_part("credentials", new.credentials)?).await?,
@@ -132,34 +152,55 @@ impl Ai {
                 self.check_key(new.provider, read_part("credentials", new.credentials)?).await?
             }
         };
+        let store = || self.store_connection(user_id, new.provider, new.display_name.as_deref(), &checked);
+        Ok(retry_deadlocks(store).await?)
+    }
+
+    async fn store_connection(
+        &self,
+        user_id: &str,
+        provider: ProviderName,
+        display_name: Option<&str>,
+        checked: &Checked,
+    ) -> sqlx::Result<Connection> {
+        let now = Timestamp::now();
+        let mut transaction = self.database.begin().await?;
         sqlx::query!(
             "
-            INSERT INTO ai_providers (user_id, provider, auth_type, credentials, display_name)
-            VALUES (?, ?, ?, ?, ?) AS new
+            INSERT INTO ai_providers (user_id, provider, auth_type, credentials, display_name, models_fetched_at)
+            VALUES (?, ?, ?, ?, ?, ?) AS new
             ON DUPLICATE KEY UPDATE auth_type = new.auth_type, credentials = new.credentials, status = 'active', status_detail = NULL,
-                                    display_name = COALESCE(new.display_name, ai_providers.display_name), updated_at = ?
+                                    display_name = COALESCE(new.display_name, ai_providers.display_name),
+                                    models_fetched_at = new.models_fetched_at, updated_at = ?
             ",
             user_id,
-            new.provider.as_str(),
+            provider.as_str(),
             checked.auth_type,
             checked.encrypted,
-            new.display_name,
-            Timestamp::now()
+            display_name,
+            now,
+            now
         )
-        .execute(&self.database)
+        .execute(&mut *transaction)
         .await?;
-        select_connections!("user_id = ? AND provider = ?", user_id, new.provider.as_str())
-            .fetch_one(&self.database)
-            .await
-            .map_err(AppError::from)
+        let id = sqlx::query_scalar!(
+            "SELECT id FROM ai_providers WHERE user_id = ? AND provider = ?",
+            user_id,
+            provider.as_str()
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        replace_models(&mut transaction, id, &checked.models, now).await?;
+        let connection = select_connections!("id = ?", id).fetch_one(&mut *transaction).await?;
+        transaction.commit().await?;
+        Ok(connection)
     }
 
     async fn check_key(&self, provider: ProviderName, key: ApiKey) -> Result<Checked> {
-        let encrypted = self.encrypt(&key).await?;
-        check(&self.key_client(provider, key)).await?;
         Ok(Checked {
-            encrypted,
+            encrypted: self.encrypt(&key).await?,
             auth_type: "apikey",
+            models: check(&self.key_client(provider, key)).await?,
         })
     }
 
@@ -187,13 +228,15 @@ impl Ai {
             };
             (credentials, "token")
         };
-        let encrypted = self.encrypt(&credentials).await?;
-        check(&Client::Codex(CodexClient::new(self.outbound.clone(), credentials)?)).await?;
-        Ok(Checked { encrypted, auth_type })
+        Ok(Checked {
+            encrypted: self.encrypt(&credentials).await?,
+            auth_type,
+            models: check(&Client::Codex(CodexClient::new(self.outbound.clone(), credentials)?)).await?,
+        })
     }
 
     pub async fn change_connection(&self, user_id: &str, id: i32, changes: ConnectionChanges) -> Result<Connection> {
-        let status = changes.status.map(ConnectionStatus::name);
+        let status = changes.status.map(|status| ConnectionStatus::from(status).name());
         sqlx::query!(
             "
             UPDATE ai_providers
@@ -229,7 +272,11 @@ impl Ai {
     /// Finds the connection to a provider, unless it is switched off or must be set up again.
     pub(super) async fn usable_connection(&self, user_id: &str, provider: ProviderName) -> Result<UsableConnection> {
         let row = sqlx::query!(
-            "SELECT id, credentials, status, status_detail FROM ai_providers WHERE user_id = ? AND provider = ?",
+            r#"
+            SELECT id, credentials, status, status_detail, models_fetched_at AS "models_fetched_at: Timestamp"
+            FROM ai_providers
+            WHERE user_id = ? AND provider = ?
+            "#,
             user_id,
             provider.as_str()
         )
@@ -243,6 +290,7 @@ impl Ai {
         Ok(UsableConnection {
             id: row.id,
             provider,
+            models_fetched_at: row.models_fetched_at,
             credentials: row.credentials,
         })
     }
@@ -268,20 +316,23 @@ impl Ai {
     }
 
     /// Records that a provider refused the credentials for good, if that is what happened.
-    pub(super) async fn note_refusal(&self, connection_id: i32, error: &AppError) {
+    pub(super) async fn note_refusal(&self, connection: &UsableConnection, error: &AppError) {
         if let AppError::AiReauthRequired(reason) = error {
-            self.require_reconnecting(connection_id, reason).await;
+            self.require_reconnecting(connection.id, &connection.credentials, reason).await;
         }
     }
 
-    pub(super) async fn require_reconnecting(&self, connection_id: i32, reason: &str) {
+    /// Marks a connection whose credentials, given as they are stored, are of no use any more. If the user has connected again since
+    /// they were read, the new ones are not affected.
+    pub(super) async fn require_reconnecting(&self, connection_id: i32, encrypted: &str, reason: &str) {
         let detail: String = reason.chars().take(MAX_DETAIL_CHARS).collect();
         let updated = sqlx::query!(
-            "UPDATE ai_providers SET status = ?, status_detail = ?, updated_at = ? WHERE id = ?",
+            "UPDATE ai_providers SET status = ?, status_detail = ?, updated_at = ? WHERE id = ? AND credentials = ?",
             ConnectionStatus::ReauthRequired.name(),
             detail,
             Timestamp::now(),
-            connection_id
+            connection_id,
+            encrypted
         )
         .execute(&self.database)
         .await;
@@ -317,10 +368,8 @@ impl Ai {
     }
 }
 
-/// Uses credentials once, because storing them only makes sense when they work.
-async fn check(client: &Client) -> Result<()> {
-    match client.models().await {
-        Ok(_) => Ok(()),
-        Err(error) => Err(AppError::AiCredentialsInvalid(error.report().description)),
-    }
+/// Uses credentials once, because storing them only makes sense when they work. Returns the models that they give access to.
+async fn check(client: &Client) -> Result<Vec<ModelInfo>> {
+    let models = client.models().await;
+    models.map_err(|error| AppError::AiCredentialsInvalid(error.report().description))
 }

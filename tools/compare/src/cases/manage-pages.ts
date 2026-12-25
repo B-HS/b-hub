@@ -20,6 +20,9 @@ const NEW_IDS: Normalizer[] = [
 ]
 const INVALID_DATA = { status: 303, reason: '잘못된 JSON 을 무시하지 않고 알린다' }
 const NUMERIC_ID = { status: 400, reason: '숫자가 아닌 ID 는 400 으로 통일' }
+const NOT_MINE = { status: 303, reason: '본인 것이 아닌 키와 위젯은 바꾸지 못했다고 알린다' }
+const COUNTS_FIRST = { count: 3, reason: '한 사람의 요청을 차례로 처리하고 개수를 셈' }
+const STORES_MODELS = ['ai_models', 'ai_providers']
 const EVENT = { summary: '새 일정', dtstart: '2026-09-01T10:00', dtend: '2026-09-01T11:30' }
 const CV = JSON.stringify({ name: '이름' })
 
@@ -35,10 +38,10 @@ const ACCOUNT = [
     submit('/tokens/1/delete'),
     submit('/tokens/abc/delete', {}, { intended: NUMERIC_ID }),
     open('/weather/keys'),
-    submit('/weather/keys', { name: '새 키' }),
+    submit('/weather/keys', { name: '새 키' }, { extraStatements: COUNTS_FIRST }),
     showSecret('/weather/keys'),
     submit('/weather/keys/2/delete'),
-    submit('/weather/keys/1/delete'),
+    submit('/weather/keys/1/delete', {}, { intended: NOT_MINE }),
 ]
 const AI = [
     open('/ai/providers'),
@@ -47,9 +50,13 @@ const AI = [
     submit('/ai/providers', { provider: 'anthropic', apiKey: '' }),
     submit('/ai/providers', { provider: 'nothing', apiKey: 'a' }),
     submit('/ai/providers', { provider: 'codex', accessToken: '', idToken: '', refreshToken: '' }),
-    submit('/ai/providers', { provider: 'ollama', apiKey: 'good-key', displayName: ' 새 연결 ' }),
+    submit(
+        '/ai/providers',
+        { provider: 'ollama', apiKey: 'good-key', displayName: ' 새 연결 ' },
+        { ignoredTables: STORES_MODELS, extraStatements: { count: 4, reason: '연결하면서 받은 모델을 함께 저장함' } },
+    ),
     submit('/ai/providers', { provider: 'ollama', apiKey: 'bad-key' }),
-    submit('/ai/providers/2/delete'),
+    submit('/ai/providers/2/delete', {}, { ignoredTables: STORES_MODELS }),
     submit('/ai/providers/4/delete'),
     submit('/ai/providers/999/delete'),
 ]
@@ -60,21 +67,25 @@ const SPOTIFY = [
     submit('/spotify/accounts/3/update', { displayName: '', isActive: 'true' }),
     submit('/spotify/accounts/5/update', { displayName: '남의 계정' }),
     open('/spotify/keys'),
-    submit('/spotify/keys', { spotifyAccountId: '1', name: '새 키' }),
+    submit('/spotify/keys', { spotifyAccountId: '1', name: '새 키' }, { extraStatements: COUNTS_FIRST }),
     submit('/spotify/keys', { spotifyAccountId: '5' }),
     submit('/spotify/keys', { spotifyAccountId: 'abc' }),
     showSecret('/spotify/keys'),
     submit('/spotify/keys/2/delete'),
-    submit('/spotify/keys/3/delete'),
+    submit('/spotify/keys/3/delete', {}, { intended: NOT_MINE }),
     open('/spotify/widget-tokens'),
-    submit('/spotify/widget-tokens', { spotifyAccountId: '2' }),
+    submit('/spotify/widget-tokens', { spotifyAccountId: '2' }, { extraStatements: COUNTS_FIRST }),
     submit('/spotify/widget-tokens', {}),
     showSecret('/spotify/widget-tokens'),
     submit('/spotify/widget-tokens/3/toggle', { isActive: 'true', returnTo: '/manage/spotify/widget-tokens' }),
     submit('/spotify/widget-tokens/1/toggle', { isActive: 'false' }),
-    submit('/spotify/widget-tokens/2/toggle', { isActive: 'false' }),
+    submit('/spotify/widget-tokens/2/toggle', { isActive: 'false' }, { intended: NOT_MINE }),
     submit('/spotify/widget-tokens/4/delete'),
-    submit('/spotify/accounts/1/delete'),
+    submit(
+        '/spotify/accounts/1/delete',
+        {},
+        { extraStatements: { count: 3, reason: '연결에 쓴 로그인 정보를 다른 계정이 쓰는지 확인하고 함께 지움' } },
+    ),
     submit('/spotify/accounts/999/delete'),
 ]
 const RESUMES = [

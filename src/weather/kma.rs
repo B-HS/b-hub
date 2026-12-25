@@ -3,14 +3,16 @@
 use std::{sync::Arc, time::Duration};
 
 use chrono::{DateTime, FixedOffset, TimeDelta, Timelike, Utc};
+use garde::Validate;
 use moka::{Expiry, future::Cache};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::grid::Grid;
 use crate::{
     error::{AppError, Result},
     outbound::Outbound,
+    time::Timestamp,
 };
 
 const BASE_URL: &str = "http://apis.data.go.kr/1360000/VilageFcstInfoService_2.0";
@@ -25,7 +27,8 @@ const MIN_LIFETIME: Duration = Duration::from_secs(30);
 const MAX_CACHED_ANSWERS: u64 = 2000;
 
 /// The kinds of announcements, each published on its own schedule.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ForecastKind {
     Current,
     UltraShort,
@@ -61,20 +64,62 @@ pub struct Kma {
 }
 
 #[derive(Clone)]
-enum Answer<T> {
-    Items { items: Arc<[T]>, lifetime: Duration },
-    NoData,
+struct Answer<T> {
+    /// Missing when the service has no data.
+    items: Option<Arc<[T]>>,
+    expires_at: Timestamp,
+}
+
+impl<T> Answer<T> {
+    fn new(items: Option<Vec<T>>, lifetime: Duration) -> Self {
+        let lifetime = if items.is_some() { lifetime } else { NO_DATA_LIFETIME };
+        Self {
+            items: items.map(Arc::from),
+            expires_at: Timestamp::now() + TimeDelta::from_std(lifetime).expect("announcements are hours apart at most"),
+        }
+    }
 }
 
 struct AnswerLifetime;
 
 impl<K, T> Expiry<K, Answer<T>> for AnswerLifetime {
     fn expire_after_create(&self, _: &K, answer: &Answer<T>, _: std::time::Instant) -> Option<Duration> {
-        Some(match answer {
-            Answer::Items { lifetime, .. } => *lifetime,
-            Answer::NoData => NO_DATA_LIFETIME,
-        })
+        Some((answer.expires_at - Timestamp::now()).to_std().unwrap_or_default())
     }
+}
+
+/// Which of the kept forecasts are meant. Whatever is left out may be anything.
+#[derive(Deserialize, Validate)]
+#[garde(allow_unvalidated)]
+pub struct CacheQuery {
+    nx: Option<i32>,
+    ny: Option<i32>,
+    kind: Option<ForecastKind>,
+}
+
+impl CacheQuery {
+    fn matches(&self, kind: ForecastKind, grid: Grid) -> bool {
+        self.nx.is_none_or(|x| x == grid.x) && self.ny.is_none_or(|y| y == grid.y) && self.kind.is_none_or(|wanted| wanted == kind)
+    }
+}
+
+/// The forecasts that are kept in memory until the next announcement.
+#[derive(Serialize)]
+pub struct ForecastCache {
+    capacity: u64,
+    entries: Vec<CachedForecast>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedForecast {
+    kind: ForecastKind,
+    nx: i32,
+    ny: i32,
+    base_date: String,
+    base_time: String,
+    expires_at: Timestamp,
+    is_no_data: bool,
 }
 
 #[derive(Deserialize)]
@@ -220,6 +265,46 @@ impl Kma {
         into_items(answer)?.first().cloned().ok_or(AppError::WeatherDataNotFound)
     }
 
+    /// Lists the forecasts that need not be fetched again. What the service says about its versions is not among them.
+    pub fn cache(&self) -> ForecastCache {
+        let kept = self.observations.iter().map(|(key, answer)| {
+            let (kind, announcement, grid) = key.as_ref();
+            CachedForecast {
+                kind: *kind,
+                nx: grid.x,
+                ny: grid.y,
+                base_date: announcement.date.clone(),
+                base_time: announcement.time.clone(),
+                expires_at: answer.expires_at,
+                is_no_data: answer.items.is_none(),
+            }
+        });
+        let mut entries: Vec<_> = kept.collect();
+        entries.sort_by(|a, b| {
+            let place = |entry: &CachedForecast| (entry.kind, entry.nx, entry.ny);
+            place(a).cmp(&place(b)).then_with(|| b.expires_at.cmp(&a.expires_at))
+        });
+        ForecastCache {
+            capacity: MAX_CACHED_ANSWERS,
+            entries,
+        }
+    }
+
+    /// Forgets forecasts, so that they are fetched when somebody asks for them again. Returns how many there were.
+    pub async fn forget(&self, query: &CacheQuery) -> usize {
+        let keys: Vec<_> = self
+            .observations
+            .iter()
+            .map(|(key, _)| key)
+            .filter(|key| query.matches(key.0, key.2))
+            .collect();
+        let mut forgotten = 0;
+        for key in keys {
+            forgotten += usize::from(self.observations.remove(key.as_ref()).await.is_some());
+        }
+        forgotten
+    }
+
     async fn fetch<T: DeserializeOwned>(
         &self,
         operation: &str,
@@ -229,13 +314,7 @@ impl Kma {
         let mut attempt = 1;
         loop {
             match self.request(operation, parameters).await {
-                Ok(Some(items)) => {
-                    return Ok(Answer::Items {
-                        items: items.into(),
-                        lifetime,
-                    });
-                }
-                Ok(None) => return Ok(Answer::NoData),
+                Ok(items) => return Ok(Answer::new(items, lifetime)),
                 Err(Failure::Temporary(_)) if attempt < MAX_ATTEMPTS => tokio::time::sleep(RETRY_DELAY * attempt).await,
                 Err(Failure::Temporary(reason) | Failure::Permanent(reason)) => return Err(reason),
             }
@@ -274,16 +353,64 @@ impl Kma {
 }
 
 fn into_items<T>(answer: Result<Answer<T>, Arc<String>>) -> Result<Arc<[T]>> {
-    match answer {
-        Ok(Answer::Items { items, .. }) => Ok(items),
-        Ok(Answer::NoData) => Err(AppError::WeatherDataNotFound),
-        Err(reason) => Err(AppError::WeatherKmaApiError(reason.to_string())),
-    }
+    let answer = answer.map_err(|reason| AppError::WeatherKmaApiError(reason.to_string()))?;
+    answer.items.ok_or(AppError::WeatherDataNotFound)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Keeps a forecast for each of these cells, without data for those with an `x` of zero.
+    async fn keep(kma: &Kma, cells: &[(ForecastKind, i32, i32)]) {
+        for (kind, x, y) in cells {
+            let (announcement, lifetime) = kind.latest(Utc::now());
+            let answer = Answer::new((*x > 0).then(Vec::new), lifetime);
+            kma.observations.insert((*kind, announcement, Grid { x: *x, y: *y }), answer).await;
+        }
+    }
+
+    fn cells(kma: &Kma) -> Vec<(ForecastKind, i32, i32)> {
+        kma.cache().entries.iter().map(|entry| (entry.kind, entry.nx, entry.ny)).collect()
+    }
+
+    #[tokio::test]
+    async fn forgets_only_the_forecasts_that_are_meant() {
+        use ForecastKind::{Current, ShortTerm, UltraShort};
+
+        let all = [(Current, 1, 1), (Current, 1, 2), (UltraShort, 1, 1), (ShortTerm, 2, 1)];
+        for (nx, ny, kind, kept) in [
+            (None, None, None, &[][..]),
+            (Some(1), None, None, &[(ShortTerm, 2, 1)]),
+            (None, Some(1), None, &[(Current, 1, 2)]),
+            (None, None, Some(Current), &[(UltraShort, 1, 1), (ShortTerm, 2, 1)]),
+            (
+                Some(1),
+                Some(1),
+                Some(Current),
+                &[(Current, 1, 2), (UltraShort, 1, 1), (ShortTerm, 2, 1)],
+            ),
+            (Some(3), None, None, &all),
+        ] {
+            let kma = Kma::new(String::new(), Outbound::new(None));
+            keep(&kma, &all).await;
+            assert_eq!(cells(&kma), all);
+            assert_eq!(kma.forget(&CacheQuery { nx, ny, kind }).await, all.len() - kept.len());
+            assert_eq!(cells(&kma), kept, "{nx:?} {ny:?} {kind:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_missing_forecasts_only_for_a_moment() {
+        let kma = Kma::new(String::new(), Outbound::new(None));
+        keep(&kma, &[(ForecastKind::Current, 0, 1), (ForecastKind::Current, 1, 1)]).await;
+        let soon = Timestamp::now() + TimeDelta::from_std(NO_DATA_LIFETIME).unwrap();
+        let entries = kma.cache().entries;
+        assert!(entries[0].is_no_data && entries[0].expires_at <= soon);
+        assert!(!entries[1].is_no_data);
+        assert_eq!(serde_json::to_value(&entries[0]).unwrap()["kind"], "current");
+        assert_eq!(serde_json::to_value(ForecastKind::UltraShort).unwrap(), "ultra-short");
+    }
 
     fn latest(kind: ForecastKind, korean_time: &str) -> (String, u64) {
         let now = DateTime::parse_from_rfc3339(&format!("{korean_time}+09:00")).unwrap().to_utc();
