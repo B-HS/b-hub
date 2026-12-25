@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     MAX_FILE_BYTES, Mail,
+    mailbox::Access,
     message::Message,
     outgoing::{OutgoingFile, OutgoingMessage},
     remote::EmailAddress,
@@ -33,7 +34,7 @@ pub struct NewMail {
     subject: String,
     #[garde(inner(length(chars, max = 1_000_000)))]
     body_html: Option<String>,
-    #[garde(inner(length(chars, max = 1_000_000)))]
+    #[garde(inner(length(chars, max = 1_000_000)), custom(required_if(self.is_empty())))]
     body_text: Option<String>,
     #[serde(default)]
     #[garde(inner(range(min = 1)))]
@@ -45,7 +46,7 @@ pub struct NewMail {
 pub struct Reply {
     #[garde(inner(length(chars, max = 1_000_000)))]
     body_html: Option<String>,
-    #[garde(inner(length(chars, max = 1_000_000)))]
+    #[garde(inner(length(chars, max = 1_000_000)), custom(required_if(self.is_empty())))]
     body_text: Option<String>,
     /// Defaults to the sender of the original message.
     #[garde(dive)]
@@ -74,9 +75,35 @@ pub struct Forwarding {
     bcc: Vec<EmailAddress>,
     #[garde(inner(length(chars, max = 1_000_000)))]
     body_html: Option<String>,
+    /// A comment without markup, which is only used when there is none with it.
+    #[garde(inner(length(chars, max = 1_000_000)))]
+    body_text: Option<String>,
     #[serde(default)]
     #[garde(inner(range(min = 1)))]
     attachment_ids: Vec<i32>,
+}
+
+impl NewMail {
+    fn is_empty(&self) -> bool {
+        self.subject.trim().is_empty() && self.attachment_ids.is_empty() && is_blank(self.body_html.as_deref(), self.body_text.as_deref())
+    }
+}
+
+impl Reply {
+    fn is_empty(&self) -> bool {
+        self.attachment_ids.is_empty() && is_blank(self.body_html.as_deref(), self.body_text.as_deref())
+    }
+}
+
+impl Forwarding {
+    /// What the user writes above the original message, as markup.
+    fn comment(&self) -> String {
+        match (&self.body_html, &self.body_text) {
+            (Some(html), text) if text.is_none() || !text::is_blank_html(html) => html.clone(),
+            (_, Some(text)) => text::to_html(text),
+            (_, None) => String::new(),
+        }
+    }
 }
 
 /// The identifier that the mail server gave to a message.
@@ -91,6 +118,20 @@ pub fn single_line(text: &str, _: &()) -> garde::Result {
         return Err(Reason::InvalidFormat.into());
     }
     Ok(())
+}
+
+fn is_blank(html: Option<&str>, text: Option<&str>) -> bool {
+    html.is_none_or(text::is_blank_html) && text.is_none_or(|text| text.trim().is_empty())
+}
+
+/// Asks for a text when there is nothing else to send.
+fn required_if(is_missing: bool) -> impl FnOnce(&Option<String>, &()) -> garde::Result {
+    move |_, ()| {
+        if is_missing {
+            return Err(Reason::Required.into());
+        }
+        Ok(())
+    }
 }
 
 /// Puts a prefix before a subject, unless it already has one of the same meaning.
@@ -120,16 +161,15 @@ pub fn references(earlier: Option<&str>, message_id: Option<&str>) -> Option<Str
     (!ids.is_empty()).then(|| ids.join(" "))
 }
 
-fn forwarded_body(comment: Option<&str>, original: &Message) -> String {
+fn forwarded_body(comment: &str, original: &Message) -> String {
     let sender = original.summary.from_address.as_ref().map_or("", |sender| sender.address.as_str());
     let body = match (&original.body_html, &original.body_text) {
         (Some(html), _) => html.clone(),
-        (None, Some(text)) => escape_html(text).replace("\r\n", "<br/>").replace('\n', "<br/>"),
+        (None, Some(text)) => text::to_html(text),
         (None, None) => String::new(),
     };
     format!(
-        "{}<br/><br/>---------- Forwarded message ----------<br/>From: {}<br/>Subject: {}<br/><br/>{body}",
-        comment.unwrap_or_default(),
+        "{comment}<br/><br/>---------- Forwarded message ----------<br/>From: {}<br/>Subject: {}<br/><br/>{body}",
         escape_html(sender),
         escape_html(original.summary.subject.as_deref().unwrap_or_default()),
     )
@@ -137,6 +177,7 @@ fn forwarded_body(comment: Option<&str>, original: &Message) -> String {
 
 impl Mail {
     pub async fn send(&self, user_id: &str, mail: NewMail) -> Result<Sent> {
+        let access = self.active_access(mail.account_id, user_id).await?;
         let message = OutgoingMessage {
             files: self.uploads(user_id, &mail.attachment_ids).await?,
             to: mail.to,
@@ -147,14 +188,20 @@ impl Mail {
             text: mail.body_text,
             ..OutgoingMessage::default()
         };
-        self.deliver(user_id, mail.account_id, &message).await
+        deliver(&access, &message).await
+    }
+
+    /// Opens a message to answer it or to pass it on, and loads the files that go along. Nothing happens to the message when its
+    /// account may not send anything.
+    async fn open_original(&self, user_id: &str, id: i32, attachment_ids: &[i32]) -> Result<(Message, Access, Vec<OutgoingFile>)> {
+        let original = self.message(user_id, id).await?;
+        let access = self.active_access(original.summary.account_id, user_id).await?;
+        let ((), files) = tokio::join!(self.mark_opened(user_id, &original.summary), self.uploads(user_id, attachment_ids));
+        Ok((original, access, files?))
     }
 
     pub async fn reply(&self, user_id: &str, message_id: i32, reply: Reply) -> Result<Sent> {
-        let (original, files) = tokio::try_join!(
-            self.open_message(user_id, message_id, true),
-            self.uploads(user_id, &reply.attachment_ids)
-        )?;
+        let (original, access, files) = self.open_original(user_id, message_id, &reply.attachment_ids).await?;
         let original = original.summary;
         let sender = || original.from_address.iter().map(|sender| sender.0.clone()).collect();
         let message = OutgoingMessage {
@@ -169,15 +216,12 @@ impl Mail {
             thread_id: original.thread_id,
             files,
         };
-        self.deliver(user_id, original.account_id, &message).await
+        deliver(&access, &message).await
     }
 
     pub async fn forward(&self, user_id: &str, message_id: i32, forwarding: Forwarding) -> Result<Sent> {
-        let (original, uploads) = tokio::try_join!(
-            self.open_message(user_id, message_id, true),
-            self.uploads(user_id, &forwarding.attachment_ids)
-        )?;
-        let body = forwarded_body(forwarding.body_html.as_deref(), &original);
+        let (original, access, uploads) = self.open_original(user_id, message_id, &forwarding.attachment_ids).await?;
+        let body = forwarded_body(&forwarding.comment(), &original);
         let mut total_bytes = body.len() + uploads.iter().map(|file| file.content.len()).sum::<usize>();
         let shown = original.body_html.as_deref().map_or_default(text::referenced_content_ids);
         let mut files = Vec::with_capacity(original.attachments.len() + uploads.len());
@@ -207,20 +251,50 @@ impl Mail {
             files,
             ..OutgoingMessage::default()
         };
-        self.deliver(user_id, original.summary.account_id, &message).await
+        deliver(&access, &message).await
     }
+}
 
-    async fn deliver(&self, user_id: &str, account_id: i32, message: &OutgoingMessage) -> Result<Sent> {
-        let access = self.access(account_id, user_id).await?;
-        let sent = access.send(message).await;
-        let message_id = sent.map_err(|error| AppError::MailSendFailed(text::without_hosts(&error.to_string())))?;
-        Ok(Sent { message_id })
-    }
+async fn deliver(access: &Access, message: &OutgoingMessage) -> Result<Sent> {
+    let sent = access.send(message).await;
+    let message_id = sent.map_err(|error| AppError::MailSendFailed(text::without_hosts(&error.to_string())))?;
+    Ok(Sent { message_id })
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
+
+    #[test]
+    fn knows_when_there_is_nothing_to_send() {
+        let mail = |rest: Value| {
+            let mut mail = json!({ "accountId": 1, "to": [{ "address": "a@example.test" }], "subject": "" });
+            mail.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+            serde_json::from_value::<NewMail>(mail).unwrap()
+        };
+        let reply = |rest: Value| serde_json::from_value::<Reply>(rest).unwrap();
+        for content in [json!({}), json!({ "bodyHtml": "<p></p>", "bodyText": " \n" })] {
+            assert!(mail(content.clone()).is_empty(), "{content}");
+            assert!(mail(content.clone()).validate().is_err(), "{content}");
+            assert!(reply(content.clone()).validate().is_err(), "{content}");
+        }
+        for content in [
+            json!({ "bodyText": "a" }),
+            json!({ "bodyHtml": "<p>a</p>", "bodyText": "" }),
+            json!({ "attachmentIds": [1] }),
+        ] {
+            assert!(mail(content.clone()).validate().is_ok(), "{content}");
+            assert!(reply(content.clone()).validate().is_ok(), "{content}");
+        }
+        assert!(mail(json!({ "subject": "a" })).validate().is_ok());
+        assert!(mail(json!({ "subject": " " })).validate().is_err());
+        assert!(
+            reply(json!({ "subject": "a" })).validate().is_err(),
+            "replies have the subject of the original"
+        );
+    }
 
     #[test]
     fn adds_a_prefix_once() {

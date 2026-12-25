@@ -314,13 +314,17 @@ impl Mail {
     /// Opens a message, which marks it as read. The answer still tells whether it was read before.
     pub async fn open_message(&self, user_id: &str, id: i32, marks_read: bool) -> Result<Message> {
         let message = self.message(user_id, id).await?;
-        if marks_read && !message.summary.is_read {
-            self.mark_opened(user_id, id).await;
+        if marks_read {
+            self.mark_opened(user_id, &message.summary).await;
         }
         Ok(message)
     }
 
-    async fn mark_opened(&self, user_id: &str, id: i32) {
+    pub(super) async fn mark_opened(&self, user_id: &str, message: &MessageSummary) {
+        if message.is_read {
+            return;
+        }
+        let id = message.id;
         let mail = self.clone();
         let user_id = user_id.to_owned();
         let marked = async {
@@ -331,7 +335,9 @@ impl Mail {
         match marked.await {
             Ok(messages) => self.background.spawn({
                 let mail = self.clone();
-                async move { mail.send_flag(&user_id, &messages, FlagChange::READ).await }
+                async move {
+                    mail.send_flag(&user_id, &messages, FlagChange::READ).await;
+                }
             }),
             Err(error) => tracing::error!(%error, "an opened message could not be marked as read"),
         }

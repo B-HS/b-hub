@@ -20,6 +20,8 @@ use crate::{
 const LOCAL_FOLDER_ID: &str = "__local_drafts__";
 const LOCAL_FOLDER_NAME: &str = "Drafts";
 const REMOTE_ID_PREFIX: &str = "local-draft:";
+/// Finds the messages that are only here, as [`is_local`] does.
+pub const LOCAL_ID_PATTERN: &str = "local-draft:%";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +99,11 @@ pub struct DraftChanges {
     in_reply_to: Option<String>,
     #[garde(inner(length(chars, max = 2000), custom(single_line)))]
     references: Option<String>,
+}
+
+/// Whether a message was written here and is not on any mail server, even if its folder is.
+pub fn is_local(remote_message_id: &str) -> bool {
+    remote_message_id.starts_with(REMOTE_ID_PREFIX)
 }
 
 /// Where the drafts of an account are kept, and who writes them.
