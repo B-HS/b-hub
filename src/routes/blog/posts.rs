@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    extract::{Request, State},
+    extract::{MatchedPath, Request, State},
     http::{
-        HeaderValue,
+        HeaderValue, StatusCode,
         header::{CACHE_CONTROL, CONTENT_TYPE},
     },
     middleware::{Next, from_fn_with_state},
@@ -18,8 +18,8 @@ use crate::{
     AppState,
     access::{Action, Resource, action, resource},
     blog::{
-        Audience, BasedOn, Blog, DiscardedDraft, EditedContent, FeedPost, NewPost, PostChanges, PostContent, PostDetail, PostFilter,
-        PostItem, Publication, StoredDraft, UnpublishedPost, WrittenPost,
+        Audience, BasedOn, Blog, DiscardedDraft, EditedContent, FeedPost, FoundPost, NewPost, PostChanges, PostContent, PostDetail,
+        PostFacets, PostFilter, PostItem, Publication, StoredDraft, UnpublishedPost, WrittenPost,
     },
     error::Result,
     extract::{CurrentUser, ForwardedFor, Id, Permitted, ValidJson, ValidParts, ValidQuery},
@@ -27,14 +27,20 @@ use crate::{
     response::{Page, Success},
 };
 
-const SEARCH_PATH: &str = "blog:search";
+const DEFAULT_RELATED: u32 = 4;
 
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
-        .route("/posts", get(list).layer(from_fn_with_state(state, limit_searches)).post(create))
+        .route(
+            "/posts",
+            get(list).layer(from_fn_with_state(state.clone(), limit_searches)).post(create),
+        )
+        .route("/posts/facets", get(facets).layer(from_fn_with_state(state, limit_searches)))
         .route("/posts/feed", get(feed))
         .route("/posts/{id}", get(show).put(update))
+        .route("/posts/{id}/related", get(related))
         .route("/posts/{id}/thumbnail", get(cover))
+        .route("/posts/{id}/view", post(visit))
         .route("/posts/{id}/draft", put(save_draft).delete(discard_draft))
         .route("/posts/{id}/publish", post(publish))
         .route("/posts/{id}/unpublish", post(unpublish))
@@ -51,6 +57,34 @@ pub struct Feed {
     posts: Vec<FeedPost>,
 }
 
+#[derive(Deserialize, Validate)]
+#[garde(allow_unvalidated)]
+pub struct DetailQuery {
+    /// Sites that report views on their own turn this off.
+    #[serde(default = "yes")]
+    track: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize, Validate)]
+pub struct RelatedQuery {
+    #[serde(default = "default_related")]
+    #[garde(range(min = 1, max = 10))]
+    limit: u32,
+}
+
+fn default_related() -> u32 {
+    DEFAULT_RELATED
+}
+
+#[derive(Serialize)]
+pub struct RelatedPosts {
+    posts: Vec<PostItem>,
+}
+
 fn audience(user: Option<&CurrentUser>) -> Audience {
     if user.is_some_and(|user| user.can(Resource::Post, Action::Read)) {
         Audience::Admin
@@ -59,12 +93,14 @@ fn audience(user: Option<&CurrentUser>) -> Audience {
     }
 }
 
-/// Searching reads every post, so visitors may only do it every now and then.
+/// Searching reads every post, so visitors may only do it every now and then. Pages show a list together with its facets, so both
+/// have a quota of their own.
 pub async fn limit_searches(
     user: Option<CurrentUser>,
     State(limits): State<Arc<RateLimits>>,
     ValidQuery(filter): ValidQuery<PostFilter>,
     client: ForwardedFor,
+    path: MatchedPath,
     mut request: Request,
     next: Next,
 ) -> Response {
@@ -75,7 +111,7 @@ pub async fn limit_searches(
     if filter.keyword().is_none() || is_admin {
         return next.run(request).await;
     }
-    let usage = limits.blog_search.count(&format!("{}:{SEARCH_PATH}", client.address()));
+    let usage = limits.blog_search.count(&format!("{}:{}", client.address(), path.as_str()));
     usage.enforce(request, next).await
 }
 
@@ -83,7 +119,7 @@ pub async fn list(
     user: Option<CurrentUser>,
     State(blog): State<Blog>,
     ValidQuery(filter): ValidQuery<PostFilter>,
-) -> Result<Page<PostItem>> {
+) -> Result<Page<FoundPost>> {
     let (items, total) = blog.posts(&filter, audience(user.as_ref())).await?;
     Ok(Page {
         items,
@@ -93,13 +129,41 @@ pub async fn list(
     })
 }
 
+pub async fn facets(
+    user: Option<CurrentUser>,
+    State(blog): State<Blog>,
+    ValidQuery(filter): ValidQuery<PostFilter>,
+) -> Result<Success<PostFacets>> {
+    Ok(Success(blog.post_facets(&filter, audience(user.as_ref())).await?))
+}
+
 pub async fn feed(State(blog): State<Blog>, ValidQuery(query): ValidQuery<FeedQuery>) -> Result<Success<Feed>> {
     let posts = blog.feed(query.limit).await?;
     Ok(Success(Feed { posts }))
 }
 
-pub async fn show(user: Option<CurrentUser>, State(blog): State<Blog>, Id(id): Id) -> Result<Success<PostDetail>> {
-    blog.post(id, audience(user.as_ref())).await.map(Success)
+pub async fn show(
+    user: Option<CurrentUser>,
+    State(blog): State<Blog>,
+    Id(id): Id,
+    ValidQuery(query): ValidQuery<DetailQuery>,
+) -> Result<Success<PostDetail>> {
+    blog.post(id, audience(user.as_ref()), query.track).await.map(Success)
+}
+
+pub async fn related(
+    user: Option<CurrentUser>,
+    State(blog): State<Blog>,
+    Id(id): Id,
+    ValidQuery(query): ValidQuery<RelatedQuery>,
+) -> Result<Success<RelatedPosts>> {
+    let posts = blog.related_posts(id, query.limit, audience(user.as_ref())).await?;
+    Ok(Success(RelatedPosts { posts }))
+}
+
+pub async fn visit(State(blog): State<Blog>, Id(id): Id, client: ForwardedFor) -> Result<StatusCode> {
+    blog.visit_post(id, client.address()).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn create(

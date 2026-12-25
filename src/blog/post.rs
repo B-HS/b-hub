@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use garde::Validate;
+use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::{FromRow, MySql, QueryBuilder, types::Json};
 use url::Url;
@@ -8,6 +9,7 @@ use url::Url;
 use super::{Blog, text};
 use crate::{
     error::{AppError, Result},
+    listing::Order,
     time::Timestamp,
 };
 
@@ -17,23 +19,14 @@ const DEFAULT_LIMIT: u32 = 20;
 const MAX_FILTER_TAGS: usize = 10;
 const NO_DRAFT_REVISION: i32 = 0;
 
-macro_rules! select_posts {
-    ($has_draft:literal) => {
-        concat!(
-            "SELECT posts.postId AS post_id, posts.categoryId AS category_id, categories.category AS category_name, \
-             posts.title, posts.description, posts.updated_at, posts.created_at, posts.published_at, posts.views, posts.revision, \
-             posts.isPublished AS is_published, posts.isHide AS is_hide, posts.isNotice AS is_notice, posts.isComment AS is_comment, \
-             (SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('tagId', tags.tagId, 'tag', tags.tag)), JSON_ARRAY()) \
-              FROM post_tags JOIN tags ON tags.tagId = post_tags.tagId WHERE post_tags.postId = posts.postId) AS tags, \
-             (SELECT COUNT(*) FROM comments WHERE comments.postId = posts.postId) AS comment_count, ",
-            $has_draft,
-            " AS has_draft FROM posts LEFT JOIN categories ON categories.categoryId = posts.categoryId"
-        )
-    };
-}
-
-const SELECT_POSTS: &str = select_posts!("FALSE");
-const SELECT_POSTS_WITH_DRAFTS: &str = select_posts!("EXISTS (SELECT 1 FROM post_drafts WHERE post_drafts.post_id = posts.postId)");
+const SELECT_POSTS: &str = "SELECT posts.postId AS post_id, posts.categoryId AS category_id, categories.category AS category_name, \
+     posts.title, posts.description, posts.updated_at, posts.created_at, posts.published_at, posts.views, posts.revision, \
+     posts.isPublished AS is_published, posts.isHide AS is_hide, posts.isNotice AS is_notice, posts.isComment AS is_comment, \
+     (SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('tagId', tags.tagId, 'tag', tags.tag)), JSON_ARRAY()) \
+      FROM post_tags JOIN tags ON tags.tagId = post_tags.tagId WHERE post_tags.postId = posts.postId) AS tags, \
+     (SELECT COUNT(*) FROM comments WHERE comments.postId = posts.postId) AS comment_count";
+const DRAFT_REVISION: &str = "(SELECT post_drafts.revision FROM post_drafts WHERE post_drafts.post_id = posts.postId)";
+const FROM_POSTS: &str = " FROM posts LEFT JOIN categories ON categories.categoryId = posts.categoryId";
 
 /// Who a post is shown to. Only administrators see drafts, scheduled posts and hidden posts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +82,33 @@ enum TagMatch {
     All,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Sort {
+    CreatedAt,
+    PublishedAt,
+    UpdatedAt,
+    Views,
+}
+
+impl Sort {
+    const fn column(self) -> &'static str {
+        match self {
+            Self::CreatedAt => "posts.created_at",
+            Self::PublishedAt => "posts.published_at",
+            Self::UpdatedAt => "posts.updated_at",
+            Self::Views => "posts.views",
+        }
+    }
+}
+
+/// A part of a filter that is chosen again. What was chosen before does not matter while looking for the other choices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Category,
+    Tags,
+}
+
 /// Which posts to list, and which page of them.
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -115,6 +135,10 @@ pub struct PostFilter {
     is_hide: Option<bool>,
     is_notice: Option<bool>,
     status: Option<StatusFilter>,
+    /// Without one, the order depends on the status.
+    sort: Option<Sort>,
+    #[serde(default)]
+    order: Order,
 }
 
 fn first_page() -> u32 {
@@ -139,26 +163,35 @@ impl PostFilter {
         self.keyword.as_deref().map(str::trim).filter(|keyword| !keyword.is_empty())
     }
 
-    fn push_conditions(&self, query: &mut QueryBuilder<MySql>, audience: Audience, now: Timestamp) {
+    /// Whether another tag would take the place of those in the filter, or be added to them.
+    pub fn replaced_tags(&self) -> Option<Choice> {
+        (self.tag_match == TagMatch::Any).then_some(Choice::Tags)
+    }
+
+    /// Begins the conditions of a query with the status alone.
+    pub fn push_status(&self, query: &mut QueryBuilder<MySql>, audience: Audience, now: Timestamp) {
         query.push(" WHERE TRUE");
-        match (audience, self.status) {
-            (Audience::Public, _) => push_status(query, StatusFilter::Published, now),
-            (Audience::Admin, Some(status)) => push_status(query, status, now),
-            (Audience::Admin, None) => {
-                match self.is_published {
-                    Some(true) => {
-                        query.push(" AND posts.isPublished AND posts.published_at <= ").push_bind(now);
-                    }
-                    Some(false) => push_status(query, StatusFilter::Draft, now),
-                    None => {}
-                }
-                if let Some(is_hide) = self.is_hide {
-                    query.push(" AND posts.isHide = ").push_bind(is_hide);
-                }
+        match (audience, self.status, self.is_published) {
+            (Audience::Public, ..) => push_status(query, StatusFilter::Published, now),
+            (Audience::Admin, Some(status), _) => push_status(query, status, now),
+            (Audience::Admin, None, Some(true)) => {
+                query.push(" AND posts.isPublished AND posts.published_at <= ").push_bind(now);
             }
+            (Audience::Admin, None, Some(false)) => push_status(query, StatusFilter::Draft, now),
+            (Audience::Admin, None, None) => {}
+        }
+    }
+
+    /// Keeps the posts that the filter asks for, whatever it says about the replaced part.
+    pub fn push_conditions(&self, query: &mut QueryBuilder<MySql>, audience: Audience, now: Timestamp, replaced: Option<Choice>) {
+        self.push_status(query, audience, now);
+        if let Some(is_hide) = self.is_hide
+            && audience == Audience::Admin
+        {
+            query.push(" AND posts.isHide = ").push_bind(is_hide);
         }
         if let Some(keyword) = self.keyword() {
-            let pattern = format!("%{}%", escape_like(keyword));
+            let pattern = like_pattern(keyword);
             query
                 .push(" AND (posts.title LIKE ")
                 .push_bind(pattern.clone())
@@ -171,10 +204,14 @@ impl PostFilter {
                 .push_bind(pattern)
                 .push("))");
         }
-        if let Some(category_id) = self.category_id {
+        if let Some(category_id) = self.category_id
+            && replaced != Some(Choice::Category)
+        {
             query.push(" AND posts.categoryId = ").push_bind(category_id);
         }
-        self.push_tags(query);
+        if replaced != Some(Choice::Tags) {
+            self.push_tags(query);
+        }
         if let Some(is_notice) = self.is_notice {
             query.push(" AND posts.isNotice = ").push_bind(is_notice);
         }
@@ -199,6 +236,10 @@ impl PostFilter {
     }
 
     fn push_order(&self, query: &mut QueryBuilder<MySql>, audience: Audience) {
+        if let Some(sort) = self.sort {
+            query.push(" ORDER BY ").push(self.order.by(sort.column(), "posts.postId"));
+            return;
+        }
         query.push(match self.status {
             Some(StatusFilter::Draft) if audience == Audience::Admin => " ORDER BY posts.updated_at DESC, posts.postId DESC",
             Some(StatusFilter::Revising) if audience == Audience::Admin => {
@@ -239,6 +280,32 @@ fn escape_like(text: &str) -> String {
     text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")
 }
 
+fn like_pattern(keyword: &str) -> String {
+    format!("%{}%", escape_like(keyword))
+}
+
+/// Begins a query for posts. More columns may follow before [`FROM_POSTS`].
+fn select_posts(audience: Audience) -> QueryBuilder<MySql> {
+    let mut query = QueryBuilder::new(SELECT_POSTS);
+    query.push(", ").push(match audience {
+        Audience::Public => "NULL",
+        Audience::Admin => DRAFT_REVISION,
+    });
+    query.push(" AS draft_revision");
+    query
+}
+
+/// Asks the database where it finds a keyword, because it tells fewer characters apart than a search in the text.
+fn push_places(query: &mut QueryBuilder<MySql>, keyword: &str) {
+    let pattern = like_pattern(keyword);
+    query
+        .push(", posts.title LIKE ")
+        .push_bind(pattern.clone())
+        .push(" AS is_in_title, posts.description LIKE ")
+        .push_bind(pattern)
+        .push(" AS is_in_body");
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PostTag {
@@ -270,7 +337,11 @@ struct PostRow {
     is_comment: bool,
     tags: Json<Vec<PostTag>>,
     comment_count: i64,
-    has_draft: bool,
+    draft_revision: Option<i32>,
+    #[sqlx(default)]
+    is_in_title: bool,
+    #[sqlx(default)]
+    is_in_body: bool,
 }
 
 /// A post in a list. Summaries leave out the text of the post.
@@ -297,6 +368,35 @@ pub struct PostItem {
     reading_minutes: usize,
     comment_count: i64,
     has_draft: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Place {
+    Title,
+    Body,
+    Tag,
+}
+
+/// Where a post has the keyword of a search. The excerpt is always taken from the text of the post, around the keyword if it is
+/// there.
+#[derive(Serialize)]
+struct Match {
+    #[serde(rename = "in")]
+    place: Place,
+    excerpt: String,
+}
+
+/// A post that a filter found.
+#[derive(Serialize)]
+pub struct FoundPost {
+    #[serde(flatten)]
+    item: PostItem,
+    /// Only for those who may change the post.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
+    #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
+    keyword_match: Option<Match>,
 }
 
 #[derive(Serialize)]
@@ -377,7 +477,12 @@ pub struct PostDraft {
     title: String,
     description: String,
     category_id: Option<i32>,
+    category_name: Option<String>,
     tag_ids: Vec<i32>,
+    /// Those that still exist.
+    tags: Vec<PostTag>,
+    images: Vec<PostImage>,
+    reading_minutes: usize,
     is_notice: bool,
     is_hide: bool,
     is_comment: bool,
@@ -404,6 +509,18 @@ impl PostRow {
         !self.is_hide && self.status(now) == PostStatus::Published
     }
 
+    fn find(&self, keyword: &Regex) -> Match {
+        let place = match (self.is_in_title, self.is_in_body) {
+            (true, _) => Place::Title,
+            (false, true) => Place::Body,
+            (false, false) => Place::Tag,
+        };
+        Match {
+            place,
+            excerpt: text::excerpt_around(&self.description, keyword).unwrap_or_else(|| text::excerpt(&self.description)),
+        }
+    }
+
     fn into_item(self, now: Timestamp, view: &View) -> PostItem {
         PostItem {
             status: self.status(now),
@@ -424,7 +541,7 @@ impl PostRow {
             is_comment: self.is_comment,
             tags: sorted(self.tags),
             comment_count: self.comment_count,
-            has_draft: self.has_draft,
+            has_draft: self.draft_revision.is_some(),
         }
     }
 }
@@ -435,13 +552,14 @@ pub fn format_revision(post: i32, draft: Option<i32>) -> String {
 }
 
 impl Blog {
-    pub async fn posts(&self, filter: &PostFilter, audience: Audience) -> Result<(Vec<PostItem>, i64)> {
+    pub async fn posts(&self, filter: &PostFilter, audience: Audience) -> Result<(Vec<FoundPost>, i64)> {
         let now = Timestamp::now();
-        let mut rows = QueryBuilder::new(match audience {
-            Audience::Public => SELECT_POSTS,
-            Audience::Admin => SELECT_POSTS_WITH_DRAFTS,
-        });
-        filter.push_conditions(&mut rows, audience, now);
+        let mut rows = select_posts(audience);
+        if let Some(keyword) = filter.keyword() {
+            push_places(&mut rows, keyword);
+        }
+        rows.push(FROM_POSTS);
+        filter.push_conditions(&mut rows, audience, now, None);
         filter.push_order(&mut rows, audience);
         rows.push(" LIMIT ")
             .push_bind(filter.limit)
@@ -449,18 +567,53 @@ impl Blog {
             .push_bind(u64::from(filter.page - 1) * u64::from(filter.limit));
 
         let mut total = QueryBuilder::new("SELECT COUNT(*) FROM posts");
-        filter.push_conditions(&mut total, audience, now);
+        filter.push_conditions(&mut total, audience, now, None);
 
         let (rows, total) = tokio::try_join!(
             rows.build_query_as::<PostRow>().fetch_all(&self.database),
             total.build_query_scalar().fetch_one(&self.database)
         )?;
-        let items = rows.into_iter().map(|row| row.into_item(now, &filter.view)).collect();
-        Ok((items, total))
+        let keyword = filter.keyword().map(text::finder);
+        let posts = rows.into_iter().map(|row| FoundPost {
+            revision: (audience == Audience::Admin).then(|| format_revision(row.revision, row.draft_revision)),
+            keyword_match: keyword.as_ref().map(|keyword| row.find(keyword)),
+            item: row.into_item(now, &filter.view),
+        });
+        Ok((posts.collect(), total))
     }
 
-    /// Finds a post and counts the view when everyone may see it.
-    pub async fn post(&self, id: i32, audience: Audience) -> Result<PostDetail> {
+    /// Finds the public posts that have the most tags in common with a post, then those of its category, then the latest.
+    pub async fn related_posts(&self, id: i32, limit: u32, audience: Audience) -> Result<Vec<PostItem>> {
+        let now = Timestamp::now();
+        let category_id = sqlx::query_scalar!(
+            "SELECT categoryId FROM posts WHERE postId = ? AND (? OR (isPublished AND NOT isHide AND published_at <= ?))",
+            id,
+            audience == Audience::Admin,
+            now
+        )
+        .fetch_optional(&self.database)
+        .await?
+        .ok_or(AppError::BlogPostNotFound)?;
+
+        let mut query = select_posts(Audience::Public);
+        query.push(FROM_POSTS).push(" WHERE posts.postId <> ").push_bind(id);
+        push_status(&mut query, StatusFilter::Published, now);
+        query
+            .push(
+                " ORDER BY (SELECT COUNT(*) FROM post_tags JOIN post_tags AS wanted ON wanted.tagId = post_tags.tagId \
+                 WHERE post_tags.postId = posts.postId AND wanted.postId = ",
+            )
+            .push_bind(id)
+            .push(") DESC, COALESCE(posts.categoryId = ")
+            .push_bind(category_id)
+            .push(", FALSE) DESC, posts.published_at DESC, posts.postId DESC LIMIT ")
+            .push_bind(limit);
+        let rows: Vec<PostRow> = query.build_query_as().fetch_all(&self.database).await?;
+        Ok(rows.into_iter().map(|row| row.into_item(now, &View::Summary)).collect())
+    }
+
+    /// Finds a post. Unless told otherwise, this counts as a view when everyone may see the post.
+    pub async fn post(&self, id: i32, audience: Audience, is_view: bool) -> Result<PostDetail> {
         let now = Timestamp::now();
         let row = self.post_row(id, audience).await?.ok_or(AppError::BlogPostNotFound)?;
         let public_since = row.published_at.filter(|_| row.is_public(now));
@@ -474,7 +627,7 @@ impl Blog {
             }
         };
         let (images, (prev, next)) = tokio::try_join!(self.post_images(&row.description), adjacent)?;
-        if public_since.is_some() {
+        if is_view && public_since.is_some() {
             self.count_view(id);
         }
         let post = PostWithImages {
@@ -487,10 +640,17 @@ impl Blog {
     pub async fn post_editor(&self, id: i32) -> Result<PostEditor> {
         let draft = sqlx::query!(
             r#"
-            SELECT title, description, category_id, tag_ids AS "tag_ids: Json<Vec<i32>>", is_notice AS "is_notice: bool",
-                   is_hide AS "is_hide: bool", is_comment AS "is_comment: bool", revision, base_revision, saved_at
+            SELECT post_drafts.title AS "title!", post_drafts.description AS "description!", post_drafts.category_id,
+                   categories.category AS "category_name?", post_drafts.tag_ids AS "tag_ids: Json<Vec<i32>>",
+                   (SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('tagId', tags.tagId, 'tag', tags.tag)), JSON_ARRAY())
+                    FROM tags
+                    WHERE tags.tagId MEMBER OF (post_drafts.tag_ids)) AS "tags!: Json<Vec<PostTag>>",
+                   post_drafts.is_notice AS "is_notice!: bool", post_drafts.is_hide AS "is_hide!: bool",
+                   post_drafts.is_comment AS "is_comment!: bool", post_drafts.revision AS "revision!",
+                   post_drafts.base_revision AS "base_revision!", post_drafts.saved_at AS "saved_at!"
             FROM post_drafts
-            WHERE post_id = ?
+            LEFT JOIN categories ON categories.categoryId = post_drafts.category_id
+            WHERE post_drafts.post_id = ?
             "#,
             id
         );
@@ -498,7 +658,10 @@ impl Blog {
             Ok(draft.fetch_optional(&self.database).await?)
         })?;
         let row = row.ok_or(AppError::BlogPostNotFound)?;
-        let images = self.post_images(&row.description).await?;
+        let (images, draft_images) = tokio::try_join!(
+            self.post_images(&row.description),
+            self.post_images(draft.as_ref().map_or("", |draft| &draft.description))
+        )?;
         let post_revision = row.revision;
         Ok(PostEditor {
             revision: format_revision(post_revision, draft.as_ref().map(|draft| draft.revision)),
@@ -508,9 +671,13 @@ impl Blog {
             },
             draft: draft.map(|draft| PostDraft {
                 title: draft.title,
+                reading_minutes: text::reading_minutes(&draft.description),
                 description: draft.description,
                 category_id: draft.category_id,
+                category_name: draft.category_name,
                 tag_ids: draft.tag_ids.map_or(Vec::new(), |tag_ids| tag_ids.0),
+                tags: sorted(draft.tags),
+                images: draft_images,
                 is_notice: draft.is_notice,
                 is_hide: draft.is_hide,
                 is_comment: draft.is_comment,
@@ -605,11 +772,8 @@ impl Blog {
     }
 
     async fn post_row(&self, id: i32, audience: Audience) -> Result<Option<PostRow>> {
-        let mut query = QueryBuilder::new(match audience {
-            Audience::Public => SELECT_POSTS,
-            Audience::Admin => SELECT_POSTS_WITH_DRAFTS,
-        });
-        query.push(" WHERE posts.postId = ").push_bind(id);
+        let mut query = select_posts(audience);
+        query.push(FROM_POSTS).push(" WHERE posts.postId = ").push_bind(id);
         Ok(query.build_query_as().fetch_optional(&self.database).await?)
     }
 
@@ -692,6 +856,22 @@ impl Blog {
         Ok(sized.collect())
     }
 
+    /// Counts a visit to a public post, unless the visitor has just been there.
+    pub async fn visit_post(&self, id: i32, visitor: &str) -> Result<()> {
+        sqlx::query_scalar!(
+            "SELECT postId FROM posts WHERE postId = ? AND isPublished AND NOT isHide AND published_at <= ?",
+            id,
+            Timestamp::now()
+        )
+        .fetch_optional(&self.database)
+        .await?
+        .ok_or(AppError::BlogPostNotFound)?;
+        if self.visits.entry((id, visitor.to_owned())).or_insert(()).is_fresh() {
+            self.count_view(id);
+        }
+        Ok(())
+    }
+
     fn count_view(&self, id: i32) {
         let database = self.database.clone();
         self.background.write("post view", async move {
@@ -746,6 +926,78 @@ mod tests {
         for url in ["https://img.example.test/", "https://other.example.test/a.webp", "/a.webp", ""] {
             assert_eq!(storage_key(url, public_url), None, "{url}");
         }
+    }
+
+    fn read(filter: &str) -> PostFilter {
+        let address = format!("/posts?{filter}").parse().unwrap();
+        axum::extract::Query::try_from_uri(&address).unwrap().0
+    }
+
+    fn sql(write: impl Fn(&mut QueryBuilder<MySql>)) -> String {
+        let mut query = QueryBuilder::new("");
+        write(&mut query);
+        query.into_sql().as_str().to_owned()
+    }
+
+    #[test]
+    fn combines_the_conditions_of_a_filter() {
+        const PUBLIC: &str = " WHERE TRUE AND posts.isPublished = TRUE AND posts.isHide = FALSE AND posts.published_at <= ?";
+        const CATEGORY: &str = " AND posts.categoryId = ?";
+        const TAGS: &str = " AND (SELECT COUNT(*) FROM post_tags WHERE post_tags.postId = posts.postId AND post_tags.tagId IN (?, ?)) >= ?";
+        const REST: &str = " AND posts.isNotice = ?";
+        let now = Timestamp::now();
+        let conditions = |filter: &str, audience, replaced| sql(|query| read(filter).push_conditions(query, audience, now, replaced));
+
+        let filter = "status=draft&isHide=true&categoryId=1&tagIds=1,2&isNotice=true";
+        for (replaced, expected) in [
+            (None, [CATEGORY, TAGS, REST].concat()),
+            (Some(Choice::Category), [TAGS, REST].concat()),
+            (Some(Choice::Tags), [CATEGORY, REST].concat()),
+        ] {
+            assert_eq!(conditions(filter, Audience::Public, replaced), format!("{PUBLIC}{expected}"));
+            assert_eq!(
+                conditions(filter, Audience::Admin, replaced),
+                format!(" WHERE TRUE AND posts.isPublished = FALSE AND posts.isHide = ?{expected}")
+            );
+        }
+        assert_eq!(conditions("", Audience::Admin, None), " WHERE TRUE");
+        assert_eq!(
+            conditions("isHide=false", Audience::Admin, None),
+            " WHERE TRUE AND posts.isHide = ?"
+        );
+        assert_eq!(
+            conditions("isPublished=false&status=all", Audience::Admin, None),
+            " WHERE TRUE",
+            "the status is the newer of the two"
+        );
+        assert_eq!(read("").replaced_tags(), Some(Choice::Tags));
+        assert_eq!(read("tagMatch=all").replaced_tags(), None);
+    }
+
+    #[test]
+    fn sorts_only_as_it_is_asked_to() {
+        let order = |filter: &str, audience| sql(|query| read(filter).push_order(query, audience));
+        for (filter, column) in [
+            ("sort=createdAt", "posts.created_at DESC"),
+            ("sort=publishedAt&order=asc", "posts.published_at ASC"),
+            ("sort=updatedAt&order=desc&status=draft", "posts.updated_at DESC"),
+            ("sort=views&order=asc&status=revising", "posts.views ASC"),
+        ] {
+            let direction = column.split_once(' ').unwrap().1;
+            for audience in [Audience::Public, Audience::Admin] {
+                assert_eq!(order(filter, audience), format!(" ORDER BY {column}, posts.postId {direction}"));
+            }
+        }
+        for filter in ["", "order=asc"] {
+            assert_eq!(
+                order(filter, Audience::Admin),
+                " ORDER BY posts.published_at DESC, posts.postId DESC"
+            );
+        }
+        assert_eq!(
+            order("status=draft", Audience::Admin),
+            " ORDER BY posts.updated_at DESC, posts.postId DESC"
+        );
     }
 
     #[test]
