@@ -4,6 +4,8 @@ const GUARD_FIRST = { status: 401, reason: '가드가 본문 검증보다 먼저
 const JSON_HEADERS = { 'content-type': 'application/json' }
 const MAX_NAME_LENGTH = 255
 const LOOKS_FIRST = { count: 1, reason: '같은 이름이 있는지 먼저 찾는다' }
+const TRIMS_NAMES = { status: 200, reason: '이름의 앞뒤 공백을 지운다' }
+const REFUSES_SPACES = { status: 400, reason: '공백만 있는 이름은 빈 이름이다' }
 
 const createWriteCases = (path: string, field: string): CompareCase[] => [
     { name: `${field} 비로그인`, request: { method: 'POST', path, json: { [field]: '새 항목' } } },
@@ -34,6 +36,12 @@ const createWriteCases = (path: string, field: string): CompareCase[] => [
     },
 ]
 
+/** The original keeps the spaces, so these come after the lists. */
+const createSpaceCases = (path: string, field: string): CompareCase[] => [
+    { name: `${field} 앞뒤 공백`, request: { method: 'POST', path, json: { [field]: ' 공백 ' }, actor: 'admin' }, intended: TRIMS_NAMES },
+    { name: `${field} 공백만`, request: { method: 'POST', path, json: { [field]: '  ' }, actor: 'admin' }, intended: REFUSES_SPACES },
+]
+
 export const blogTaxonomySuite: CompareSuite = {
     name: 'blog-taxonomy',
     cases: [
@@ -50,5 +58,7 @@ export const blogTaxonomySuite: CompareSuite = {
         ...createWriteCases('/api/blog/tags', 'tag'),
         { name: '생성 뒤 카테고리 목록', request: { path: '/api/blog/categories' } },
         { name: '생성 뒤 태그 목록', request: { path: '/api/blog/tags', actor: 'admin' } },
+        ...createSpaceCases('/api/blog/categories', 'category'),
+        ...createSpaceCases('/api/blog/tags', 'tag'),
     ],
 }
