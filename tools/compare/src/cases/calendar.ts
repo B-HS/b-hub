@@ -30,7 +30,16 @@ const REPEATING: Normalizer[] = [
     { pattern: /(?<=")\d{8}T\d{6}(?=\\?")/g, label: 'exception' },
     { pattern: /(?<=W\/\\*")[0-9a-f]{32}/g, label: 'version' },
 ]
-const COMPLETE_EVENT = ['created', 'lastModified', 'sequence', 'groupId'].map((field) => `body.data.${field}`)
+const COMPLETE_EVENT = ['created', 'lastModified', 'createdAt', 'updatedAt', 'sequence', 'groupId']
+const COMPLETE_SUBSCRIPTION = ['token', 'icsToken', 'name', 'caldavUrl', 'icsUrl', 'isActive', 'lastAccessedAt', 'createdAt']
+const NEW_FIELDS = [...COMPLETE_EVENT, ...COMPLETE_SUBSCRIPTION, 'eventCount'].map((field) => `body.data.${field}`)
+const LONGEST_LIST = 40
+/** Fields that only the new hub has in every item of a list. */
+const createAdditions = (...fields: string[]) =>
+    Array.from({ length: LONGEST_LIST }, (_, index) => fields.map((field) => `body.data[${index}].${field}`)).flat()
+const READS_TIMEZONE = { count: 1, reason: '제외한 회차를 찾으려고 사용자의 시간대를 읽는다' }
+const LOCKS_CALENDAR = { count: 3, reason: '한 사용자의 변경을 차례로 처리하려고 사용자의 행을 잠그고, 그 안에서 일정과 그룹을 다시 읽는다' }
+const WITHOUT_EXCEPTIONS = { status: 200, reason: '제외한 회차를 주지 않는다' }
 
 const send = (
     name: string,
@@ -43,9 +52,17 @@ const send = (
     name,
     request: { method, path, ...(json === undefined ? {} : { json }), ...(actor ? { actor } : {}), ...extra },
     normalize: RANDOM,
-    additions: COMPLETE_EVENT,
+    additions: NEW_FIELDS,
+    ...(method === 'GET' ? {} : { extraStatements: LOCKS_CALENDAR }),
 })
 const get = (name: string, path: string, actor: Actor | undefined = 'user') => send(name, 'GET', path, undefined, actor)
+/** The repeating event of the sample data has an exception on 7 May, which the original still lists. */
+const list = (name: string, path: string, hasException = false): CompareCase => ({
+    ...get(name, path),
+    additions: createAdditions('occurrenceId', 'occurrenceDate', 'createdAt', 'updatedAt'),
+    extraStatements: READS_TIMEZONE,
+    ...(hasException ? { intended: WITHOUT_EXCEPTIONS } : {}),
+})
 const anonymous = (method: string, path: string, json?: unknown): CompareCase => ({
     name: `${method} ${path} 비로그인`,
     request: { method, path, ...(json === undefined ? {} : { json }) },
@@ -54,6 +71,7 @@ const dav = (name: string, method: string, path: string, body?: string, headers:
     name,
     request: { method, path, ...(body === undefined ? {} : { body }), headers },
     normalize: [...RANDOM, ...REPEATING],
+    ...(['PUT', 'DELETE'].includes(method) ? { extraStatements: LOCKS_CALENDAR } : {}),
 })
 
 const NEW_EVENT = { summary: '새 일정', dtstart: '2026-07-01T10:00:00Z', dtend: '2026-07-01T11:00:00Z' }
@@ -131,6 +149,8 @@ const PRECISE_LOG = { ignoredTables: ['log_events'] }
 const EXCEPTIONS_KEPT = { ignoredTables: ['calendar_event'] }
 const basic = (password: string) => ({ authorization: `Basic ${btoa(`user:${password}`)}` })
 
+const HAS_EXCEPTION = new Set(['startDate=2026-05-01&endDate=2026-05-31', 'startDate=2026-01-01&endDate=2027-01-01'])
+
 const readCases = [
     ...(
         [
@@ -154,7 +174,7 @@ const readCases = [
     ).map(([method, path, json]) => anonymous(method, path, json)),
     { ...anonymous('POST', EVENTS, { summary: 1 }), name: '일정 만들기 비로그인 잘못된 본문', intended: GUARD_FIRST },
     ...['year=2026&month=4', 'year=2026&month=5', 'year=2026&month=0', 'year=2026&month=12', 'year=26&month=1', 'month=1'].map((query) =>
-        get(`달 ${query}`, `${EVENTS}?${query}`),
+        list(`달 ${query}`, `${EVENTS}?${query}`, query.endsWith('month=4')),
     ),
     ...[
         'startDate=2026-05-01&endDate=2026-05-31',
@@ -166,12 +186,12 @@ const readCases = [
         'startDate=2026-05-02&endDate=2026-05-01',
         'startDate=2026-5-2&endDate=2026-05-01x',
         'startDate=2026-05-01',
-    ].map((query) => get(`기간 ${query}`, `${EVENTS}/range?${query}`)),
+    ].map((query) => list(`기간 ${query}`, `${EVENTS}/range?${query}`, HAS_EXCEPTION.has(query))),
     get('일정 상세', `${EVENTS}/detail/meeting-1@b-calendar`),
     get('일정 상세 짧은 식별자', `${EVENTS}/detail/weekly-3`),
     get('일정 상세 종일', `${EVENTS}/detail/holiday-2`),
     get('일정 상세 남의 것', `${EVENTS}/detail/admin-5`),
-    get('그룹 목록', GROUPS),
+    { ...get('그룹 목록', GROUPS), additions: createAdditions('eventCount') },
     get('그룹 없음', GROUPS, 'other'),
     get('구독', SUBSCRIPTION),
     get('구독 없음', SUBSCRIPTION, 'other'),
@@ -298,9 +318,26 @@ const writeCases = [
     { ...dav('PUT 모르는 토큰', 'PUT', '/caldav/unknown/default/a.ics', ICS_EVENT), ...PRECISE_LOG },
     dav('CalDAV 지우기', 'DELETE', `${CALDAV}/default/day.ics`),
     dav('CalDAV 없는 일정 지우기', 'DELETE', `${CALDAV}/none.ics`),
-    send('그룹 만들기', 'POST', GROUPS, { name: '새 그룹', color: 'red' }),
-    send('그룹 만들기 빈 이름', 'POST', GROUPS, { name: '', color: 'red' }),
-    send('그룹 바꾸기', 'PATCH', `${GROUPS}/compare-group-work`, { name: '일', color: 'black', sortOrder: 5, isVisible: false }),
+    {
+        ...dav(
+            'PUT 색이 있는 일정',
+            'PUT',
+            `${CALDAV}/default/meeting-1.ics`,
+            createIcs(['UID:meeting-1@b-calendar', 'SUMMARY:고친 회의', 'DTSTART:20260504T010000Z', 'DTEND:20260504T023000Z']),
+        ),
+        intended: { status: 204, reason: '그룹처럼 색도 저장된 값을 유지한다' },
+    },
+    { ...send('그룹 만들기', 'POST', GROUPS, { name: '새 그룹', color: 'bg-red-500' }), intended: { status: 201, reason: '맨 뒤에 만든다' } },
+    {
+        ...send('그룹 만들기 모르는 색', 'POST', GROUPS, { name: '새 그룹', color: 'red' }),
+        intended: { status: 400, reason: '정해진 색과 여섯 자리 색만 받는다' },
+    },
+    send('그룹 만들기 빈 이름', 'POST', GROUPS, { name: '', color: 'bg-red-500' }),
+    send('그룹 바꾸기', 'PATCH', `${GROUPS}/compare-group-work`, { name: '일', color: '#123456', sortOrder: 5, isVisible: false }),
+    {
+        ...send('그룹 바꾸기 모르는 색', 'PATCH', `${GROUPS}/compare-group-work`, { color: 'black' }),
+        intended: { status: 400, reason: '정해진 색과 여섯 자리 색만 받는다' },
+    },
     send('그룹 바꾸기 없음', 'PATCH', `${GROUPS}/compare-group-admin`, { name: 'a' }),
     send('일정 있는 그룹 지우기', 'DELETE', `${GROUPS}/compare-group-work`),
     send('빈 그룹 지우기', 'DELETE', `${GROUPS}/compare-group-home`),
