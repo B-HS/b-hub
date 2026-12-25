@@ -3,8 +3,15 @@ use std::time::Duration;
 use chrono::TimeDelta;
 use futures_util::{StreamExt, stream};
 use sqlx::QueryBuilder;
+use tokio::time::Instant;
 
-use super::{Drive, tiers::Tiers};
+use super::{
+    Drive,
+    folder::CONCURRENT_FILES,
+    push_list,
+    status::ABANDONED,
+    tiers::{MAX_OBJECT_BYTES, StoredFile, Tiers},
+};
 use crate::{
     error::{AppError, Result},
     time::Timestamp,
@@ -12,137 +19,209 @@ use crate::{
 
 const UNUSED_AFTER: TimeDelta = TimeDelta::days(30);
 const POPULAR_ACCESSES: i32 = 5;
-const MAX_PROMOTED_BYTES: i64 = 100 * 1024 * 1024;
 const EVICTION_BATCH: u32 = 500;
 const PROMOTION_BATCH: u32 = 50;
-const CONCURRENT_DELETIONS: usize = 8;
+const CLEANING_BATCH: u32 = 500;
 /// Large files take a while to copy, but a stalled copy must not block the others.
 const COPY_TIMEOUT: Duration = Duration::from_mins(5);
 
 impl Drive {
-    /// Frees object storage from files that nobody opened lately and that are on Google Drive as well.
+    /// Frees object storage from files that nobody opened lately and that are on Google Drive as well. Public files stay, because
+    /// their addresses lead there.
     pub async fn evict_unused(&self) -> Result<usize> {
         let unused_since = Timestamp::now() - UNUSED_AFTER;
-        let rows = sqlx::query!(
-            "
-            SELECT id, s3_key, storage_tiers
+        let files = sqlx::query_as!(
+            StoredFile,
+            r#"
+            SELECT id, user_id, s3_key, mime_type, size_bytes, is_public AS "is_public: bool", storage_tiers,
+                   gdrive_file_id AS google_drive_id, upload_token, updated_at
             FROM cloud_assets
             WHERE storage_tiers LIKE '%L1%' AND gdrive_file_id IS NOT NULL AND COALESCE(last_viewed_at, created_at) < ?
+              AND is_public = FALSE
             LIMIT ?
-            ",
+            "#,
             unused_since,
             EVICTION_BATCH
         )
         .fetch_all(&self.database)
         .await?;
-        let evicted: Vec<i32> = stream::iter(rows)
-            .filter(|row| std::future::ready(Tiers::parse(&row.storage_tiers).google_drive))
-            .map(async |row| match self.storage.delete(&row.s3_key).await {
-                Ok(()) => Some(row.id),
-                Err(error) => {
-                    tracing::warn!(%error, id = row.id, "a file could not be evicted");
-                    None
-                }
+        let evictions = stream::iter(files)
+            .filter(|file| std::future::ready(Tiers::parse(&file.storage_tiers).google_drive))
+            .map(async |file| {
+                let (drive, id) = (self.clone(), file.id);
+                // A file must not stay half evicted when the job is broken off.
+                let eviction = self
+                    .background
+                    .complete(async move { drive.evict(&file, unused_since).await })
+                    .await;
+                eviction.unwrap_or_else(|error| {
+                    tracing::warn!(%error, id, "a file could not be evicted");
+                    false
+                })
             })
-            .buffer_unordered(CONCURRENT_DELETIONS)
-            .filter_map(std::future::ready)
-            .collect()
-            .await;
-        if evicted.is_empty() {
-            return Ok(0);
-        }
+            .buffer_unordered(CONCURRENT_FILES)
+            .filter(|is_evicted| std::future::ready(*is_evicted));
+        Ok(evictions.count().await)
+    }
 
-        let mut transaction = self.database.begin().await?;
-        let mut query = QueryBuilder::new("UPDATE cloud_assets SET storage_tiers = 'L3', updated_at = ");
-        query.push_bind(Timestamp::now()).push(" WHERE id IN (");
-        let mut ids = query.separated(", ");
-        for id in &evicted {
-            ids.push_bind(id);
+    /// Leaves a file to Google Drive alone. Returns `false` when it has changed, was opened meanwhile or could not be deleted.
+    async fn evict(&self, file: &StoredFile, unused_since: Timestamp) -> Result<bool> {
+        // Whoever publishes the file from now on copies it from Google Drive. The new key keeps that copy from being deleted here.
+        let s3_key = file.new_key();
+        let released = sqlx::query!(
+            "
+            UPDATE cloud_assets
+            SET s3_key = ?, storage_tiers = 'L3'
+            WHERE id = ? AND s3_key = ? AND storage_tiers = ? AND is_public = FALSE AND COALESCE(last_viewed_at, created_at) < ?
+            ",
+            s3_key,
+            file.id,
+            file.s3_key,
+            file.storage_tiers,
+            unused_since
+        )
+        .execute(&self.database)
+        .await?;
+        if released.rows_affected() == 0 {
+            return Ok(false);
         }
-        query.push(")").build().execute(&mut *transaction).await?;
+        match self.empty_key(&file.s3_key).await {
+            Ok(true) => {}
+            Ok(false) => {
+                let restored = sqlx::query!(
+                    "UPDATE cloud_assets SET s3_key = ?, storage_tiers = ? WHERE id = ? AND s3_key = ? AND storage_tiers = 'L3'",
+                    file.s3_key,
+                    file.storage_tiers,
+                    file.id,
+                    s3_key
+                )
+                .execute(&self.database)
+                .await?;
+                if restored.rows_affected() == 0 {
+                    tracing::error!(id = file.id, s3_key = file.s3_key, "an object without a record is left");
+                }
+                return Ok(false);
+            }
+            // A record of a file that is gone would do more harm than a private file without a record.
+            Err(error) => tracing::error!(%error, id = file.id, s3_key = file.s3_key, "an object without a record may be left"),
+        }
+        let reason = format!("{}일 미접근", UNUSED_AFTER.num_days());
+        self.record_move(file.id, "evict_l1", "L1", "L3", &reason).await?;
+        Ok(true)
+    }
 
-        let mut query = QueryBuilder::new("INSERT INTO storage_lifecycle_logs (asset_id, action, from_tier, to_tier, reason) ");
-        query.push_values(&evicted, |mut row, id| {
-            row.push_bind(id)
-                .push("'evict_l1', 'L1', 'L3'")
-                .push_bind(format!("{}일 미접근", UNUSED_AFTER.num_days()));
-        });
-        query.build().execute(&mut *transaction).await?;
-        transaction.commit().await?;
-        Ok(evicted.len())
+    async fn record_move(&self, id: i32, action: &str, from: &str, to: &str, reason: &str) -> sqlx::Result<()> {
+        sqlx::query!(
+            "INSERT INTO storage_lifecycle_logs (asset_id, action, from_tier, to_tier, reason) VALUES (?, ?, ?, ?, ?)",
+            id,
+            action,
+            from,
+            to,
+            reason
+        )
+        .execute(&self.database)
+        .await
+        .map(drop)
     }
 
     /// Copies files that are opened often from Google Drive to the faster object storage.
     pub async fn promote_popular(&self) -> Result<usize> {
         let viewed_since = Timestamp::now() - UNUSED_AFTER;
-        let rows = sqlx::query!(
+        let files = sqlx::query_as!(
+            StoredFile,
             r#"
-            SELECT id, s3_key, gdrive_file_id AS "google_drive_id!", storage_tiers, mime_type
+            SELECT id, user_id, s3_key, mime_type, size_bytes, is_public AS "is_public: bool", storage_tiers,
+                   gdrive_file_id AS google_drive_id, upload_token, updated_at
             FROM cloud_assets
             WHERE storage_tiers NOT LIKE '%L1%' AND gdrive_file_id IS NOT NULL AND access_count >= ? AND size_bytes <= ?
-              AND last_viewed_at >= ?
+              AND last_viewed_at >= ? AND upload_status = 'ready'
             LIMIT ?
             "#,
             POPULAR_ACCESSES,
-            MAX_PROMOTED_BYTES,
+            MAX_OBJECT_BYTES,
             viewed_since,
             PROMOTION_BATCH
         )
         .fetch_all(&self.database)
         .await?;
 
+        let reason = format!("accessCount >= {POPULAR_ACCESSES}");
         let mut promoted = 0;
-        for row in rows {
-            let copy = tokio::time::timeout(
-                COPY_TIMEOUT,
-                self.copy_to_storage(&row.google_drive_id, &row.s3_key, &row.mime_type),
-            );
-            match copy.await {
-                Ok(Ok(true)) => {}
-                Ok(Ok(false)) => return Ok(promoted),
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, id = row.id, "a file could not be promoted");
-                    continue;
-                }
-                Err(_) => {
-                    tracing::warn!(id = row.id, "copying a file took too long");
-                    continue;
-                }
+        for file in files {
+            match self.promote(&file, &reason, Instant::now() + COPY_TIMEOUT).await {
+                Ok(true) => promoted += 1,
+                Ok(false) => break,
+                Err(error) => tracing::warn!(%error, id = file.id, "a file could not be promoted"),
             }
-            let tiers = if Tiers::parse(&row.storage_tiers).google_drive {
-                "L1,L3"
-            } else {
-                "L1"
-            };
-            sqlx::query!(
-                "UPDATE cloud_assets SET storage_tiers = ?, updated_at = ? WHERE id = ?",
-                tiers,
-                Timestamp::now(),
-                row.id
-            )
-            .execute(&self.database)
-            .await?;
-            sqlx::query!(
-                "INSERT INTO storage_lifecycle_logs (asset_id, action, from_tier, to_tier, reason) VALUES (?, 'promote_l1', ?, ?, ?)",
-                row.id,
-                row.storage_tiers,
-                tiers,
-                format!("accessCount >= {POPULAR_ACCESSES}")
-            )
-            .execute(&self.database)
-            .await?;
-            promoted += 1;
         }
         Ok(promoted)
     }
 
-    /// Returns whether a drive to copy from is connected.
-    async fn copy_to_storage(&self, google_drive_id: &str, s3_key: &str, mime_type: &str) -> Result<bool> {
-        let Some(file) = self.google_drive.open(google_drive_id).await? else {
+    /// Copies a file from Google Drive to object storage. Returns `false` when there is no drive to copy from.
+    pub(super) async fn promote(&self, file: &StoredFile, reason: &str, deadline: Instant) -> Result<bool> {
+        let Some(google_drive_id) = &file.google_drive_id else {
             return Ok(false);
         };
-        let content = file.bytes().await.map_err(|error| AppError::InternalError(error.into()))?;
-        self.storage.upload(s3_key, content, mime_type).await?;
+        let copy = async {
+            let Some(content) = self.google_drive.open(google_drive_id).await? else {
+                return Ok(false);
+            };
+            self.storage.upload_response(&file.s3_key, content, &file.mime_type).await?;
+            Ok::<_, AppError>(true)
+        };
+        let Ok(is_copied) = tokio::time::timeout_at(deadline, copy).await else {
+            tracing::warn!(id = file.id, "copying a file took too long");
+            return Err(AppError::DriveL3DownloadFailed);
+        };
+        if !is_copied? {
+            return Ok(false);
+        }
+
+        let tiers = if Tiers::parse(&file.storage_tiers).google_drive {
+            "L1,L3"
+        } else {
+            "L1"
+        };
+        let updated = sqlx::query!(
+            "UPDATE cloud_assets SET storage_tiers = ? WHERE id = ? AND s3_key = ?",
+            tiers,
+            file.id,
+            file.s3_key
+        )
+        .execute(&self.database)
+        .await?;
+        if updated.rows_affected() == 0 {
+            self.storage.delete_quietly(&file.s3_key).await;
+            return Ok(true);
+        }
+        self.record_move(file.id, "promote_l1", &file.storage_tiers, tiers, reason).await?;
         Ok(true)
+    }
+
+    /// Deletes what is left of uploads that broke off.
+    pub async fn clean_uploads(&self) -> Result<usize> {
+        // From here on, nothing that is about to be deleted can finish any more.
+        let mut query = QueryBuilder::new("UPDATE cloud_assets SET upload_token = NULL WHERE upload_token IS NOT NULL AND ");
+        query.push(ABANDONED).build().execute(&self.database).await?;
+
+        let mut query = QueryBuilder::new("SELECT id, s3_key, gdrive_file_id FROM cloud_assets WHERE upload_token IS NULL AND ");
+        query.push(ABANDONED).push(" ORDER BY id LIMIT ").push_bind(CLEANING_BATCH);
+        let rows: Vec<(i32, String, Option<String>)> = query.build_query_as().fetch_all(&self.database).await?;
+        let cleaned: Vec<i32> = stream::iter(rows)
+            .map(async |(id, s3_key, google_drive_id)| {
+                let deleted = self.delete_stored(&s3_key, google_drive_id.as_deref()).await;
+                deleted.is_ok().then_some(id)
+            })
+            .buffer_unordered(CONCURRENT_FILES)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
+        if cleaned.is_empty() {
+            return Ok(0);
+        }
+        let mut query = QueryBuilder::new("DELETE FROM cloud_assets WHERE id IN ");
+        push_list(&mut query, &cleaned);
+        query.build().execute(&self.database).await?;
+        Ok(cleaned.len())
     }
 }

@@ -45,6 +45,10 @@ export type UpstreamFixture = {
     body: string | Uint8Array<ArrayBuffer>
     /** Keeps the answer back until this is done, so that something else can happen in the meantime. */
     hold?: () => Promise<void>
+    /** Keeps the request waiting, so that others can overtake it. */
+    delayMs?: number
+    /** Whether the storage does what it was asked to before it answers like this, as when its own answer gets lost. */
+    isCarriedOut?: boolean
 }
 
 export type MongoSeed = Record<string, Record<string, unknown>[]>
