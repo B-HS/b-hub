@@ -71,7 +71,6 @@ impl Spotify {
     }
 
     /// Whether accounts can be connected.
-    #[allow(dead_code, reason = "the overview of a user uses it")]
     pub fn is_configured(&self) -> bool {
         self.credentials.is_some()
     }

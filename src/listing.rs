@@ -12,17 +12,14 @@ use crate::{
 };
 
 /// Lists of records may allow more, because they are read in bulk.
-#[allow(dead_code, reason = "the lists of the administration use it")]
 pub const MAX_LIMIT: u32 = 100;
 const DEFAULT_LIMIT: u32 = 20;
 
 /// The page that requests ask for unless they name one.
-#[allow(dead_code, reason = "the lists of the administration use it")]
 pub const fn first_page() -> u32 {
     1
 }
 
-#[allow(dead_code, reason = "the lists of the administration use it")]
 pub const fn default_limit() -> u32 {
     DEFAULT_LIMIT
 }
@@ -35,7 +32,6 @@ pub struct Paging {
 }
 
 impl Paging {
-    #[allow(dead_code, reason = "the lists of the administration use it")]
     pub const fn new(page: u32, limit: u32) -> Self {
         Self { page, size: limit }
     }
@@ -48,7 +44,6 @@ impl Paging {
 /// The direction in which a list is sorted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[allow(dead_code, reason = "the lists of the administration use it")]
 pub enum Order {
     Asc,
     #[default]
@@ -59,7 +54,6 @@ impl Order {
     /// Sorts by a column. Rows that are equal in it are sorted by their id, so that none moves to another page.
     ///
     /// Columns are only taken from the code, never from a request.
-    #[allow(dead_code, reason = "the lists of the administration use it")]
     pub fn by(self, column: &'static str, id: &'static str) -> String {
         let direction = match self {
             Self::Asc => "ASC",
@@ -155,7 +149,6 @@ impl<'a> Conditions<'a> {
     }
 
     /// Finds a value in a column that keeps several of them, separated by commas.
-    #[allow(dead_code, reason = "the lists of the administration use it")]
     pub fn in_set(&mut self, column: &str, value: Option<&str>) {
         if let Some(value) = value {
             self.begin()
@@ -246,7 +239,6 @@ impl Listing<'_> {
     }
 
     /// Fetches one page as endpoints answer with it.
-    #[allow(dead_code, reason = "the lists of the administration use it")]
     pub async fn page<T>(&self, database: &MySqlPool, paging: Paging, filter: impl Fn(&mut Conditions<'_>)) -> sqlx::Result<Page<T>>
     where
         T: for<'r> FromRow<'r, MySqlRow> + Send + Unpin,

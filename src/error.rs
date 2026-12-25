@@ -49,7 +49,6 @@ pub enum AppError {
     RateLimitExceeded,
     #[error("발급할 수 있는 개수를 초과했습니다")]
     #[strum(props(status = 400))]
-    #[allow(dead_code, reason = "the endpoints that issue credentials use it")]
     CredentialLimitExceeded,
     #[error("마지막 관리자는 삭제할 수 없습니다")]
     #[strum(props(status = 409))]
@@ -66,19 +65,15 @@ pub enum AppError {
     BlogCategoryNotFound,
     #[error("같은 이름의 카테고리가 이미 있습니다")]
     #[strum(props(status = 409))]
-    #[allow(dead_code, reason = "the administration of the blog uses it")]
     BlogCategoryDuplicate,
     #[error("글이 있는 카테고리는 삭제할 수 없습니다")]
     #[strum(props(status = 409))]
-    #[allow(dead_code, reason = "the administration of the blog uses it")]
     BlogCategoryHasPosts,
     #[error("같은 이름의 태그가 이미 있습니다")]
     #[strum(props(status = 409))]
-    #[allow(dead_code, reason = "the administration of the blog uses it")]
     BlogTagDuplicate,
     #[error("사용 중인 이미지는 삭제할 수 없습니다")]
     #[strum(props(status = 409))]
-    #[allow(dead_code, reason = "the administration of the blog uses it")]
     BlogImageInUse,
     #[error("댓글을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
@@ -130,7 +125,6 @@ pub enum AppError {
     AiProviderNotFound,
     #[error("다시 인증해야 하는 AI 연결은 켤 수 없습니다")]
     #[strum(props(status = 409))]
-    #[allow(dead_code, reason = "the administration of AI connections uses it")]
     AiProviderNeedsReauth,
     #[error("AI 프로바이더 자격증명이 유효하지 않습니다")]
     #[strum(props(status = 401))]
@@ -243,7 +237,6 @@ pub enum AppError {
     MailAccountNotFound,
     #[error("사용이 중지된 메일 계정입니다")]
     #[strum(props(status = 409))]
-    #[allow(dead_code, reason = "sending and synchronizing mail use it")]
     MailAccountInactive,
     #[error("메일 계정 등록 한도를 초과했습니다")]
     #[strum(props(status = 400))]
@@ -297,11 +290,9 @@ pub enum AppError {
     ResumeNotFound,
     #[error("다른 곳에서 이력서가 바뀌었습니다")]
     #[strum(props(status = 409))]
-    #[allow(dead_code, reason = "saving resumes uses it")]
     ResumeConflict,
     #[error("사이트에 표시 중인 이력서입니다")]
     #[strum(props(status = 409))]
-    #[allow(dead_code, reason = "the administration of resumes uses it")]
     ResumeShownOnSite,
 
     #[error("로그 이벤트를 찾을 수 없습니다")]
@@ -384,7 +375,6 @@ impl InvalidField {
 /// The file that the user already has instead of the one they sent.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code, reason = "preparing uploads uses it")]
 pub struct ExistingFile {
     pub asset_id: i32,
     pub original_name: String,
