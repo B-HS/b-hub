@@ -18,6 +18,17 @@ const COUNTED_FIRST = { status: 400, reason: '요청 한도를 본문 검증보�
 const NOTHING_TO_CHANGE = { status: 200, reason: '바꿀 것이 없으면 그대로 성공' }
 const SAVED_LOGIN = { status: 200, reason: '로그인 실패를 메일 서버 오류로 통일' }
 
+/** What the new hub adds to answers. */
+const LIMITED = ['header x-ratelimit-limit', 'header x-ratelimit-remaining']
+const OUTCOME: Partial<CompareCase> = { additions: ['body.data.updatedIds', 'body.data.remoteFailedIds'] }
+const HISTORY: Partial<CompareCase> = { additions: LIMITED }
+const SYNCHRONIZED = 'body.data.isSkipped'
+const TESTED: Partial<CompareCase> = { additions: [...LIMITED, 'body.data.imap', 'body.data.smtp'] }
+const STATUS: Partial<CompareCase> = { additions: ['errorMessage', 'folderId', 'lastBatchAt', 'hasMore'].map((name) => `body.data.${name}`) }
+const CONNECTION: Partial<CompareCase> = { additions: ['body.data.connection'] }
+/** MySQL leaves most messages of an account behind when it deletes them by itself. */
+export const DELETES_CONTENTS = { count: 4, reason: '계정을 잠그고, 첨부의 저장소 키를 모으고, 메일과 폴더를 직접 지움' }
+
 const MESSAGE_LOOKUP = /format=full$/
 const NEW_IDS: Normalizer[] = [
     { pattern: /"id":\d+(?=,"(?:message_id|account_id":8,"remote_folder_id)")/g, label: 'id' },
@@ -385,12 +396,16 @@ const saveMessages = (response: CapturedResponse): Saved => {
 const idOf = (saved: Saved, subject: string) => Number(saved[subject]?.split(':')[0])
 const folderOf = (saved: Saved, subject: string) => Number(saved[subject]?.split(':')[1])
 const onMessages = (name: string, action: string, subjects: string[], rest: Record<string, unknown> = {}) =>
-    later(name, (saved) => ({
-        method: 'POST',
-        path: `${MESSAGES}/${action}`,
-        json: { messageIds: subjects.map((subject) => idOf(saved, subject)), ...rest },
-        actor: 'user',
-    }))
+    later(
+        name,
+        (saved) => ({
+            method: 'POST',
+            path: `${MESSAGES}/${action}`,
+            json: { messageIds: subjects.map((subject) => idOf(saved, subject)), ...rest },
+            actor: 'user',
+        }),
+        OUTCOME,
+    )
 const kim = { name: '김철수', address: 'kim@example.test' }
 const NEW_ACCOUNT = {
     provider: 'imap',
@@ -448,7 +463,7 @@ export const mailSuite: CompareSuite = {
 
         get('계정 목록', ACCOUNTS),
         get('계정 없음', ACCOUNTS, 'banned'),
-        get('계정', `${ACCOUNTS}/1`),
+        get('계정', `${ACCOUNTS}/1`, 'user', CONNECTION),
         get('남의 계정', `${ACCOUNTS}/7`),
         get('없는 계정', `${ACCOUNTS}/999`),
         get('숫자가 아닌 계정', `${ACCOUNTS}/abc`),
@@ -488,7 +503,13 @@ export const mailSuite: CompareSuite = {
             'admin',
         ),
         ...Array.from({ length: 7 }, (_, index) =>
-            send(`한도까지 만들기 ${index}`, 'POST', ACCOUNTS, { provider: 'daum', email: `d${index}@daum.test` }, 'admin'),
+            send(
+                `한도까지 만들기 ${index}`,
+                'POST',
+                ACCOUNTS,
+                { provider: 'daum', email: `d${index}@daum.test`, credentials: { password: 'p' } },
+                'admin',
+            ),
         ),
         send('계정 바꾸기', 'PATCH', `${ACCOUNTS}/2`, { displayName: '회사', signature: '새 서명', isActive: false }),
         send('계정 이름 지우기', 'PATCH', `${ACCOUNTS}/2`, { displayName: null, isActive: true }),
@@ -500,16 +521,17 @@ export const mailSuite: CompareSuite = {
         send('남의 계정과 순서 바꾸기', 'PUT', `${ACCOUNTS}/order`, { accountIds: [1, 2, 6, 5, 4, 7] }),
         send('빈 순서', 'PUT', `${ACCOUNTS}/order`, { accountIds: [] }),
         get('바뀐 순서', ACCOUNTS),
-        send('지메일 연결 확인', 'POST', `${ACCOUNTS}/1/test`),
-        send('만료된 토큰으로 연결 확인', 'POST', `${ACCOUNTS}/4/test`),
+        send('지메일 연결 확인', 'POST', `${ACCOUNTS}/1/test`, undefined, 'user', TESTED),
+        send('만료된 토큰으로 연결 확인', 'POST', `${ACCOUNTS}/4/test`, undefined, 'user', TESTED),
         send('거절된 토큰으로 연결 확인', 'POST', `${ACCOUNTS}/5/test`, undefined, 'user', {
+            ...TESTED,
             normalize: [...VOLATILE_MAIL, { pattern: /(?<=OAuth token refresh failed).*?$/g, label: 'reason' }],
         }),
-        send('메일 서버 연결 확인', 'POST', `${ACCOUNTS}/2/test`),
+        send('메일 서버 연결 확인', 'POST', `${ACCOUNTS}/2/test`, undefined, 'user', TESTED),
         send('틀린 비밀번호로 연결 확인', 'POST', `${ACCOUNTS}/6/test`, undefined, 'user', { intended: SAVED_LOGIN }),
-        send('비밀번호 없이 연결 확인', 'POST', `${ACCOUNTS}/3/test`),
-        send('구글 연결 없이 연결 확인', 'POST', `${ACCOUNTS}/9/test`, undefined, 'other'),
-        send('남의 계정 연결 확인', 'POST', `${ACCOUNTS}/7/test`),
+        send('비밀번호 없이 연결 확인', 'POST', `${ACCOUNTS}/3/test`, undefined, 'user', TESTED),
+        send('구글 연결 없이 연결 확인', 'POST', `${ACCOUNTS}/9/test`, undefined, 'other', TESTED),
+        send('남의 계정 연결 확인', 'POST', `${ACCOUNTS}/7/test`, undefined, 'user', TESTED),
         connect(''),
         finish('거절하고 돌아오기', 'error=access_denied&state={state}'),
         finish('코드 없이 돌아오기', 'state={state}'),
@@ -563,10 +585,10 @@ export const mailSuite: CompareSuite = {
         get('남의 메일 열기', `${MESSAGES}/7`),
         get('없는 메일 열기', `${MESSAGES}/999`),
 
-        send('안 읽음 표시', 'POST', `${MESSAGES}/mark-unread`, { messageIds: [1, 2] }),
-        send('읽음 표시', 'POST', `${MESSAGES}/mark-read`, { messageIds: [1, 2, 7] }),
-        send('별표', 'POST', `${MESSAGES}/star`, { messageIds: [1] }),
-        send('별표 해제', 'POST', `${MESSAGES}/unstar`, { messageIds: [1, 2] }),
+        send('안 읽음 표시', 'POST', `${MESSAGES}/mark-unread`, { messageIds: [1, 2] }, 'user', OUTCOME),
+        send('읽음 표시', 'POST', `${MESSAGES}/mark-read`, { messageIds: [1, 2, 7] }, 'user', OUTCOME),
+        send('별표', 'POST', `${MESSAGES}/star`, { messageIds: [1] }, 'user', OUTCOME),
+        send('별표 해제', 'POST', `${MESSAGES}/unstar`, { messageIds: [1, 2] }, 'user', OUTCOME),
         send('남의 메일 읽음 표시', 'POST', `${MESSAGES}/mark-read`, { messageIds: [7] }),
         send('빈 읽음 표시', 'POST', `${MESSAGES}/mark-read`, { messageIds: [] }),
         send('폴더 모두 읽음', 'POST', `${MESSAGES}/mark-all-read`, { folderId: 3 }),
@@ -576,8 +598,8 @@ export const mailSuite: CompareSuite = {
         send('대상 없이 모두 읽음', 'POST', `${MESSAGES}/mark-all-read`, {}),
         send('남의 계정 모두 읽음', 'POST', `${MESSAGES}/mark-all-read`, { accountId: 7 }),
         send('계정 모두 읽음', 'POST', `${MESSAGES}/mark-all-read`, { accountId: 1 }),
-        send('옮기기', 'POST', `${MESSAGES}/move`, { messageIds: [2, 3], targetFolderId: 4 }),
-        send('되돌려 옮기기', 'POST', `${MESSAGES}/move`, { messageIds: [2], targetFolderId: 1 }),
+        send('옮기기', 'POST', `${MESSAGES}/move`, { messageIds: [2, 3], targetFolderId: 4 }, 'user', OUTCOME),
+        send('되돌려 옮기기', 'POST', `${MESSAGES}/move`, { messageIds: [2], targetFolderId: 1 }, 'user', OUTCOME),
         send('남의 폴더로 옮기기', 'POST', `${MESSAGES}/move`, { messageIds: [2], targetFolderId: 6 }),
         send('없는 폴더로 옮기기', 'POST', `${MESSAGES}/move`, { messageIds: [2], targetFolderId: 999 }),
 
@@ -616,10 +638,10 @@ export const mailSuite: CompareSuite = {
         send('없어진 파일과 보내기', 'POST', `${MESSAGES}/send`, { accountId: GMAIL, to: [kim], subject: '', attachmentIds: [1] }),
         send('남의 파일과 보내기', 'POST', `${MESSAGES}/send`, { accountId: GMAIL, to: [kim], subject: '', attachmentIds: [2] }),
         send('받는 사람 없이 보내기', 'POST', `${MESSAGES}/send`, { accountId: GMAIL, to: [], subject: '' }, 'other', { intended: COUNTED_FIRST }),
-        send('남의 계정으로 보내기', 'POST', `${MESSAGES}/send`, { accountId: 7, to: [kim], subject: '' }),
+        send('남의 계정으로 보내기', 'POST', `${MESSAGES}/send`, { accountId: 7, to: [kim], subject: '제목' }),
         send('답장', 'POST', `${MESSAGES}/2/reply`, { bodyHtml: '<p>답</p>' }),
         send('여럿에게 답장', 'POST', `${MESSAGES}/1/reply`, { bodyText: '답', to: [kim], cc: [{ name: '', address: 'c@example.test' }] }),
-        send('남의 메일에 답장', 'POST', `${MESSAGES}/7/reply`, { bodyHtml: '' }),
+        send('남의 메일에 답장', 'POST', `${MESSAGES}/7/reply`, { bodyHtml: '<p>답</p>' }),
         send('전달', 'POST', `${MESSAGES}/1/forward`, { to: [kim], bodyHtml: '<p>보세요</p>' }, 'user', { ignoredRequests: MESSAGE_LOOKUP }),
         send('글만 있는 메일 전달', 'POST', `${MESSAGES}/2/forward`, { to: [kim] }),
         later('서버로 보내기', ({ upload: id }) => ({
@@ -662,13 +684,12 @@ export const mailSuite: CompareSuite = {
         later('초안 지우기', ({ draft }) => ({ method: 'DELETE', path: `${DRAFTS}/${draft}`, actor: 'user' })),
         send('초안이 아닌 메일 지우기', 'DELETE', `${DRAFTS}/1`),
 
-        get('동기화 상태', `${SYNC}/status?accountId=1`),
-        get('동기화한 적 없는 상태', `${SYNC}/status?accountId=3`),
-        get('진행 중인 지난 메일 동기화 상태', `${SYNC}/status?accountId=7`, 'admin'),
+        get('동기화한 적 없는 상태', `${SYNC}/status?accountId=3`, 'user', STATUS),
+        get('진행 중인 지난 메일 동기화 상태', `${SYNC}/status?accountId=7`, 'admin', STATUS),
         get('남의 동기화 상태', `${SYNC}/status?accountId=7`),
-        send('서버의 지난 메일', 'POST', `${SYNC}/historical`, { accountId: SERVER, batchSize: 10 }),
-        send('서버의 지난 메일 마저', 'POST', `${SYNC}/historical`, { accountId: SERVER, batchSize: 10 }),
-        send('서버 동기화', 'POST', SYNC, { accountId: SERVER }),
+        send('서버의 지난 메일', 'POST', `${SYNC}/historical`, { accountId: SERVER, batchSize: 10 }, 'user', HISTORY),
+        send('서버의 지난 메일 마저', 'POST', `${SYNC}/historical`, { accountId: SERVER, batchSize: 10 }, 'user', HISTORY),
+        send('서버 동기화', 'POST', SYNC, { accountId: SERVER }, 'user', { additions: [SYNCHRONIZED] }),
         get('서버 폴더', `${MAIL}/folders?accountId=2`),
         get('서버 메일', `${MESSAGES}?accountId=2&limit=50`, 'user', { save: saveMessages }),
         later('서버 메일 열기', (saved) => ({ path: `${MESSAGES}/${idOf(saved, '제목')}`, actor: 'user' }), {
@@ -686,14 +707,18 @@ export const mailSuite: CompareSuite = {
         onMessages('서버 읽음 표시', 'mark-read', ['Message 1', 'Message 3', 'Message 15']),
         onMessages('서버 안 읽음 표시', 'mark-unread', ['Message 2']),
         onMessages('서버 별표', 'star', ['Message 2']),
-        later('서버 메일 옮기기', (saved) => ({
-            method: 'POST',
-            path: `${MESSAGES}/move`,
-            json: { messageIds: [idOf(saved, 'Message 1'), idOf(saved, 'Message 2')], targetFolderId: folderOf(saved, 'Message 16') },
-            actor: 'user',
-        })),
+        later(
+            '서버 메일 옮기기',
+            (saved) => ({
+                method: 'POST',
+                path: `${MESSAGES}/move`,
+                json: { messageIds: [idOf(saved, 'Message 1'), idOf(saved, 'Message 2')], targetFolderId: folderOf(saved, 'Message 16') },
+                actor: 'user',
+            }),
+            OUTCOME,
+        ),
         onMessages('서버 메일 지우기', 'delete', ['Message 3', 'Message 16']),
-        send('서버 다시 동기화', 'POST', SYNC, { accountId: SERVER }),
+        send('서버 다시 동기화', 'POST', SYNC, { accountId: SERVER }, 'user', { additions: [SYNCHRONIZED] }),
         get('다시 동기화한 서버 메일', `${MESSAGES}?accountId=2&limit=50`),
         later('서버 메일 전달', (saved) => ({
             method: 'POST',
@@ -702,12 +727,13 @@ export const mailSuite: CompareSuite = {
             actor: 'user',
         })),
 
-        send('지메일 동기화', 'POST', SYNC, { accountId: GMAIL }, 'user', { normalize: [...VOLATILE_MAIL, NEW_IDS[0]!] }),
+        send('지메일 동기화', 'POST', SYNC, { accountId: GMAIL }, 'user', { additions: [SYNCHRONIZED], normalize: [...VOLATILE_MAIL, NEW_IDS[0]!] }),
         get('동기화 뒤 폴더', `${MAIL}/folders?accountId=1`),
         get('동기화 뒤 메일', `${MESSAGES}?accountId=1`),
-        send('달라진 것 없는 동기화', 'POST', SYNC, { accountId: GMAIL }),
-        send('폴더 하나 동기화', 'POST', SYNC, { accountId: GMAIL, folderId: 2 }),
+        send('달라진 것 없는 동기화', 'POST', SYNC, { accountId: GMAIL }, 'user', { additions: [SYNCHRONIZED] }),
+        send('폴더 하나 동기화', 'POST', SYNC, { accountId: GMAIL, folderId: 2 }, 'user', { additions: [SYNCHRONIZED] }),
         send('처음 하는 동기화', 'POST', SYNC, { accountId: FRESH }, 'other', {
+            additions: [SYNCHRONIZED],
             ignoredRequests: COUNTED_LABEL,
             normalize: [...VOLATILE_MAIL, ...NEW_IDS],
         }),
@@ -715,16 +741,18 @@ export const mailSuite: CompareSuite = {
         send('비밀번호 없이 동기화', 'POST', SYNC, { accountId: 3 }),
         send('틀린 비밀번호로 동기화', 'POST', SYNC, { accountId: 6 }),
         send('남의 계정 동기화', 'POST', SYNC, { accountId: 7 }),
-        send('지난 메일 동기화', 'POST', `${SYNC}/historical`, { accountId: GMAIL, folderId: 1, batchSize: 10, cursor: 'page-2' }),
-        get('지난 메일 동기화 중 상태', `${SYNC}/status?accountId=1`),
-        send('지난 메일 마저 동기화', 'POST', `${SYNC}/historical`, { accountId: GMAIL, folderId: 1, batchSize: 10 }),
-        send('지난 메일 동기화 실패', 'POST', `${SYNC}/historical`, { accountId: GMAIL, folderId: 2, batchSize: 10 }),
-        send('없는 폴더의 지난 메일', 'POST', `${SYNC}/historical`, { accountId: GMAIL, folderId: 6, batchSize: 10 }),
-        send('너무 작은 묶음', 'POST', `${SYNC}/historical`, { accountId: GMAIL, batchSize: 1 }),
+        send('지난 메일 동기화', 'POST', `${SYNC}/historical`, { accountId: GMAIL, folderId: 1, batchSize: 10, cursor: 'page-2' }, 'user', HISTORY),
+        get('지난 메일 동기화 중 상태', `${SYNC}/status?accountId=1`, 'user', STATUS),
+        send('지난 메일 마저 동기화', 'POST', `${SYNC}/historical`, { accountId: GMAIL, folderId: 1, batchSize: 10 }, 'user', HISTORY),
+        send('지난 메일 동기화 실패', 'POST', `${SYNC}/historical`, { accountId: GMAIL, folderId: 2, batchSize: 10 }, 'user', HISTORY),
+        send('없는 폴더의 지난 메일', 'POST', `${SYNC}/historical`, { accountId: GMAIL, folderId: 6, batchSize: 10 }, 'user', HISTORY),
+        send('너무 작은 묶음', 'POST', `${SYNC}/historical`, { accountId: GMAIL, batchSize: 1 }, 'user', HISTORY),
+        // The original gives up on sessions that rest for long as soon as somebody asks, so nobody asks before they went on.
+        get('동기화 상태', `${SYNC}/status?accountId=1`, 'user', STATUS),
 
-        send('지메일 지우기', 'POST', `${MESSAGES}/delete`, { messageIds: [1, 5] }),
+        send('지메일 지우기', 'POST', `${MESSAGES}/delete`, { messageIds: [1, 5] }, 'user', OUTCOME),
         send('남의 메일 지우기', 'POST', `${MESSAGES}/delete`, { messageIds: [7] }),
-        send('계정 지우기', 'DELETE', `${ACCOUNTS}/3`),
+        send('계정 지우기', 'DELETE', `${ACCOUNTS}/3`, undefined, 'user', { extraStatements: DELETES_CONTENTS }),
         send('남의 계정 지우기', 'DELETE', `${ACCOUNTS}/7`),
         ...Array.from({ length: 18 }, (_, index) => send(`동기화 한도 ${index}`, 'POST', SYNC, { accountId: 999 }, 'other')),
         send('동기화 한도 초과', 'POST', SYNC, { accountId: 999 }, 'other'),

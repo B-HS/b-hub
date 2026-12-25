@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap, io};
 
 use futures_util::future::join_all;
 
@@ -8,6 +8,7 @@ use super::{
     outgoing::{InvalidMessage, OutgoingMessage},
     remote::{Batch, Changes, Flag, FolderCounts, RemoteAttachment, RemoteFile, RemoteFolder},
     server::MailServer,
+    text::DATABASE_FAILURE,
 };
 
 pub type Result<T, E = MailboxError> = std::result::Result<T, E>;
@@ -29,7 +30,10 @@ pub enum MailboxError {
     #[error("{0}")]
     Imap(async_imap::error::Error),
     #[error("{0}")]
-    Io(#[from] std::io::Error),
+    Io(#[source] io::Error),
+    /// Something else than a mail server may have answered, so nothing of that is repeated.
+    #[error("the answer of the mail server cannot be read")]
+    Unreadable,
     #[error("the mail server does not answer")]
     Timeout,
     #[error("the address of the mail server is invalid")]
@@ -44,6 +48,32 @@ pub enum MailboxError {
     NoAttachment,
     #[error("Attachment exceeds maximum size (25MB)")]
     TooLarge,
+    #[error("the connection of the account was changed in the meantime")]
+    Reconnected,
+}
+
+impl MailboxError {
+    /// What went wrong, as far as it concerns those who look after the account. The rest is only for the log of the hub.
+    pub fn explanation(&self) -> Cow<'_, str> {
+        match self {
+            Self::Database(_) => DATABASE_FAILURE.into(),
+            Self::Http(_) => "the mail service does not answer".into(),
+            Self::Renewal(_) => "OAuth token refresh failed".into(),
+            Self::Smtp(error) if error.is_response() => Self::Unreadable.to_string().into(),
+            error => error.to_string().into(),
+        }
+    }
+}
+
+impl From<io::Error> for MailboxError {
+    fn from(error: io::Error) -> Self {
+        // The IMAP library reports what it cannot read this way, and quotes it.
+        if error.kind() == io::ErrorKind::Other {
+            Self::Unreadable
+        } else {
+            Self::Io(error)
+        }
+    }
 }
 
 impl From<async_imap::error::Error> for MailboxError {
@@ -52,6 +82,8 @@ impl From<async_imap::error::Error> for MailboxError {
             async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason) => {
                 Self::Refused(answer_of_server(&reason).to_owned())
             }
+            async_imap::error::Error::Io(error) => error.into(),
+            async_imap::error::Error::Parse(_) => Self::Unreadable,
             error => Self::Imap(error),
         }
     }
@@ -59,8 +91,9 @@ impl From<async_imap::error::Error> for MailboxError {
 
 /// Finds what a server said inside the description that the IMAP library makes of it.
 fn answer_of_server(description: &str) -> &str {
-    description
-        .split_once("info: Some(\"")
+    ["info: Some(\"", "information: Some(\""]
+        .into_iter()
+        .find_map(|beginning| description.split_once(beginning))
         .and_then(|(_, answer)| answer.rsplit_once("\")"))
         .map_or(description, |(answer, _)| answer)
 }
@@ -89,16 +122,6 @@ impl Access {
             Self::Gmail(gmail) => Mailbox::Gmail(gmail),
             Self::Server(server) => Mailbox::Imap(Box::new(Imap::connect(server).await?)),
         })
-    }
-
-    pub async fn test(&self) -> Result<()> {
-        match self {
-            Self::Gmail(gmail) => gmail.test().await,
-            Self::Server(server) => {
-                Imap::connect(server).await?.close().await;
-                Ok(())
-            }
-        }
     }
 
     /// Sends a message and returns the identifier that the server gave it.
@@ -161,10 +184,11 @@ impl Mailbox<'_> {
         }
     }
 
-    pub async fn delete_messages(&mut self, folder_id: &str, message_ids: &[&str]) -> Result<()> {
+    /// Deletes messages and returns those that the server kept.
+    pub async fn delete_messages<'a>(&mut self, folder_id: &str, message_ids: &[&'a str]) -> Result<Vec<&'a str>> {
         match self {
-            Self::Gmail(gmail) => gmail.trash(message_ids).await,
-            Self::Imap(imap) => imap.delete_messages(folder_id, message_ids).await,
+            Self::Gmail(gmail) => Ok(gmail.trash(message_ids).await),
+            Self::Imap(imap) => imap.delete_messages(folder_id, message_ids).await.map(|()| Vec::new()),
         }
     }
 
@@ -199,5 +223,7 @@ mod tests {
         let description = r#"code: None, info: Some("[AUTHENTICATIONFAILED] Authentication failed.")"#;
         assert_eq!(answer_of_server(description), "[AUTHENTICATIONFAILED] Authentication failed.");
         assert_eq!(answer_of_server("code: None, info: None"), "code: None, info: None");
+        let description = r#"outcome: ResponseOutcome { code: Some(Nonexistent), information: Some("Mailbox doesn't exist") }"#;
+        assert_eq!(answer_of_server(description), "Mailbox doesn't exist");
     }
 }

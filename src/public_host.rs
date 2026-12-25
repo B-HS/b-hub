@@ -3,12 +3,15 @@
 use std::{
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    time::Duration,
 };
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use tokio::net::lookup_host;
+use tokio::{net::lookup_host, time::timeout};
 use url::Host;
 
+/// Somebody waits while a name is looked up only to check it.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 const INTERNAL_NAMES: [&str; 4] = ["localhost", "metadata.google.internal", "metadata.google", "kubernetes.default"];
 
 /// Checks the name or address of a host without looking it up.
@@ -16,10 +19,15 @@ pub fn is_public(host: &str) -> bool {
     let host = host.trim().to_lowercase();
     let parsed = host.parse().map_or_else(|_| Host::parse(&host), |address| Ok(Host::Ipv6(address)));
     match parsed {
-        Ok(Host::Domain(name)) => !INTERNAL_NAMES.iter().any(|internal| {
-            name.strip_suffix(internal)
-                .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-        }),
+        Ok(Host::Domain(name)) => {
+            // A dot at the end only says that the name is complete. Names without any other are those of machines nearby.
+            let name = name.trim_end_matches('.');
+            let is_internal = INTERNAL_NAMES.iter().any(|internal| {
+                name.strip_suffix(internal)
+                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+            });
+            name.contains('.') && !is_internal
+        }
         Ok(Host::Ipv4(address)) => is_public_v4(address),
         Ok(Host::Ipv6(address)) => is_public_v6(address),
         Err(_) => false,
@@ -54,6 +62,23 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
         || address.to_ipv4().is_some_and(|address| !is_public_v4(address)))
 }
 
+/// Looks up a host, but refuses names that lead into the network of this server. Connections have to use exactly the addresses
+/// that were checked. Addresses are taken as they are, so whoever accepts them from users has to check them with [`is_public`].
+pub async fn look_up(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+    let addresses: Vec<_> = lookup_host((host, port)).await?.collect();
+    let is_name = host.parse::<IpAddr>().is_err();
+    if is_name && !addresses.iter().all(|address| is_public_address(address.ip())) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the host is not public"));
+    }
+    Ok(addresses)
+}
+
+/// Whether a name leads into the network of this server. Names that nobody knows do not lead anywhere yet.
+pub async fn leads_inside(host: &str) -> bool {
+    let found = timeout(LOOKUP_TIMEOUT, look_up(host, 0)).await;
+    found.is_ok_and(|found| found.is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied))
+}
+
 /// Looks up names, but refuses those that lead into the network of this server.
 /// The connection uses exactly the addresses that were checked.
 pub struct PublicResolver;
@@ -61,10 +86,7 @@ pub struct PublicResolver;
 impl Resolve for PublicResolver {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {
-            let addresses: Vec<SocketAddr> = lookup_host((name.as_str(), 0)).await?.collect();
-            if !addresses.iter().all(|address| is_public_address(address.ip())) {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the host is not public").into());
-            }
+            let addresses = look_up(name.as_str(), 0).await?;
             Ok(Box::new(addresses.into_iter()) as Addrs)
         })
     }
@@ -78,9 +100,16 @@ mod tests {
     fn keeps_clients_out_of_the_internal_network() {
         for host in [
             "localhost",
+            "localhost.",
+            "LOCALHOST.",
             "db.localhost",
+            "db.localhost.",
             "metadata.google.internal",
+            "metadata.google.internal.",
+            "mysql",
+            "hub-mysql.",
             "127.0.0.1",
+            "127.0.0.1.",
             "0x7f.0.0.1",
             "0177.0.0.1",
             "10.1.2.3",
@@ -102,6 +131,7 @@ mod tests {
         }
         for host in [
             "imap.naver.com",
+            "imap.naver.com.",
             "172.32.0.1",
             "8.8.8.8",
             "2606:4700::1111",
@@ -114,5 +144,16 @@ mod tests {
     #[tokio::test]
     async fn refuses_names_that_lead_inside() {
         assert!(PublicResolver.resolve("localhost".parse().unwrap()).await.is_err());
+        for name in ["localhost", "localhost."] {
+            assert_eq!(look_up(name, 1).await.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert!(leads_inside(name).await);
+        }
+    }
+
+    #[tokio::test]
+    async fn takes_addresses_as_they_are() {
+        assert_eq!(look_up("127.0.0.1", 1).await.unwrap(), ["127.0.0.1:1".parse().unwrap()]);
+        assert!(!leads_inside("8.8.8.8").await);
+        assert!(!leads_inside("mail.invalid").await);
     }
 }
