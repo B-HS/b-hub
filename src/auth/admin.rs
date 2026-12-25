@@ -9,7 +9,7 @@ use axum::{
 use chrono::TimeDelta;
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 use serde_json::{Map, Value};
-use sqlx::{MySql, QueryBuilder};
+use sqlx::{MySql, MySqlConnection, QueryBuilder};
 use url::form_urlencoded;
 
 use super::{
@@ -69,6 +69,7 @@ const EMAIL_TAKEN: Refusal = Refusal::new(
     "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL",
     "User already exists. Use another email.",
 );
+const LAST_ADMIN: Refusal = Refusal::new(StatusCode::CONFLICT, "LAST_ADMIN", "The last administrator has to remain");
 const PASSWORDS_DISABLED: Refusal = Refusal::new(
     StatusCode::BAD_REQUEST,
     "EMAIL_PASSWORD_DISABLED",
@@ -176,6 +177,57 @@ struct UserFields {
     ban_expires: Option<Option<Timestamp>>,
 }
 
+/// Somebody with the role of an administrator, and whether they are kept from using it.
+struct Administrator {
+    /// Whether they are the user that is about to change. The database decides, since it also finds identifiers in capital letters.
+    is_affected: bool,
+    role: Option<String>,
+    banned: Option<bool>,
+    ban_expires: Option<Timestamp>,
+}
+
+impl Administrator {
+    /// Whether they can sign in and make others administrators.
+    fn is_capable(&self) -> bool {
+        let is_banned = self.banned == Some(true) && self.ban_expires.is_none_or(|ends_at| ends_at >= Timestamp::now());
+        !is_banned && access::allows(self.role.as_deref(), Resource::User, Action::SetRole)
+    }
+}
+
+/// Refuses to take away the last administrator, where `change` says what becomes of a user, or that nothing does.
+///
+/// Until the transaction ends, all others who want to change administrators have to wait. Otherwise two of them could remove
+/// each other at the same time.
+async fn keep_an_administrator(
+    connection: &mut MySqlConnection,
+    user_id: &str,
+    change: impl FnOnce(Administrator) -> Option<Administrator>,
+) -> Result<(), AuthError> {
+    let mut administrators = sqlx::query_as!(
+        Administrator,
+        r#"
+        SELECT id = ? AS "is_affected!: bool", role, banned AS "banned: bool", ban_expires
+        FROM user
+        WHERE role LIKE '%admin%'
+        ORDER BY id
+        FOR UPDATE
+        "#,
+        user_id
+    )
+    .fetch_all(connection)
+    .await?;
+    let Some(index) = administrators.iter().position(|user| user.is_affected && user.is_capable()) else {
+        return Ok(());
+    };
+    let user = administrators.swap_remove(index);
+    administrators.extend(change(user));
+    if administrators.iter().any(Administrator::is_capable) {
+        Ok(())
+    } else {
+        Err(LAST_ADMIN.into())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Target {
@@ -254,6 +306,19 @@ impl Auth {
     }
 
     async fn change_user(&self, id: &str, fields: UserFields) -> Result<User, AuthError> {
+        let role = fields.role.map(Roles::joined).transpose()?;
+        let mut transaction = self.pool.begin().await?;
+        if role.is_some() || fields.banned.is_some() || fields.ban_expires.is_some() {
+            let change = |user: Administrator| {
+                Some(Administrator {
+                    role: role.clone().or(user.role),
+                    banned: fields.banned.or(user.banned),
+                    ban_expires: fields.ban_expires.unwrap_or(user.ban_expires),
+                    ..user
+                })
+            };
+            keep_an_administrator(&mut transaction, id, change).await?;
+        }
         let mut query = QueryBuilder::new("UPDATE user SET updated_at = ");
         query.push_bind(Timestamp::now());
         if let Some(name) = fields.name {
@@ -268,8 +333,8 @@ impl Auth {
         if let Some(image) = fields.image {
             query.push(", image = ").push_bind(image);
         }
-        if let Some(role) = fields.role {
-            query.push(", role = ").push_bind(role.joined()?);
+        if let Some(role) = role {
+            query.push(", role = ").push_bind(role);
         }
         if let Some(is_banned) = fields.banned {
             query.push(", banned = ").push_bind(is_banned);
@@ -281,7 +346,8 @@ impl Auth {
             query.push(", ban_expires = ").push_bind(ends_at);
         }
         query.push(" WHERE id = ").push_bind(id.to_owned());
-        query.build().execute(&self.pool).await?;
+        query.build().execute(&mut *transaction).await?;
+        transaction.commit().await?;
         self.find_user(id).await
     }
 }
@@ -668,6 +734,8 @@ async fn remove_user(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) 
         return Err(Refusal::new(StatusCode::BAD_REQUEST, "YOU_CANNOT_REMOVE_YOURSELF", "You cannot remove yourself").into());
     }
     let mut transaction = auth.pool.begin().await?;
+    // This locks users. Whoever signs in locks theirs before their session, so sessions have to come second here as well.
+    keep_an_administrator(&mut transaction, &user_id, |_| None).await?;
     sqlx::query!("DELETE FROM session WHERE user_id = ?", user_id)
         .execute(&mut *transaction)
         .await?;
@@ -808,6 +876,30 @@ mod tests {
         ] {
             assert!(!is_email(email), "{email}");
         }
+    }
+
+    #[test]
+    fn counts_administrators_who_can_do_something() {
+        let is_capable = |role: Option<&str>, banned, ban_expires| {
+            let user = Administrator {
+                is_affected: false,
+                role: role.map(str::to_owned),
+                banned,
+                ban_expires,
+            };
+            user.is_capable()
+        };
+        let (past, future) = (Timestamp::now() - TimeDelta::hours(1), Timestamp::now() + TimeDelta::hours(1));
+        for role in ["admin", "editor,admin", "user, admin"] {
+            assert!(is_capable(Some(role), None, None), "{role}");
+        }
+        for role in [None, Some(""), Some("editor"), Some("administrator"), Some("Admin")] {
+            assert!(!is_capable(role, Some(false), None), "{role:?}");
+        }
+        assert!(is_capable(Some("admin"), Some(false), Some(future)));
+        assert!(is_capable(Some("admin"), Some(true), Some(past)));
+        assert!(!is_capable(Some("admin"), Some(true), Some(future)));
+        assert!(!is_capable(Some("admin"), Some(true), None));
     }
 
     #[test]

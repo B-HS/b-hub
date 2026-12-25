@@ -10,15 +10,17 @@ use serde_json::{Map, Value};
 use crate::{
     AppState,
     access::{action, resource},
-    error::{AppError, Result},
-    extract::{DeviceKey, ForwardedFor, Id, Permitted, Scheduler, ValidJson, ValidQuery},
-    logs::{DeviceKeySummary, EventFilter, LogEvent, Logs, NewLogEvent, PurgedEvents, PurgedRecords, Severity},
+    error::{AppError, InvalidField, Result},
+    extract::{DeviceKey, ForwardedFor, Id, Permitted, Reason, Scheduler, ValidJson, ValidQuery},
+    listing::Until,
+    logs::{DeviceKeySummary, EventCount, EventFilter, EventGroup, LogEvent, Logs, NewLogEvent, PurgedEvents, PurgedRecords, Severity},
     response::{Page, Success},
     time::Timestamp,
 };
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const MAX_BATCH_EVENTS: usize = 50;
+const MAX_RESOLVED_EVENTS: usize = 200;
 const DEVICE_SOURCE: &str = "device";
 const DEFAULT_LIST_LIMIT: u32 = 100;
 
@@ -27,7 +29,10 @@ pub fn router() -> Router<AppState> {
         .route("/", get(list).post(ingest))
         .route("/batch", post(ingest_batch))
         .route("/purge", get(purge_on_schedule).post(purge))
-        .route("/{id}/resolve", patch(resolve))
+        .route("/stats", get(count))
+        .route("/resolve", post(resolve_all))
+        .route("/{id}", get(event))
+        .route("/{id}/resolve", patch(resolve).delete(reopen))
         .route("/device-keys", get(list_device_keys).post(create_device_key))
         .route("/device-keys/{id}", delete(revoke_device_key))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -167,6 +172,13 @@ async fn ingest_batch(
     Ok(Success(IngestedCount { count }))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum EventState {
+    Resolved,
+    Unresolved,
+}
+
 #[derive(Deserialize, Validate)]
 #[garde(allow_unvalidated)]
 #[serde(rename_all = "camelCase")]
@@ -177,14 +189,26 @@ struct ListQuery {
     device_id: Option<String>,
     error_code: Option<String>,
     correlation_id: Option<String>,
+    source: Option<String>,
+    path: Option<String>,
+    user_id: Option<String>,
+    state: Option<EventState>,
     #[serde(default)]
     unresolved: bool,
     from: Option<Timestamp>,
-    to: Option<Timestamp>,
+    to: Option<Until>,
     #[garde(range(min = 1, max = 500))]
     limit: Option<u32>,
     #[serde(default)]
     offset: u32,
+}
+
+impl ListQuery {
+    /// Paths and users are part of the details, which have no index. Looking for them needs a beginning.
+    fn is_endless(&self) -> bool {
+        let mut searched = [&self.path, &self.user_id].into_iter().flatten();
+        self.from.is_none() && searched.any(|text| !text.is_empty())
+    }
 }
 
 async fn list(
@@ -192,6 +216,9 @@ async fn list(
     State(logs): State<Logs>,
     ValidQuery(query): ValidQuery<ListQuery>,
 ) -> Result<Page<LogEvent>> {
+    if query.is_endless() {
+        return Err(AppError::invalid_field("from", Reason::Required));
+    }
     let limit = query.limit.unwrap_or(DEFAULT_LIST_LIMIT);
     let filter = EventFilter {
         service: query.service,
@@ -200,9 +227,13 @@ async fn list(
         device_id: query.device_id,
         error_code: query.error_code,
         correlation_id: query.correlation_id,
-        is_unresolved: query.unresolved,
+        source: query.source,
+        path: query.path,
+        user_id: query.user_id,
+        is_resolved: query.state == Some(EventState::Resolved),
+        is_unresolved: query.unresolved || query.state == Some(EventState::Unresolved),
         from: query.from,
-        to: query.to,
+        to: query.to.map(Into::into),
     };
     let (items, total) = logs.list(&filter, limit, query.offset).await?;
     Ok(Page {
@@ -211,6 +242,87 @@ async fn list(
         limit,
         total,
     })
+}
+
+async fn event(_: Permitted<resource::Log, action::Read>, State(logs): State<Logs>, Id(id): Id<i64>) -> Result<Success<LogEvent>> {
+    Ok(Success(logs.event(id).await?))
+}
+
+#[derive(Deserialize, Validate)]
+#[garde(allow_unvalidated)]
+#[serde(rename_all = "camelCase")]
+struct CountQuery {
+    group_by: EventGroup,
+    from: Option<Timestamp>,
+    to: Option<Until>,
+}
+
+async fn count(
+    _: Permitted<resource::Log, action::Read>,
+    State(logs): State<Logs>,
+    ValidQuery(query): ValidQuery<CountQuery>,
+) -> Result<Success<Vec<EventCount>>> {
+    let filter = EventFilter {
+        from: query.from,
+        to: query.to.map(Into::into),
+        ..EventFilter::default()
+    };
+    Ok(Success(logs.count(query.group_by, &filter).await?))
+}
+
+/// Either single events, or all of the same kind that happened until somebody looked at them.
+#[derive(Deserialize, Validate)]
+#[garde(allow_unvalidated)]
+#[serde(rename_all = "camelCase")]
+struct ResolvedEvents {
+    #[garde(inner(length(min = 1, max = MAX_RESOLVED_EVENTS)))]
+    ids: Option<Vec<i64>>,
+    service: Option<String>,
+    error_code: Option<String>,
+    before: Option<Timestamp>,
+}
+
+#[derive(Serialize)]
+struct ResolvedCount {
+    resolved: u64,
+}
+
+async fn resolve_all(
+    _: Permitted<resource::Log, action::Write>,
+    State(logs): State<Logs>,
+    ValidJson(events): ValidJson<ResolvedEvents>,
+) -> Result<Success<ResolvedCount>> {
+    let resolved = match events {
+        ResolvedEvents {
+            ids: Some(ids),
+            service: None,
+            error_code: None,
+            before: None,
+        } => logs.resolve_all(&ids).await?,
+        ResolvedEvents { ids: Some(_), .. } => return Err(AppError::invalid_field("ids", Reason::InvalidValue)),
+        ResolvedEvents {
+            ids: None,
+            service: Some(service),
+            error_code: Some(error_code),
+            before: Some(before),
+        } => logs.resolve_kind(&service, &error_code, before).await?,
+        ResolvedEvents {
+            service,
+            error_code,
+            before,
+            ..
+        } => {
+            let given = [
+                ("service", service.is_some()),
+                ("errorCode", error_code.is_some()),
+                ("before", before.is_some()),
+            ];
+            let missing = given.into_iter().filter(|(_, is_given)| !is_given);
+            let missing = missing.map(|(name, _)| InvalidField::new(name, Reason::Required));
+            return Err(AppError::invalid_fields(missing.collect()));
+        }
+    };
+    Ok(Success(ResolvedCount { resolved }))
 }
 
 #[derive(Deserialize, Validate)]
@@ -236,6 +348,13 @@ async fn resolve(
         return Err(AppError::LogEventNotFound);
     }
     Ok(Success(Resolved { resolved: true }))
+}
+
+async fn reopen(_: Permitted<resource::Log, action::Write>, State(logs): State<Logs>, Id(id): Id<i64>) -> Result<Success<Resolved>> {
+    if !logs.reopen(id).await? {
+        return Err(AppError::LogEventNotFound);
+    }
+    Ok(Success(Resolved { resolved: false }))
 }
 
 async fn purge(_: Permitted<resource::Log, action::Delete>, State(logs): State<Logs>) -> Result<Success<PurgedEvents>> {

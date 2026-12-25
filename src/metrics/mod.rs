@@ -33,8 +33,8 @@ pub struct Metrics {
 impl Metrics {
     pub async fn connect(uri: &str, database: MySqlPool, storage: Storage, background: Background) -> mongodb::error::Result<Self> {
         let mut options = ClientOptions::parse(uri).await?;
-        options.connect_timeout = Some(CONNECT_TIMEOUT);
-        options.server_selection_timeout = Some(CONNECT_TIMEOUT);
+        options.connect_timeout.get_or_insert(CONNECT_TIMEOUT);
+        options.server_selection_timeout.get_or_insert(CONNECT_TIMEOUT);
         options.max_pool_size = Some(MAX_CONNECTIONS);
         let metrics = Client::with_options(options)?.database(DATABASE);
         Ok(Self {

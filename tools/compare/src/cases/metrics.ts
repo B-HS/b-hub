@@ -3,6 +3,7 @@ import type { CompareCase, CompareSuite } from '../types'
 
 const ADMIN = { authorization: 'Bearer metrics-admin' }
 const CLIENT = { authorization: 'Bearer metrics-client' }
+const OPEN_TO_ROLES = { status: 200, reason: '로그인한 관리자는 토큰 없이 쓴다' }
 const GENERIC_BODY_LIMIT = { status: 413, reason: '본문 크기 초과는 공통 코드 PAYLOAD_TOO_LARGE' }
 
 const createLog = (receivedAt: string, payload: Record<string, unknown>, tokenId = 2) => ({
@@ -68,6 +69,8 @@ export const metricsSuite: CompareSuite = {
         read('/tokens'),
         { ...read('/devices', CLIENT), name: '수집 토큰으로 조회' },
         { ...read('/devices', {}), name: '토큰 없음' },
+        { name: '토큰 없이 로그인한 관리자', request: { path: '/api/metrics/tokens', actor: 'admin' }, intended: OPEN_TO_ROLES },
+        { name: '토큰 없이 로그인한 사용자', request: { path: '/api/metrics/tokens', actor: 'user' }, intended: { ...OPEN_TO_ROLES, status: 403 } },
         { ...read('/devices', { authorization: 'Bearer nope' }), name: '잘못된 토큰' },
         { ...read('/devices', { authorization: 'Bearer metrics-revoked' }), name: '폐기된 토큰' },
         { ...read('/devices', { 'x-metrics-token': 'metrics-expired' }), name: '만료된 토큰' },
