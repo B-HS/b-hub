@@ -121,13 +121,15 @@ mod tests {
     fn finds_the_closest_time_that_can_be_stored() {
         let at = |text: &str| text.parse::<Timestamp>().unwrap();
         for (time, closest) in [
-            ("+10000-01-01", "9999-12-31T23:59:59Z"),
             ("9999-12-31T23:59:59Z", "9999-12-31T23:59:59Z"),
             ("2026-05-04T09:00:00Z", "2026-05-04T09:00:00Z"),
             ("0000-01-01", "0000-01-01"),
-            ("-0001-12-31", "0000-01-01"),
         ] {
             assert_eq!(closest_storable(at(time)), at(closest), "{time}");
+        }
+        for (year, closest) in [(10_000, "9999-12-31T23:59:59Z"), (-1, "0000-01-01")] {
+            let beyond = NaiveDate::from_ymd_opt(year, 1, 1).unwrap().and_time(NaiveTime::MIN).and_utc();
+            assert_eq!(closest_storable(beyond.into()), at(closest), "{year}");
         }
     }
 

@@ -459,7 +459,7 @@ describe('반복 일정의 일부', () => {
             summary: '매달',
             dtstart: '2027-01-05T09:00:00Z',
             dtend: '2027-01-05T10:00:00Z',
-            rrule: { freq: 'MONTHLY', until: '9999-12-31T12:00:00-12:00' },
+            rrule: { freq: 'MONTHLY', until: LAST },
         })
         expect(await changeSome(monthly, 'all', '2027-02-05', { startDate: '2027-02-06', endDate: '2027-02-06' })).toMatchObject({
             status: 200,
@@ -746,7 +746,7 @@ describe('일정 검색', () => {
             ['to', '-0001-01-01'],
         ] as const)
             expect(await call('GET', `${EVENTS}/search?${name}=${encodeURIComponent(value)}`)).toMatchObject(
-                refuse({ path: name, reason: 'out_of_range' }),
+                refuse({ path: name, reason: 'invalid_format' }),
             )
         for (const query of ['sort=title', 'order=up', 'isRecurring=1', 'from=yesterday', 'to=2026-02-30'])
             expect(await call('GET', `${EVENTS}/search?${query}`)).toMatchObject({ status: 400, code: 'VALIDATION_ERROR' })

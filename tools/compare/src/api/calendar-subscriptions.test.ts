@@ -231,7 +231,7 @@ describe('캘린더 관리', () => {
         for (const path of ['events', 'deleted-events'])
             expect(await call('GET', `${MANAGEMENT}/${path}?from=%2B262142-12-31`)).toMatchObject({
                 status: 400,
-                fields: [{ path: 'from', reason: 'out_of_range' }],
+                fields: [{ path: 'from', reason: 'invalid_format' }],
             })
         expect(await findIds('deleted-events?userId=compare-user-banned')).toEqual(['deleted-uid@example.test'])
     })
