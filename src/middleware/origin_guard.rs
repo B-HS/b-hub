@@ -21,6 +21,9 @@ enum Senders {
     Managers(&'static [&'static str]),
     /// Every site that users of the hub sign in to.
     TrustedSites,
+    /// The same sites, because visitors write there as well. Only the managers get what the role of a user adds, such as
+    /// writing below posts that are not public.
+    Writers(&'static [&'static str]),
     /// Everybody, because nothing changes. Only the managers get what the role of a user adds, such as drafts.
     Readers(&'static [&'static str]),
     /// Everybody, because nothing changes and other sites cannot read the answer.
@@ -34,6 +37,7 @@ impl Senders {
             ["api", "blog", "admin", "users", ..] => Self::Managers(&[]),
             ["api", "blog", "admin" | "images", ..] => Self::Managers(&["blog"]),
             ["api", "blog", "posts" | "categories" | "tags" | "messages", ..] if !method.is_safe() => Self::Managers(&["blog"]),
+            ["api", "blog", "comments", ..] if !method.is_safe() => Self::Writers(&["blog"]),
             ["api", "blog", ..] if method.is_safe() => Self::Readers(&["blog"]),
             ["api", "resume", "web"] if method == Method::PATCH => Self::Managers(&["resume"]),
             ["api", "admin" | "logs", ..]
@@ -55,18 +59,18 @@ pub async fn origin_guard(State(auth): State<Auth>, OriginalUri(uri): OriginalUr
         && headers.contains_key(COOKIE)
     {
         let origin = origin.to_str().unwrap_or_default();
-        let senders = Senders::of(request.method(), uri.path());
-        let is_welcome = match senders {
-            Senders::Managers(sites) | Senders::Readers(sites) => auth.may_manage(origin, sites),
-            Senders::TrustedSites => auth.trusts(origin),
-            Senders::Anyone => true,
+        let (is_welcome, keeps_role) = match Senders::of(request.method(), uri.path()) {
+            Senders::Managers(sites) => (auth.may_manage(origin, sites), true),
+            Senders::TrustedSites => (auth.trusts(origin), true),
+            Senders::Writers(sites) => (auth.trusts(origin), auth.may_manage(origin, sites)),
+            Senders::Readers(sites) => (true, auth.may_manage(origin, sites)),
+            Senders::Anyone => (true, true),
         };
-        match senders {
-            _ if is_welcome => {}
-            Senders::Readers(_) => {
-                request.extensions_mut().insert(WithoutRole);
-            }
-            _ => return Err(AppError::Forbidden),
+        if !is_welcome {
+            return Err(AppError::Forbidden);
+        }
+        if !keeps_role {
+            request.extensions_mut().insert(WithoutRole);
         }
     }
     Ok(next.run(request).await)
@@ -121,7 +125,17 @@ mod tests {
             let path = format!("/api/blog/{path}");
             assert_eq!(Senders::of(&Method::GET, &path), Senders::Readers(&["blog"]), "{path}");
         }
-        assert_eq!(Senders::of(&Method::POST, "/api/blog/comments"), Senders::TrustedSites);
+    }
+
+    #[test]
+    fn lets_trusted_sites_write_comments_without_a_role() {
+        for (method, path) in [
+            (Method::POST, "/api/blog/comments"),
+            (Method::PATCH, "/api/blog/comments/1"),
+            (Method::DELETE, "/api/blog/comments/1"),
+        ] {
+            assert_eq!(Senders::of(&method, path), Senders::Writers(&["blog"]), "{method} {path}");
+        }
     }
 
     #[test]

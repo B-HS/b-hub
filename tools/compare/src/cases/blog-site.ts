@@ -14,6 +14,11 @@ const RANDOM: Normalizer[] = [
     { pattern: /(?!1{8}|2{8}|3{8}|4{8})[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/g, label: 'uuid' },
     { pattern: /^\d{13}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/g, label: 'upload-token' },
 ]
+/** The original deletes links that break its rules whenever others are saved, so that every later version is a different one. */
+const KEEPS_INVALID_LINKS = {
+    normalize: [...RANDOM, { pattern: /^[0-9a-f]{64}$/g, label: 'version' }],
+    ignoredTables: ['site_tools'],
+}
 
 const send = (name: string, method: string, path: string, json?: unknown, actor?: Actor, extra: Partial<RequestSpec> = {}): CompareCase => ({
     name,
@@ -41,12 +46,18 @@ const guardCases = (
 const readVersion = ({ body }: CapturedResponse) => ({
     [VERSION_KEY]: (JSON.parse(body) as { data?: { version?: string } }).data?.version ?? '',
 })
-const loadVersion = (name: string, path: string): CompareCase => ({ ...get(name, path, 'admin'), save: readVersion })
+const loadVersion = (name: string, path: string): CompareCase => ({
+    ...get(name, path, 'admin'),
+    save: readVersion,
+    additions: ['body.data.invalid'],
+})
 const replace = (name: string, path: string, json: Record<string, unknown>, hasVersion = true): CompareCase => ({
     name,
     request: (saved) => ({ method: 'PUT', path, actor: 'admin', json: { version: hasVersion ? saved[VERSION_KEY] : 'old', ...json } }),
     normalize: RANDOM,
 })
+
+const keepingInvalidLinks = (compareCase: CompareCase): CompareCase => ({ ...compareCase, ...KEEPS_INVALID_LINKS })
 
 const link = (id: number | null, label: string, extra: Record<string, unknown> = {}) => ({
     id,
@@ -139,23 +150,25 @@ export const blogSiteSuite: CompareSuite = {
         replace('링크 http', LINKS, { about: [link(6, 'a', { href: 'http://example.test' })], tools: [] }),
         replace('링크 빈 이름', LINKS, { about: [], tools: [link(1, '  ')] }),
         replace('링크 너무 많음', LINKS, { about: [], tools: Array.from({ length: 31 }, () => link(null, 'a')) }),
-        replace('링크 바꾸기', LINKS, {
-            about: [link(7, ' 깃허브 '), link(6, '연락처', { href: 'mailto:new@example.test', icon: 'mail' }), link(null, '새 소개')],
-            tools: [
-                link(2, '드라이브', { isHide: true }),
-                link(null, '새 도구', { icon: 'globe' }),
-                link(1, '메일', { href: 'https://mail.gumyo.net', icon: 'mail' }),
-            ],
-        }),
-        loadVersion('설정 편집 상태', SETTINGS),
+        keepingInvalidLinks(
+            replace('링크 바꾸기', LINKS, {
+                about: [link(7, ' 깃허브 '), link(6, '연락처', { href: 'mailto:new@example.test', icon: 'mail' }), link(null, '새 소개')],
+                tools: [
+                    link(2, '드라이브', { isHide: true }),
+                    link(null, '새 도구', { icon: 'globe' }),
+                    link(1, '메일', { href: 'https://mail.gumyo.net', icon: 'mail' }),
+                ],
+            }),
+        ),
+        keepingInvalidLinks(loadVersion('설정 편집 상태', SETTINGS)),
         replace('설정 옛 판', SETTINGS, { about: [], tools: [], profile: PROFILE }, false),
         replace('설정 줄바꿈', SETTINGS, { about: [], tools: [], profile: { ...PROFILE, name: 'a\nb' } }),
         replace('설정 빈 이름', SETTINGS, { about: [], tools: [], profile: { ...PROFILE, name: ' ' } }),
         replace('설정 잘못된 날짜', SETTINGS, { about: [], tools: [], profile: { ...PROFILE, startedOn: '2021-13-01' } }),
         replace('설정 프로필 누락', SETTINGS, { about: [], tools: [] }),
-        replace('설정 바꾸기', SETTINGS, { about: [link(6, '연락처')], tools: [], profile: PROFILE }),
-        loadVersion('바꾼 설정 편집 상태', SETTINGS),
-        replace('프로필 그대로', SETTINGS, { about: [link(6, '연락처')], tools: [], profile: { ...PROFILE, startedOn: null } }),
+        keepingInvalidLinks(replace('설정 바꾸기', SETTINGS, { about: [link(6, '연락처')], tools: [], profile: PROFILE })),
+        keepingInvalidLinks(loadVersion('바꾼 설정 편집 상태', SETTINGS)),
+        keepingInvalidLinks(replace('프로필 그대로', SETTINGS, { about: [link(6, '연락처')], tools: [], profile: { ...PROFILE, startedOn: null } })),
         get('바꾼 사이트 설정', '/api/blog/site-settings'),
         get('바꾼 사이트 링크', '/api/blog/site-links'),
     ],

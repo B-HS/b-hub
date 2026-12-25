@@ -46,6 +46,9 @@ pub enum AppError {
     #[strum(props(status = 400))]
     #[allow(dead_code, reason = "the endpoints that issue credentials use it")]
     CredentialLimitExceeded,
+    #[error("마지막 관리자는 삭제할 수 없습니다")]
+    #[strum(props(status = 409))]
+    LastAdmin,
 
     #[error("게시글을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
