@@ -13,6 +13,8 @@ mod record;
 mod secret_box;
 mod setting;
 mod shape;
+#[cfg(test)]
+mod shared_tests;
 #[allow(dead_code, reason = "the features are not written yet")]
 mod table_progress;
 #[cfg(test)]
@@ -31,6 +33,7 @@ use crate::{background::Background, outbound::Outbound, services::Services};
 pub use credential::{Credential, forget_all};
 #[allow(unused_imports, reason = "the features are not written yet")]
 pub use feature::{Effort, Feature, Interpretation, Output, Subject, hash_input, not_enough_data};
+pub use play::{CompareQuery, Shown};
 #[allow(unused_imports, reason = "the features are not written yet")]
 pub use prompt::{ASSIST_GRADE_RULE, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Language, clean_line, cut_text, digest_keys, fits_line};
 pub use provider::{Model, Provider};

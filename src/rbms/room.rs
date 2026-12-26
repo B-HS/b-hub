@@ -69,12 +69,25 @@ pub struct Room {
     answers: Arc<Semaphore>,
     lists: Arc<Semaphore>,
     /// Those whose trace is on its way. The game sends one after the other.
-    senders: Mutex<HashMap<String, Weak<Semaphore>>>,
+    senders: Turns,
+    /// Those who have a list of analyzed runs or wait for one.
+    readers: Turns,
 }
+
+/// Lets each account do something once at a time.
+#[derive(Default)]
+struct Turns(Mutex<HashMap<String, Weak<Semaphore>>>);
 
 /// Room that is taken until this is dropped.
 #[derive(Debug)]
 pub struct Place(#[allow(dead_code, reason = "only dropping it matters")] OwnedSemaphorePermit);
+
+/// The place of a list of analyzed runs, together with the turn of the account that reads it.
+#[derive(Debug)]
+pub struct ListPlace {
+    _place: Place,
+    _turn: Place,
+}
 
 /// An answer that keeps its place until it was sent.
 struct Answer {
@@ -102,7 +115,8 @@ impl Default for Room {
             patterns: room(PATTERNS),
             answers: Arc::new(Semaphore::new(ANSWERS_AT_ONCE)),
             lists: Arc::new(Semaphore::new(LISTS_AT_ONCE)),
-            senders: Mutex::default(),
+            senders: Turns::default(),
+            readers: Turns::default(),
         }
     }
 }
@@ -121,6 +135,23 @@ async fn take(room: &Arc<Semaphore>, amount: u32) -> Result<Place> {
         AppError::ServiceUnavailable(RETRY_AFTER)
     })?;
     Ok(Place(place.expect("nothing closes this")))
+}
+
+impl Turns {
+    async fn take(&self, account_id: &str) -> Result<Place> {
+        take(&self.of(account_id), 1).await
+    }
+
+    fn of(&self, account_id: &str) -> Arc<Semaphore> {
+        let mut accounts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(turns) = accounts.get(account_id).and_then(Weak::upgrade) {
+            return turns;
+        }
+        accounts.retain(|_, turns| turns.strong_count() > 0);
+        let turns = Arc::new(Semaphore::new(1));
+        accounts.insert(account_id.to_owned(), Arc::downgrade(&turns));
+        turns
+    }
 }
 
 impl Room {
@@ -143,20 +174,8 @@ impl Room {
 
     /// Receives a trace like [`Room::receive`], but only one at a time from each account, so that a slow connection takes a single place.
     pub async fn receive_trace(&self, account_id: &str, request: Request) -> Result<(Bytes, Place)> {
-        let turns = self.turns_of(account_id);
-        let _turn = take(&turns, 1).await?;
+        let _turn = self.senders.take(account_id).await?;
         self.receive(Kind::Trace, request).await
-    }
-
-    fn turns_of(&self, account_id: &str) -> Arc<Semaphore> {
-        let mut senders = self.senders.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(turns) = senders.get(account_id).and_then(Weak::upgrade) {
-            return turns;
-        }
-        senders.retain(|_, turns| turns.strong_count() > 0);
-        let turns = Arc::new(Semaphore::new(1));
-        senders.insert(account_id.to_owned(), Arc::downgrade(&turns));
-        turns
     }
 
     /// Waits until a large answer may be read from the database.
@@ -175,10 +194,15 @@ impl Room {
         take(&self.folder_changes, 1).await
     }
 
-    /// Waits until a list of analyzed runs may be read from the database.
+    /// Waits until a list of analyzed runs may be read from the database. An account has one at a time, so that it leaves the other places
+    /// to everybody else.
     #[allow(dead_code, reason = "bundles S11 and S12 use this")]
-    pub async fn plays(&self) -> Result<Place> {
-        take(&self.lists, 1).await
+    pub async fn plays(&self, account_id: &str) -> Result<ListPlace> {
+        let turn = self.readers.take(account_id).await?;
+        Ok(ListPlace {
+            _place: take(&self.lists, 1).await?,
+            _turn: turn,
+        })
     }
 }
 
@@ -277,8 +301,24 @@ mod tests {
         }
         // Whoever was sent away can come back, and nobody is remembered for longer than that.
         room.receive_trace("slow", request(None)).await.unwrap();
-        assert_eq!(room.senders.lock().unwrap().len(), 1);
+        assert_eq!(room.senders.0.lock().unwrap().len(), 1);
         assert_eq!(room.traces.available_permits(), TRACES / KIB);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_an_account_one_list_of_runs_at_a_time() {
+        let room = Room::default();
+        let first = room.plays("reader").await.unwrap();
+        assert_eq!(room.plays("reader").await.unwrap_err().code(), Code::ServiceUnavailable);
+        let mut others = Vec::new();
+        for number in 1..LISTS_AT_ONCE {
+            others.push(room.plays(&format!("other-{number}")).await.unwrap());
+        }
+        assert_eq!(room.plays("late").await.unwrap_err().code(), Code::ServiceUnavailable);
+        drop(first);
+        room.plays("reader").await.unwrap();
+        drop(others);
+        assert_eq!(room.lists.available_permits(), LISTS_AT_ONCE);
     }
 
     #[tokio::test(start_paused = true)]
