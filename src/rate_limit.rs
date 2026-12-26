@@ -88,7 +88,7 @@ pub fn client_key(address: &str) -> String {
 }
 
 impl RateLimiter {
-    fn new(limit: u32, window: Duration) -> Self {
+    pub fn new(limit: u32, window: Duration) -> Self {
         Self {
             limit,
             lifetime: TimeDelta::from_std(window).expect("windows are short"),
@@ -113,7 +113,6 @@ impl RateLimiter {
 
 impl RateLimiter {
     /// Takes back what a request was counted for, as for a password that turned out to be right.
-    #[allow(dead_code, reason = "the applications that need this are not written yet")]
     pub fn give_back(&self, client: &str, usage: Usage) {
         // By now another window may have begun, which never counted the request.
         if let Some(window) = self.windows.get(client).filter(|window| window.resets_at == usage.resets_at) {
@@ -145,11 +144,14 @@ impl Usage {
         }
     }
 
-    /// Tells a client how long it has to wait, in whole seconds that are never too short.
-    fn refusal(self, now: Timestamp) -> Response {
+    /// How long a client has to wait, in whole seconds that are never too short.
+    pub fn seconds_left(&self, now: Timestamp) -> i64 {
         let remaining = (self.resets_at - now).num_milliseconds().max(1);
-        let seconds = remaining.saturating_add(MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND;
-        let retry_after = [(RETRY_AFTER, HeaderValue::from(seconds))];
+        remaining.saturating_add(MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND
+    }
+
+    fn refusal(self, now: Timestamp) -> Response {
+        let retry_after = [(RETRY_AFTER, HeaderValue::from(self.seconds_left(now)))];
         (self, retry_after, AppError::RateLimitExceeded).into_response()
     }
 }

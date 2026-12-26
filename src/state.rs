@@ -177,7 +177,11 @@ impl AppState {
         let sites = Sites::new(&config.apps);
         let (apps, misconfigured) = Apps::new(config.apps, &app_databases, services);
         let switches = Switches::new(database.clone(), &config.domains_off, misconfigured);
-        let user_cleanups = UserCleanups::new(vec![Box::new(apps.iidx.clone()), Box::new(apps.trip.clone())]);
+        let user_cleanups = UserCleanups::new(vec![
+            Box::new(apps.iidx.clone()),
+            Box::new(apps.trip.clone()),
+            Box::new(apps.rbms.clone()),
+        ]);
         let csrf = Csrf::new(&config.auth_secret);
         let auth_config = AuthConfig {
             base_url: config.base_url,

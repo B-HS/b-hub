@@ -14,7 +14,8 @@ use serde_json::Number;
 use sqlx::error::DatabaseError;
 use strum::EnumProperty;
 
-use crate::{auth::AuthError, database::error_number, extract::Reason, storage::StorageError};
+pub use crate::database::error_number;
+use crate::{auth::AuthError, extract::Reason, storage::StorageError};
 
 /// The number of the error for transactions that the database undid because they were waiting for each other.
 const DEADLOCK: u16 = 1213;

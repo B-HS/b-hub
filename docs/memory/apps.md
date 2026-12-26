@@ -23,7 +23,7 @@
 
 ## 2. 의존
 
-앱은 다른 앱과 hub 의 도메인 모듈을 쓰지 않는다. 함께 쓸 것은 공용 모듈로 올리고 `src/domain.rs` 시험의 `SHARED` 에 이름을 더한다. 앱의 SQL 은 `<앱>_` 로 시작하는 표만 읽고 쓰고, 외래 키도 그 안에서만 만든다. hub 의 코드도 앱의 모듈을 쓰지 않는다. 앱을 모으는 곳은 `lib.rs`, `config.rs`, `state.rs`, `routes/mod.rs` 넷이다.
+앱은 다른 앱과 hub 의 도메인 모듈을 쓰지 않는다. 함께 쓸 것은 공용 모듈로 올리고 `src/domain.rs` 시험의 `SHARED` 에 이름을 더한다. 앱의 SQL 은 `<앱>_` 로 시작하는 표만 읽고 쓰고, 외래 키도 그 안에서만 만든다. 예외는 hub 의 `user` 하나다. 앱에 로그인하는 사람이 hub 사용자이므로 가리키고 읽을 수 있다. 고치지는 않는다. hub 의 코드도 앱의 모듈을 쓰지 않는다. 앱을 모으는 곳은 `lib.rs`, `config.rs`, `state.rs`, `routes/mod.rs` 넷이다.
 
 `cargo test domain` 이 파일을 글자로 읽어 확인한다. `FROM`, `JOIN`, `INTO`, `UPDATE`, `TABLE` 바로 뒤의 표와, 다른 앱의 접두사로 시작하는 표 이름을 찾는다. 이름을 조각내 만든 SQL 과 `FROM a, user` 처럼 쉼표 뒤에 온 hub 의 표는 찾지 못한다.
 

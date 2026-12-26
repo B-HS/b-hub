@@ -1,0 +1,159 @@
+[
+  {
+    "type": "hello",
+    "protocol": 1,
+    "app_version": "1.1.0",
+    "score_rule": 4,
+    "parser": 5,
+    "ticket": "claims.signature"
+  },
+  {
+    "type": "hello",
+    "protocol": 1,
+    "app_version": "1.1.0",
+    "score_rule": 4,
+    "parser": 5,
+    "ticket": "claims.signature",
+    "resume": "a1b2c3"
+  },
+  {
+    "type": "ping",
+    "client_us": 1000000
+  },
+  {
+    "type": "list"
+  },
+  {
+    "type": "create",
+    "kind": "public",
+    "rules": {
+      "long_notes": "ln",
+      "judge": "beatoraja",
+      "shared_random": false,
+      "scratch_auto": false,
+      "max_players": 8
+    }
+  },
+  {
+    "type": "join",
+    "code": "K7MQ4R"
+  },
+  {
+    "type": "leave"
+  },
+  {
+    "type": "set_rules",
+    "rules": {
+      "long_notes": "cn",
+      "judge": "lr2",
+      "shared_random": true,
+      "scratch_auto": true,
+      "max_players": 4
+    }
+  },
+  {
+    "type": "kick",
+    "player": 3
+  },
+  {
+    "type": "pick",
+    "chart": {
+      "md5": "0123456789abcdef0123456789abcdef",
+      "title": "Aurora [ANOTHER]",
+      "artist": "Capture Artist",
+      "level": "12",
+      "keys": 7,
+      "notes": 1482,
+      "bpm": 178,
+      "length_ms": 124000
+    }
+  },
+  {
+    "type": "chart_state",
+    "md5": "0123456789abcdef0123456789abcdef",
+    "hold": "have"
+  },
+  {
+    "type": "chart_state",
+    "md5": "0123456789abcdef0123456789abcdef",
+    "hold": {
+      "downloading": 64
+    }
+  },
+  {
+    "type": "ready",
+    "ready": true
+  },
+  {
+    "type": "start",
+    "leave_behind": false
+  },
+  {
+    "type": "loaded",
+    "play": 7,
+    "notes": 1482,
+    "scored_notes": 1482,
+    "length_ms": 124000,
+    "ready_ms": 1500
+  },
+  {
+    "type": "load_failed",
+    "play": 7
+  },
+  {
+    "type": "progress",
+    "play": 7,
+    "score": {
+      "song_ms": 48200,
+      "judged": 611,
+      "ex": 1130,
+      "combo": 87,
+      "gauge": 82.5,
+      "failed": false
+    }
+  },
+  {
+    "type": "finish",
+    "play": 7,
+    "score": {
+      "pgreat": 1200,
+      "great": 271,
+      "good": 5,
+      "bad": 2,
+      "poor": 4,
+      "empty_poor": 9,
+      "max_combo": 812,
+      "lamp": 6
+    }
+  },
+  {
+    "type": "forfeit",
+    "play": 7
+  },
+  {
+    "type": "queue",
+    "keys": "7",
+    "scratch_auto": true,
+    "charts": [
+      "0123456789abcdef0123456789abcdef",
+      "fedcba9876543210fedcba9876543210"
+    ]
+  },
+  {
+    "type": "offer",
+    "charts": [
+      "fedcba9876543210fedcba9876543210"
+    ]
+  },
+  {
+    "type": "have",
+    "question": 2,
+    "owned": [
+      0,
+      5
+    ]
+  },
+  {
+    "type": "dequeue"
+  }
+]

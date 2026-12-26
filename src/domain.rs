@@ -94,7 +94,7 @@ mod tests {
     use super::*;
 
     /// What applications may use. Everything else in `lib.rs` belongs to one part of the hub, or to another application.
-    const SHARED: [&str; 31] = [
+    const SHARED: [&str; 34] = [
         "access",
         "api_token",
         "auth",
@@ -105,11 +105,14 @@ mod tests {
         "error",
         "extract",
         "filename",
+        "golden",
         "heavy",
         "image_type",
+        "javascript",
         "like",
         "listing",
         "logs",
+        "mask",
         "outbound",
         "password",
         "public_url",
@@ -127,6 +130,8 @@ mod tests {
         "uri",
         "user_cleanup",
     ];
+    /// The only table of the hub that applications may read and refer to. Those who sign in there are users of the applications too.
+    const USERS: &str = "user";
     /// Handlers that several applications add to their routes.
     const SHARED_ROUTES: &str = "crate::routes::site_auth";
     /// Where the applications are put together.
@@ -248,7 +253,7 @@ mod tests {
         let in_statements: BTreeSet<_> = statement.captures_iter(&code).map(|found| found.extract::<1>().1[0]).collect();
         let foreign_tables = tables
             .iter()
-            .filter(|table| !table.starts_with(&prefix))
+            .filter(|table| !table.starts_with(&prefix) && **table != USERS)
             .filter(|table| {
                 in_statements.contains(**table) || words.contains(**table) && other_prefixes.iter().any(|other| table.starts_with(other))
             })
@@ -315,7 +320,10 @@ mod tests {
                 if name.split('_').nth(1) == Some(app.name()) {
                     let sql = fs::read_to_string(&file).unwrap();
                     for table in captures(r"(?i)REFERENCES\s+`?(\w+)", &sql) {
-                        assert!(table.starts_with(&format!("{}_", app.name())), "{name} refers to {table}");
+                        assert!(
+                            table == USERS || table.starts_with(&format!("{}_", app.name())),
+                            "{name} refers to {table}"
+                        );
                     }
                 }
             }
@@ -325,7 +333,7 @@ mod tests {
     #[test]
     fn notices_what_belongs_to_somebody_else() {
         let modules = ["blog", "error", "routes", "trip", "rbms", "middleware"];
-        let tables = ["user", "trip_day", "rbms_score", "domain_switch"];
+        let tables = ["user", "session", "trip_day", "rbms_score", "domain_switch"];
         let found = |path: &str, code: &str| trespasses(Domain::Rbms, Path::new(path), code, &modules, &tables).len();
         for code in [
             "use crate::trip::Trip;",
@@ -336,7 +344,7 @@ mod tests {
             "use crate::routes::rbms;",
             "use crate::middleware::cors;",
             r#"query!("SELECT * FROM trip_day")"#,
-            r#"query!("SELECT * FROM rbms_score JOIN user ON TRUE")"#,
+            r#"query!("SELECT * FROM rbms_score JOIN session ON TRUE")"#,
             r#"query!("SELECT * FROM rbms_score, trip_day")"#,
             r#"query!("UPDATE `domain_switch` SET mode = 'on'")"#,
         ] {
@@ -347,6 +355,7 @@ mod tests {
             "use super::score::Score;",
             "/// Reads from trip_day.",
             r#"query!("SELECT * FROM rbms_score FOR UPDATE")"#,
+            r#"query!("SELECT * FROM rbms_score JOIN user ON TRUE")"#,
             "let (user, blog) = (1, 2);",
         ] {
             assert_eq!(found("rbms/score.rs", code), 0, "{code}");
