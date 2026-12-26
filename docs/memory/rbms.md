@@ -27,7 +27,7 @@
 | S1 계정, 입장권 | `account/`, `player`, `ticket` | `account`, `link` |
 | S2 곡, 점수, 리플레이 | `chart`, `score/`, `replay`, `rival`, `setting`, `build`, `room` | `play/` |
 | S3 난이도표, 레이팅 | `table/`, `rating/` | `table` |
-| S4 코스, 단위 | `course`, `dan` | `course` |
+| S4 코스, 단위 | `course/`, `dan/` | `course` |
 | S5, S6 순수 계산 | `analysis/`, `synthesis/` | 없음 |
 | S7, S11 AI | `ai/` | `ai`, `ai_record`, `ai_play` |
 | S8 폴더 | `folder` | `folder` |
@@ -35,7 +35,7 @@
 | S10 공개 조회, 대시보드 | `browse`, `dashboard` | `browse`, `dashboard` |
 | S12 훈련곡 | `training` | `training` |
 
-뼈대, S1, S2, S3, S5, S6 은 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 7절에 있다.
+뼈대와 S1~S6 은 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 8절, 코스와 단위는 9절에 있다.
 
 - 경로는 전체를 글자로 적는다. 비교 도구가 글자로 읽는다. 같은 자리의 매개변수는 이름이 같아야 서버가 시작한다: `{hash}`, `{playerId}`, `{courseHash}`, `{tableId}`, `{folderId}`, `{scoreId}`, `{id}`.
 - 표의 이름에서 게임 계정의 id 는 `account_id` 이고 `user_id` 는 hub 사용자의 id 다. 섞으면 외래 키가 없는 표는 조용히 틀린다.
@@ -55,10 +55,12 @@
 | `Rbms::find_player`, `player`(없으면 404) | S2 | S4, S8, S10 |
 | `score::play`(램프, 게이지, 배치, 판정 수), `score::value`(열에 맞는 수와 글자), `score::input` 의 쿼리 | S2 | S4, S9, S10 |
 | `score::policy`(표지와 순위 대상), `Standing`, `check_time`, `check_build`, `build_trust`, `record_submission`, `record_refusal` | S2 | S4 |
+| `Rbms::course_catalog` | S4 | S10 |
+| `course::table::read_table`, `course::catalog::plan`, `store`, `dan::award_for_courses` | S4 | S3 |
 | `Rbms::create_folder`, `add_to_folder` | S8 | S11, S12 |
 | `Rbms::profile`, `PlayerProfile::new` | S1 | S2 |
 
-`Tables` 와 `Ratings` 는 메모리에 두는 사본의 자리다. `Rbms` 의 필드로 이미 있다. 코스와 난이도표의 파일은 `assets/rbms` 에 있고 `table/mod.rs` 와 `course.rs` 의 상수로 읽는다.
+`Tables` 와 `Ratings` 는 메모리에 두는 사본의 자리다. `Rbms` 의 필드로 이미 있다. 코스와 난이도표의 파일은 `assets/rbms` 에 있고 `table/mod.rs` 와 `course/definition.rs` 의 상수로 읽는다.
 
 ## 3. 핸들러를 쓰는 방법
 
@@ -158,6 +160,9 @@
 | 쿼리의 수는 십진수와 지수만 받는다. `0x10` 은 400 | 게임과 화면은 십진수만 보낸다 |
 | 큰 요청이 몰리면 503 과 `Retry-After` | 원본은 막지 않았다. 게임은 503 을 받은 기록을 다시 보낸다 |
 | 같은 점수의 리플레이가 동시에 와도 하나만 저장 | 원본은 둘 다 저장하고 나중 것을 이었다 |
+| 코스의 본문에 같은 이름이 두 번 있거나, `1e400` 처럼 너무 큰 수나 짝 없는 서로게이트가 있으면 201 대신 400 | JSON 을 읽는 도구가 다르다. 게임은 이렇게 보내지 않는다 |
+| 코스 순위의 `limit=0x10`, `0b11`, `0o7` 은 200 대신 400 | 십진수만 읽는다. 게임은 십진수로 보낸다 |
+| `/courses/%FF` 처럼 글자가 되지 않는 주소는 500 대신 404 | 그런 코스는 없다 |
 
 ## 7. 시험
 
@@ -175,7 +180,9 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 
 점수, 리플레이, 설정, 라이벌, 관리 주소를 원본과 나란히 견주는 항목은 `cases/play.ts` 다. 시드는 `play-seed.sql`(원본)과 `play-hub-seed.sql`(hub), 표의 이름은 `play-tables.ts` 에 있다. 게임이 보내는 파일은 `src/routes/rbms/play/tests.rs` 가 원본의 답과 함께 확인한다.
 
-## 7. 난이도표와 실력 수치
+원본 서버와 나란히 견줄 때 쓰는 코스와 단위의 자료는 `tools/compare/src/apps/rbms/course-seed.sql`(원본)과 `course-hub-seed.sql`(hub)이고 항목은 `cases/courses.ts` 다. 사람은 `play-seed.sql` 의 것을 쓴다.
+
+## 8. 난이도표와 실력 수치
 
 ### 표의 종류
 
@@ -232,3 +239,30 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 ### 원본과 견준 자료
 
 골든의 정의는 `tools/compare/src/apps/rbms/{table,rating}-golden.ts` 다. 주소의 비교 항목은 같은 폴더의 `cases/table.ts` 이고, 자료는 `table-seed.sql`(원본)과 `table-hub-seed.sql` 이다.
+
+## 9. 코스와 단위
+
+| 주소 | 하는 일 |
+| --- | --- |
+| `POST /courses` | 게임이 코스의 결과를 낸다. 새 판은 201, 이미 있는 판은 200 |
+| `GET /courses/{courseHash}`, `GET /courses/{courseHash}/ranking` | 코스 하나와 순위 |
+| `GET /fe/courses`, `GET /fe/courses/{courseHash}/catalog` | 묶음마다의 코스 목록과 코스 하나의 출처, 단위, 곡 |
+| `GET /fe/me/dans`, `PUT /fe/me/dans/display` | 내 단위와 남에게 보일 단위 |
+
+쓰지 않는 `POST /courses/{courseHash}/scores`, `GET /courses/{courseHash}/best`, `POST /courses/meta` 는 만들지 않았다.
+
+- **코스의 id 는 게임이 스스로 계산한 값과 바이트까지 같아야 한다.** 이름을 다듬지 않고, 곡은 SHA-256 이 있으면 그것을, 없으면 MD5 를 쓴다(`definition::course_hash`).
+- 같은 판은 계정, 코스, `played_at` 의 밀리초가 모두 같은 것이다. 곡 하나의 기록은 초로 비교하지만 코스는 다르다.
+- 다시 온 판은 최고 기록과 단위를 마저 맞춘다. 답의 `rank` 는 저장된 판의 것이고 `ranked` 와 `flags` 는 이번에 온 본문으로 정한다.
+- 판을 저장하는 문장과 최고 기록을 고치는 문장을 한 트랜잭션에 넣지 않는다. 먼저 잡은 잠금 때문에 서로 기다리게 된다. 최고 기록의 `updated_at` 은 동점의 순서를 정하므로 고칠 때마다 적는다.
+- 게임은 코스에 빌드 해시를 보내지 않는다. `RBMS_REQUIRE_BUILD_HASH` 를 켜면 모든 코스가 400 이 된다.
+- 단위를 판정하지 못해도 코스의 결과는 받는다. 기록이 거절된 것으로 남지 않게 하기 위해서다. `eligibility::judge` 의 검사 순서는 원본과 같다.
+- 단위는 처음 얻은 판의 것이 남는다. 도움을 받아 얻은 단위는 따로 세고 이름 앞에 `A-` 가 붙는다.
+- 출처가 더는 싣지 않는 코스는 지우지 않고 `active` 만 끈다. 단위도 남는다.
+
+서버에서 실행하는 명령이다. `--check` 는 수만 보이고 아무것도 바꾸지 않는다. 원본의 자료를 옮긴 DB 에서는 대개 바뀔 것이 없다.
+
+```bash
+/hub rbms-courses [--check]   # 실행 파일에 든 GENOSIDE 2018 의 코스 44개를 저장한다
+/hub rbms-dans [--check]      # 저장된 판을 오래된 것부터 다시 판정해 빠진 단위를 준다
+```

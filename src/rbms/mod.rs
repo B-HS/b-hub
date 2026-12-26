@@ -8,8 +8,8 @@ mod browse;
 pub mod build;
 pub mod chart;
 mod config;
-mod course;
-mod dan;
+pub mod course;
+pub mod dan;
 mod dashboard;
 mod error;
 pub mod extract;
@@ -47,6 +47,7 @@ use crate::{services::Services, token::generate_short};
 
 pub use account::{Account, Accounts, Caller, IssuedToken, LinkedAccount, NewAccount, Verified, bearer_token, change_account_link, input};
 pub use config::RbmsConfig;
+pub use course::{award_dans_again, store_bundled_courses};
 #[allow(unused_imports, reason = "the routes that name a field themselves are not written yet")]
 pub use error::{Code, RbmsError, Result, answer};
 pub use origin::{address, check_origin, require_json, require_own_page};

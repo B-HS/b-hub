@@ -1,0 +1,32 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/service/domain/course-catalog/dan-of-course.ts"},
+    "cases": [
+        {"input":["genoside-2018-sp","GENOSIDE 2018 段位認定 初段",0],"output":{"system":"genoside2018_sp","label":"初段","rank":1}},
+        {"input":["genoside-2018-sp","GENOSIDE 2018 段位認定 Overjoy",21],"output":{"system":"genoside2018_sp","label":"Overjoy","rank":22}},
+        {"input":["genoside-2018-sp","GENOSIDE 2018 段位認定 二段",5],"output":{"system":"genoside2018_sp","label":"二段","rank":6}},
+        {"input":["genoside-2018-sp","GENOSIDE 2018 段位認定 ",0],"output":null},
+        {"input":["genoside-2018-sp","GENOSIDE 2018 段位認定 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",0],"output":{"system":"genoside2018_sp","label":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","rank":1}},
+        {"input":["genoside-2018-sp","GENOSIDE 2018 段位認定 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",0],"output":null},
+        {"input":["genoside-2018-sp","GENOSIDE 2018 段位認定 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",0],"output":{"system":"genoside2018_sp","label":"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀","rank":1}},
+        {"input":["genoside-2018-sp","GENOSIDE 2018 段位認定 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",0],"output":null},
+        {"input":["genoside-2018-sp","GENOSIDE 2018 DP段位認定 初段",0],"output":null},
+        {"input":["genoside-2018-dp","GENOSIDE 2018 DP段位認定 発狂皆伝",20],"output":{"system":"genoside2018_dp","label":"発狂皆伝","rank":21}},
+        {"input":["stella-st","Stella Skill Simulator 4th st0",3],"output":{"system":"stella","label":"st0","rank":0}},
+        {"input":["stella-st","Stella Skill Simulator 5th st12",3],"output":{"system":"stella","label":"st12","rank":12}},
+        {"input":["stella-st","Stella Skill Simulator 4th st007",3],"output":{"system":"stella","label":"st7","rank":7}},
+        {"input":["stella-st","Stella Skill Simulator 4th st2147483647",3],"output":{"system":"stella","label":"st2147483647","rank":2147483647}},
+        {"input":["stella-st","Stella Skill Simulator 4th st2147483648",3],"output":null},
+        {"input":["stella-st","Stella Skill Simulator 4th st99999999999999999999",3],"output":null},
+        {"input":["stella-st","Stella Skill Simulator 4th sl3",3],"output":null},
+        {"input":["stella-st","Stella Skill Simulator 4th st3 ",3],"output":null},
+        {"input":["stella-st","Stella Skill Simulator 4th  st3",3],"output":null},
+        {"input":["stella-st","Stella Skill Simulator a b st3",3],"output":null},
+        {"input":["stella-st","Stella Skill Simulator ab st3",3],"output":{"system":"stella","label":"st3","rank":3}},
+        {"input":["stella-st","Stella Skill Simulator a﻿b st3",3],"output":null},
+        {"input":["stella-st","Stella Skill Simulator 4th st３",3],"output":null},
+        {"input":["stella-st","STELLA技能訓練 4th st3",13],"output":null},
+        {"input":["stella-sl","Satellite Skill Analyzer 2nd sl3",3],"output":{"system":"satellite","label":"sl3","rank":3}},
+        {"input":["stella-sl","Stella Skill Simulator 4th st3",3],"output":null},
+        {"input":["another-table","Stella Skill Simulator 4th st3",3],"output":null}
+    ]
+}
