@@ -21,6 +21,8 @@ services:
             DISCORD_WEBHOOK_URL: ''
             MONGODB_URI: ''
             R2_END_POINT: ''
+            # With the bucket of production, the purge would delete pictures that are in use there.
+            TRIP_R2_ACCOUNT_ID: ''
             UPLOAD_SERVER_URL: ''
             UPSTREAM_ORIGIN: ''
             IIDX_R2_URL: ''

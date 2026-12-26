@@ -65,7 +65,6 @@ fn is_from_today(source: &CatalogSource) -> bool {
 
 impl Iidx {
     /// Fetches the tables unless that was done today already, in UTC.
-    #[allow(dead_code, reason = "the scheduled job is not written yet")]
     pub async fn sync_catalog_daily(&self) -> SyncResult {
         let source = read_source(&self.services.database).await.map_err(|error| Arc::new(error.into()))?;
         if is_from_today(&source) {
@@ -75,7 +74,6 @@ impl Iidx {
     }
 
     /// Tells what [`Self::sync_catalog_daily`] would do now, without storing anything.
-    #[allow(dead_code, reason = "the scheduled job is not written yet")]
     pub async fn preview_catalog_daily(&self) -> Result<CatalogSource, SyncError> {
         let source = read_source(&self.services.database).await?;
         if is_from_today(&source) {

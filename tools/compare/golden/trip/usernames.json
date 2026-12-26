@@ -1,0 +1,35 @@
+{
+    "origin": {"revision":"df64040","file":"src/entities/trip/profile/profile.validate.ts"},
+    "cases": [
+        {"input":"visitor","output":{"value":"visitor"}},
+        {"input":" Visitor ","output":{"value":"visitor"}},
+        {"input":"a.b_c","output":{"value":"a.b_c"}},
+        {"input":"123","output":{"value":"123"}},
+        {"input":"...","output":{"value":"..."}},
+        {"input":"ab","output":{"issue":"validation.usernameTooShort"}},
+        {"input":"  ab  ","output":{"issue":"validation.usernameTooShort"}},
+        {"input":"","output":{"issue":"validation.usernameTooShort"}},
+        {"input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","output":{"value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+        {"input":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","output":{"issue":"validation.usernameTooLong"}},
+        {"input":"          aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","output":{"value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+        {"input":"a b","output":{"issue":"validation.usernamePattern"}},
+        {"input":"a-b","output":{"issue":"validation.usernamePattern"}},
+        {"input":"a@b.c","output":{"issue":"validation.usernamePattern"}},
+        {"input":"이름입니다","output":{"issue":"validation.usernamePattern"}},
+        {"input":"가나","output":{"issue":"validation.usernameTooShort"}},
+        {"input":"　wide﻿","output":{"value":"wide"}},
+        {"input":"next","output":{"issue":"validation.usernamePattern"}},
+        {"input":"Kelvin","output":{"value":"kelvin"}},
+        {"input":"İstanbul","output":{"issue":"validation.usernamePattern"}},
+        {"input":"İa","output":{"issue":"validation.usernamePattern"}},
+        {"input":"😀","output":{"issue":"validation.usernameTooShort"}},
+        {"input":"😀a","output":{"issue":"validation.usernameTooShort"}},
+        {"input":"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀","output":{"issue":"validation.usernamePattern"}},
+        {"input":"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀","output":{"issue":"validation.usernamePattern"}},
+        {"input":"abc\n","output":{"value":"abc"}},
+        {"input":"a\nb","output":{"issue":"validation.usernamePattern"}},
+        {"input":null,"output":{"issue":"error.invalidInput"}},
+        {"input":3,"output":{"issue":"error.invalidInput"}},
+        {"input":["abc"],"output":{"issue":"error.invalidInput"}}
+    ]
+}

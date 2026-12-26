@@ -1,3 +1,6 @@
+-- The sample data of the hub has somebody with the same email.
+DELETE FROM user WHERE email = 'other@example.test';
+
 INSERT INTO user (id, name, email, email_verified, role) VALUES
     ('0a000000-0000-4000-8000-000000000001', 'owner', 'owner@example.test', 1, 'user'),
     ('0a000000-0000-4000-8000-000000000002', 'other', 'other@example.test', 1, 'user');

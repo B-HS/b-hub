@@ -3,7 +3,12 @@ use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, raw_sql};
 use tokio::join;
 
-use crate::{golden, testing::TestServer};
+use crate::{Config, golden, testing::TestServer};
+
+mod community;
+mod newcomers;
+mod pictures;
+mod reports;
 
 /// Nobody has this identifier.
 const UNKNOWN: &str = "00000000-0000-0000-0000-000000000000";
@@ -102,7 +107,11 @@ impl Reply {
 
 impl Site {
     async fn start(name: &str) -> Self {
-        let server = TestServer::start(&format!("trip_{name}")).await;
+        Self::start_configured(name, |_| ()).await
+    }
+
+    async fn start_configured(name: &str, change: impl FnOnce(&mut Config)) -> Self {
+        let server = Box::pin(TestServer::start_configured(&format!("trip_{name}"), change)).await;
         server.switch("trip", "on").await;
         let site = Self {
             server: Box::new(server),
@@ -144,8 +153,44 @@ impl Site {
         }
     }
 
+    /// The cookies of an administrator who looks at the site as somebody else.
+    async fn borrow(&self, person: Person) -> String {
+        let borrowed = self.administrate("impersonate-user", person).await;
+        let cookies = borrowed.headers().get_all("set-cookie").iter();
+        let cookies: Vec<_> = cookies.filter_map(|cookie| cookie.to_str().unwrap().split(';').next()).collect();
+        cookies.join("; ")
+    }
+
+    /// Lets an administrator of the hub do something to a user.
+    async fn administrate(&self, action: &str, person: Person) -> reqwest::Response {
+        let address = format!("http://{}/api/auth/admin/{action}", self.server.address);
+        let request = self.client.post(address).header(COOKIE, self.cookie(Person::Owner).unwrap());
+        let request = request.header("origin", "https://hub.example.test");
+        let response = request.json(&json!({ "userId": person.id() })).send().await.unwrap();
+        assert_eq!(response.status(), 200, "{action}");
+        response
+    }
+
+    async fn change_email(&self, person: Person, email: &str, is_verified: bool) {
+        self.run(&format!(
+            "UPDATE user SET email = '{email}', email_verified = {is_verified} WHERE id = '{}'",
+            person.id()
+        ))
+        .await;
+    }
+
+    async fn count(&self, table_and_condition: &str) -> i64 {
+        let sql = format!("SELECT COUNT(*) FROM {table_and_condition}");
+        let count = sqlx::query_scalar(AssertSqlSafe(sql));
+        count.fetch_one(&self.server.database).await.unwrap()
+    }
+
     async fn get(&self, person: Person, path: &str) -> Reply {
         self.send(person, Method::GET, path, &Value::Null).await
+    }
+
+    async fn post(&self, person: Person, path: &str, body: Value) -> Reply {
+        self.send(person, Method::POST, path, &body).await
     }
 
     async fn put(&self, person: Person, path: &str, body: Value) -> Reply {
@@ -176,6 +221,12 @@ impl Site {
 
     async fn detail(&self, id: &str) -> Value {
         self.get(Person::Owner, &format!("/trips/{id}")).await.data()
+    }
+
+    async fn settle(&self) {
+        while !self.server.state.background.running().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 
     async fn stop(self) {
@@ -969,6 +1020,7 @@ async fn refuses_other_sites_bans_and_borrowed_sessions() {
     let site = Site::start("visitors").await;
     let id = site.create_shared().await;
     let forbidden = (403, "FORBIDDEN", "error.forbidden");
+    let elsewhere = (403, "ORIGIN_NOT_ALLOWED", "ORIGIN_NOT_ALLOWED");
     let path = format!("/trips/{id}/flights");
     let save = |person: Person| site.request(person, Method::PUT, &path);
     for origin in ["https://evil.gumyo.net", "null", "http://trip.gumyo.net"] {
@@ -976,23 +1028,19 @@ async fn refuses_other_sites_bans_and_borrowed_sessions() {
         request.headers_mut().insert("origin", origin.parse().unwrap());
         let response = site.client.execute(request).await.unwrap();
         assert_eq!(response.status(), 403, "{origin}");
+        let body = response.json().await.unwrap();
+        assert_eq!(Reply { status: 403, body }.failure(), elsewhere, "{origin}");
     }
+    // The server of the site passes on what its visitors do, and names no origin.
+    let mut request = save(Person::Owner).json(&json!([])).build().unwrap();
+    request.headers_mut().remove("origin");
+    assert_eq!(site.client.execute(request).await.unwrap().status(), 200);
     let malformed = Site::reply(save(Person::Owner).header("content-type", "application/json").body("{")).await;
     assert_eq!(malformed.failure(), (400, "MALFORMED_JSON", "error.invalidJson"));
 
     // An administrator who looks at the site as the editor may only look.
-    let address = format!("http://{}/api/auth/admin/impersonate-user", site.server.address);
-    let borrow = site.client.post(address).header(COOKIE, site.cookie(Person::Owner).unwrap());
-    let borrow = borrow.header("origin", "https://hub.example.test");
-    let borrowed = borrow.json(&json!({ "userId": Person::Editor.id() })).send().await.unwrap();
-    assert_eq!(borrowed.status(), 200);
-    let cookies = borrowed
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .map(|cookie| cookie.to_str().unwrap());
-    let cookies: Vec<_> = cookies.filter_map(|cookie| cookie.split(';').next()).collect();
-    let send = |method: Method, path: &str| site.request(Person::Nobody, method, path).header(COOKIE, cookies.join("; "));
+    let cookies = site.borrow(Person::Editor).await;
+    let send = |method: Method, path: &str| site.request(Person::Nobody, method, path).header(COOKIE, &cookies);
     assert_eq!(Site::reply(send(Method::PUT, &path).json(&json!([]))).await.failure(), forbidden);
     let looked = Site::reply(send(Method::GET, &format!("/trips/{id}"))).await.data();
     assert_eq!(looked["viewerRole"], "editor");
@@ -1137,8 +1185,9 @@ async fn shows_public_trips_in_pages() {
             shown["items"][0]
         );
     }
-    let state: crate::trip::Trip = axum::extract::FromRef::from_ref(&site.server.state);
-    let home = json!(state.home_trips("2026-10-01".parse().unwrap()).await.unwrap());
+    let trip: crate::trip::Trip = axum::extract::FromRef::from_ref(&site.server.state);
+    let home = trip.home(Some(Person::Owner.id()), "2026-10-01".parse().unwrap()).await;
+    let home = json!(home.unwrap());
     for (part, start, end) in [("thisWeek", "2026-09-28", "2026-10-04"), ("thisMonth", "2026-10-01", "2026-10-31")] {
         let dates = each(&home[part], "startDate");
         assert_eq!(list(&dates).len(), 6, "{part}");

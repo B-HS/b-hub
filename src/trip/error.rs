@@ -1,8 +1,11 @@
-use std::error::Error;
+use std::{error::Error, time::Duration};
 
 use axum::response::{IntoResponse, Response};
 
 use crate::error::{AppError, Invalid, retry_locked};
+
+/// When it makes sense to try the storage again.
+const STORAGE_PAUSE: Duration = Duration::from_secs(5);
 
 pub type Result<T, E = TripError> = std::result::Result<T, E>;
 
@@ -50,6 +53,32 @@ impl TripError {
             cause: AppError::Forbidden,
             wording: Some(("PROFILE_REQUIRED", "error.forbidden")),
         }
+    }
+
+    /// Comes from a page that is not one of the site.
+    pub fn foreign_origin() -> Self {
+        Self {
+            cause: AppError::Forbidden,
+            wording: Some(("ORIGIN_NOT_ALLOWED", "ORIGIN_NOT_ALLOWED")),
+        }
+    }
+
+    pub fn uploads_not_configured() -> Self {
+        Self {
+            cause: AppError::ServiceNotConfigured,
+            wording: Some(("UPLOAD_NOT_CONFIGURED", "error.uploadNotConfigured")),
+        }
+    }
+
+    pub fn storage_unavailable() -> Self {
+        Self {
+            cause: AppError::ServiceUnavailable(STORAGE_PAUSE),
+            wording: Some(("FILE_STORAGE_UNAVAILABLE", "error.fileStorageUnavailable")),
+        }
+    }
+
+    pub fn too_many_uploads() -> Self {
+        Self::new(AppError::RateLimitExceeded, "error.uploadRateLimited")
     }
 
     pub fn internal(message: &'static str, reason: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
@@ -138,8 +167,6 @@ fn separate<T>(outcome: Result<T>) -> sqlx::Result<Result<T>> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::testing::read_failure;
 
@@ -174,6 +201,16 @@ mod tests {
             (TripError::trip_not_found(), (404, "NOT_FOUND", "error.tripNotFound")),
             (TripError::invalid("error.slugTaken"), (400, "VALIDATION_ERROR", "error.slugTaken")),
             (TripError::malformed_json(), (400, "MALFORMED_JSON", "error.invalidJson")),
+            (TripError::foreign_origin(), (403, "ORIGIN_NOT_ALLOWED", "ORIGIN_NOT_ALLOWED")),
+            (
+                TripError::uploads_not_configured(),
+                (503, "UPLOAD_NOT_CONFIGURED", "error.uploadNotConfigured"),
+            ),
+            (
+                TripError::storage_unavailable(),
+                (503, "FILE_STORAGE_UNAVAILABLE", "error.fileStorageUnavailable"),
+            ),
+            (TripError::too_many_uploads(), (429, "RATE_LIMITED", "error.uploadRateLimited")),
             (TripError::profile_required(), (403, "PROFILE_REQUIRED", "error.forbidden")),
             (
                 TripError::internal("error.slugGenerateFailed", "on purpose"),

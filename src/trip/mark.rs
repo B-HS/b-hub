@@ -7,11 +7,11 @@ use sqlx::{query, query_scalar};
 use super::{Result, Trip, TripError, access::find_role, error::retry, lock};
 use crate::time::Timestamp;
 
-/// How many people like a trip, and whether the visitor is one of them.
+/// How many people like a trip or a post, and whether the visitor is one of them.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Likes {
-    count: i32,
-    liked: bool,
+    pub count: i32,
+    pub liked: bool,
 }
 
 impl Trip {
