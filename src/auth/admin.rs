@@ -21,8 +21,9 @@ use super::{
 };
 use crate::{
     access::{self, Action, Resource, Role},
+    error::retry_locked,
     time::Timestamp,
-    user_cleanup,
+    user_cleanup::{self, AfterDeletion},
 };
 
 const DEFAULT_BAN_REASON: &str = "No reason";
@@ -734,10 +735,20 @@ async fn remove_user(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) 
     if user_id == current.user.id {
         return Err(Refusal::new(StatusCode::BAD_REQUEST, "YOU_CANNOT_REMOVE_YOURSELF", "You cannot remove yourself").into());
     }
+    let remove = async || match delete_user(&auth, &user_id).await {
+        Err(AuthError::Database(error)) => Err(error),
+        outcome => Ok(outcome),
+    };
+    user_cleanup::finish(retry_locked(remove).await??);
+    Ok(SUCCEEDED)
+}
+
+/// Returns what is left to do once the user is gone.
+async fn delete_user(auth: &Auth, user_id: &str) -> Result<Vec<AfterDeletion>, AuthError> {
     let mut transaction = auth.pool.begin().await?;
     // This locks users. Whoever signs in locks theirs before their session, so sessions have to come second here as well.
-    keep_an_administrator(&mut transaction, &user_id, |_| None).await?;
-    let left = auth.config.user_cleanups.run(&mut transaction, &user_id).await?;
+    keep_an_administrator(&mut transaction, user_id, |_| None).await?;
+    let left = auth.config.user_cleanups.run(&mut transaction, user_id).await?;
     sqlx::query!("DELETE FROM session WHERE user_id = ?", user_id)
         .execute(&mut *transaction)
         .await?;
@@ -751,8 +762,7 @@ async fn remove_user(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) 
         return Err(USER_NOT_FOUND.into());
     }
     transaction.commit().await?;
-    user_cleanup::finish(left);
-    Ok(SUCCEEDED)
+    Ok(left)
 }
 
 #[derive(Serialize)]

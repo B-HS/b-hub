@@ -1,17 +1,20 @@
 use chrono::{Datelike, Days, Months, NaiveDate};
 use serde::Serialize;
-use sqlx::{FromRow, MySql, QueryBuilder, query_scalar};
+use sqlx::{FromRow, MySql, QueryBuilder};
 
 use super::{
     Result, Trip,
     detail::Owner,
     list::{Route, find_routes},
+    page::{PAGE_SIZE, Place},
     record::comparable,
 };
 use crate::time::Timestamp;
 
-const PAGE_SIZE: u32 = 20;
+/// How many trips each part of the first page shows.
 const HOME_LIMIT: u32 = 6;
+const PUBLIC_TRIPS: &str = " FROM trip_trip AS trip JOIN trip_profile AS owner ON owner.user_id = trip.owner_id
+     WHERE trip.is_public AND trip.share_slug IS NOT NULL";
 const DAYS_AFTER_MONDAY: Days = Days::new(6);
 
 /// The order of public trips.
@@ -54,16 +57,6 @@ pub struct CardPage {
     page_count: u32,
 }
 
-/// The public trips on the first page of the site.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HomeTrips {
-    this_week: Vec<Card>,
-    this_month: Vec<Card>,
-    recent: Vec<Card>,
-    popular: Vec<Card>,
-}
-
 #[derive(FromRow)]
 struct CardRow {
     id: String,
@@ -86,6 +79,38 @@ struct CardRow {
 
 type Period = (NaiveDate, NaiveDate);
 
+/// Which of the public trips a list shows.
+#[derive(Clone, Copy, Debug)]
+pub enum Among<'a> {
+    All,
+    OwnedBy(&'a str),
+    LikedBy(&'a str),
+    /// Those that begin in a period.
+    Beginning(Period),
+}
+
+impl Among<'_> {
+    fn select(self, columns: &str) -> QueryBuilder<MySql> {
+        let mut query = QueryBuilder::new("SELECT ");
+        query.push(columns).push(PUBLIC_TRIPS);
+        match self {
+            Self::All => {}
+            Self::OwnedBy(user_id) => {
+                query.push(" AND trip.owner_id = ").push_bind(user_id.to_owned());
+            }
+            Self::LikedBy(user_id) => {
+                query.push(" AND trip.id IN (SELECT trip_id FROM trip_like WHERE user_id = ");
+                query.push_bind(user_id.to_owned()).push(")");
+            }
+            Self::Beginning((start, end)) => {
+                query.push(" AND trip.start_date BETWEEN ").push_bind(start);
+                query.push(" AND ").push_bind(end);
+            }
+        }
+        query
+    }
+}
+
 impl Sort {
     const fn order(self) -> &'static str {
         match self {
@@ -98,50 +123,43 @@ impl Sort {
 
 impl Trip {
     /// Lists public trips. A page after the last one shows the last one.
-    pub async fn explore(&self, sort: Sort, page: u32) -> Result<CardPage> {
-        let total = query_scalar!("SELECT COUNT(*) FROM trip_trip WHERE is_public AND share_slug IS NOT NULL")
-            .fetch_one(self.database())
-            .await?;
-        let page_count = u32::try_from((total + i64::from(PAGE_SIZE) - 1) / i64::from(PAGE_SIZE))
-            .unwrap_or(u32::MAX)
-            .max(1);
-        let page = page.clamp(1, page_count);
+    pub async fn explore(&self, among: Among<'_>, sort: Sort, page: u32) -> Result<CardPage> {
+        let mut counting = among.select("COUNT(*)");
+        let total = counting.build_query_scalar().fetch_one(self.database()).await?;
+        let place = Place::new(page, total);
         Ok(CardPage {
-            items: self
-                .cards(sort, None, PAGE_SIZE, u64::from(page - 1) * u64::from(PAGE_SIZE))
-                .await?,
-            page,
+            items: self.cards(among, sort, PAGE_SIZE, place.offset()).await?,
+            page: place.page,
             page_size: PAGE_SIZE,
             total,
-            page_count,
+            page_count: place.page_count.max(1),
         })
     }
 
-    #[allow(dead_code, reason = "the first page also needs the posts, which are not written yet")]
-    pub async fn home_trips(&self, today: NaiveDate) -> Result<HomeTrips> {
-        Ok(HomeTrips {
-            this_week: self.cards(Sort::Upcoming, Some(week_of(today)), HOME_LIMIT, 0).await?,
-            this_month: self.cards(Sort::Upcoming, Some(month_of(today)), HOME_LIMIT, 0).await?,
-            recent: self.cards(Sort::Recent, None, HOME_LIMIT, 0).await?,
-            popular: self.cards(Sort::Popular, None, HOME_LIMIT, 0).await?,
-        })
+    pub async fn recent_trips(&self) -> Result<Vec<Card>> {
+        self.cards(Among::All, Sort::Recent, HOME_LIMIT, 0).await
     }
 
-    async fn cards(&self, sort: Sort, period: Option<Period>, limit: u32, offset: u64) -> Result<Vec<Card>> {
-        let mut query: QueryBuilder<MySql> = QueryBuilder::new(
-            "SELECT trip.id, trip.title, trip.eyebrow, trip.destination, trip.start_date, trip.end_date, trip.nights, trip.days,
-                    trip.period_note, trip.share_slug, trip.like_count, trip.updated_at, trip.owner_id,
-                    owner.name AS owner_name, owner.username AS owner_username, owner.image AS owner_image
-             FROM trip_trip AS trip JOIN trip_profile AS owner ON owner.user_id = trip.owner_id
-             WHERE trip.is_public AND trip.share_slug IS NOT NULL",
+    pub async fn popular_trips(&self) -> Result<Vec<Card>> {
+        self.cards(Among::All, Sort::Popular, HOME_LIMIT, 0).await
+    }
+
+    /// Lists the trips that begin in the week of a day.
+    pub async fn trips_of_week(&self, day: NaiveDate) -> Result<Vec<Card>> {
+        self.cards(Among::Beginning(week_of(day)), Sort::Upcoming, HOME_LIMIT, 0).await
+    }
+
+    /// Lists the trips that begin in the month of a day.
+    pub async fn trips_of_month(&self, day: NaiveDate) -> Result<Vec<Card>> {
+        self.cards(Among::Beginning(month_of(day)), Sort::Upcoming, HOME_LIMIT, 0).await
+    }
+
+    async fn cards(&self, among: Among<'_>, sort: Sort, limit: u32, offset: u64) -> Result<Vec<Card>> {
+        let mut query = among.select(
+            "trip.id, trip.title, trip.eyebrow, trip.destination, trip.start_date, trip.end_date, trip.nights, trip.days,
+             trip.period_note, trip.share_slug, trip.like_count, trip.updated_at, trip.owner_id,
+             owner.name AS owner_name, owner.username AS owner_username, owner.image AS owner_image",
         );
-        if let Some((start, end)) = period {
-            query
-                .push(" AND trip.start_date BETWEEN ")
-                .push_bind(start)
-                .push(" AND ")
-                .push_bind(end);
-        }
         query
             .push(sort.order())
             .push(" LIMIT ")

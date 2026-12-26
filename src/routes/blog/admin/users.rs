@@ -9,11 +9,11 @@ use sqlx::{MySqlConnection, MySqlPool};
 use crate::{
     AppState,
     access::{self, Action, Resource, action, resource},
-    error::{AppError, Result},
+    error::{AppError, Result, retry_locked},
     extract::{CurrentUser, Id, Permitted, Reason},
     response::Success,
     time::Timestamp,
-    user_cleanup::{self, UserCleanups},
+    user_cleanup::{self, AfterDeletion, UserCleanups},
 };
 
 pub fn router() -> Router<AppState> {
@@ -89,21 +89,32 @@ async fn remove_user(
     State(cleanups): State<UserCleanups>,
     Id(id): Id<String>,
 ) -> Result<Success<DeletedUser>> {
+    let left = retry_locked(|| delete_user(&database, &cleanups, &current.id, &id)).await??;
+    user_cleanup::finish(left);
+    Ok(Success(DeletedUser { id }))
+}
+
+/// Returns what is left to do, or why the user stays.
+async fn delete_user(
+    database: &MySqlPool,
+    cleanups: &UserCleanups,
+    current_id: &str,
+    id: &str,
+) -> sqlx::Result<Result<Vec<AfterDeletion>>> {
     let mut transaction = database.begin().await?;
     let administrators = lock_administrators(&mut transaction).await?;
     // The database does not tell the case of ids apart, so this compares the one that it finds.
     let found = sqlx::query_scalar!("SELECT id FROM user WHERE id = ?", id)
         .fetch_optional(&mut *transaction)
         .await?;
-    if found.as_ref() == Some(&current.id) {
-        return Err(AppError::invalid_field("id", Reason::InvalidValue));
+    if found.as_deref() == Some(current_id) {
+        return Ok(Err(AppError::invalid_field("id", Reason::InvalidValue)));
     }
     if administrators.iter().all(|administrator| Some(administrator) == found.as_ref()) {
-        return Err(AppError::LastAdmin);
+        return Ok(Err(AppError::LastAdmin));
     }
-    let left = cleanups.run(&mut transaction, &id).await?;
+    let left = cleanups.run(&mut transaction, id).await?;
     sqlx::query!("DELETE FROM user WHERE id = ?", id).execute(&mut *transaction).await?;
     transaction.commit().await?;
-    user_cleanup::finish(left);
-    Ok(Success(DeletedUser { id }))
+    Ok(Ok(left))
 }
