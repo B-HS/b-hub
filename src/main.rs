@@ -36,10 +36,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         ["revoke-access", user_id] => revoke_access(user_id),
         ["domain"] => switch(None),
         ["domain", app, mode] => switch(Some((app, mode))),
+        ["luck-copy"] => copy_luck_results(false),
+        ["luck-copy", "--check"] => copy_luck_results(true),
         ["migrate", "--baseline", version] => migrate(MigrationCommand::Baseline(version.parse()?)),
         _ => Err(
             "the commands are migrate [--check | --baseline <version>], domain [<app> on|read_only|off], revoke-access <user id>, \
-                   rbms-account link|move <game id> <hub id> and trender-link; without one, the server starts"
+                   rbms-account link|move <game id> <hub id>, luck-copy [--check] and trender-link; without one, the server starts"
                 .into(),
         ),
     }
@@ -60,6 +62,13 @@ fn switch(change: Option<(&str, &str)>) -> Result<(), Box<dyn Error>> {
 fn revoke_access(user_id: &str) -> Result<(), Box<dyn Error>> {
     let database_url = hub::database_url()?;
     Runtime::new()?.block_on(hub::revoke_access(&database_url, user_id, io::stdout().lock()))
+}
+
+fn copy_luck_results(is_check: bool) -> Result<(), Box<dyn Error>> {
+    let (source, database_url) = (hub::ResultSource::from_env()?, hub::database_url()?);
+    let copying = hub::copy_results(&source, &database_url, is_check, io::stdout().lock());
+    // As it is, the error would be shown the way it is written in the code.
+    Runtime::new()?.block_on(copying).map_err(|error| error.to_string().into())
 }
 
 async fn link_previous_users() -> Result<(), Box<dyn Error>> {

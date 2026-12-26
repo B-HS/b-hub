@@ -38,6 +38,7 @@ pub struct RateLimits {
     pub mail_history: RateLimiter,
     pub blog_search: RateLimiter,
     pub trender_search: RateLimiter,
+    pub luck: RateLimiter,
     pub comments_per_minute: RateLimiter,
     pub comments_per_day: RateLimiter,
 }
@@ -52,6 +53,7 @@ impl Default for RateLimits {
             mail_history: RateLimiter::new(120, MINUTE),
             blog_search: RateLimiter::new(30, MINUTE),
             trender_search: RateLimiter::new(30, MINUTE),
+            luck: RateLimiter::new(120, MINUTE),
             comments_per_minute: RateLimiter::new(5, MINUTE),
             comments_per_day: RateLimiter::new(50, DAY),
         }

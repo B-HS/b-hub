@@ -1,0 +1,11 @@
+{
+    "origin": {"revision":"df64040","file":"src/shared/luck/lib/episode-schedule.ts"},
+    "cases": [
+        {"input":{"episode":1,"now":"2002-12-07T10:59:59.999Z"},"output":false},
+        {"input":{"episode":1,"now":"2002-12-07T11:00:00.000Z"},"output":true},
+        {"input":{"episode":1255,"now":"2026-12-19T10:59:59.999Z"},"output":false},
+        {"input":{"episode":1255,"now":"2026-12-19T11:00:00.000Z"},"output":true},
+        {"input":{"episode":1256,"now":"2026-12-19T13:00:00.000Z"},"output":false},
+        {"input":{"episode":9999,"now":"2026-12-19T13:00:00.000Z"},"output":false}
+    ]
+}
