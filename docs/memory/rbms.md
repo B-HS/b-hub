@@ -37,7 +37,7 @@
 | S10 공개 조회, 대시보드 | `browse`, `dashboard` | `browse`, `dashboard` |
 | S12 훈련곡 | `training` | `training` |
 
-뼈대와 S1~S10 은 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 8절, 코스와 단위는 9절, AI 는 10절, 폴더는 11절, 추적과 곡 패턴은 12절, 공개 조회와 대시보드는 13절에 있다.
+뼈대와 S1~S10, S11a 는 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 8절, 코스와 단위는 9절, AI 는 10절, 폴더는 11절, 추적과 곡 패턴은 12절, 공개 조회와 대시보드는 13절, 기록으로 만드는 AI 기능은 15절에 있다.
 
 - 경로는 전체를 글자로 적는다. 비교 도구가 글자로 읽는다. 같은 자리의 매개변수는 이름이 같아야 서버가 시작한다: `{hash}`, `{playerId}`, `{courseHash}`, `{tableId}`, `{folderId}`, `{scoreId}`, `{id}`.
 - 표의 이름에서 게임 계정의 id 는 `account_id` 이고 `user_id` 는 hub 사용자의 id 다. 섞으면 외래 키가 없는 표는 조용히 틀린다.
@@ -303,7 +303,7 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 | S11b | `src/rbms/ai/play/` | `report`, `coach`, `compare`, `judge_habit`, `gauge_advice` |
 | S12 | `src/rbms/training.rs` | 훈련 계획 |
 
-상대의 폴더는 쓰지 않는다. 함께 쓰는 것은 `table_progress.rs`(S11a)와 `weakness_profile.rs`(S11b) 둘이다. 함수의 모양은 정해져 있고 쓰기 전까지 503 을 준다. 모양을 바꿔야 하면 상대 묶음도 고쳐야 한다.
+상대의 폴더는 쓰지 않는다. 함께 쓰는 것은 `table_progress.rs`(S11a)와 `weakness_profile.rs`(S11b) 둘이다. 둘 다 만들었고 쓰는 법은 14절에 있다. 모양을 바꿔야 하면 상대 묶음도 고쳐야 한다.
 
 ```rust
 /// 답의 형식과 그것을 담는 타입. 칸의 이름과 순서가 같아야 한다.
@@ -414,12 +414,13 @@ let ai = self.ai.interpret(&feature, subject, &digest, move |output| refine(outp
 | --- | --- | --- |
 | 추적의 본문 | 8 MiB(가장 큰 것 네 개) | 분석까지 끝났을 때 |
 | 패턴의 본문 | 8 MiB | 저장이 끝났을 때 |
-| 분석한 판의 목록 | 3개 | `AnalyzedPlays` 를 놓았을 때 |
+| 분석한 판의 목록 | 3개, 한 계정에서 하나 | `AnalyzedPlays` 를 놓았을 때 |
 
 - 추적의 본문은 `receive_trace` 로 받는다. 한 계정에서 한 번에 하나씩 도착하고, 다음 것은 앞의 것이 다 올 때까지 3초를 기다린 뒤 503 을 받는다. 게임은 추적을 하나씩 보낸다.
 - 추적의 분석은 `Lane::Large` 라서 하나씩 돈다. 열은 정해진 길이를 넘는 순간 읽기를 멈춘다.
 - 친 게이지의 표본이 20,000개(약 2시간 45분)를 넘거나 요약의 글자가 1 MiB 를 넘으면 분석이 실패한 것으로 본다. 노트 64,000개인 판의 요약도 100 KB 를 넘지 않는다. 지어낸 추적 하나가 분석에 수백 MiB, 요약에 10 MiB 를 쓸 수 있고, 약점 프로필은 요약을 300개까지 함께 읽는다.
-- 목록 하나는 요약의 글자를 24 MiB 까지 읽고 나머지는 `stale` 로 센다.
+- 목록 하나는 요약의 글자를 24 MiB 까지 읽는다. 요약은 10개씩 읽고, 넘으면 더 읽지 않고 나머지를 `oversized` 로 센다. `stale` 은 옛 버전이라 빠진 판이다. 다음에 읽으면 줄어든다.
+- 목록의 자리는 `room.plays(account_id)` 로 얻는다. 같은 계정의 다음 목록은 앞의 것을 놓을 때까지 3초를 기다린 뒤 503 을 받는다. **한 계정의 목록 둘을 함께 들지 않는다.**
 
 ### 다음 묶음이 읽는 함수
 
@@ -481,3 +482,76 @@ let ai = self.ai.interpret(&feature, subject, &digest, move |output| refine(outp
 - `/fe/activity/recent` 는 `STRAIGHT_JOIN` 으로 판부터 읽는다. 판이 많아지면 MySQL 이 계정부터 읽어 모든 판을 정렬하기 때문이다. 60만 판에서 2.2초가 0.4밀리초로 줄었다. 색인은 이미 있는 `rbms_score_recent_idx` 를 쓴다.
 
 원본과 견주는 항목은 `cases/browse.ts`, 자료는 `browse-seed.sql`(원본)과 `browse-hub-seed.sql` 이다. 사람은 play 의 시드, 코스는 course 의 시드에 있어 그 뒤에 넣는다. 골든의 정의는 `browse-golden.ts` 다(`play-days`, `dashboard-grades`, `dashboard-table`).
+
+## 14. AI 기능이 함께 쓰는 계산
+
+| 함수(`Rbms`) | 주는 것 |
+| --- | --- |
+| `level_summary(account_id)` | 내장 난이도표의 레벨마다 곡, 친 곡, 클리어, 하드 이상의 수와 다음에 도전할 레벨의 자리 |
+| `chart_tags(md5s)` | 패턴이 있는 곡의 태그마다의 비율과 옛 버전인지. 없는 곡은 빠진다 |
+| `level_label(md5)` | `★12` 같은 이름. 표에 없으면 `None` 이고 대문자 해시는 찾지 못한다 |
+| `weakness_profile(account_id)` | 최근 90일의 약점 프로필과 그 지문, 계산한 시각 |
+| `measure_weaknesses(account_id, since, keys)` | 그 시각 뒤의 판만으로 잰 값. 판이 모자란 키는 `None` 이고 저장하지 않는다 |
+| `profile_digest(&profile)` | 공급자에게 보낼 프로필의 요약. `Rbms` 의 함수가 아니라 `ai::weakness_profile` 의 함수다 |
+
+- 표에 두 번 나온 곡은 처음 나온 레벨에서 한 번만 센다. 다음에 도전할 레벨은 클리어가 절반 이상인 가장 높은 레벨의 다음이다. 그 아래에 치지 않은 레벨이 있어도 내려가지 않는다.
+- 곡의 밀도, 태그의 짝, BPM 은 `chart_tags` 에 없다. 필요하면 `chart_features` 를 한 번 부르고 거기서 `tag_shares()` 도 읽는다. 둘을 함께 부르면 같은 행을 두 번 읽는다.
+- 프로필은 `rbms_play_profile` 에 사람마다 하나 둔다. 지문은 버전 셋, 창이 시작하는 UTC 날짜, 분석한 판의 수와 마지막 시각 둘, 훈련곡의 수로 만든다. 원본의 지문과 같아서 원본이 저장한 프로필도 그대로 읽는다. 하나라도 바뀌면 다시 계산한다.
+- 옛 버전이라 빠진 판(`AnalyzedPlays` 의 `stale`)이 있으면 저장하지 않는다. 다음에 읽을 때 이어서 분석한다. 요약이 커서 빠진 판(`oversized`)은 다시 읽어도 같으므로 저장한다. 화면의 `window.stale` 은 둘을 더한 수다.
+- 지문은 판을 읽기 전에 만든다. 계산하는 동안 들어온 판은 다음에 읽을 때 센다. 읽으면서 다시 분석한 판이 있을 때만 읽은 뒤에 다시 만든다.
+- 프로필을 화면에 줄 때는 `analysis::to_json` 으로 쓴다. 그냥 쓰면 `12` 가 `12.0` 이 된다.
+- 최신 판 300개까지 읽는다. 저장된 프로필이 없을 때만 `room.plays(account_id)` 의 자리를 얻고, 저장한 뒤에 놓는다. 같은 계정이 함께 부르면 하나만 계산하고 나머지는 저장된 것을 읽는다. **다른 판의 목록을 든 채로 부르지 않는다.** 먼저 놓거나 프로필을 먼저 읽는다.
+
+계산하는 동안 프로세스의 메모리다. macOS 의 디버그 빌드에서 300판을 넣고 `ps` 의 RSS 로 쟀다. 처음 값에는 시험용 서버가 들어 있다.
+
+| 한 판 | 요약의 글자 | 한 계정 | 세 계정이 함께 |
+| --- | ---: | ---: | ---: |
+| 노트 2,000개 | 40 KB | 85 → 114 MiB | 86 → 167 MiB |
+| 노트 10,000개 | 73 KB | 97 → 146 MiB | 97 → 203 MiB |
+
+칸마다 프로세스를 새로 띄웠다. 저장된 프로필을 읽을 때는 판을 읽지 않는다.
+
+골든의 정의는 `tools/compare/src/apps/rbms/ai-shared-golden.ts`, 시험은 `src/rbms/ai/shared_tests.rs` 다. 계산하는 동안 들어온 판의 시험은 다른 시험의 자리를 막아서 따로 돌린다: `cargo test --lib -- --ignored --exact rbms::ai::shared_tests::counts_a_play_that_came_while_the_profile_was_made`. 프로필은 `src/rbms/analysis/golden` 의 판을 DB 에 넣고 읽어 원본의 결과와 견준다.
+
+## 15. 기록으로 만드는 AI 기능
+
+`src/rbms/ai/record/` 에 있고 주소는 `src/routes/rbms/ai_record.rs` 가 받는다. 모두 웹 세션만 받는다. 난이도표는 내장된 `insane1` 만 쓴다. 다른 표의 이름을 보내면 404 `IR_TABLE_NOT_FOUND` 다.
+
+| 주소(`/fe/me/ai` 아래) | 하는 일 |
+| --- | --- |
+| `GET`, `POST /recommend` | 다음에 도전할 곡 40개까지. AI 는 그 안에서 고르고 이유를 쓴다 |
+| `GET /practice-folder`, `POST /practice-folder/preview` | 추천, 패턴, 목표, 약점 가운데 하나로 고른 곡과 AI 가 제안한 폴더. 폴더는 아직 없다 |
+| `POST /practice-folder` | 제안을 폴더로 저장한다. 새로 만들면 201, 같은 제안이면 있던 폴더를 채우고 200 |
+| `GET`, `POST /goals`, `DELETE /goals/{goalId}` | 목표. 열 개까지 |
+| `GET`, `POST /goals/{goalId}/plan` | 목표에 남은 곡과 주마다의 계획 |
+| `GET`, `POST /weekly` | 월요일(UTC)에 시작하는 한 주. `week` 가 없으면 이번 주 |
+| `POST /record-query`, `POST /record-query/run` | 질문을 AI 가 조건으로 바꿔 찾는다. 뒤의 것은 사람이 고친 조건으로 찾고 AI 를 부르지 않는다 |
+
+- `GET` 은 서버가 계산한 것과 저장된 마지막 답을 준다. 공급자를 부르는 것은 `POST` 뿐이다. 계산은 DB 를 모르는 함수로 나눠 두었고 공급자에게 보내는 digest 의 글자가 원본과 같은지 골든으로 확인한다.
+- 답의 수는 `javascript::json::to_string` 으로 쓴다. 그냥 쓰면 `75` 가 `75.0` 이 된다.
+- 글자 수의 상한은 유니코드 문자로 센다(`count_characters`). 원본의 스키마가 그렇게 센다. 질문의 조건 하나의 200자만 `javascript::text::length` 로 센다.
+- 제목의 순서는 `compare_texts` 로 정한다. 원본의 `localeCompare` 와 같다. 내장된 표의 모든 제목으로 확인했다.
+- 약점은 저장된 프로필에서 읽는다. 추천은 곡을 고를 수 있는 강한 약점 셋까지를 점수에 더하고, 밀도 한계의 1.25배를 넘는 곡은 1점을 뺀다. `focus_keys` 에 없는 약점을 이유로 든 추천은 버린다.
+- 목표의 이름(`label`)은 화면의 언어와 관계없이 한국어다. 원본도 같다. digest 에 들어가므로 바꾸면 저장된 계획이 모두 지난 것이 된다.
+- 목록의 목표들은 표의 기록, 프로필, 곡의 특징을 한 번만 읽고 함께 쓴다.
+- 한 주의 판은 `room.plays` 의 자리를 얻고 읽는다. 많이 치는 사람은 한 주에 수천 판이다. 자리를 돌려준 뒤에 프로필과 노트별 판을 읽는다.
+- 질문의 조건은 정해진 항목과 연산만 받고(`record_query/compile.rs`) 값은 모두 바인딩한다(`record_query/records.rs`). 틀린 조건은 오류가 아니라 `issues` 로 알리고 아무것도 찾지 않는다. 계정의 id 는 늘 세션에서 온다.
+
+### 답을 잃지 않는 방법
+
+- AI 의 답은 저장이나 검색보다 먼저 `rbms_ai_result` 에 남는다. 폴더의 저장이 503 이거나 검색이 실패해도 다시 누르면 저장된 답을 쓰고 공급자를 부르지 않는다. 답 자체를 저장하지 못했을 때도 그 요청에는 답을 준다.
+- 폴더는 만들기, 제안에 잇기(`rbms_ai_practice_folder`), 채우기의 순서다. 채울 자리가 없어 503 이면 빈 폴더와 이음이 남고, 다시 누르면 그 폴더를 채운다. 이때는 200 `updated` 다. 사람이 떠나도 끝까지 한다.
+- 같은 제안이 동시에 오면 이음을 먼저 만든 쪽의 폴더만 남는다.
+
+### 원본과 다른 것
+
+| 것 | 이유 |
+| --- | --- |
+| 동시에 더해도 목표가 열 개를 넘지 않는다. 더하는 동안 계정의 행을 잠근다 | 원본은 세는 것과 더하는 것이 따로였다 |
+| 한 주를 읽는 자리가 없으면 503 | 위의 메모리 규칙 |
+| 진 쪽의 빈 폴더를 지우지 못해도 이긴 쪽의 폴더를 준다. 빈 폴더 하나가 남고 로그에 적는다 | 지우는 일도 503 이 될 수 있다 |
+| 웹의 본문도 짝 없는 서로게이트가 있거나 같은 이름의 칸이 두 번 나오면 400 | JSON 을 읽는 도구가 다르다. 브라우저도 이런 본문을 보낼 수 있지만 화면에서 만들어지는 길은 찾지 못했다 |
+
+원본과 견주는 항목은 `cases/ai-record.ts` 의 여덟 묶음, 자료는 `ai-record-seed.sql`(원본)과 `ai-record-hub-seed.sql`, 표의 이름은 `ai-record-tables.ts` 다. 사람은 `play-seed.sql` 의 것을 쓴다. 두 서버에 같은 `AI_CREDENTIAL_KEKS` 가 있어야 한다. 비교 도구에서는 원본이 늘 한국어로 답하므로 다른 언어는 골든과 시험으로만 본다. 골든의 정의는 `ai-record-golden.ts` 다.
+
+자료에는 두 주의 노트별 판이 있어서 주간 요약의 타이밍과 약점도 함께 견준다. `ai-record.test.ts` 가 값이 골고루 섞여 있는지 본다. 저장된 키의 암호문은 무작위라 그 조각이 id 처럼 보일 때가 있다. 그래서 `app.ts` 의 `normalize` 에 `RBMS_AI_SECRET_VALUES` 를 넣어 번호를 매기기 전에 지운다.
