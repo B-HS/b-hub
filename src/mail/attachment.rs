@@ -10,6 +10,7 @@ use super::{
 use crate::{
     error::{AppError, Result},
     filename,
+    storage::StorageError,
 };
 
 const FALLBACK_NAME: &str = "attachment";
@@ -73,6 +74,8 @@ impl Mail {
             match self.storage.read(key).await {
                 Ok(Some(content)) => return Ok(download(content, None, None)),
                 Ok(None) => {}
+                // The mail server would only send the same amount again.
+                Err(error @ StorageError::NoRoom) => return Err(error.into()),
                 Err(error) => tracing::warn!(%error, key, "the copy of an attachment could not be read"),
             }
         }

@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::body::Bytes;
 use percent_encoding::{AsciiSet, utf8_percent_encode};
@@ -7,6 +7,10 @@ use reqwest::{
     header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE},
 };
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle, actions::ListObjectsV2};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::timeout,
+};
 use url::Url;
 
 use crate::{filename, outbound::Outbound, uri::COMPONENT};
@@ -14,6 +18,11 @@ use crate::{filename, outbound::Outbound, uri::COMPONENT};
 /// How long the signature of a request the server itself makes stays valid.
 const REQUEST_SIGNATURE_LIFETIME: Duration = Duration::from_secs(300);
 const REGION: &str = "auto";
+const KIB: usize = 1024;
+/// How much content may be in memory at once. The largest files fit, but only one of them.
+const ROOM: usize = 32 * 1024 * KIB;
+/// How long somebody waits until there is room for an object.
+const PATIENCE: Duration = Duration::from_secs(10);
 const COPY_SOURCE: &str = "x-amz-copy-source";
 const METADATA_DIRECTIVE: &str = "x-amz-metadata-directive";
 const REPLACE_METADATA: &str = "REPLACE";
@@ -44,6 +53,9 @@ pub enum StorageError {
     InvalidList,
     #[error("object storage did not finish a copy")]
     UnfinishedCopy,
+    /// Nothing is wrong with the storage. This server keeps too many objects in memory already.
+    #[error("there was no room for the content of an object")]
+    NoRoom,
 }
 
 impl From<reqwest::Error> for StorageError {
@@ -66,6 +78,19 @@ pub struct Storage {
     access: Option<Access>,
     outbound: Outbound,
     public_url: String,
+    room: Arc<Semaphore>,
+}
+
+/// The content of an object, which takes room until nobody needs it anymore.
+struct Held {
+    content: Bytes,
+    _place: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for Held {
+    fn as_ref(&self) -> &[u8] {
+        &self.content
+    }
 }
 
 #[derive(Clone)]
@@ -85,6 +110,7 @@ impl Storage {
             access,
             outbound,
             public_url,
+            room: Arc::new(Semaphore::new(ROOM / KIB)),
         }
     }
 
@@ -198,11 +224,21 @@ impl Storage {
         successful(response).map(Some)
     }
 
+    /// Reads an object into memory, as soon as there is room for it.
     pub async fn read(&self, key: &str) -> Result<Option<Bytes>, StorageError> {
-        match self.open(key).await? {
-            Some(response) => Ok(Some(response.bytes().await?)),
-            None => Ok(None),
-        }
+        let Some(response) = self.open(key).await? else {
+            return Ok(None);
+        };
+        let size = response
+            .content_length()
+            .map_or(ROOM, |length| usize::try_from(length).unwrap_or(ROOM));
+        let size = u32::try_from(size.min(ROOM).div_ceil(KIB)).expect("the room is small");
+        let place = timeout(PATIENCE, self.room.clone().acquire_many_owned(size)).await;
+        let held = Held {
+            _place: place.map_err(|_| StorageError::NoRoom)?.expect("nothing closes this"),
+            content: response.bytes().await?,
+        };
+        Ok(Some(Bytes::from_owner(held)))
     }
 
     pub async fn list_keys(&self, prefix: &str) -> Result<Vec<String>, StorageError> {
@@ -263,7 +299,11 @@ fn successful(response: Response) -> Result<Response, StorageError> {
 
 #[cfg(test)]
 mod tests {
+    use axum::{Router, http::Uri};
+    use tokio::net::TcpListener;
+
     use super::*;
+    use crate::error::AppError;
 
     fn storage() -> Storage {
         storage_at("https://account.r2.example.test")
@@ -277,6 +317,36 @@ mod tests {
             bucket: "files".to_owned(),
         };
         Storage::new(Some(config), "https://cdn.example.test".to_owned(), Outbound::new(None))
+    }
+
+    /// Serves objects whose size is their name.
+    async fn serve_objects() -> Storage {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let storage = storage_at(&format!("http://{}", listener.local_addr().unwrap()));
+        let answer = async |uri: Uri| vec![b'a'; uri.path().rsplit('/').next().unwrap().parse().unwrap()];
+        tokio::spawn(axum::serve(listener, Router::new().fallback(answer)).into_future());
+        storage
+    }
+
+    #[tokio::test]
+    async fn keeps_only_so_much_content_in_memory() {
+        const LARGE: usize = ROOM / 2;
+        let storage = serve_objects().await;
+        let large = LARGE.to_string();
+        let first = storage.read(&large).await.unwrap().unwrap();
+        let second = storage.read(&large).await.unwrap().unwrap();
+        assert_eq!((first.len(), second.len()), (LARGE, LARGE));
+
+        // A part of the content keeps all of it.
+        let part = second.slice(..1);
+        drop(second);
+        let refused = storage.read("1").await.unwrap_err();
+        assert!(matches!(refused, StorageError::NoRoom));
+        assert!(matches!(AppError::from(refused), AppError::ServiceUnavailable(_)));
+        drop(part);
+        assert_eq!(storage.read("1").await.unwrap().unwrap(), "a");
+        drop(first);
+        assert_eq!(storage.read(&(ROOM + 1).to_string()).await.unwrap().unwrap().len(), ROOM + 1);
     }
 
     #[test]

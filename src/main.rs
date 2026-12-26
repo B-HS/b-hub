@@ -1,10 +1,9 @@
-use std::{env, error::Error, io, net::Ipv4Addr, time::Duration};
+use std::{env, error::Error, io, time::Duration};
 
 use hub::{AppState, Config, MigrationCommand};
 use sentry::{ClientOptions, integrations::tracing::ErrorLayer};
 use sqlx::MySqlPool;
 use tokio::{
-    net::TcpListener,
     runtime::{self, Runtime},
     signal,
     sync::SetOnce,
@@ -132,7 +131,7 @@ fn start_server() -> Result<(), Box<dyn Error>> {
 }
 
 async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
-    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, config.port)).await?;
+    let listener = hub::listen(config.port)?;
     tracing::info!(address = %listener.local_addr()?, "listening");
 
     let state = AppState::new(config).await?;
