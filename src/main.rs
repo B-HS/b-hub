@@ -121,8 +121,10 @@ async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     }
     // Given the router itself, axum would prepare every route again for each connection.
     let service = hub::router(state.clone()).into_make_service();
-    let server = axum::serve(listener, service).with_graceful_shutdown(async {
+    let background = state.background.clone();
+    let server = axum::serve(listener, service).with_graceful_shutdown(async move {
         shutdown_requested().await;
+        background.close();
         ASKED_TO_STOP_AT.set(Instant::now()).expect("this happens once");
     });
     let requests_are_late = async {
