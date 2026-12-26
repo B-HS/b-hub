@@ -1,0 +1,14 @@
+{
+  "about": "A ticket the site signs and the match server reads. The key is 32 bytes of 1, for the tests alone.",
+  "private_key": "MC4CAQAwBQYDK2VwBCIEIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+  "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+  "claims": {
+    "v": 1,
+    "sub": "user-1",
+    "name": "린 RIN",
+    "iat": 1766560000,
+    "exp": 1766560060,
+    "jti": "one-of-a-kind"
+  },
+  "ticket": "eyJ2IjoxLCJzdWIiOiJ1c2VyLTEiLCJuYW1lIjoi66awIFJJTiIsImlhdCI6MTc2NjU2MDAwMCwiZXhwIjoxNzY2NTYwMDYwLCJqdGkiOiJvbmUtb2YtYS1raW5kIn0.MM17Wl1hvoux_RfWa7sR-RP5J0a30a9QVamA5CYJ4Xm7pyOsNUqxNE2sDweSfuUrlW2eEUU5JhEymx6byVk-Aw"
+}

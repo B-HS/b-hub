@@ -1,0 +1,203 @@
+[
+  {
+    "type": "welcome",
+    "protocol": 1,
+    "player": 2,
+    "resume": "a1b2c3"
+  },
+  {
+    "type": "pong",
+    "client_us": 1000000,
+    "server_us": 9000000,
+    "online": 41,
+    "waiting": 2
+  },
+  {
+    "type": "rooms",
+    "rooms": [
+      {
+        "code": "K7MQ4R",
+        "host": "MIRAE",
+        "players": 3,
+        "rules": {
+          "long_notes": "ln",
+          "judge": "beatoraja",
+          "shared_random": false,
+          "scratch_auto": false,
+          "max_players": 8
+        },
+        "phase": "playing"
+      }
+    ]
+  },
+  {
+    "type": "room",
+    "room": {
+      "code": "K7MQ4R",
+      "kind": "private",
+      "phase": "lobby",
+      "rules": {
+        "long_notes": "ln",
+        "judge": "beatoraja",
+        "shared_random": false,
+        "scratch_auto": false,
+        "max_players": 8
+      },
+      "host": 1,
+      "players": [
+        {
+          "player": 2,
+          "name": "RIN",
+          "hold": "missing",
+          "ready": false,
+          "online": true,
+          "watching": false,
+          "loaded": false,
+          "wins": 1
+        }
+      ],
+      "chart": {
+        "md5": "0123456789abcdef0123456789abcdef",
+        "title": "Aurora [ANOTHER]",
+        "artist": "Capture Artist",
+        "level": "12",
+        "keys": 7,
+        "notes": 1482,
+        "bpm": 178,
+        "length_ms": 124000
+      },
+      "songs": 3,
+      "locked_until_us": 12000000
+    }
+  },
+  {
+    "type": "left",
+    "reason": "kicked"
+  },
+  {
+    "type": "queued",
+    "keys": "14",
+    "scratch_auto": false
+  },
+  {
+    "type": "offer_wanted"
+  },
+  {
+    "type": "asked",
+    "question": 2,
+    "charts": [
+      "0123456789abcdef0123456789abcdef"
+    ]
+  },
+  {
+    "type": "pick_this",
+    "md5": "0123456789abcdef0123456789abcdef"
+  },
+  {
+    "type": "load",
+    "order": {
+      "play": 7,
+      "chart": {
+        "md5": "0123456789abcdef0123456789abcdef",
+        "title": "Aurora [ANOTHER]",
+        "artist": "Capture Artist",
+        "level": "12",
+        "keys": 7,
+        "notes": 1482,
+        "bpm": 178,
+        "length_ms": 124000
+      },
+      "rules": {
+        "long_notes": "ln",
+        "judge": "beatoraja",
+        "shared_random": false,
+        "scratch_auto": false,
+        "max_players": 8
+      },
+      "seed": 4000000000,
+      "players": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "type": "start_at",
+    "play": 7,
+    "server_us": 15000000
+  },
+  {
+    "type": "standings",
+    "play": 7,
+    "rows": [
+      {
+        "player": 2,
+        "rank": 1,
+        "state": "playing",
+        "score": {
+          "song_ms": 48200,
+          "judged": 611,
+          "ex": 1130,
+          "combo": 87,
+          "gauge": 82.5,
+          "failed": false
+        }
+      },
+      {
+        "player": 4,
+        "rank": null,
+        "state": "forfeited",
+        "score": {
+          "song_ms": 48200,
+          "judged": 611,
+          "ex": 61,
+          "combo": 87,
+          "gauge": 82.5,
+          "failed": false
+        }
+      }
+    ]
+  },
+  {
+    "type": "result",
+    "play": 7,
+    "rows": [
+      {
+        "player": 2,
+        "name": "RIN",
+        "rank": 1,
+        "state": "finished",
+        "ex": 2671,
+        "scored_notes": 1482,
+        "score": {
+          "pgreat": 1200,
+          "great": 271,
+          "good": 5,
+          "bad": 2,
+          "poor": 4,
+          "empty_poor": 9,
+          "max_combo": 812,
+          "lamp": 6
+        },
+        "wins": 2
+      },
+      {
+        "player": 2,
+        "name": "RIN",
+        "rank": null,
+        "state": "lost",
+        "ex": 1120,
+        "scored_notes": 1482,
+        "wins": 2
+      }
+    ]
+  },
+  {
+    "type": "notice",
+    "code": "draining"
+  },
+  {
+    "type": "error",
+    "code": "no_such_room"
+  }
+]

@@ -22,6 +22,7 @@ unused_async_trait_impl = "allow"
 aes-gcm = "0.11.1"
 async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 async-stream = "0.3.6"
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["alloc", "aws-lc-sys"] }
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
 base64 = "0.23.1"
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde", "std"] }

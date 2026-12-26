@@ -19,7 +19,7 @@ impl Actor {
         self.0.get().map(String::as_str)
     }
 
-    pub(super) fn identify(extensions: &Extensions, user: &User) {
+    pub fn identify(extensions: &Extensions, user: &User) {
         if let Some(Self(id)) = extensions.get() {
             id.get_or_init(|| user.id.clone());
         }

@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "origin": {
+    "page_url": "https://darksabun.club/table/archive/insane1/",
+    "bmstable_meta_content": "header.json",
+    "header_url": "https://darksabun.club/table/archive/insane1/header.json",
+    "data_urls": [
+      "https://darksabun.club/table/archive/insane1/data.json"
+    ]
+  },
+  "fetched_at": "2026-10-15T04:55:20.236Z",
+  "http": {
+    "page": {
+      "requested_url": "https://darksabun.club/table/archive/insane1/",
+      "final_url": "https://darksabun.club/table/archive/insane1/",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "last_modified": "Tue, 04 Aug 2026 13:11:48 GMT",
+      "etag": null,
+      "bytes": 4171,
+      "sha256_volatile": "dbc4e6419b77d035ff6de266379fe4fd15cd25a2a7c2a1a0f44b0ad5eb69b933"
+    },
+    "header": {
+      "requested_url": "https://darksabun.club/table/archive/insane1/header.json",
+      "final_url": "https://darksabun.club/table/archive/insane1/header.json",
+      "status": 200,
+      "content_type": "application/json",
+      "last_modified": "Wed, 04 Mar 2026 10:52:44 GMT",
+      "etag": "W/\"69a80efc-1f4\"",
+      "bytes": 500,
+      "sha256": "ef94c77b2f8bb03574cbf242aa217697ced16d6cd3646eb3c778e67e2a78d561"
+    },
+    "data": [
+      {
+        "requested_url": "https://darksabun.club/table/archive/insane1/data.json",
+        "final_url": "https://darksabun.club/table/archive/insane1/data.json",
+        "status": 200,
+        "content_type": "application/json",
+        "last_modified": "Wed, 04 Mar 2026 10:52:44 GMT",
+        "etag": "W/\"69a80efc-73811\"",
+        "bytes": 473105,
+        "sha256": "5e9902fe59d9d9de9143ae9cc6fa47b8dc50b1937e90584d17984d64e72e7f6c",
+        "entries": 1035
+      }
+    ]
+  },
+  "snapshot": {
+    "header_file_sha256": "c5beb338f827bcd5feff1504989486fd2f99f2dcedf6c3d3799dedb544d31ad5",
+    "data_file_sha256": "afdb520ce15343394848add244c47a78d9e2e08e9252c90a21a82456b75a31e9",
+    "entries": 1033,
+    "levels": 26,
+    "entries_with_valid_md5": 1033
+  },
+  "method": {
+    "command": "bun scripts/snapshot-table.ts https://darksabun.club/table/archive/insane1/ data/tables/insane1",
+    "normalization": [
+      "UTF-8 without BOM, LF line endings, a single trailing newline",
+      "header.json: JSON.stringify with 2-space indent, key order kept",
+      "header.json: original_url is dropped",
+      "data.json: one entry per line, entry order and key order kept; comment is emptied and web addresses are removed from the text fields other than the download links (url, url_diff, name_diff), which are kept as they are",
+      "the page html is not stored: Cloudflare injects a per-request script, so its hash changes on every request",
+      "data.json: entries whose md5 is f8b3b8ca5b5c5f7be1352b7aae723bee, 4c2a85efe95c8ee2121effaa4627a0cf are left out (removed at the site owner's request)"
+    ]
+  }
+}

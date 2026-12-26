@@ -1,0 +1,17 @@
+{
+    "overtakes": [
+        {
+            "player": { "id": "friend", "name": "Friend" },
+            "chart": {
+                "md5": "0123456789abcdef0123456789abcdef",
+                "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "title": "Overtaken [ANOTHER]",
+                "artist": "an artist"
+            },
+            "ex_score": 1512,
+            "your_ex_score": 1500,
+            "scratch_auto": false,
+            "overtaken_at": 1797000000000
+        }
+    ]
+}

@@ -1,0 +1,117 @@
+{
+    "id": "tc_22222222222222222222222222222222",
+    "spec": {
+        "generator_version": 2,
+        "seed": 3831320251,
+        "base_bpm": 176,
+        "title": "R-BMS Training · 2026-11-04 · OVER",
+        "subtitle": "[22222222]",
+        "play_level": 9,
+        "bounds": {
+            "limit_nps": 8,
+            "p90_min": 9.2,
+            "p90_max": 10.4,
+            "level": 0,
+            "p90_target": 9.2,
+            "shape": "front_dip",
+            "mean_nps": 7.05,
+            "noise_seed": 1639351504
+        },
+        "sections": [
+            {
+                "index": 0,
+                "focus_key": "tag:scratch_solo",
+                "kind": "scratch_solo",
+                "lane_hint": "all",
+                "chord_size": 1,
+                "scratch_ratio": 0,
+                "ln_ratio": 0,
+                "bpm": 176,
+                "target_nps": 8.52,
+                "measure_from": 1,
+                "measure_count": 11,
+                "from_us": 1363636,
+                "to_us": 16363588,
+                "grid": 16,
+                "actual_nps": 8.47,
+                "actual_rps": 8.47,
+                "notes": 127,
+                "intent": "Scratch alone."
+            },
+            {
+                "index": 1,
+                "focus_key": "tag:scratch_mixed",
+                "kind": "scratch_mixed",
+                "lane_hint": "all",
+                "chord_size": 1,
+                "scratch_ratio": 0,
+                "ln_ratio": 0,
+                "bpm": 176,
+                "target_nps": 6.2,
+                "measure_from": 12,
+                "measure_count": 11,
+                "from_us": 16363588,
+                "to_us": 31363559,
+                "grid": 8,
+                "actual_nps": 6.13,
+                "actual_rps": 4.6,
+                "notes": 92,
+                "intent": "Scratch with keys."
+            },
+            {
+                "index": 2,
+                "focus_key": "tag:scratch_run",
+                "kind": "scratch_run",
+                "lane_hint": "all",
+                "chord_size": 1,
+                "scratch_ratio": 0,
+                "ln_ratio": 0,
+                "bpm": 176,
+                "target_nps": 6.53,
+                "measure_from": 23,
+                "measure_count": 10,
+                "from_us": 31363559,
+                "to_us": 44999894,
+                "grid": 16,
+                "actual_nps": 6.45,
+                "actual_rps": 6.45,
+                "notes": 88,
+                "intent": "Scratch runs."
+            },
+            {
+                "index": 3,
+                "focus_key": "tag:dense",
+                "kind": "burst",
+                "lane_hint": "all",
+                "chord_size": 1,
+                "scratch_ratio": 0,
+                "ln_ratio": 0,
+                "bpm": 176,
+                "target_nps": 7.11,
+                "measure_from": 33,
+                "measure_count": 10,
+                "from_us": 44999894,
+                "to_us": 58636234,
+                "grid": 16,
+                "actual_nps": 7.11,
+                "actual_rps": 7.11,
+                "notes": 97,
+                "intent": "Bursts."
+            }
+        ],
+        "corrections": [
+            {
+                "section": 2,
+                "field": "measures",
+                "from": 11,
+                "to": 10
+            },
+            {
+                "section": 3,
+                "field": "measures",
+                "from": 11,
+                "to": 10
+            }
+        ]
+    }
+}
