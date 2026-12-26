@@ -44,7 +44,7 @@ use crate::{
     AppState, auth,
     domain::Domain,
     error::AppError,
-    middleware::{App, catch_panics, cors, isolate, log_capture, origin_guard, private_cache, request_log, security_headers},
+    middleware::{App, catch_panics, cors, hold_body, isolate, log_capture, origin_guard, private_cache, request_log, security_headers},
     pages,
 };
 
@@ -92,12 +92,14 @@ pub fn router(state: AppState) -> Router {
         .nest("/trender", trender::router(state.clone()))
         .nest("/weather", weather::router(state.clone()))
         .layer(from_fn_with_state(state.auth.clone(), origin_guard));
+    let bodies = from_fn_with_state(state.bodies.clone(), hold_body);
     // The endpoints of better-auth check where requests come from themselves, and refuse them in their own words.
     let hub = Router::new()
         .nest("/auth", auth::router(state.auth.clone()))
         .merge(guarded)
         .fallback(async || AppError::NotFound)
         .method_not_allowed_fallback(async || AppError::MethodNotAllowed)
+        .layer(bodies.clone())
         .layer(from_fn(catch_panics))
         .layer(from_fn_with_state(state.auth.clone(), private_cache))
         .layer(from_fn_with_state(state.clone(), request_log))
@@ -114,19 +116,35 @@ pub fn router(state: AppState) -> Router {
     let trip_app = app(Domain::Trip, crate::trip::answer);
     let rbms_app = app(Domain::Rbms, crate::rbms::answer);
     // Applications have sites, users and rules of their own. Those of the hub about origins and caches do not hold for them.
+    // The one of the game makes room for its large bodies itself, and luck takes none.
     let apps = Router::new()
         .nest("/luck", luck::router(&state).layer(from_fn_with_state(luck_app, isolate)))
-        .nest("/lazy", lazy::router(&state).layer(from_fn_with_state(lazy_app, isolate)))
-        .nest("/iidx", iidx::router(&state).layer(from_fn_with_state(iidx_app, isolate)))
-        .nest("/trip", trip::router(&state).layer(from_fn_with_state(trip_app, isolate)))
+        .nest(
+            "/lazy",
+            lazy::router(&state)
+                .layer(bodies.clone())
+                .layer(from_fn_with_state(lazy_app, isolate)),
+        )
+        .nest(
+            "/iidx",
+            iidx::router(&state)
+                .layer(bodies.clone())
+                .layer(from_fn_with_state(iidx_app, isolate)),
+        )
+        .nest(
+            "/trip",
+            trip::router(&state)
+                .layer(bodies.clone())
+                .layer(from_fn_with_state(trip_app, isolate)),
+        )
         .nest("/rbms", rbms::router(&state).layer(from_fn_with_state(rbms_app, isolate)))
         .layer(from_fn_with_state(state.clone(), request_log));
     let api = Router::new().merge(hub).merge(apps);
 
     Router::new()
         .nest("/api", api)
-        .merge(caldav::router())
-        .merge(pages::router())
+        .merge(caldav::router().layer(bodies.clone()))
+        .merge(pages::router().layer(bodies))
         .layer(from_fn(catch_panics))
         .fallback(async || AppError::NotFound)
         .layer(from_fn_with_state(state.clone(), log_capture))
