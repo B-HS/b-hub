@@ -76,8 +76,11 @@ sentry = { version = "0.49.6", default-features = false, features = ["backtrace"
 sentry = { version = "0.49.6", default-features = false, features = ["test"] }
 tokio = { version = "1.55.0", features = ["test-util"] }
 
-[profile.release]
-lto = "thin"
+# Release builds do without lto: "thin" took 300 instead of 190 seconds for the hub, and its answers cost as much CPU.
+
+# Enough for a backtrace. Everything else that debuggers want makes compiling the tests much slower.
+[profile.dev]
+debug = "line-tables-only"
 
 # Deriving keys is slow on purpose, and unbearable without optimization.
 [profile.dev.package]
