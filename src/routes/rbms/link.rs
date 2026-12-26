@@ -20,6 +20,7 @@ use crate::{
         require_json, require_own_page,
     },
     response::Success,
+    site::Site,
     site_session::SignedIn,
 };
 
@@ -43,11 +44,14 @@ struct Connection {
 struct HubIdentity {
     name: String,
     email: String,
+    /// What the page sends back with a change, so that nobody changes the account of somebody else who has signed in since.
+    mark: String,
 }
 
 async fn show(State(rbms): State<Rbms>, visitor: SiteAccount<Rbms>) -> Result<Success<Connection>> {
     let hub = match visitor.signed_in {
         SignedIn::Hub(visitor) => Some(HubIdentity {
+            mark: visitor.mark(Site::Rbms),
             email: masked(&visitor.user.email),
             name: visitor.user.name,
         }),
@@ -144,8 +148,11 @@ mod tests {
     async fn links_an_account_to_whom_knows_its_password() {
         let server = GameServer::start("rbms_link").await;
         let show = Request::get("/fe/account").session("hub-other");
-        let hub = json!({ "name": "Other \"User\" & <b>", "email": "ot***@example.test" });
-        assert_eq!(server.send(&show).await.body["data"], json!({ "hub": hub, "account": null }));
+        let shown = server.send(&show).await;
+        let mark = shown.body["data"]["hub"]["mark"].as_str().unwrap();
+        assert_eq!(mark.len(), 32);
+        let hub = json!({ "name": "Other \"User\" & <b>", "email": "ot***@example.test", "mark": mark });
+        assert_eq!(shown.body["data"], json!({ "hub": hub, "account": null }));
         let answer = server.send(&Request::get("/auth/get-session").session("hub-other")).await;
         assert_eq!(
             (&answer.body["user"]["id"], &answer.body["user"]["loginId"]),
@@ -174,6 +181,48 @@ mod tests {
         );
         // The game notices nothing.
         assert_eq!(server.send(&Request::get("/auth/me").token(FREE_TOKEN)).await.status, 200);
+        server.stop().await;
+    }
+
+    /// Another tab may have signed in as somebody else after the page was shown.
+    #[tokio::test]
+    async fn changes_nothing_for_somebody_else_than_the_page_shows() {
+        let server = GameServer::start("rbms_link_viewer").await;
+        let mark_of = async |session: &str| {
+            let shown = server.send(&Request::get("/fe/account").session(session)).await;
+            shown.body["data"]["hub"]["mark"].as_str().unwrap().to_owned()
+        };
+        let (owner, other) = (mark_of("hub-owner").await, mark_of("hub-other").await);
+        assert_ne!(owner, other);
+        let create = || {
+            let body = json!({ "id": "second", "password": "local-password-1" });
+            Request::post("/fe/account").session("hub-other").on_page().json(body)
+        };
+        let set_password = || {
+            let body = json!({ "password": "another-password" });
+            Request::put("/fe/account/password").session("hub-owner").on_page().json(body)
+        };
+        let unlink = || Request::delete("/fe/account/link").session("hub-owner").on_page();
+        for (number, request) in [
+            create().header("x-hub-viewer", &owner),
+            link("hub-other", "Kuro_neko", FREE_PASSWORD).header("x-hub-viewer", &owner),
+            set_password().header("x-hub-viewer", &other),
+            unlink().header("x-hub-viewer", &other),
+            unlink().header("x-hub-viewer", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let answer = server.send(&request).await;
+            assert_eq!((answer.status, answer.code()), (409, "VIEWER_CHANGED"), "{number}");
+        }
+        assert_eq!(owner_of(&server, "rbms-user-free").await, None);
+        assert_eq!(owner_of(&server, "rbms-user-owner").await.as_deref(), Some("compare-user-normal"));
+        assert_eq!(server.send(&Request::get("/auth/me").token(OWNER_TOKEN)).await.status, 200);
+
+        assert_eq!(server.send(&unlink().header("x-hub-viewer", &owner)).await.status, 204);
+        let linked = link("hub-other", "Kuro_neko", FREE_PASSWORD).header("x-hub-viewer", &other);
+        assert_eq!(server.send(&linked).await.status, 200);
         server.stop().await;
     }
 
