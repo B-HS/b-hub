@@ -1,0 +1,109 @@
+# 정기 작업
+
+작성: 2026-12-26. 시각은 서버의 cron 이 알리고, 실행과 기록은 hub 가 한다. 작업의 목록, 처음 켜는 방법, 앱의 작업을 더하는 규칙을 적는다. 코드는 `src/jobs.rs` 와 `src/routes/jobs.rs` 에 있다.
+
+hub 가 스스로 돌지 않는 이유: 시험 서버가 운영의 환경변수를 받는다. cron 을 넣지 않은 서버에서는 아무것도 돌지 않는다.
+
+## 1. 작업
+
+시각은 UTC 다. 20:00~20:30 에는 작업을 두지 않는다. `deploy/crontab` 이 이 시간을 피하고 모든 작업을 담는지 `cargo test` 가 확인한다.
+
+| 시각 | 작업 | 하는 일 | 한 번에 하는 양 | 옛 주소 |
+| --- | --- | --- | --- | --- |
+| 03:00 | `drive/evict-r2` | 30일 동안 열지 않았고 Google Drive 에도 있는 비공개 파일을 R2 에서 지운다 | 약 500개 | `/api/drive/lifecycle/evict-r2` |
+| 04:20 | `api/archive-metrics` | 7일이 지난 측정 기록을 R2 로 옮긴다 | 3일치 | `/api/metrics/archive` |
+| 04:40 | `api/purge-logs` | 보관 기한이 지난 로그, 요청 기록, 날씨와 메일 동기화의 기록을 지운다 | 200초 | `GET /api/logs/purge` |
+| 05:00 | `drive/auto-promote` | 최근 30일 안에 열었고 모두 5번 이상 연 파일을 R2 로 복사한다 | 50개 | `/api/drive/lifecycle/auto-promote` |
+| 05:20 | `drive/clean-uploads` | 하루가 지나도 끝나지 않은 업로드를 지운다 | 500개 | `/api/drive/lifecycle/clean-uploads` |
+| 05:30 | `auth/purge-expired` | 끝난 지 하루가 지난 세션과 로그인 시도를 지운다 | 표마다 50,000행 | 없음 |
+| 05:40 | `api/review-jobs` | 제때 성공하지 못한 작업을 알리고, 90일이 지난 실행 기록을 지운다 | 10,000행 | 없음 |
+| 정하지 않음 | `blog/purge-messages` | 지운 지 30일이 지난 메시지와 그림을 완전히 지운다 | **제한 없음** | `/api/blog/lifecycle/purge-messages` |
+
+**`drive/evict-r2` 는 다른 사본이 있는 파일만 지운다.** Google Drive 에 연결되지 않은 서버에서는 `SERVICE_NOT_CONFIGURED` 로 실패한다. 파일마다 지우기 전에 Drive 에 같은 크기로 있고 휴지통에 없는지 물어본다. 없으면 R2 에 남기고 `missingOnGoogleDrive` 로 센다. 이 수가 0 이 아니면 서버 로그에 파일의 번호가 있다. R2 의 사본이 마지막일 수 있으므로 Drive 에 다시 올리거나 원인을 찾는다. Google 이 답하지 않은 파일은 남기고 다음에 다시 본다.
+
+`api/purge-logs` 가 시간 안에 다 지우지 못하면 결과에 `isUnfinished: true` 가 있고 다음 실행이 이어서 지운다. 날마다 이러면 쌓이는 것이 지우는 것보다 많다는 뜻이다.
+
+`blog/purge-messages` 는 전에도 주소만 있고 부르는 cron 이 없었다. 돌릴지 정한 뒤에 crontab 의 주석을 풀고 코드의 `overdue_after` 를 `DAILY` 로 바꾼다.
+
+## 2. 주소
+
+| 주소 | 하는 일 |
+| --- | --- |
+| `POST /api/jobs/<부분>/<작업>` | 작업을 실행하고 끝나면 결과를 준다 |
+| `POST /api/jobs/<부분>/<작업>?dryRun=true` | 아무것도 바꾸지 않고, 실행을 되풀이하면 모두 몇 건을 처리하게 될지 알려 준다. 실행 기록도 남기지 않는다 |
+| `GET /api/jobs` | 작업마다의 마지막 실행과 마지막 성공. 로그 조회 권한(admin, operator)이 있는 사람이 본다 |
+
+- 실행은 `Authorization: Bearer <CRON_SECRET>` 이 있어야 한다. `CRON_SECRET` 이 비어 있으면 `UPLOAD_SERVER_SECRET` 과 견준다. 둘 다 비면 모두 거절한다.
+- `dryRun` 의 답은 실제로 실행한 답과 모양이 같다. 다만 한 번에 하는 양의 제한 없이 센다. `drive/evict-r2` 는 이때도 모든 파일을 Google Drive 에 물어보므로 파일이 많으면 몇 분이 걸리고, Google 이 답하지 않는 파일이 있으면 수를 내지 않고 실패한다. `blog/purge-messages` 의 그림은 다른 글에서 쓰는 것까지 세므로 실제보다 많을 수 있다.
+- 모르는 옵션은 400 이다. `dryrun=true` 처럼 잘못 적은 요청이 실제로 지우지 않게 한다.
+- 옛 주소도 같은 방식으로 돌고 기록된다. 답은 전과 같고(`missingOnGoogleDrive`, `isUnfinished` 는 빠진다) 두 비밀 값을 모두 받는다. `dryRun` 은 모르므로 **옛 주소에 붙이면 실제로 실행된다.** 부르는 곳이 모두 옮겨 간 뒤에 지운다.
+- 관리자가 화면에서 부르는 `POST /api/logs/purge` 는 정기 작업이 아니다. 전과 같이 로그만 지운다.
+
+### 실행하지 않는 경우
+
+답은 200 이고 `result` 대신 이유가 있다. 옛 주소도 이때만 `{ "skipped": "…" }` 를 준다.
+
+| `skipped` | 이유 |
+| --- | --- |
+| `already_running` | 같은 작업이 돌고 있다. 다른 컨테이너에서 돌아도 마찬가지다 |
+| `switched_off` | 그 앱의 스위치가 `on` 이 아니다(`apps.md` 4절). `dryRun` 은 꺼진 앱에서도 된다 |
+
+## 3. 처음 켜기
+
+밀린 것이 한꺼번에 지워지지 않게, 작업마다 먼저 수를 확인한다.
+
+1. `CRON_SECRET` 을 정해 hub 의 환경변수에 넣는다. `openssl rand -hex 32` 로 만든다. 업로드 서버의 값과 다르게 한다.
+2. 서버의 hub 폴더에 `deploy/run-job.sh` 를 두고 `cron.conf` 를 만든다. 비밀 값이 명령줄에 나오면 프로세스 목록에 보이므로 파일로 준다. `chmod 600 cron.conf` 로 소유자만 읽게 한다. 두 파일은 배포할 때 저절로 옮겨지지 않는다.
+
+    ```
+    header = "Authorization: Bearer <CRON_SECRET 의 값>"
+    ```
+
+3. 작업마다 수를 본다. 표의 "한 번에 하는 양" 과 견줘 며칠이 걸릴지도 확인한다.
+
+    ```bash
+    HUB_ORIGIN=<hub 의 주소> bash run-job.sh drive/clean-uploads --dry-run
+    ```
+
+4. 수가 뜻밖이면 멈추고 자료를 본다. 맞으면 `--dry-run` 없이 한 번 실행하고 결과를 확인한다.
+5. `timedatectl` 로 서버의 시각이 UTC 인지 본다. `deploy/crontab` 의 `HUB_ORIGIN` 과 `HUB_FOLDER` 를 채워 `crontab -e` 로 넣는다. 확인을 마치지 않은 작업의 줄은 뺀다.
+6. 옛 cron 을 끈다. 겹쳐도 한 번에 하나만 돌지만 같은 일을 두 번 하게 된다.
+
+시험 서버에는 crontab 을 넣지 않는다. `deploy/compose.yml` 은 `CRON_SECRET` 을 비운다.
+
+## 4. 기록과 알림
+
+실행마다 `job_run` 에 한 줄이 남는다. 실행하지 않은 것과 `dryRun` 은 남지 않고, 90일 뒤에 지운다.
+
+| `status` | 뜻 |
+| --- | --- |
+| `running` | 도는 중. 서버가 끝나며 끊긴 것도 다음 실행까지 이렇게 보인다 |
+| `succeeded` | `result` 에 처리한 수가 있다 |
+| `failed` | `error_code` 에 이유가 있다. `log_events` 에 `JOB_FAILED` 로도 남아 Discord 로 간다 |
+| `interrupted` | 끝나기 전에 서버가 멈췄다. 같은 작업이 다음에 시작할 때 이렇게 바뀐다 |
+
+- 기한 안에 성공하지 못한 작업은 `api/review-jobs` 가 `JOB_OVERDUE` 하나로 모아 알린다. 하루에 한 번 도는 작업의 기한은 25시간이다. 새로 넣은 작업은 다른 작업의 기록이 기한보다 오래됐으면 첫 실행 전에 한 번 알릴 수 있다.
+- **cron 이 통째로 멈추면 이 알림도 오지 않는다.** `GET /api/jobs` 의 `lastSucceededAt` 을 본다.
+- `run-job.sh` 는 290초까지 기다린다. 그 전에 끊겨도 hub 는 끝까지 하고 결과를 `job_run` 에 적는다. 서버를 끝낼 때는 45초까지만 기다린다.
+- 실행 요청은 `api_request_log` 에 남기지 않는다.
+
+## 5. 앱의 작업 더하기
+
+`src/routes/<앱>/mod.rs` 의 `JOBS` 에 넣고 `deploy/crontab` 에 줄을 더한다. 다른 파일은 고치지 않는다.
+
+```rust
+pub const JOBS: [Job; 1] = [Job {
+    domain: Domain::Iidx,
+    name: "sync-catalog",
+    overdue_after: DAILY,
+    run: |state| async move { to_result(state.apps.iidx.sync_catalog().await?) }.boxed(),
+    preview: |state| async move { to_result(state.apps.iidx.compare_catalog().await?) }.boxed(),
+}];
+```
+
+- `Job`, `DAILY`, `to_result` 는 `crate::jobs` 에 있다.
+- `preview` 는 `run` 과 같은 모양으로 답하고 아무것도 바꾸지 않는다. 무엇을 지울지 고르는 조건은 한 번만 적어 둘이 함께 쓴다.
+- `run` 은 중간에 끊겨도 다음에 이어 할 수 있게 만든다. 밀린 것이 많을 때를 위해 한 번에 하는 양을 정한다.
+- 오래 걸리는 조회는 `state.app_databases.jobs` 를 쓴다. 접속이 3개, 조회 제한이 120초다. 접속 하나를 잡은 채 다른 접속을 기다리지 않는다. 도는 작업마다 순서를 지키는 접속 하나를 풀 밖에서 따로 쓴다.
+- 요청이 생기자마자 해야 하는 일은 cron 을 기다리지 않고 `Background` 로 바로 시작한다. cron 은 남은 것을 이어받는 데만 쓴다.
+- 매분 도는 작업도 20:00~20:30 은 비운다. `* 0-19,21-23 * * *` 와 `31-59 20 * * *` 두 줄로 적는다.

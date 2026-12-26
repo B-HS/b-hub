@@ -367,6 +367,14 @@ pub async fn end_all_of_account(connection: &mut MySqlConnection, site: Site, ac
     Ok(())
 }
 
+/// How many sessions ended before a time.
+pub async fn count_expired(database: &MySqlPool, before: Timestamp) -> sqlx::Result<u64> {
+    let count = sqlx::query_scalar!("SELECT COUNT(*) FROM site_session WHERE expires_at < ?", before)
+        .fetch_one(database)
+        .await?;
+    Ok(count.unsigned_abs())
+}
+
 /// Deletes the sessions that ended before a time. Those of accounts hang on nothing that would take them along.
 pub async fn delete_expired(database: &MySqlPool, before: Timestamp) -> sqlx::Result<u64> {
     let mut deleted = 0;

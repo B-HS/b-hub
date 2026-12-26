@@ -1,0 +1,21 @@
+# The jobs of the hub. Copy these lines into the crontab of the user that owns the folder of the hub (crontab -e).
+# docs/memory/jobs.md tells how to set this up, and why each job has to be tried with --dry-run before it is started for the first time.
+#
+# All times are UTC, so the clock of the server has to be as well (timedatectl). Nothing may be started between 20:00 and 20:30.
+
+HUB_ORIGIN=https://hub.example.com
+HUB_FOLDER=/path/to/hub
+
+0 3 * * * bash "$HUB_FOLDER/run-job.sh" drive/evict-r2 2>&1 | logger -t hub-job
+20 4 * * * bash "$HUB_FOLDER/run-job.sh" api/archive-metrics 2>&1 | logger -t hub-job
+40 4 * * * bash "$HUB_FOLDER/run-job.sh" api/purge-logs 2>&1 | logger -t hub-job
+0 5 * * * bash "$HUB_FOLDER/run-job.sh" drive/auto-promote 2>&1 | logger -t hub-job
+20 5 * * * bash "$HUB_FOLDER/run-job.sh" drive/clean-uploads 2>&1 | logger -t hub-job
+30 5 * * * bash "$HUB_FOLDER/run-job.sh" auth/purge-expired 2>&1 | logger -t hub-job
+# Draws are on Saturdays at 11:35 UTC. The result is not there at once, so this asks a few times.
+10,40 13-16 * * 6 bash "$HUB_FOLDER/run-job.sh" luck/fill-draws 2>&1 | logger -t hub-job
+# Notices jobs that did not succeed, so it comes last.
+40 5 * * * bash "$HUB_FOLDER/run-job.sh" api/review-jobs 2>&1 | logger -t hub-job
+
+# Deletes messages for good 30 days after somebody deleted them. It is not decided yet whether it should run.
+# 50 5 * * * bash "$HUB_FOLDER/run-job.sh" blog/purge-messages 2>&1 | logger -t hub-job

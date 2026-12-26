@@ -50,6 +50,7 @@ const PUBLIC_URL: &str = "https://trip.gumyo.net";
 
 #[derive(Clone)]
 pub struct Trip {
+    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
     /// The origin of the pages that belong to the application.
     origin: Arc<str>,

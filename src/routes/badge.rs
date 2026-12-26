@@ -127,6 +127,7 @@ mod tests {
             spotify: None,
             ai_encryption_key: None,
             mail_encryption_key: None,
+            cron_secret: None,
             upload_server_secret: None,
             upload_server_url: String::new(),
             max_upload_bytes: 0,

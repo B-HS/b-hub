@@ -40,6 +40,17 @@ struct Day {
     day: NaiveDate,
 }
 
+impl Archived {
+    fn new(cutoff: Timestamp, archived: Vec<ArchivedDay>) -> Self {
+        Self {
+            cutoff,
+            total_archived: archived.iter().map(|day| day.count).sum(),
+            total_deleted: archived.iter().map(|day| day.deleted).sum(),
+            archived,
+        }
+    }
+}
+
 impl Metrics {
     /// Moves the oldest days of reports to object storage, a few at a time.
     pub async fn archive(&self) -> Result<Archived> {
@@ -54,12 +65,22 @@ impl Metrics {
             }
             archived.push(self.archive_day(day).await?);
         }
-        Ok(Archived {
-            cutoff,
-            total_archived: archived.iter().map(|day| day.count).sum(),
-            total_deleted: archived.iter().map(|day| day.deleted).sum(),
-            archived,
-        })
+        Ok(Archived::new(cutoff, archived))
+    }
+
+    /// Tells what archiving comes to in the end. Nothing is moved.
+    pub async fn preview_archive(&self) -> Result<Archived> {
+        let cutoff = midnight(Timestamp::now().utc().date_naive()) - HOT_RETENTION;
+        let mut archived = Vec::new();
+        for day in self.days_before(cutoff).await? {
+            let count = self.logs.count_documents(period(day)).await?;
+            archived.push(ArchivedDay {
+                day,
+                count,
+                deleted: count,
+            });
+        }
+        Ok(Archived::new(cutoff, archived))
     }
 
     async fn days_before(&self, cutoff: Timestamp) -> mongodb::error::Result<Vec<NaiveDate>> {
@@ -73,8 +94,7 @@ impl Metrics {
     }
 
     async fn archive_day(&self, day: NaiveDate) -> Result<ArchivedDay> {
-        let start = midnight(day);
-        let period = doc! { "receivedAt": { "$gte": to_bson_date(start), "$lt": to_bson_date(start + TimeDelta::days(1)) } };
+        let period = period(day);
         let (count, lines) = self.compressed_lines(period.clone()).await?;
 
         let prefix = format!("metrics-archive/{day}/");
@@ -106,6 +126,12 @@ impl Metrics {
         }
         Ok((count, encoder.finish()?))
     }
+}
+
+/// The reports of a day.
+fn period(day: NaiveDate) -> Document {
+    let start = midnight(day);
+    doc! { "receivedAt": { "$gte": to_bson_date(start), "$lt": to_bson_date(start + TimeDelta::days(1)) } }
 }
 
 fn midnight(day: NaiveDate) -> Timestamp {

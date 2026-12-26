@@ -307,7 +307,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/migrations` 로 만
 
 값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 와 `src/<앱>/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 로컬이 아니면 비우지 않는다. 비우면 `TRUSTED_ORIGINS` 에 적은 출처가 블로그와 이력서를 관리할 수 있다. `CONSOLE_URL`(관리 화면의 주소), `CALDAV_PUBLIC_URL`(구독 주소의 앞부분), `MAX_UPLOAD_SIZE_BYTES`(업로드 상한, 기본 10GiB)도 새 값이고 모두 비워도 된다. `TRENDER_WEBHOOK_SECRET` 도 새 값이고 시험과 운영에 서로 다른 값을 넣는다. 비우면 수집 요청이 모두 503 이므로 운영에는 반드시 넣는다. `FONT_DIRECTORY` 도 새 값이고 `deploy/compose.yml` 이 정한다. 배포로 컨테이너가 바뀌어도 남도록 볼륨 `home` 에 둔다. 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
 
-`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `FONT_DIRECTORY`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HUB_DOMAINS_OFF`, `IIDX_PUBLIC_URL`, `KMA_API_KEY`, `LAZY_PUBLIC_URL`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `RBMS_PUBLIC_URL`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRENDER_WEBHOOK_SECRET`, `TRIP_PUBLIC_URL`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
+`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `CRON_SECRET`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `FONT_DIRECTORY`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HUB_DOMAINS_OFF`, `IIDX_PUBLIC_URL`, `KMA_API_KEY`, `LAZY_PUBLIC_URL`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `RBMS_PUBLIC_URL`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRENDER_WEBHOOK_SECRET`, `TRIP_PUBLIC_URL`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
 
 ### 배포 구성 (Lightsail)
 
@@ -341,8 +341,8 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 - 응답 압축(현재 br), HTTP/2, 배지 이미지의 CDN 캐시(`CDN-Cache-Control`)
 - 신뢰할 수 있는 `x-forwarded-for` (IP 레이트 리밋이 첫 값을 쓴다). nginx 가 외부에서 온 값을 덮어써야 한다
 - `api.gumyo.net` TLS 인증서. 현재 서버 인증서는 `*.hyns.dev` 만 포함하므로 시험에는 충분하고, 전환 전에 `api.gumyo.net` 용을 DNS 검증 방식으로 미리 발급한다
-- 크론 4개. 원본 인수 문서에는 비활성으로 적혀 있어 실제 상태를 먼저 확인한다
-- 원본에 없는 크론 `/api/drive/lifecycle/clean-uploads` 를 더해 하루에 한 번 부른다. 한 번에 500개까지 지운다. 처음 돌리기 전에 `SELECT COUNT(*) FROM cloud_assets WHERE upload_status != 'ready' AND updated_at < NOW() - INTERVAL 1 DAY` 로 지워질 행을 센다
+- 크론 4개. 원본 인수 문서에는 비활성으로 적혀 있어 실제 상태를 먼저 확인한다. 꺼져 있었다면 밀린 것이 많으므로 `docs/memory/jobs.md` 3절대로 수를 먼저 본다
+- 원본에 없는 작업 셋을 `deploy/crontab` 에 더했다: 끝나지 않은 업로드 지우기, 끝난 세션과 로그인 시도 지우기, 늦은 작업 알리기
 - 무중단 배포와 되돌리기. 지금은 컨테이너를 교체하는 몇 초 동안 502 가 난다
 
 ### 배포 전에 운영 DB 에 넣을 스키마 변경
@@ -478,9 +478,13 @@ luck, lazy, iidx, trip, rbms 의 서버를 hub 로 옮기기 전에 함께 쓸 �
 
 - [x] DB: 마이그레이션, 앱마다의 접속 풀, 시간 제한
 - [x] 격리와 추적: 앱의 이름, 패닉, 요청 번호, 무거운 일의 차례, 스위치, 끝낼 때의 기한, 외부 요청의 시간 제한, 다섯 앱의 자리, DB 까지 보는 상태 주소
+    - [x] 검토에서 나온 것을 고쳤다: 손으로 바꾼 DB 와 옛 이미지에서의 `/hub migrate`, 표를 기다리는 시간, Google Drive 에 없는 파일의 정리, 메일 잠금, 앱이 `user` 를 읽는 규칙, 주소가 없는 앱의 스위치, 앱의 문구, 시험 도우미, 앱마다의 주소 목록
 - [ ] 앱의 스위치를 바꾸는 관리 API. 그때까지 `/hub domain` 을 쓴다
 - [ ] 로그인 도구. 앱의 계정을 어떻게 둘지 정한 뒤에 만든다
-- [ ] 정기 작업의 틀. 스위치가 `on` 이 아니면 건너뛰게 한다(`Switches::mode`)
+- [x] 정기 작업의 틀(`docs/memory/jobs.md`): 작업 목록, 한 번에 하나만 돌기, `job_run` 기록, `CRON_SECRET`, `deploy/crontab`, 지우지 않고 수만 보는 방법. hub 의 작업 여섯 개를 옮겼고 옛 주소도 함께 동작한다
+    - [ ] 서버에 crontab 을 넣기 전에 작업마다 `--dry-run` 으로 수를 확인한다
+    - [ ] 지운 블로그 메시지를 30일 뒤 완전히 지우는 작업을 돌릴지 정한다. 전에도 부르는 cron 이 없었다
+    - [ ] 옛 주소를 부르는 곳이 없어지면 옛 주소와 `PreviousScheduler` 를 지운다
 
 ## trender
 

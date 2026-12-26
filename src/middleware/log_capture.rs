@@ -11,7 +11,7 @@ use serde_json::json;
 use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
-use super::isolate::TurnedAway;
+use super::isolate::Unrecorded;
 use crate::{
     domain::Domain,
     error::ErrorReport,
@@ -49,7 +49,7 @@ pub async fn log_capture(State(logs): State<Logs>, ForwardedFor(client_ip): Forw
     }
     let status = response.status();
     let is_failure = status.is_client_error() || status.is_server_error();
-    if !is_failure || path.starts_with(LOG_API_PREFIX) || response.extensions().get::<TurnedAway>().is_some() {
+    if !is_failure || path.starts_with(LOG_API_PREFIX) || response.extensions().get::<Unrecorded>().is_some() {
         return response;
     }
 

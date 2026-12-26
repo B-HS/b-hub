@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use chrono::TimeDelta;
-use futures_util::{StreamExt, stream};
+use futures_util::{StreamExt, TryStreamExt, stream};
+use serde::Serialize;
 use sqlx::QueryBuilder;
 use tokio::time::Instant;
 
@@ -22,31 +23,82 @@ const POPULAR_ACCESSES: i32 = 5;
 const EVICTION_BATCH: u32 = 500;
 const PROMOTION_BATCH: u32 = 50;
 const CLEANING_BATCH: u32 = 500;
+/// For counting what a job would come to in the end.
+const EVERYTHING: u32 = u32::MAX;
 /// Large files take a while to copy, but a stalled copy must not block the others.
 const COPY_TIMEOUT: Duration = Duration::from_mins(5);
 
+/// What became of the files that nobody opened lately.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Eviction {
+    pub evicted: usize,
+    /// Files that stay, because Google Drive does not have them although their records say so.
+    pub missing_on_google_drive: usize,
+}
+
 impl Drive {
     /// Frees object storage from files that nobody opened lately and that are on Google Drive as well. Public files stay, because
-    /// their addresses lead there.
-    pub async fn evict_unused(&self) -> Result<usize> {
+    /// their addresses lead there. Google Drive is asked for each of them, since this deletes the only other copy.
+    pub async fn evict_unused(&self) -> Result<Eviction> {
+        self.require_google_drive().await?;
         let unused_since = Timestamp::now() - UNUSED_AFTER;
-        let files = sqlx::query_as!(
-            StoredFile,
-            r#"
-            SELECT id, user_id, s3_key, mime_type, size_bytes, is_public AS "is_public: bool", storage_tiers,
-                   gdrive_file_id AS google_drive_id, upload_token, updated_at
-            FROM cloud_assets
-            WHERE storage_tiers LIKE '%L1%' AND gdrive_file_id IS NOT NULL AND COALESCE(last_viewed_at, created_at) < ?
-              AND is_public = FALSE
-            LIMIT ?
-            "#,
-            unused_since,
-            EVICTION_BATCH
-        )
-        .fetch_all(&self.database)
-        .await?;
+        let mut eviction = Eviction::default();
+        // Files that have to stay must not keep the job from reaching the others.
+        let mut after = Some(0);
+        while let Some(id) = after.filter(|_| eviction.evicted < EVICTION_BATCH as usize) {
+            let files = self.unused_files(unused_since, id, EVICTION_BATCH).await?;
+            after = files.last().filter(|_| files.len() == EVICTION_BATCH as usize).map(|file| file.id);
+            let (found, missing) = self.split_by_copy(files).await;
+            eviction.missing_on_google_drive += missing;
+            eviction.evicted += self.evict_all(found, unused_since).await;
+        }
+        if eviction.missing_on_google_drive > 0 {
+            tracing::error!(
+                files = eviction.missing_on_google_drive,
+                "Google Drive lacks files that it should have"
+            );
+        }
+        Ok(eviction)
+    }
+
+    async fn require_google_drive(&self) -> Result<()> {
+        if self.google_drive.is_readable().await? {
+            Ok(())
+        } else {
+            Err(AppError::ServiceNotConfigured)
+        }
+    }
+
+    /// Leaves only the files that Google Drive has, and counts those that it lacks. Nothing is known about a file when Google does not
+    /// answer, so it is left out as well.
+    async fn split_by_copy(&self, files: Vec<StoredFile>) -> (Vec<StoredFile>, usize) {
+        let checked: Vec<_> = stream::iter(files)
+            .map(async |file| {
+                let has_copy = self.has_copy(&file).await;
+                (file, has_copy)
+            })
+            .buffered(CONCURRENT_FILES)
+            .collect()
+            .await;
+        let missing = checked.iter().filter(|(_, has_copy)| matches!(has_copy, Ok(false))).count();
+        let found = checked.into_iter().filter(|(_, has_copy)| matches!(has_copy, Ok(true)));
+        (found.map(|(file, _)| file).collect(), missing)
+    }
+
+    async fn has_copy(&self, file: &StoredFile) -> Result<bool> {
+        let Some(id) = &file.google_drive_id else {
+            return Ok(false);
+        };
+        let has_copy = self.google_drive.has(id, file.size_bytes).await;
+        if let Ok(false) = has_copy {
+            tracing::warn!(id = file.id, "Google Drive does not have a file with the size in its record");
+        }
+        has_copy
+    }
+
+    async fn evict_all(&self, files: Vec<StoredFile>, unused_since: Timestamp) -> usize {
         let evictions = stream::iter(files)
-            .filter(|file| std::future::ready(Tiers::parse(&file.storage_tiers).google_drive))
             .map(async |file| {
                 let (drive, id) = (self.clone(), file.id);
                 // A file must not stay half evicted when the job is broken off.
@@ -61,7 +113,44 @@ impl Drive {
             })
             .buffer_unordered(CONCURRENT_FILES)
             .filter(|is_evicted| std::future::ready(*is_evicted));
-        Ok(evictions.count().await)
+        evictions.count().await
+    }
+
+    /// Tells what evicting would come to in the end. Fails when Google does not answer for a file, because the numbers would be wrong.
+    pub async fn count_unused(&self) -> Result<Eviction> {
+        self.require_google_drive().await?;
+        let files = self.unused_files(Timestamp::now() - UNUSED_AFTER, 0, EVERYTHING).await?;
+        let copies: Vec<_> = stream::iter(files)
+            .map(async |file| self.has_copy(&file).await)
+            .buffer_unordered(CONCURRENT_FILES)
+            .try_collect()
+            .await?;
+        let evicted = copies.iter().filter(|has_copy| **has_copy).count();
+        Ok(Eviction {
+            evicted,
+            missing_on_google_drive: copies.len() - evicted,
+        })
+    }
+
+    /// Finds files with a higher number than `after`.
+    async fn unused_files(&self, unused_since: Timestamp, after: i32, limit: u32) -> sqlx::Result<Vec<StoredFile>> {
+        sqlx::query_as!(
+            StoredFile,
+            r#"
+            SELECT id, user_id, s3_key, mime_type, size_bytes, is_public AS "is_public: bool", storage_tiers,
+                   gdrive_file_id AS google_drive_id, upload_token, updated_at
+            FROM cloud_assets
+            WHERE storage_tiers LIKE '%L1%' AND storage_tiers LIKE '%L3%' AND gdrive_file_id IS NOT NULL AND COALESCE(last_viewed_at, created_at) < ?
+              AND is_public = FALSE AND id > ?
+            ORDER BY id
+            LIMIT ?
+            "#,
+            unused_since,
+            after,
+            limit
+        )
+        .fetch_all(&self.database)
+        .await
     }
 
     /// Leaves a file to Google Drive alone. Returns `false` when it has changed, was opened meanwhile or could not be deleted.
@@ -126,8 +215,26 @@ impl Drive {
 
     /// Copies files that are opened often from Google Drive to the faster object storage.
     pub async fn promote_popular(&self) -> Result<usize> {
+        let files = self.popular_files(PROMOTION_BATCH).await?;
+        let reason = format!("accessCount >= {POPULAR_ACCESSES}");
+        let mut promoted = 0;
+        for file in files {
+            match self.promote(&file, &reason, Instant::now() + COPY_TIMEOUT).await {
+                Ok(true) => promoted += 1,
+                Ok(false) => break,
+                Err(error) => tracing::warn!(%error, id = file.id, "a file could not be promoted"),
+            }
+        }
+        Ok(promoted)
+    }
+
+    pub async fn count_popular(&self) -> Result<usize> {
+        Ok(self.popular_files(EVERYTHING).await?.len())
+    }
+
+    async fn popular_files(&self, limit: u32) -> sqlx::Result<Vec<StoredFile>> {
         let viewed_since = Timestamp::now() - UNUSED_AFTER;
-        let files = sqlx::query_as!(
+        sqlx::query_as!(
             StoredFile,
             r#"
             SELECT id, user_id, s3_key, mime_type, size_bytes, is_public AS "is_public: bool", storage_tiers,
@@ -140,21 +247,10 @@ impl Drive {
             POPULAR_ACCESSES,
             MAX_OBJECT_BYTES,
             viewed_since,
-            PROMOTION_BATCH
+            limit
         )
         .fetch_all(&self.database)
-        .await?;
-
-        let reason = format!("accessCount >= {POPULAR_ACCESSES}");
-        let mut promoted = 0;
-        for file in files {
-            match self.promote(&file, &reason, Instant::now() + COPY_TIMEOUT).await {
-                Ok(true) => promoted += 1,
-                Ok(false) => break,
-                Err(error) => tracing::warn!(%error, id = file.id, "a file could not be promoted"),
-            }
-        }
-        Ok(promoted)
+        .await
     }
 
     /// Copies a file from Google Drive to object storage. Returns `false` when there is no drive to copy from.
@@ -196,6 +292,12 @@ impl Drive {
         }
         self.record_move(file.id, "promote_l1", &file.storage_tiers, tiers, reason).await?;
         Ok(true)
+    }
+
+    pub async fn count_abandoned_uploads(&self) -> Result<usize> {
+        let mut query = QueryBuilder::new("SELECT COUNT(*) FROM cloud_assets WHERE ");
+        let count: i64 = query.push(ABANDONED).build_query_scalar().fetch_one(&self.database).await?;
+        Ok(usize::try_from(count).unwrap_or_default())
     }
 
     /// Deletes what is left of uploads that broke off.

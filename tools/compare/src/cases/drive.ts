@@ -1,6 +1,15 @@
 import { CRON_SECRET } from '../config'
 import type { Actor } from '../session'
-import type { CapturedResponse, CompareCase, CompareSuite, Normalizer, RequestSpec, Saved, UpstreamFixture } from '../types'
+import {
+    JOB_STATEMENTS,
+    type CapturedResponse,
+    type CompareCase,
+    type CompareSuite,
+    type Normalizer,
+    type RequestSpec,
+    type Saved,
+    type UpstreamFixture,
+} from '../types'
 
 const ASSETS = '/api/drive/assets'
 const FOLDERS = '/api/drive/folders'
@@ -150,6 +159,7 @@ const cron = (name: string, path: string, method = 'GET', headers: Record<string
     request: { method, path: `${LIFECYCLE}/${path}`, headers },
     normalize: RANDOM,
     ignoredRequests: IGNORED_REQUESTS,
+    ...(path === 'evict-local' ? {} : { extraStatements: JOB_STATEMENTS }),
 })
 
 export const driveSuite: CompareSuite = {

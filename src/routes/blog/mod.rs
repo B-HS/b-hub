@@ -12,6 +12,8 @@ use axum::Router;
 
 use crate::AppState;
 
+pub use lifecycle::JOBS;
+
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .merge(categories::router())

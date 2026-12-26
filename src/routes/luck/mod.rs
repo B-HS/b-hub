@@ -7,17 +7,33 @@ use axum::{
     response::Response,
     routing::get,
 };
+use chrono::TimeDelta;
+use futures_util::FutureExt;
 use garde::Validate;
 use serde::Deserialize;
 
 use crate::{
     AppState,
+    domain::Domain,
     error::{AppError, Result},
     extract::{ForwardedFor, Id, Reason, ValidQuery, optional},
+    jobs::{Job, to_result},
     luck::{Draws, EPISODES, Episode, Luck, RECENT_DRAWS},
     rate_limit::RateLimits,
     response::Success,
 };
+
+/// Whether every address is there. Until then the application cannot be switched on, because clients take a missing one for an answer.
+pub const IS_COMPLETE: bool = true;
+
+/// Work that is started at certain times.
+pub const JOBS: [Job; 1] = [Job {
+    domain: Domain::Luck,
+    name: "fill-draws",
+    overdue_after: Some(TimeDelta::days(8)),
+    run: |state| async move { to_result(state.apps.luck.fill().await?) }.boxed(),
+    preview: |state| async move { to_result(state.apps.luck.missing().await?) }.boxed(),
+}];
 
 const DEFAULT_LIMIT: u32 = 20;
 const MAX_LIMIT: u32 = 100;

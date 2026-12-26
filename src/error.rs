@@ -1,12 +1,16 @@
 use std::{
     error::Error,
     fmt::{self, Display, Formatter},
+    sync::Arc,
     time::Duration,
 };
 
 use axum::{
     Extension, Json,
-    http::{HeaderValue, StatusCode, header::RETRY_AFTER},
+    http::{
+        HeaderValue, StatusCode,
+        header::{CONTENT_LENGTH, RETRY_AFTER},
+    },
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
@@ -20,7 +24,7 @@ use crate::{auth::AuthError, extract::Reason, storage::StorageError};
 /// The number of the error for transactions that the database undid because they were waiting for each other.
 const DEADLOCK: u16 = 1213;
 /// The number of the error for statements that waited too long for what another transaction has locked.
-const LOCK_WAIT_TIMEOUT: u16 = 1205;
+pub const LOCK_WAIT_TIMEOUT: u16 = 1205;
 /// How often a transaction is tried in total.
 const MAX_ATTEMPTS: usize = 5;
 /// How often a transaction may wait in vain. Each time takes seconds, during which it keeps a connection.
@@ -436,6 +440,42 @@ impl ErrorReport {
     }
 }
 
+/// The failure behind an answer in the words of the hub. An application takes it to answer in its own.
+#[derive(Clone)]
+struct Unworded(Arc<AppError>);
+
+/// An unexpected error that the log has already.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct Logged(String);
+
+/// Lets an application word the failures that its handlers and their extractors answered in the words of the hub.
+pub fn reword(mut response: Response, answer: impl FnOnce(AppError) -> Response) -> Response {
+    let Some(error) = response
+        .extensions_mut()
+        .remove()
+        .and_then(|Unworded(error)| Arc::into_inner(error))
+    else {
+        return response;
+    };
+    let mut reworded = answer(error);
+    let headers = reworded.headers_mut();
+    // The length is that of the body before.
+    response.headers_mut().remove(CONTENT_LENGTH);
+    for name in response
+        .headers()
+        .keys()
+        .filter(|name| !headers.contains_key(*name))
+        .cloned()
+        .collect::<Vec<_>>()
+    {
+        for value in response.headers().get_all(&name) {
+            headers.append(&name, value.clone());
+        }
+    }
+    reworded
+}
+
 #[derive(Serialize)]
 struct ErrorBody {
     success: bool,
@@ -515,7 +555,9 @@ impl AppError {
     }
 
     fn answer(&self, error: ErrorDetail) -> Response {
-        if let Self::InternalError(source) = self {
+        if let Self::InternalError(source) = self
+            && !source.is::<Logged>()
+        {
             tracing::error!(error = source.as_ref() as &dyn Error, "unhandled error");
         }
         let report = ErrorReport {
@@ -539,12 +581,18 @@ impl IntoResponse for AppError {
             Self::DriveDuplicateFile(existing) => (Vec::new(), existing.take()),
             _ => (Vec::new(), None),
         };
-        self.answer(ErrorDetail {
+        let mut response = self.answer(ErrorDetail {
             code,
             message,
             fields,
             existing,
-        })
+        });
+        let error = match self {
+            Self::InternalError(source) => Self::InternalError(Box::new(Logged(source.to_string()))),
+            error => error,
+        };
+        response.extensions_mut().insert(Unworded(Arc::new(error)));
+        response
     }
 }
 

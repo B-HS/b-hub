@@ -66,6 +66,11 @@ impl Drive {
         }
     }
 
+    /// The same files through other connections, so that scheduled work does not use up those of requests.
+    pub fn with_database(&self, database: MySqlPool) -> Self {
+        Self { database, ..self.clone() }
+    }
+
     /// Begins a change that depends on what else a user has, such as folders, their names or the space that is left. Others of
     /// the same user wait until it is over, so that what was checked stays true.
     async fn begin_change(&self, user_id: &str) -> sqlx::Result<Transaction<'static, MySql>> {
