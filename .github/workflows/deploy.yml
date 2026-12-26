@@ -73,13 +73,15 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
-                  while true; do
-                      # The job has another name when this file has called it.
-                      states=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --jq '
-                          .check_runs[] | select(.app.slug == "github-actions" and (.name == "check" or .name == "check / check")) | .conclusion // "waiting"')
-                      grep -qx success <<< "$states" && exit 0
-                      grep -qx waiting <<< "$states" || { echo '::error::The check of this commit did not pass.'; exit 1; }
-                      sleep 10
+                  # The jobs have longer names when this file has called them.
+                  for job in lint test; do
+                      while true; do
+                          states=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --jq "
+                              .check_runs[] | select(.app.slug == \"github-actions\" and (.name == \"$job\" or .name == \"check / $job\")) | .conclusion // \"waiting\"")
+                          grep -qx success <<< "$states" && break
+                          grep -qx waiting <<< "$states" || { echo "::error::The $job of this commit did not pass."; exit 1; }
+                          sleep 10
+                      done
                   done
             - name: Sign the image
               # The version that checks the signature on the server.
