@@ -1,4 +1,4 @@
-import { RBMS_FOLDER, RBMS_GAME_VISITORS, RBMS_PAGE_VISITORS, RBMS_SCRIPT_VISITORS } from './app-visitors'
+import { RBMS_FOLDER, RBMS_GAME_VISITORS, RBMS_GOAL_ID, RBMS_PAGE_VISITORS, RBMS_SCRIPT_VISITORS, RBMS_TRAINING_ID } from './app-visitors'
 import type { AppVisitors, ForeignRequest, HubEndpoint } from './types'
 
 const at = (path: string) => `/api/rbms${path}`
@@ -23,7 +23,9 @@ const administrate = (method: string, path: string, visitors = RBMS_PAGE_VISITOR
 const ofFolder = (method: string, path = '', json?: Record<string, unknown>) =>
     login(method, `${FOLDER}${path}`, { path: `/fe/me/folders/${RBMS_FOLDER.id}${path}`, json }, RBMS_PAGE_VISITORS)
 
-const CREDENTIAL = '/fe/me/ai/credentials/:provider'
+const AI = '/fe/me/ai'
+const CREDENTIAL = `${AI}/credentials/:provider`
+const NO_MODEL = '고른 모델이 없다'
 const FOLDER = '/fe/me/folders/:folderId'
 const PLAYER = '/fe/players/:playerId'
 const DASHBOARD = '/fe/me/dashboard'
@@ -74,6 +76,36 @@ export const RBMS_ENDPOINTS: HubEndpoint[] = [
     show('/fe/me/ai/settings'),
     own('PUT', '/fe/me/ai/settings'),
     show('/fe/me/ai/usage'),
+
+    ...[
+        'recommend',
+        'practice-folder?source=recommend',
+        'goals',
+        'weekly',
+        'report',
+        'judge-habit',
+        'gauge-advice',
+        'profile',
+        'training-charts',
+    ].map((feature) => {
+        const [path = ''] = feature.split('?')
+        return login('GET', `${AI}/${path}`, { path: `${AI}/${feature}`, status: 200 }, RBMS_PAGE_VISITORS)
+    }),
+    ...['recommend', 'practice-folder', 'practice-folder/preview', 'goals', 'weekly', 'record-query', 'record-query/run'].map((path) =>
+        own('POST', `${AI}/${path}`),
+    ),
+    ...['report', 'judge-habit', 'gauge-advice', 'training-charts'].map((path) => own('POST', `${AI}/${path}`)),
+    login('DELETE', `${AI}/goals/:goalId`, { path: `${AI}/goals/${RBMS_GOAL_ID}` }, RBMS_PAGE_VISITORS),
+    login('GET', `${AI}/goals/:goalId/plan`, { path: `${AI}/goals/${RBMS_GOAL_ID}/plan` }, RBMS_PAGE_VISITORS),
+    login('POST', `${AI}/goals/:goalId/plan`, { path: `${AI}/goals/${RBMS_GOAL_ID}/plan`, ownerIsRefused: NO_MODEL }, RBMS_PAGE_VISITORS),
+    ...['coach', 'compare'].flatMap((feature) => [
+        login('GET', `${AI}/plays/:scoreId/${feature}`, { path: `${AI}/plays/sc_admin/${feature}` }, RBMS_PAGE_VISITORS),
+        login('POST', `${AI}/plays/:scoreId/${feature}`, { path: `${AI}/plays/sc_admin/${feature}`, ownerIsRefused: NO_MODEL }, RBMS_PAGE_VISITORS),
+    ]),
+    login('GET', `${AI}/training-charts/:id`, { path: `${AI}/training-charts/${RBMS_TRAINING_ID}` }, RBMS_PAGE_VISITORS),
+    login('DELETE', `${AI}/training-charts/:id`, { path: `${AI}/training-charts/${RBMS_TRAINING_ID}` }, RBMS_PAGE_VISITORS),
+    login('GET', `${AI}/training-charts/:id/removal`, { path: `${AI}/training-charts/${RBMS_TRAINING_ID}/removal` }, RBMS_PAGE_VISITORS),
+    open('GET', '/training/:id/chart.zip'),
 
     administrate('GET', '/admin/builds'),
     administrate('POST', '/admin/builds'),

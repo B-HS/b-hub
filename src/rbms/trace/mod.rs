@@ -6,7 +6,6 @@ mod check;
 pub mod input;
 mod list;
 pub mod pattern;
-#[allow(dead_code, reason = "bundles S11 and S12 use this")]
 mod plays;
 mod stored;
 #[cfg(test)]
@@ -32,10 +31,10 @@ use input::{TraceBatch, TraceUpload};
 use pattern::count;
 use stored::compress;
 
-#[allow(unused_imports, reason = "bundles S11 and S12 use these")]
 pub use pattern::{PreparedPattern, StoredFeatures};
-#[allow(unused_imports, reason = "bundles S11 and S12 use these")]
-pub use plays::{AnalyzedPlay, AnalyzedPlays, PlaysFingerprint, RivalPlay, RivalSegment, RivalSegments, TracedPlay};
+#[cfg(test)]
+pub use plays::RivalPlay;
+pub use plays::{AnalyzedPlay, AnalyzedPlays, PlaysFingerprint, RivalSegment, RivalSegments, TracedPlay};
 
 /// What the level of an answer is measured against.
 const MAX_TRACES: i64 = 5000;

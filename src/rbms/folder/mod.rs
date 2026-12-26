@@ -232,7 +232,6 @@ impl Rbms {
     }
 
     /// Reads a folder. With the address of the pages, charts that were made for the player tell where they can be downloaded.
-    #[allow(dead_code, reason = "bundles S11 and S12 use this")]
     pub async fn folder(&self, account_id: &str, folder_id: &str, origin: Option<&str>) -> Result<Option<Folder>> {
         let folder = self.folder_with_place(account_id, folder_id, origin).await?;
         Ok(folder.map(|(folder, _)| folder))
@@ -300,7 +299,6 @@ impl Rbms {
     }
 
     /// Creates a folder and returns its id. Fails when the name is taken or the player has too many folders.
-    #[allow(dead_code, reason = "bundles S11 and S12 use this")]
     pub async fn create_folder(&self, account_id: &str, name: &str, description: &str) -> Result<String> {
         let folder = NewFolder {
             name: name.to_owned(),

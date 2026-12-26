@@ -196,7 +196,6 @@ impl Room {
 
     /// Waits until a list of analyzed runs may be read from the database. An account has one at a time, so that it leaves the other places
     /// to everybody else.
-    #[allow(dead_code, reason = "bundles S11 and S12 use this")]
     pub async fn plays(&self, account_id: &str) -> Result<ListPlace> {
         let turn = self.readers.take(account_id).await?;
         Ok(ListPlace {

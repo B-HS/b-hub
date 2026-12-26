@@ -5,7 +5,6 @@ use crate::config::{ConfigError, optional};
 /// The settings of this application. All of them are optional, so that only what needs a missing one is unavailable. The hub starts
 /// without the application when one of them cannot be read.
 #[derive(Default)]
-#[allow(dead_code, reason = "the routes that need some of these are not written yet")]
 pub struct RbmsConfig {
     /// Where visitors find the application. Addresses are made with it, because requests can claim any host.
     pub public_url: Option<Url>,

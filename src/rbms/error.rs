@@ -22,7 +22,6 @@ const ROOT_FIELD: &str = "body";
 /// Every failure that the game and the pages know, with the sentence that they show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, strum::EnumIter, strum::EnumProperty, strum::IntoStaticStr)]
 #[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
-#[allow(dead_code, reason = "the routes that answer with some of these are not written yet")]
 pub enum Code {
     #[error("요청 형식이 올바르지 않습니다.")]
     #[strum(props(status = 400))]
@@ -229,7 +228,6 @@ impl From<Code> for RbmsError {
     }
 }
 
-#[allow(dead_code, reason = "the routes that use some of these are not written yet")]
 impl RbmsError {
     /// Refuses a value of a request. The reason is a sentence that the game shows.
     pub fn invalid(field: impl Into<String>, reason: impl Into<Cow<'static, str>>) -> Self {
@@ -239,11 +237,6 @@ impl RbmsError {
     /// Something that nobody expected. The client only hears that it happened.
     pub fn internal(cause: impl Into<String>) -> Self {
         Self::from(Code::InternalError).with_cause(cause)
-    }
-
-    /// The place of something that another bundle still has to write. The game keeps its records and its token after this answer.
-    pub fn unwritten() -> Self {
-        Self::from(Code::ServiceNotConfigured).with_cause("this is not written yet")
     }
 
     /// The value that is refused.

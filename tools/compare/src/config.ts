@@ -15,6 +15,9 @@ const readPort = (name: string, port: number) => Number(process.env[name] ?? por
 /** These are the ports of compose.yml. Another set of containers is started with compose.ports.yml. */
 export const MYSQL_PORT = readPort('COMPARE_MYSQL_PORT', 23306)
 export const REDIS_PORT = readPort('COMPARE_REDIS_PORT', 26379)
+// Databases are dropped through the name of the project but read through the ports, so one without the other empties somebody else's.
+if (process.env.COMPARE_MYSQL_PORT && !process.env.COMPOSE_PROJECT_NAME)
+    throw new Error('COMPARE_MYSQL_PORT 를 바꾸면 COMPOSE_PROJECT_NAME 도 적는다')
 
 /** Comparisons that run at the same time each need a number of their own, from 0 to 9, besides their own containers. */
 const SLOT = Number(process.env.COMPARE_SERVER_SLOT ?? 0)

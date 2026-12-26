@@ -26,9 +26,7 @@ pub use user::LazyUser;
 
 #[derive(Clone)]
 pub struct Lazy {
-    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
-    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     config: Arc<LazyConfig>,
 }
 

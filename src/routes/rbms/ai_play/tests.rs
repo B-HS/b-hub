@@ -17,7 +17,7 @@ use crate::{
 const OWNER: &str = "rbms-user-owner";
 const FREE: &str = "rbms-user-free";
 /// What the original made of runs.
-const SUMMARIES: &str = include_str!("../../../rbms/analysis/golden/analysis-trace-summary.json");
+const SUMMARIES: &str = include_str!("../../../../tools/compare/golden/rbms/analysis-trace-summary.json");
 const NOW: i64 = 1_793_750_400_000;
 const OF_PLAYER: [&str; 3] = ["/report", "/judge-habit", "/gauge-advice"];
 

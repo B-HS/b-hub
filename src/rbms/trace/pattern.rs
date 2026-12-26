@@ -336,7 +336,6 @@ impl FeatureRow {
     }
 }
 
-#[allow(dead_code, reason = "bundles S11 and S12 use this")]
 impl StoredFeatures {
     /// The share that every tag has in the judged notes.
     pub fn tag_shares(&self) -> Record<String, f64> {
@@ -516,7 +515,6 @@ impl Rbms {
 
     /// The features of charts by their MD5. Charts without a layout are missing. Only a few of those of an older version are worked out
     /// again, the first ones first, and the others are as they were.
-    #[allow(dead_code, reason = "bundles S11 and S12 use this")]
     pub async fn chart_features(&self, md5s: &[&str]) -> Result<HashMap<String, StoredFeatures>> {
         let mut rows: Vec<FeatureRow> = Vec::new();
         for part in md5s.chunks(LOOKUP_SIZE) {

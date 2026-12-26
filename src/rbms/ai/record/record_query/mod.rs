@@ -27,12 +27,11 @@ use crate::{
         Rbms,
         ai::{Effort, Feature, Interpretation, Language, Output, Provider, Shape, Subject, hash_input, provider::Tokens},
         analysis::pattern_tags::PatternTag,
-        course::play::by_name,
         error::Result,
         rating::lamp_name,
         score::{
             play::{Gauge, Lamp, assist_grade},
-            value::deserialize_objects,
+            value::{deserialize_name, deserialize_objects},
         },
         table::Table,
     },
@@ -60,10 +59,10 @@ pub struct AskedQuestion {
 
 #[derive(Clone, Debug, Deserialize, Serialize, Validate)]
 struct Filter {
-    #[serde(deserialize_with = "by_name")]
+    #[serde(deserialize_with = "deserialize_name")]
     #[garde(skip)]
     field: Field,
-    #[serde(deserialize_with = "by_name")]
+    #[serde(deserialize_with = "deserialize_name")]
     #[garde(skip)]
     op: Op,
     #[garde(skip)]
@@ -76,10 +75,10 @@ pub struct Search {
     #[serde(deserialize_with = "deserialize_objects")]
     #[garde(dive)]
     filters: Vec<Filter>,
-    #[serde(deserialize_with = "by_name")]
+    #[serde(deserialize_with = "deserialize_name")]
     #[garde(skip)]
     sort_field: SortField,
-    #[serde(deserialize_with = "by_name")]
+    #[serde(deserialize_with = "deserialize_name")]
     #[garde(skip)]
     sort_dir: SortDirection,
     /// Whatever it is, there are between one and a hundred rows.

@@ -46,7 +46,6 @@ pub use sitemap::Sitemap;
 
 #[derive(Clone)]
 pub struct Iidx {
-    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
     /// Where the uploaded pictures are.
     storage: Storage,
