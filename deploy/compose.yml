@@ -31,6 +31,7 @@ services:
             TRIP_R2_ACCOUNT_ID: ''
             TRIP_R2_ACCESS_KEY_ID: ''
             TRIP_R2_SECRET_ACCESS_KEY: ''
+            TRIP_DELETE_PICTURES: ''
             # Whatever is signed with these would count in production as well. The jobs accept the secret of the upload server, too.
             CRON_SECRET: ''
             UPLOAD_SERVER_URL: ''
