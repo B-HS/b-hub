@@ -1,7 +1,10 @@
 use percent_encoding::utf8_percent_encode;
 use strum::IntoStaticStr;
 
-use crate::{auth::STATE_MISMATCH, uri::COMPONENT};
+use crate::{
+    auth::{INTERNAL_ERROR, STATE_MISMATCH, TOO_MANY_REQUESTS},
+    uri::COMPONENT,
+};
 
 /// Installed applications wait for an address that begins like this.
 const APP: &str = "lazyenvironment://auth";
@@ -34,6 +37,7 @@ impl SignInFailure {
             | "oauth_error" => Self::OauthCodeMissing,
             "invalid_code" => Self::OauthExchangeFailed,
             "provider_not_found" | "oauth_provider_not_found" => Self::ServiceNotConfigured,
+            TOO_MANY_REQUESTS | INTERNAL_ERROR => Self::InternalError,
             // The hub knows who it is, but does not let them in.
             _ => Self::OauthProfileFailed,
         }
@@ -69,6 +73,8 @@ mod tests {
             ("email_not_found", "OAUTH_PROFILE_FAILED"),
             ("BANNED_USER", "OAUTH_PROFILE_FAILED"),
             ("provider_not_found", "SERVICE_NOT_CONFIGURED"),
+            ("too_many_requests", "INTERNAL_ERROR"),
+            ("internal_error", "INTERNAL_ERROR"),
         ] {
             let address = SignInFailure::of_hub(code).address();
             assert_eq!(address, format!("lazyenvironment://auth#error={expected}"));

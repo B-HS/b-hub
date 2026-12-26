@@ -1,4 +1,4 @@
-import { RBMS_GAME_VISITORS, RBMS_PAGE_VISITORS, RBMS_SCRIPT_VISITORS } from './app-visitors'
+import { RBMS_FOLDER, RBMS_GAME_VISITORS, RBMS_PAGE_VISITORS, RBMS_SCRIPT_VISITORS } from './app-visitors'
 import type { AppVisitors, ForeignRequest, HubEndpoint } from './types'
 
 const at = (path: string) => `/api/rbms${path}`
@@ -19,7 +19,14 @@ const administrate = (method: string, path: string, visitors = RBMS_PAGE_VISITOR
     ...{ method, path: at(path), access: ['admin'], visitors },
 })
 
+/** Asks for the folder of the administrator. */
+const ofFolder = (method: string, path = '', json?: Record<string, unknown>) =>
+    login(method, `${FOLDER}${path}`, { path: `/fe/me/folders/${RBMS_FOLDER.id}${path}`, json }, RBMS_PAGE_VISITORS)
+
 const CREDENTIAL = '/fe/me/ai/credentials/:provider'
+const FOLDER = '/fe/me/folders/:folderId'
+const PLAYER = '/fe/players/:playerId'
+const DASHBOARD = '/fe/me/dashboard'
 
 /** Endpoints for the game and its site. */
 export const RBMS_ENDPOINTS: HubEndpoint[] = [
@@ -75,4 +82,31 @@ export const RBMS_ENDPOINTS: HubEndpoint[] = [
     administrate('PUT', '/admin/ai/limits'),
     administrate('GET', '/admin/chart-blocklist', RBMS_SCRIPT_VISITORS),
     administrate('PUT', '/admin/chart-blocklist', RBMS_SCRIPT_VISITORS),
+
+    show('/fe/me/folders'),
+    own('POST', '/fe/me/folders'),
+    own('PUT', '/fe/me/folders/order'),
+    login('GET', '/fe/me/folders/containing/:hash', { path: `/fe/me/folders/containing/${RBMS_FOLDER.md5}`, status: 200 }, RBMS_PAGE_VISITORS),
+    ofFolder('GET'),
+    ofFolder('PATCH', '', { name: '바꾼 이름' }),
+    ofFolder('DELETE'),
+    ofFolder('POST', '/items', { items: [{ md5: '1'.repeat(32) }] }),
+    ofFolder('PUT', '/items', { items: [] }),
+    ofFolder('POST', '/items/remove', { md5s: [RBMS_FOLDER.md5] }),
+    personal('GET', '/players/:playerId/folders'),
+    personal('GET', '/players/:playerId/folders/:folderId'),
+
+    send('/charts/:hash/traces'),
+    show('/fe/me/traces/sharing'),
+    own('PUT', '/fe/me/traces/sharing'),
+    ...['/admin/traces/usage', '/admin/chart-patterns/coverage'].map((path) => administrate('GET', path, RBMS_SCRIPT_VISITORS)),
+    ...['/admin/traces/recompute', '/admin/chart-patterns/recompute'].map((path) => administrate('POST', path, RBMS_SCRIPT_VISITORS)),
+    administrate('PUT', '/admin/chart-patterns/:md5', RBMS_SCRIPT_VISITORS),
+
+    ...['/fe/charts/search', '/fe/charts/:hash/leaderboard', '/fe/activity/recent', '/fe/stats/summary', '/fe/leaderboards/players'].map((path) =>
+        open('GET', path),
+    ),
+    ...['recent', 'stats', 'rating', 'play-days'].map((part) => open('GET', `${PLAYER}/${part}`)),
+    ...['overview', 'calendar', 'courses', 'rivals', 'replays'].map((part) => show(`${DASHBOARD}/${part}`)),
+    login('GET', `${DASHBOARD}/tables/:tableId/progress`, { path: `${DASHBOARD}/tables/insane1/progress`, status: 200 }, RBMS_PAGE_VISITORS),
 ]

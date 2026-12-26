@@ -60,6 +60,8 @@ const RBMS_ORIGIN = APP_ENVIRONMENT.RBMS_PUBLIC_URL
 const rbmsAccountOf = (member: Member) => `rbms-${member}`
 /** A chart of the table that comes with the server. */
 const RATED_CHART = '0077fe17f69a9db8922c16ac00df960f'
+/** The folder of the administrator with that chart in it. */
+export const RBMS_FOLDER = { id: `uf_${'a'.repeat(30)}`, md5: RATED_CHART }
 const RBMS_BELONGINGS = [
     ...PEOPLE.map(
         (member) => `
@@ -84,6 +86,18 @@ const RBMS_BELONGINGS = [
     `INSERT IGNORE INTO rbms_score (id, account_id, chart_sha256, chart_md5, clear, ex_score, notes, played_at, ranked)
      VALUES ('sc_admin', 'rbms-admin', REPEAT('ab', 32), '${RATED_CHART}', 5, 1500, 900, 1, TRUE)`,
     "INSERT IGNORE INTO rbms_chart_best (chart_sha256, account_id, score_id, clear, ex_score) VALUES (REPEAT('ab', 32), 'rbms-admin', 'sc_admin', 5, 1500)",
+    // Only somebody who has played lately has something in the calendar.
+    `INSERT IGNORE INTO rbms_score (id, account_id, chart_sha256, chart_md5, clear, ex_score, notes, played_at, ranked)
+     VALUES ('sc_admin-now', 'rbms-admin', REPEAT('ab', 32), '${RATED_CHART}', 5, 1400, 900, UNIX_TIMESTAMP() * 1000, TRUE)`,
+    `INSERT IGNORE INTO rbms_user_folder (id, account_id, name, description, item_count, updated_at)
+     VALUES ('${RBMS_FOLDER.id}', 'rbms-admin', '관리자 지시', '', 1, 1)`,
+    `INSERT IGNORE INTO rbms_user_folder_item (folder_id, md5, title) VALUES ('${RBMS_FOLDER.id}', '${RBMS_FOLDER.md5}', '곡')`,
+    "INSERT IGNORE INTO rbms_course (course_hash, name) VALUES ('course', '관리자 지시')",
+    `INSERT IGNORE INTO rbms_course_score (id, account_id, course_hash, clear, ex_score, max_ex_score, played_at)
+     VALUES ('cs_admin', 'rbms-admin', 'course', 5, 1500, 2000, 1)`,
+    "INSERT IGNORE INTO rbms_play_share_setting (account_id, rival_segments, updated_at) VALUES ('rbms-admin', TRUE, 1)",
+    "INSERT IGNORE INTO rbms_rival (account_id, rival_account_id) VALUES ('rbms-admin', 'rbms-editor')",
+    "INSERT IGNORE INTO rbms_replay (id, account_id, chart_sha256, score_id, event_count, data) VALUES ('rp_admin', 'rbms-admin', REPEAT('ab', 32), 'sc_admin', 1, '')",
 ]
 
 /** Those who use the pages of the rhythm game. */

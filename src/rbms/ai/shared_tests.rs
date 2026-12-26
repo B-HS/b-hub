@@ -30,8 +30,8 @@ use crate::{
 const OWNER: &str = "rbms-user-owner";
 const FREE: &str = "rbms-user-free";
 const ADMIN: &str = "rbms-user-admin";
-const PROFILES: &str = include_str!("../analysis/golden/analysis-weakness-profile.json");
-const SUMMARIES: &str = include_str!("../analysis/golden/analysis-trace-summary.json");
+const PROFILES: &str = include_str!("../../../tools/compare/golden/rbms/analysis-weakness-profile.json");
+const SUMMARIES: &str = include_str!("../../../tools/compare/golden/rbms/analysis-trace-summary.json");
 const DAY_MS: i64 = 86_400_000;
 
 async fn run(server: &GameServer, sql: &str) {
@@ -453,7 +453,7 @@ async fn reads_the_table_that_comes_with_the_server() {
 #[tokio::test]
 async fn reads_the_tags_of_charts() {
     let server = GameServer::start("rbms_ai_tags").await;
-    let (pattern, output) = golden::cases(include_str!("../analysis/golden/analysis-chart-features.json")).swap_remove(0);
+    let (pattern, output) = golden::cases(include_str!("../../../tools/compare/golden/rbms/analysis-chart-features.json")).swap_remove(0);
     let md5 = pattern["md5"].as_str().unwrap();
     let request = Request::put(&format!("/admin/chart-patterns/{md5}")).token("hub-admin");
     let answer = server.send(&request.json(pattern.clone())).await;

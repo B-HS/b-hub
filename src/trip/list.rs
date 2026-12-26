@@ -36,6 +36,9 @@ pub struct Summary {
     row: SummaryRow,
     #[serde(flatten)]
     route: Route,
+    /// Whether everybody may see the trip. Only the pages are told, because the developer API has promised its fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_public: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -57,6 +60,8 @@ struct SummaryRow {
     booking_count: i64,
     updated_at: Timestamp,
     is_favorite: bool,
+    #[serde(skip)]
+    is_public: bool,
 }
 
 #[derive(FromRow)]
@@ -93,7 +98,8 @@ pub async fn find_summaries(connection: &mut MySqlConnection, user_id: &str, ran
                     (SELECT COUNT(*) FROM trip_booking AS booking WHERE booking.trip_id = trip.id) AS "booking_count!",
                     trip.updated_at AS "updated_at!",
                     EXISTS (SELECT 1 FROM trip_favorite AS favorite
-                            WHERE favorite.trip_id = trip.id AND favorite.user_id = ?) AS "is_favorite!: bool"
+                            WHERE favorite.trip_id = trip.id AND favorite.user_id = ?) AS "is_favorite!: bool",
+                    trip.is_public AS "is_public!: bool"
              FROM trip_trip AS trip
              LEFT JOIN trip_member AS member ON member.trip_id = trip.id AND member.user_id = ?
              WHERE trip.owner_id = ? OR (? AND member.user_id IS NOT NULL)
@@ -112,6 +118,7 @@ pub async fn find_summaries(connection: &mut MySqlConnection, user_id: &str, ran
     let mut routes = find_routes(connection, &ids).await?;
     let summaries = rows.into_iter().map(|row| Summary {
         route: routes.remove(&comparable(&row.id)).unwrap_or_default(),
+        is_public: matches!(range, Range::All).then_some(row.is_public),
         row,
     });
     Ok(summaries.collect())

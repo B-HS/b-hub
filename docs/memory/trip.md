@@ -59,6 +59,10 @@ trip 은 자기 버킷(`TRIP_R2_*`)을 쓴다. 값 다섯 가운데 하나라도
 
 정기 작업을 켜기 전에 미리 보기의 목록을 원본의 목록과 견준다. 시험 `purges_what_the_original_purges` 는 원본에 같은 자료 52가지를 주고 받은 결과(`tools/compare/golden/trip/unused-uploads.json`)와 견준다. 조건을 바꾸면 `tools/compare/src/apps/trip/golden-uploads.ts` 로 다시 만든다.
 
+### 여행의 목록
+
+`GET /trips` 와 `GET /trips/favorites` 의 여행에는 `isPublic` 이 있다. 원본에는 없던 것이다. 여행을 지운 뒤 공유 화면을 다시 만들지 화면이 이것으로 정한다. 프로그램이 쓰는 `GET /v1/trips` 와 남에게 보이는 목록에는 넣지 않는다. 앞의 것은 `openapi.json` 이 다른 칸이 없다고 약속한다.
+
 ## 3. 커뮤니티
 
 | 주소 | 누가 | 답 |

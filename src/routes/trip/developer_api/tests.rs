@@ -353,6 +353,8 @@ async fn lists_trips_of_the_owner_in_pages() {
     assert_eq!(["page", "pageSize", "total", "pageCount", "offset"].map(summary), [2, 2, 3, 2, 2]);
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
     assert_eq!(page["items"][0]["startDate"], "2026-01-01");
+    // The documents of this API name every field, and there is no such one.
+    assert_eq!(page["items"][0].get("isPublic"), None);
     assert_eq!(page["items"][0]["destinations"], json!([{ "countryCode": "JP", "city": "Kyoto" }]));
     for query in ["page=0", "page_size=101", "page=1000001", "page=a"] {
         let reply = api.get("owner", &format!("/v1/trips?{query}")).await;
