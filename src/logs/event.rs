@@ -305,7 +305,7 @@ impl Logs {
         if severe.is_empty() {
             return;
         }
-        self.background.spawn(async move {
+        self.background.spawn("alerts", async move {
             for event in &severe {
                 alerter.send(event).await;
             }

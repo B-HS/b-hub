@@ -178,6 +178,7 @@
 | `GET /api/drive/quota` | 로그인 |
 | `GET /api/drive/usage` | 로그인 |
 | `GET /api/health` | 공개 |
+| `GET /api/health/ready` | 공개 |
 | `GET /api/logs` | admin, operator |
 | `GET /api/logs/:id` | admin, operator |
 | `GET /api/logs/device-keys` | admin, operator |

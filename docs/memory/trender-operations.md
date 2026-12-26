@@ -6,23 +6,17 @@
 
 ## 1. 순서
 
-1. 시험 서버의 DB(`hub_test`)에 테이블을 만들고 코드를 배포한다(2절, 3절).
+1. 시험 서버의 DB(`hub_test`)에 기준을 적고 코드를 배포한다. 테이블은 배포할 때 생긴다(2절, 3절).
 2. `hub_test` 에서 데이터 이전을 처음부터 끝까지 해 보고 걸린 시간을 적는다(4절).
 3. 수집기를 만들어 `hub_test` 로 끝까지 확인한다(5절).
-4. Rust hub 가 운영을 맡고 예전 판으로 되돌릴 기간이 끝나면 운영에서 다시 한다. 테이블 만들기, 데이터 이전, 수집기 연결, 화면 전환의 순서다.
+4. Rust hub 가 운영을 맡고 예전 판으로 되돌릴 기간이 끝나면 운영에서 다시 한다. 데이터 이전, 수집기 연결, 화면 전환의 순서다. 빈 테이블은 Rust hub 를 운영에 올릴 때 이미 생긴다.
 5. 이전 사용자를 연결한다(6절). 급하지 않다.
 
 운영 DB 를 바꾸기 전에 백업하고 사용자 확인을 받는다. 예전 TypeScript 판에는 `/api/trender` 가 없다. hub 를 예전 판으로 되돌려야 하면 trender 화면부터 예전 앱으로 되돌리고 예전 수집을 켠다.
 
 ## 2. 테이블 만들기
 
-코드를 배포하기 전에 한다. 테이블이 없으면 `/api/trender` 가 500 을 준다. `rust-migration` 에 push 하면 시험 서버에 자동으로 배포되므로 그 전에 `hub_test` 에 먼저 만든다.
-
-저장소에서 trender 의 문장만 뽑는다. 테이블 10개, FK 12개, 인덱스 12개다.
-
-```bash
-awk -v RS=';\n' -v ORS=';\n' '/trender_/' database/schema.sql > trender-ddl.sql
-```
+`database/migrations` 의 `trender_create` 가 테이블 10개, FK 12개, 인덱스 12개를 만든다. 배포할 때 `/hub migrate` 가 적용하므로 따로 만들지 않는다. 표가 이미 있는 DB 에는 먼저 기준을 적는다. 방법과 실패했을 때 할 일은 `docs/memory/database.md` 에 있다.
 
 서버의 bash 에서 아래 두 줄을 먼저 실행한다. 이 문서의 `hub_mysql` 은 모두 이 함수다. MySQL 컨테이너의 이름은 `deploy/prepare-test.sh` 의 기본값인 `mysql` 로 적었다.
 
@@ -31,21 +25,8 @@ read -rsp 'MySQL root 비밀번호: ' MYSQL_PWD && export MYSQL_PWD
 hub_mysql() { docker exec -i -e MYSQL_PWD mysql mysql -uroot --default-character-set=utf8mb4 "$@"; }
 ```
 
-문자 정렬 규칙을 확인하고 적용한다. 운영에서는 `hub_test` 대신 운영 DB 의 이름을 쓴다.
-
-```bash
-hub_mysql hub_test -e 'SHOW CREATE TABLE user; SELECT @@collation_database'
-hub_mysql hub_test < trender-ddl.sql
-```
-
-- `user.id` 의 정렬 규칙이 DB 의 기본값과 다르면 FK 를 만들 때 실패한다. `trender-ddl.sql` 에서 `user` 를 가리키는 `user_id` 네 곳(`trender_article_bookmarks`, `trender_report_bookmarks`, `trender_article_views`, `trender_legacy_users`)에 `user.id` 의 규칙을 적고 실행한다.
-- FK 에서 실패했으면 테이블은 이미 만들어져 있다. 데이터를 넣기 전에만 아래 문장으로 지우고 다시 한다.
-- 예전 TypeScript 판의 `db:push` 는 자기 `db/schema.ts` 에 없는 테이블을 지울 수 있다. 운영에 만들기 전에 `db:push` 를 쓰지 않기로 하고 스크립트를 막거나, 그 파일에도 같은 테이블을 넣는다. 넣더라도 테이블은 위 방법으로 먼저 만든다. `db:push` 로 만들면 기사 주소가 대소문자를 구분하지 않는다.
-
-```sql
-DROP TABLE IF EXISTS trender_legacy_marks, trender_legacy_users, trender_article_bookmarks, trender_report_bookmarks,
-    trender_article_views, trender_article_keywords, trender_report_items, trender_reports, trender_articles, trender_sources;
-```
+- `user.id` 의 정렬 규칙이 DB 의 기본값과 다르면 FK 를 만들 수 없다. `/hub migrate --check` 가 알려 주고 아무것도 바꾸지 않는다. `ALTER DATABASE` 로 기본값을 `user.id` 의 규칙에 맞춘 뒤 다시 실행한다. 이미 있는 표는 바뀌지 않는다.
+- 예전 TypeScript 판의 `db:push` 는 자기 `db/schema.ts` 에 없는 테이블을 지울 수 있다. 운영에 적용하기 전에 `db:push` 를 쓰지 않기로 하고 스크립트를 막는다.
 
 배포한 뒤 `GET /api/trender/sources?lang=ko` 가 200 인지 직접 본다. 배포 뒤의 자동 확인은 이 테이블을 읽지 않는다.
 

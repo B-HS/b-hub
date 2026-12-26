@@ -42,7 +42,7 @@ impl Drive {
                 }
             }
         };
-        self.background.complete(change).await
+        self.background.complete("visibility of a file", change).await
     }
 
     pub(super) async fn stored_file(&self, id: i32, user_id: &str) -> Result<StoredFile> {

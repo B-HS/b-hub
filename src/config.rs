@@ -3,7 +3,7 @@ use std::{env, path::PathBuf, str::FromStr};
 use sentry::types::Dsn;
 use url::Url;
 
-use crate::{auth::ProviderCredentials, storage::StorageConfig};
+use crate::{auth::ProviderCredentials, iidx::IidxConfig, lazy::LazyConfig, rbms::RbmsConfig, storage::StorageConfig, trip::TripConfig};
 
 const DEFAULT_PORT: u16 = 9999;
 /// Google sign-in also grants access to the mailbox and the files that this server manages for the user.
@@ -65,6 +65,40 @@ pub struct Config {
     pub font_directory: Option<PathBuf>,
     /// Replaces every external service in tests.
     pub stand_in: Option<Url>,
+    /// Applications that are off whatever the database says.
+    pub domains_off: Vec<String>,
+    pub apps: AppConfigs,
+}
+
+/// The settings of the applications. One of them that cannot be read only keeps its own application from working.
+pub struct AppConfigs {
+    pub lazy: Result<LazyConfig, ConfigError>,
+    pub iidx: Result<IidxConfig, ConfigError>,
+    pub trip: Result<TripConfig, ConfigError>,
+    pub rbms: Result<RbmsConfig, ConfigError>,
+}
+
+#[cfg(test)]
+impl Default for AppConfigs {
+    fn default() -> Self {
+        Self {
+            lazy: Ok(LazyConfig::default()),
+            iidx: Ok(IidxConfig::default()),
+            trip: Ok(TripConfig::default()),
+            rbms: Ok(RbmsConfig::default()),
+        }
+    }
+}
+
+impl AppConfigs {
+    fn from_env() -> Self {
+        Self {
+            lazy: LazyConfig::from_env(),
+            iidx: IidxConfig::from_env(),
+            trip: TripConfig::from_env(),
+            rbms: RbmsConfig::from_env(),
+        }
+    }
 }
 
 impl Config {
@@ -72,7 +106,7 @@ impl Config {
         Ok(Self {
             port: optional("PORT")?.unwrap_or(DEFAULT_PORT),
             base_url: required("BASE_URL")?,
-            database_url: required("DATABASE_URL")?,
+            database_url: database_url()?,
             auth_secret: required("BETTER_AUTH_SECRET")?,
             cookie_domain: optional("COOKIE_DOMAIN")?,
             trusted_origins: trusted_origins()?,
@@ -98,21 +132,32 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_STORAGE_PUBLIC_URL.to_owned()),
             font_directory: optional("FONT_DIRECTORY")?,
             stand_in: optional("UPSTREAM_ORIGIN")?,
+            domains_off: comma_separated("HUB_DOMAINS_OFF")?,
+            apps: AppConfigs::from_env(),
         })
     }
 }
 
+/// The only setting that changing the structure of the database needs.
+pub fn database_url() -> Result<String, ConfigError> {
+    required("DATABASE_URL")
+}
+
 fn trusted_origins() -> Result<Vec<Url>, ConfigError> {
-    let origins: String = optional("TRUSTED_ORIGINS")?.unwrap_or_default();
+    let origins = comma_separated("TRUSTED_ORIGINS")?;
     origins
-        .split(',')
-        .map(str::trim)
-        .filter(|origin| !origin.is_empty())
+        .iter()
         .map(|origin| origin.parse().map_err(|_| ConfigError::Invalid("TRUSTED_ORIGINS")))
         .collect()
 }
 
-fn provider(id: &'static str, secret: &'static str, scopes: &[&str]) -> Result<Option<ProviderCredentials>, ConfigError> {
+fn comma_separated(name: &'static str) -> Result<Vec<String>, ConfigError> {
+    let list: String = optional(name)?.unwrap_or_default();
+    let items = list.split(',').map(str::trim).filter(|item| !item.is_empty());
+    Ok(items.map(str::to_owned).collect())
+}
+
+pub fn provider(id: &'static str, secret: &'static str, scopes: &[&str]) -> Result<Option<ProviderCredentials>, ConfigError> {
     let Some(client_id) = optional(id)? else {
         return Ok(None);
     };
@@ -135,7 +180,8 @@ fn storage() -> Result<Option<StorageConfig>, ConfigError> {
     }))
 }
 
-fn optional<T: FromStr>(name: &'static str) -> Result<Option<T>, ConfigError> {
+/// Reads a setting. One without content counts as missing.
+pub fn optional<T: FromStr>(name: &'static str) -> Result<Option<T>, ConfigError> {
     env::var(name)
         .ok()
         .filter(|value| !value.is_empty())
@@ -143,6 +189,6 @@ fn optional<T: FromStr>(name: &'static str) -> Result<Option<T>, ConfigError> {
         .transpose()
 }
 
-fn required<T: FromStr>(name: &'static str) -> Result<T, ConfigError> {
+pub fn required<T: FromStr>(name: &'static str) -> Result<T, ConfigError> {
     optional(name)?.ok_or(ConfigError::Missing(name))
 }

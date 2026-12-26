@@ -1,7 +1,8 @@
 import type { HubEndpoint } from './types'
 
-/** Endpoints of AI, the weather, Spotify and follows. */
+/** Endpoints of AI, the weather, Spotify and follows, and the one that tells whether the server can work. */
 export const EXTRA_ENDPOINTS: HubEndpoint[] = [
+    { method: 'GET', path: '/api/health/ready', access: 'public' },
     { method: 'GET', path: '/api/ai/admin/providers', access: ['admin'] },
     { method: 'PATCH', path: '/api/ai/admin/providers/:id', access: ['admin'] },
     { method: 'DELETE', path: '/api/ai/admin/providers/:id', access: ['admin'] },

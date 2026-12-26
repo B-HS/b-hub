@@ -240,7 +240,7 @@ impl Mail {
         }
         let mail = self.clone();
         self.background
-            .complete(async move {
+            .complete("mail synchronization", async move {
                 let start = Instant::now();
                 if mail.lock(request.account_id).await? {
                     return mail.synchronize_locked(&access, &request).await;
@@ -267,7 +267,7 @@ impl Mail {
             if !mail.lock(account_id).await? {
                 return Ok(SyncStart::AlreadyRunning);
             }
-            mail.clone().background.spawn(async move {
+            mail.clone().background.spawn("mail synchronization", async move {
                 if let Err(error) = mail.synchronize_locked(&access, &request).await {
                     tracing::warn!(
                         error = error.report().description,
@@ -278,7 +278,7 @@ impl Mail {
             });
             Ok(SyncStart::Started)
         };
-        self.background.complete(start).await
+        self.background.complete("start of a mail synchronization", start).await
     }
 
     async fn owner(&self, account_id: i32) -> sqlx::Result<Option<String>> {
@@ -493,7 +493,7 @@ impl Mail {
         let access = self.active_access(request.account_id, &user_id).await?;
         let mail = self.clone();
         self.background
-            .complete(async move { mail.fetch_history(&access, request).await })
+            .complete("mail history", async move { mail.fetch_history(&access, request).await })
             .await
     }
 

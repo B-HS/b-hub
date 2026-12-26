@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::body::Bytes;
 use futures_util::TryStreamExt;
@@ -8,11 +8,17 @@ use url::Url;
 use crate::public_host::PublicResolver;
 
 const LOCAL_HOST: &str = "127.0.0.1";
+/// How long an answer may take, up to its last byte. Requests that need another limit set their own.
+const TIMEOUT: Duration = Duration::from_secs(10);
+/// How long another server may stay silent in the middle of an answer that takes long.
+const SILENCE: Duration = Duration::from_mins(5);
 
 /// The client for every request to an external service.
 #[derive(Clone)]
 pub struct Outbound {
     client: Client,
+    /// For answers that nobody knows the length of. It only gives up when nothing arrives anymore.
+    patient: Client,
     /// For addresses that came from a request. It neither follows redirects nor connects to internal hosts.
     guarded: Client,
     /// Receives all requests instead of the real services when set, so that tests never leave the machine.
@@ -23,6 +29,11 @@ impl Outbound {
     pub fn new(stand_in: Option<Url>) -> Self {
         Self {
             client: Client::new(),
+            patient: Client::builder()
+                .connect_timeout(TIMEOUT)
+                .read_timeout(SILENCE)
+                .build()
+                .expect("the settings are valid"),
             guarded: Client::builder()
                 .dns_resolver(Arc::new(PublicResolver))
                 .redirect(Policy::none())
@@ -34,23 +45,33 @@ impl Outbound {
     }
 
     pub fn request(&self, method: Method, url: impl IntoUrl) -> RequestBuilder {
+        self.request_with(&self.client, method, url).timeout(TIMEOUT)
+    }
+
+    /// Asks for something that may take long as a whole, such as a large file or an answer that is being written.
+    pub fn request_patiently(&self, method: Method, url: impl IntoUrl) -> RequestBuilder {
+        self.request_with(&self.patient, method, url)
+    }
+
+    fn request_with(&self, client: &Client, method: Method, url: impl IntoUrl) -> RequestBuilder {
         let Some(stand_in) = &self.stand_in else {
-            return self.client.request(method, url);
+            return client.request(method, url);
         };
         match url.into_url() {
-            Ok(url) if url.host_str() == Some(LOCAL_HOST) => self.client.request(method, url),
-            Ok(url) => self.client.request(method, redirect(stand_in, &url)),
-            Err(error) => self.client.request(method, error.url().map_or("", Url::as_str)),
+            Ok(url) if url.host_str() == Some(LOCAL_HOST) => client.request(method, url),
+            Ok(url) => client.request(method, redirect(stand_in, &url)),
+            Err(error) => client.request(method, error.url().map_or("", Url::as_str)),
         }
     }
 
     /// Asks for something at an address that came from a request. The caller has to check the host of the address,
     /// because addresses that are not names are not looked up.
     pub fn get_guarded(&self, url: &Url) -> RequestBuilder {
-        match &self.stand_in {
+        let request = match &self.stand_in {
             Some(stand_in) => self.guarded.get(redirect(stand_in, url)),
             None => self.guarded.get(url.clone()),
-        }
+        };
+        request.timeout(TIMEOUT)
     }
 
     pub fn get(&self, url: impl IntoUrl) -> RequestBuilder {
@@ -126,6 +147,17 @@ mod tests {
         ] {
             assert_eq!(read_from(answer).await.as_deref(), expected.map(str::as_bytes), "{answer}");
         }
+    }
+
+    #[test]
+    fn gives_up_on_answers_unless_they_may_take_long() {
+        let outbound = Outbound::new(None);
+        let timeout = |request: RequestBuilder| request.build().unwrap().timeout().copied();
+        let url: Url = "https://example.test".parse().unwrap();
+        assert_eq!(timeout(outbound.get(url.clone())), Some(TIMEOUT));
+        assert_eq!(timeout(outbound.get_guarded(&url)), Some(TIMEOUT));
+        assert_eq!(timeout(outbound.get(url.clone()).timeout(SILENCE)), Some(SILENCE));
+        assert_eq!(timeout(outbound.request_patiently(Method::GET, url)), None);
     }
 
     #[test]

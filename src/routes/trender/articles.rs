@@ -49,7 +49,7 @@ mod tests {
     use axum::http::{StatusCode, header::CACHE_CONTROL};
     use serde_json::{Value, json};
 
-    use crate::trender::testing::{Actor, Answer, TestServer};
+    use crate::testing::{Actor, Answer, TestServer};
 
     async fn list(server: &TestServer, query: &str) -> Answer {
         server.get(Actor::Nobody, &format!("/api/trender/articles?{query}")).await

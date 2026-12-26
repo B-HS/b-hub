@@ -1,10 +1,10 @@
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use axum::extract::FromRef;
-use sqlx::{Connection, MySqlPool, mysql::MySqlPoolOptions};
+use sqlx::MySqlPool;
 
 use crate::{
-    Config, PublicUrl,
+    Config, ConfigError, PublicUrl,
     ai::Ai,
     api_token::ApiTokens,
     auth::{Auth, AuthConfig},
@@ -12,26 +12,31 @@ use crate::{
     badge::Badges,
     blog::Blog,
     calendar::Calendar,
+    config::AppConfigs,
     console::Console,
+    database::{self, AppDatabases},
+    domain::Domain,
     drive::{Drive, GoogleDrive, UploadConfig},
+    iidx::Iidx,
+    lazy::Lazy,
     logs::Logs,
+    luck::Luck,
     mail::{Mail, MailConfig},
     metrics::Metrics,
     outbound::Outbound,
     pages::Csrf,
     public_url::CaldavUrl,
     rate_limit::RateLimits,
+    rbms::Rbms,
     resume::Resumes,
+    services::Services,
     spotify::Spotify,
     storage::Storage,
+    switch::Switches,
     trender::Trender,
+    trip::Trip,
     weather::{Kma, WeatherKeys},
 };
-
-const MAX_DATABASE_CONNECTIONS: u32 = 20;
-const DATABASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Connections idle for longer are checked before use, which costs an extra round trip.
-const TRUSTED_IDLE_TIME: Duration = Duration::from_secs(5);
 
 /// Sites that may keep users signed in and send them here to sign in.
 const TRUSTED_DOMAINS: [&str; 3] = ["gumyo.net", "hyns.dev", "seok.dev"];
@@ -51,6 +56,10 @@ pub enum StartError {
 pub struct AppState {
     pub background: Background,
     pub database: MySqlPool,
+    /// Applications use these instead of `database`, so that none of them keeps the hub from working.
+    pub app_databases: AppDatabases,
+    pub switches: Switches,
+    pub apps: Apps,
     pub auth: Auth,
     pub logs: Logs,
     pub upload_server: Arc<UploadServer>,
@@ -76,6 +85,28 @@ pub struct AppState {
     pub metrics: Option<SharedMetrics>,
 }
 
+/// The applications that share this server. Their handlers ask for theirs, as in `State<Rbms>`.
+#[derive(Clone)]
+pub struct Apps {
+    pub luck: Luck,
+    pub lazy: Lazy,
+    pub iidx: Iidx,
+    pub trip: Trip,
+    pub rbms: Rbms,
+}
+
+macro_rules! from_state {
+    ($($app:ident: $kind:ty),+) => {
+        $(impl FromRef<AppState> for $kind {
+            fn from_ref(state: &AppState) -> Self {
+                state.apps.$app.clone()
+            }
+        })+
+    };
+}
+
+from_state!(luck: Luck, lazy: Lazy, iidx: Iidx, trip: Trip, rbms: Rbms);
+
 /// The server that receives large files from browsers.
 pub struct UploadServer {
     pub url: String,
@@ -83,26 +114,11 @@ pub struct UploadServer {
     pub secret: Option<String>,
 }
 
-/// Prepares connections to the database, which are opened when they are needed.
-fn connect(database_url: &str) -> sqlx::Result<MySqlPool> {
-    MySqlPoolOptions::new()
-        .max_connections(MAX_DATABASE_CONNECTIONS)
-        .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT)
-        .test_before_acquire(false)
-        .before_acquire(|connection, metadata| {
-            Box::pin(async move {
-                if metadata.idle_for > TRUSTED_IDLE_TIME {
-                    connection.ping().await?;
-                }
-                Ok(true)
-            })
-        })
-        .connect_lazy(database_url)
-}
-
 impl AppState {
+    #[allow(clippy::too_many_lines, reason = "every part of the server is made here, once")]
     pub async fn new(config: Config) -> Result<Self, StartError> {
-        let database = connect(&config.database_url)?;
+        let database = database::core(&config.database_url)?;
+        let app_databases = AppDatabases::new(&config.database_url)?;
         let background = Background::default();
         let outbound = Outbound::new(config.stand_in);
         let storage = Storage::new(config.storage, config.storage_public_url, outbound.clone());
@@ -146,6 +162,14 @@ impl AppState {
             public_url.clone(),
             console.clone(),
         );
+        let services = |database: &MySqlPool| Services {
+            database: database.clone(),
+            background: background.clone(),
+            outbound: outbound.clone(),
+            logs: logs.clone(),
+        };
+        let (apps, misconfigured) = Apps::new(config.apps, &app_databases, services);
+        let switches = Switches::new(database.clone(), &config.domains_off, misconfigured);
         let csrf = Csrf::new(&config.auth_secret);
         let auth_config = AuthConfig {
             base_url: config.base_url,
@@ -194,7 +218,34 @@ impl AppState {
             drive,
             storage,
             database,
+            app_databases,
+            switches,
+            apps,
             background,
         })
     }
+}
+
+impl Apps {
+    /// Also returns the applications whose settings cannot be read.
+    fn new(configs: AppConfigs, databases: &AppDatabases, services: impl Fn(&MySqlPool) -> Services) -> (Self, Vec<Domain>) {
+        let mut misconfigured = Vec::new();
+        let apps = Self {
+            luck: Luck::new(services(&databases.small)),
+            lazy: Lazy::new(services(&databases.small), usable(Domain::Lazy, configs.lazy, &mut misconfigured)),
+            iidx: Iidx::new(services(&databases.iidx), usable(Domain::Iidx, configs.iidx, &mut misconfigured)),
+            trip: Trip::new(services(&databases.trip), usable(Domain::Trip, configs.trip, &mut misconfigured)),
+            rbms: Rbms::new(services(&databases.rbms), usable(Domain::Rbms, configs.rbms, &mut misconfigured)),
+        };
+        (apps, misconfigured)
+    }
+}
+
+/// Takes the settings of an application, or notes that it cannot work with them. The others start without it.
+fn usable<T: Default>(app: Domain, config: Result<T, ConfigError>, misconfigured: &mut Vec<Domain>) -> T {
+    config.unwrap_or_else(|error| {
+        tracing::error!(%error, app = app.name(), "an application is unavailable because of its settings");
+        misconfigured.push(app);
+        T::default()
+    })
 }

@@ -90,7 +90,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::Config;
+    use crate::{Config, config::AppConfigs};
 
     fn badge(is_complete: bool) -> Badge {
         Badge {
@@ -140,6 +140,8 @@ mod tests {
             storage_public_url: String::new(),
             font_directory: None,
             stand_in: Some("http://127.0.0.1:1".parse().unwrap()),
+            domains_off: Vec::new(),
+            apps: AppConfigs::default(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}/api", listener.local_addr().unwrap());

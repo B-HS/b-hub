@@ -1,4 +1,4 @@
-use reqwest::{RequestBuilder, Response};
+use reqwest::{Method, RequestBuilder, Response};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::Url;
@@ -136,7 +136,7 @@ impl Client {
     pub async fn ask(&self, question: &Question) -> Result<Completion> {
         match self {
             Self::Anthropic { outbound, key } => {
-                let request = anthropic(outbound.post(format!("{ANTHROPIC_URL}/messages")), key);
+                let request = anthropic(outbound.request_patiently(Method::POST, format!("{ANTHROPIC_URL}/messages")), key);
                 let answer: AnthropicMessage = read(request.json(&anthropic_body(question, false)), AppError::AiCompletionFailed).await?;
                 let texts = answer.content.into_iter().filter(|block| block.kind == "text");
                 Ok(Completion {
@@ -147,7 +147,9 @@ impl Client {
                 })
             }
             Self::Ollama { outbound, key } => {
-                let request = outbound.post(format!("{OLLAMA_URL}/chat")).bearer_auth(key);
+                let request = outbound
+                    .request_patiently(Method::POST, format!("{OLLAMA_URL}/chat"))
+                    .bearer_auth(key);
                 let answer: OllamaMessage = read(request.json(&ollama_body(question, false)), AppError::AiCompletionFailed).await?;
                 Ok(Completion {
                     content: answer.message.and_then(|message| message.content).unwrap_or_default(),
@@ -165,13 +167,15 @@ impl Client {
         let model_id = question.model_id.clone();
         match self {
             Self::Anthropic { outbound, key } => {
-                let request = anthropic(outbound.post(format!("{ANTHROPIC_URL}/messages")), key);
+                let request = anthropic(outbound.request_patiently(Method::POST, format!("{ANTHROPIC_URL}/messages")), key);
                 let response = request.json(&anthropic_body(question, true)).send().await.map_err(failed)?;
                 let response = accepted(response, AppError::AiCompletionFailed).await?;
                 Ok(stream::from_anthropic(response, model_id))
             }
             Self::Ollama { outbound, key } => {
-                let request = outbound.post(format!("{OLLAMA_URL}/chat")).bearer_auth(key);
+                let request = outbound
+                    .request_patiently(Method::POST, format!("{OLLAMA_URL}/chat"))
+                    .bearer_auth(key);
                 let response = request.json(&ollama_body(question, true)).send().await.map_err(failed)?;
                 let response = accepted(response, AppError::AiCompletionFailed).await?;
                 Ok(stream::from_ollama(response, model_id))

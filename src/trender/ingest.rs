@@ -116,7 +116,7 @@ impl Trender {
     pub async fn ingest(&self, provider_id: String, items: Vec<Value>) -> Result<Ingested> {
         let trender = self.clone();
         self.background
-            .complete(async move { trender.ingest_owned(&provider_id, &items).await })
+            .complete("trender ingest", async move { trender.ingest_owned(&provider_id, &items).await })
             .await
     }
 

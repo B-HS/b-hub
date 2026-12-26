@@ -9,6 +9,7 @@ use axum::{
 
 use super::log_capture::mask_token;
 use crate::{
+    domain::Domain,
     error::ErrorReport,
     extract::{Actor, ForwardedFor, header},
     logs::{Logs, NewRequest},
@@ -46,6 +47,7 @@ pub async fn request_log(
             .unwrap_or_else(|| ErrorReport::for_status(status))
     };
     logs.record_request(NewRequest {
+        service: Domain::of(uri.path()).service(),
         method,
         path: shorten(&mask_token(uri.path()), MAX_PATH_LENGTH),
         status: status.as_u16(),
@@ -63,7 +65,13 @@ pub async fn request_log(
 fn is_recorded(method: &Method, path: &str) -> bool {
     let segments: Vec<_> = path.split('/').filter(|segment| !segment.is_empty()).collect();
     match segments[..] {
-        ["api", "health"] | ["api", "logs", "batch"] | ["api", "metrics", "ingest", ..] | ["api", "spotify", "playing", ..] => false,
+        ["api", "health", ..]
+        | ["api", "logs", "batch"]
+        | ["api", "metrics", "ingest", ..]
+        | ["api", "spotify", "playing", ..]
+        | ["api", "lazy" | "rbms", "health"]
+        | ["api", "rbms", "version"]
+        | ["api", "iidx", "files", ..] => false,
         ["api", "logs"] => *method != Method::POST,
         _ => true,
     }
@@ -83,6 +91,11 @@ mod tests {
         for (method, path) in [
             (Method::GET, "/api/health"),
             (Method::HEAD, "/api/health"),
+            (Method::GET, "/api/health/ready"),
+            (Method::GET, "/api/rbms/health"),
+            (Method::GET, "/api/rbms/version"),
+            (Method::GET, "/api/lazy/health"),
+            (Method::GET, "/api/iidx/files/avatars/a.webp"),
             (Method::POST, "/api/logs"),
             (Method::POST, "/api/logs/"),
             (Method::POST, "/api/logs/batch"),
@@ -100,6 +113,8 @@ mod tests {
             (Method::GET, "/api/metrics/tokens"),
             (Method::GET, "/api/spotify/now-playing"),
             (Method::GET, "/api/healthy"),
+            (Method::GET, "/api/rbms/players/a"),
+            (Method::GET, "/api/luck/health"),
             (Method::GET, "/api/blog/posts"),
             (Method::POST, "/api/auth/sign-out"),
         ] {

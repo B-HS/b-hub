@@ -7,8 +7,6 @@ mod mark;
 mod report;
 mod signature;
 mod source;
-#[cfg(test)]
-pub mod testing;
 
 use std::sync::Arc;
 
@@ -94,7 +92,7 @@ impl Trender {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::TestServer;
+    use crate::testing::TestServer;
 
     #[tokio::test]
     async fn deleting_a_user_deletes_only_their_marks() {

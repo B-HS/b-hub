@@ -2,36 +2,54 @@ use std::time::Instant;
 
 use axum::{
     extract::{Request, State},
-    http::HeaderMap,
+    http::{HeaderMap, HeaderValue},
     middleware::Next,
     response::Response,
 };
+use sentry::{Hub, SentryFutureExt};
 use serde_json::json;
+use tracing::{Instrument, info_span};
+use uuid::Uuid;
 
+use super::isolate::TurnedAway;
 use crate::{
+    domain::Domain,
     error::ErrorReport,
     extract::{Actor, ForwardedFor},
     logs::{Logs, NewLogEvent, Severity},
 };
 
+const CORRELATION_ID: &str = "x-correlation-id";
 const LOG_API_PREFIX: &str = "/api/logs";
 const MAX_CORRELATION_ID_LENGTH: usize = 36;
 const MASK: &str = "[REDACTED]";
 const CALENDAR_PREFIX: &str = "/api/calendar/";
 const CALENDAR_RESOURCES: [&str; 4] = ["admin", "events", "groups", "subscription"];
-const TOKEN_PREFIXES: [&str; 2] = ["/api/spotify/playing/", "/caldav/"];
+const TOKEN_PREFIXES: [&str; 3] = ["/api/spotify/playing/", "/api/rbms/training/", "/caldav/"];
 
-/// Records every failed request in `log_events`.
+/// Records every failed request in `log_events`. Whatever is logged meanwhile names the part of the server and the number of the
+/// request, which the answer has as well.
 pub async fn log_capture(State(logs): State<Logs>, ForwardedFor(client_ip): ForwardedFor, mut request: Request, next: Next) -> Response {
     let started_at = Instant::now();
     let actor = Actor::follow(&mut request);
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    let correlation_id = correlation_id(request.headers());
+    let service = Domain::of(&path).service();
+    let request_id = correlation_id(request.headers()).unwrap_or_else(|| Uuid::new_v4().to_string());
 
-    let response = next.run(request).await;
+    let span = info_span!("request", service, %method, path = mask_token(&path), request_id);
+    let hub = Hub::new_from_top(Hub::current());
+    hub.configure_scope(|scope| {
+        scope.set_tag("service", &service);
+        scope.set_tag("request_id", &request_id);
+    });
+    let mut response = next.run(request).instrument(span.clone()).bind_hub(hub).await;
+    if let Ok(id) = HeaderValue::from_str(&request_id) {
+        response.headers_mut().insert(CORRELATION_ID, id);
+    }
     let status = response.status();
-    if !(status.is_client_error() || status.is_server_error()) || path.starts_with(LOG_API_PREFIX) {
+    let is_failure = status.is_client_error() || status.is_server_error();
+    if !is_failure || path.starts_with(LOG_API_PREFIX) || response.extensions().get::<TurnedAway>().is_some() {
         return response;
     }
 
@@ -55,44 +73,25 @@ pub async fn log_capture(State(logs): State<Logs>, ForwardedFor(client_ip): Forw
         details["userId"] = user_id.into();
     }
     let event = NewLogEvent {
-        service: service_name(&path).to_owned(),
+        service,
         error_code: report.code.to_owned(),
         error_description: Some(report.description),
         severity: severity as i16,
         source: Some("server".to_owned()),
-        correlation_id,
+        correlation_id: Some(request_id),
         ingest_ip: client_ip,
         details: Some(details),
         ..NewLogEvent::default()
     };
-    logs.record_later(event);
+    span.in_scope(|| logs.record_later(event));
     response
 }
 
-/// Whoever sends the request chooses this value. One that cannot be stored is left out, so that the failure is still recorded.
+/// Whoever sends the request may choose its number, to find it in the records. One that cannot be stored is replaced, so that a
+/// failure is still recorded.
 fn correlation_id(headers: &HeaderMap) -> Option<String> {
-    let id = headers.get("x-correlation-id")?.to_str().ok()?;
-    (id.len() <= MAX_CORRELATION_ID_LENGTH).then(|| id.to_owned())
-}
-
-fn service_name(path: &str) -> &'static str {
-    let mut segments = path.split('/').skip(1);
-    match (segments.next(), segments.next()) {
-        (Some("api"), Some("weather")) => "b-hub-weather",
-        (Some("api"), Some("mail")) => "b-hub-mail",
-        (Some("api"), Some("spotify")) => "b-hub-spotify",
-        (Some("api"), Some("calendar")) => "b-hub-calendar",
-        (Some("api"), Some("drive")) => "b-hub-drive",
-        (Some("api"), Some("blog")) => "b-hub-blog",
-        (Some("api"), Some("resume")) => "b-hub-resume",
-        (Some("api"), Some("badge" | "image")) => "b-hub-badge",
-        (Some("api"), Some("auth")) => "b-hub-auth",
-        (Some("api"), Some("ai")) => "b-hub-ai",
-        (Some("api"), Some("trender")) => "b-hub-trender",
-        (Some("caldav" | ".well-known"), _) => "b-hub-caldav",
-        (Some("api"), _) => "b-hub-api",
-        _ => "b-hub-web",
-    }
+    let id = headers.get(CORRELATION_ID)?.to_str().ok()?;
+    (!id.is_empty() && id.len() <= MAX_CORRELATION_ID_LENGTH).then(|| id.to_owned())
 }
 
 /// Hides the credential in paths that carry one, such as calendar feeds.
@@ -118,29 +117,79 @@ pub(super) fn mask_token(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use axum::{Router, http::HeaderValue, middleware::from_fn_with_state, routing::get};
+    use sentry::{Level, capture_message, test::with_captured_events};
+    use tokio::runtime;
+
     use super::*;
+    use crate::{AppState, testing::config};
 
     #[test]
-    fn names_the_service_of_every_badge_address() {
-        for path in ["/api/badge/image", "/api/badge/fonts", "/api/image"] {
-            assert_eq!(service_name(path), "b-hub-badge", "{path}");
+    fn numbers_every_request() {
+        let number = |value: &'static [u8]| {
+            let headers = HeaderMap::from_iter([(
+                axum::http::HeaderName::from_static(CORRELATION_ID),
+                HeaderValue::from_bytes(value).unwrap(),
+            )]);
+            correlation_id(&headers)
+        };
+        assert_eq!(number(b"chosen").as_deref(), Some("chosen"));
+        assert_eq!(number(&[b'a'; 36]).unwrap().len(), 36);
+        for unusable in [&b""[..], &[b'a'; 37], "번호".as_bytes()] {
+            assert_eq!(number(unusable), None);
         }
-        assert_eq!(service_name("/api/health"), "b-hub-api");
+        assert_eq!(correlation_id(&HeaderMap::new()), None);
+    }
+
+    /// Requests take turns on the same threads, so what one of them says about itself must not reach the reports of another.
+    #[test]
+    fn reports_name_the_request_but_none_of_its_secrets() {
+        let events = with_captured_events(|| {
+            // Reports are only collected on this thread.
+            let runtime = runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(async {
+                let state = AppState::new(config("mysql://root@127.0.0.1:1/none".to_owned())).await.unwrap();
+                let handler = async || {
+                    tokio::task::yield_now().await;
+                    capture_message("trouble", Level::Error);
+                };
+                let router = Router::new()
+                    .route("/{*path}", get(handler))
+                    .layer(from_fn_with_state(state.clone(), log_capture))
+                    .with_state(state);
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = format!("http://{}", listener.local_addr().unwrap());
+                tokio::spawn(axum::serve(listener, router).into_future());
+                let client = reqwest::Client::new();
+                let ask = |path: &str, id: &str| {
+                    let request = client.get(format!("{address}{path}?token=secret-query")).header(CORRELATION_ID, id);
+                    request.header("cookie", "secret-cookie").bearer_auth("secret-key").send()
+                };
+                let (first, second) = tokio::join!(ask("/api/rbms/a", "1"), ask("/api/mail/b", "2"));
+                assert_eq!(first.unwrap().headers()[CORRELATION_ID], "1");
+                assert_eq!(second.unwrap().headers()[CORRELATION_ID], "2");
+            });
+        });
+        let mut tags: Vec<_> = events
+            .iter()
+            .map(|event| (event.tags["request_id"].as_str(), event.tags["service"].as_str()))
+            .collect();
+        tags.sort_unstable();
+        assert_eq!(tags, [("1", "b-hub-rbms"), ("2", "b-hub-mail")]);
+        assert!(!format!("{events:?}").contains("secret"));
     }
 
     #[test]
     fn masks_only_credential_segments() {
         assert_eq!(mask_token("/caldav/secret/calendar/a.ics"), "/caldav/[REDACTED]/calendar/a.ics");
         assert_eq!(mask_token("/api/spotify/playing/secret"), "/api/spotify/playing/[REDACTED]");
+        assert_eq!(
+            mask_token("/api/rbms/training/secret/chart.zip"),
+            "/api/rbms/training/[REDACTED]/chart.zip"
+        );
         assert_eq!(mask_token("/api/calendar/secret.ics"), "/api/calendar/[REDACTED]");
         assert_eq!(mask_token("/api/calendar/events/1"), "/api/calendar/events/1");
         assert_eq!(mask_token("/api/calendar/admin/events"), "/api/calendar/admin/events");
         assert_eq!(mask_token("/api/blog/posts/1"), "/api/blog/posts/1");
-    }
-
-    #[test]
-    fn names_the_service_after_the_domain() {
-        assert_eq!(service_name("/api/trender/sources/status"), "b-hub-trender");
-        assert_eq!(service_name("/api/health"), "b-hub-api");
     }
 }

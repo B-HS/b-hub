@@ -211,9 +211,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::trender::{
-        legacy::Linked,
+    use crate::{
         testing::{Actor, TestServer},
+        trender::legacy::Linked,
     };
 
     const USER: &str = "compare-user-normal";
@@ -273,7 +273,7 @@ mod tests {
         let before = stored(&server).await;
         let shown = answer(&server, "1\nUSER@example\n1\ny\n\n").await;
         let expected = "\
-DB: trender_test_link_dialog
+DB: cargo_test_link_dialog
 
 이전 사용자 2명
 1. legacy-sample-a: 기사 북마크 2, 리포트 북마크 2, 읽음 2, 대상 없음 1. 연결 안 됨
@@ -657,7 +657,7 @@ legacy-sample-a 의 기록을 일반 사용자 us***@example.test (compare-) 에
             .unwrap();
         assert_eq!(
             answer(&server, "1\n").await,
-            "DB: trender_test_link_nobody\n\n연결할 이전 사용자가 없습니다.\n"
+            "DB: cargo_test_link_nobody\n\n연결할 이전 사용자가 없습니다.\n"
         );
         server.stop().await;
     }

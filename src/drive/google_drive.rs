@@ -91,7 +91,7 @@ impl GoogleDrive {
         };
         let response = self
             .outbound
-            .get(format!("{FILES_URL}/{id}?alt=media&supportsAllDrives=true"))
+            .request_patiently(Method::GET, format!("{FILES_URL}/{id}?alt=media&supportsAllDrives=true"))
             .bearer_auth(token)
             .send()
             .await

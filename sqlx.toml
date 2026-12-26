@@ -1,3 +1,7 @@
 [macros.type-overrides]
 'DATETIME' = "crate::time::Timestamp"
 'TIMESTAMP' = "crate::time::Timestamp"
+
+[migrate]
+migrations-dir = "database/migrations"
+table-name = "hub_migration"

@@ -303,7 +303,7 @@ impl Badges {
     pub async fn badge(&self, description: BadgeDescription) -> Result<Badge> {
         let badges = self.clone();
         self.background
-            .complete(async move { badges.find_or_draw(description).await })
+            .complete("badge", async move { badges.find_or_draw(description).await })
             .await
     }
 
@@ -677,7 +677,7 @@ mod tests {
         let description = with_icon("https://icon.test/slow.svg");
         let left = tokio::time::timeout(Duration::from_millis(50), badges.badge(description.clone())).await;
         assert!(left.is_err());
-        badges.background.finish().await;
+        badges.background.finish(Duration::from_secs(60)).await;
         let badge = badges.badge(description).await.unwrap();
         assert!(badge.is_cached && badge.is_complete);
         assert_eq!(stand_in.requests(), 1);

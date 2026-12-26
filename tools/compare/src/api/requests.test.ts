@@ -437,7 +437,7 @@ describe('실패 기록', () => {
         const chain = Array.from({ length: 5 }, () => '198.51.100.100').join(', ')
         for (const [id, headers, expected] of [
             [9000001, { 'x-correlation-id': 'a'.repeat(36) }, { correlation_id: 'a'.repeat(36) }],
-            [9000002, { 'x-correlation-id': 'a'.repeat(37) }, { correlation_id: null }],
+            [9000002, { 'x-correlation-id': 'a'.repeat(37) }, { correlation_id: expect.stringMatching(/^[\da-f-]{36}$/) }],
             [9000003, { 'x-forwarded-for': chain }, { ingest_ip: chain.slice(0, 45) }],
         ] as const) {
             const path = `/api/blog/posts/${id}`

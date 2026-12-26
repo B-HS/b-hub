@@ -52,7 +52,7 @@ impl Drive {
                 // A file must not stay half evicted when the job is broken off.
                 let eviction = self
                     .background
-                    .complete(async move { drive.evict(&file, unused_since).await })
+                    .complete("eviction of a file", async move { drive.evict(&file, unused_since).await })
                     .await;
                 eviction.unwrap_or_else(|error| {
                     tracing::warn!(%error, id, "a file could not be evicted");

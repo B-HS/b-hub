@@ -326,7 +326,7 @@ impl Mail {
     pub async fn move_messages(&self, user_id: String, request: Move) -> Result<Outcome> {
         let mail = self.clone();
         self.background
-            .complete(async move { mail.move_owned(&user_id, &request).await })
+            .complete("move of messages", async move { mail.move_owned(&user_id, &request).await })
             .await
     }
 
@@ -478,7 +478,7 @@ impl Mail {
     pub async fn delete_messages(&self, user_id: String, selection: MessageSelection) -> Result<Outcome> {
         let mail = self.clone();
         self.background
-            .complete(async move { mail.delete_owned(&user_id, &selection).await })
+            .complete("deletion of messages", async move { mail.delete_owned(&user_id, &selection).await })
             .await
     }
 

@@ -1,11 +1,12 @@
 use std::{
     error::Error,
     fmt::{self, Display, Formatter},
+    time::Duration,
 };
 
 use axum::{
     Extension, Json,
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header::RETRY_AFTER},
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
@@ -13,12 +14,16 @@ use serde_json::Number;
 use sqlx::error::DatabaseError;
 use strum::EnumProperty;
 
-use crate::{auth::AuthError, extract::Reason, storage::StorageError};
+use crate::{auth::AuthError, database::error_number, extract::Reason, storage::StorageError};
 
-/// The SQLSTATE of transactions that have to be run again.
-const DEADLOCK: &str = "40001";
+/// The number of the error for transactions that the database undid because they were waiting for each other.
+const DEADLOCK: u16 = 1213;
+/// The number of the error for statements that waited too long for what another transaction has locked.
+const LOCK_WAIT_TIMEOUT: u16 = 1205;
 /// How often a transaction is tried in total.
 const MAX_ATTEMPTS: usize = 5;
+/// How often a transaction may wait in vain. Each time takes seconds, during which it keeps a connection.
+const MAX_LOCK_WAITS: usize = 2;
 
 pub type Result<T, E = AppError> = std::result::Result<T, E>;
 
@@ -327,6 +332,10 @@ pub enum AppError {
     #[error("서비스가 구성되지 않았습니다")]
     #[strum(props(status = 503))]
     ServiceNotConfigured,
+    /// Nothing is wrong with the request. It holds when the client may try again.
+    #[error("지금은 사용할 수 없습니다. 잠시 후 다시 시도해 주세요")]
+    #[strum(props(status = 503))]
+    ServiceUnavailable(Duration),
     #[error("서버 내부 오류가 발생했습니다")]
     #[strum(props(status = 500))]
     InternalError(#[source] Box<dyn Error + Send + Sync>),
@@ -493,29 +502,48 @@ impl AppError {
             description,
         }
     }
+
+    /// Answers with the code and the sentence that the clients of an application know.
+    pub fn answer_as(self, code: &'static str, message: &str) -> Response {
+        self.answer(ErrorDetail {
+            code,
+            message: message.to_owned(),
+            fields: Vec::new(),
+            existing: None,
+        })
+    }
+
+    fn answer(&self, error: ErrorDetail) -> Response {
+        if let Self::InternalError(source) = self {
+            tracing::error!(error = source.as_ref() as &dyn Error, "unhandled error");
+        }
+        let report = ErrorReport {
+            code: error.code,
+            ..self.report()
+        };
+        let body = ErrorBody { success: false, error };
+        let mut response = (self.status(), Extension(report), Json(body)).into_response();
+        if let Self::ServiceUnavailable(wait) = self {
+            response.headers_mut().insert(RETRY_AFTER, HeaderValue::from(wait.as_secs()));
+        }
+        response
+    }
 }
 
 impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
-        if let Self::InternalError(source) = &self {
-            tracing::error!(error = source.as_ref() as &dyn Error, "unhandled error");
-        }
-        let (status, report, message) = (self.status(), self.report(), self.to_string());
-        let (fields, existing) = match self {
-            Self::ValidationError(invalid) => (invalid.fields, None),
-            Self::DriveDuplicateFile(existing) => (Vec::new(), existing),
+    fn into_response(mut self) -> Response {
+        let (code, message) = (self.code(), self.to_string());
+        let (fields, existing) = match &mut self {
+            Self::ValidationError(invalid) => (invalid.fields.clone(), None),
+            Self::DriveDuplicateFile(existing) => (Vec::new(), existing.take()),
             _ => (Vec::new(), None),
         };
-        let body = ErrorBody {
-            success: false,
-            error: ErrorDetail {
-                code: report.code,
-                message,
-                fields,
-                existing,
-            },
-        };
-        (status, Extension(report), Json(body)).into_response()
+        self.answer(ErrorDetail {
+            code,
+            message,
+            fields,
+            existing,
+        })
     }
 }
 
@@ -524,25 +552,23 @@ pub fn is_duplicate(error: &sqlx::Error) -> bool {
     error.as_database_error().is_some_and(DatabaseError::is_unique_violation)
 }
 
-/// Runs a transaction, and runs it again when the database undid it because it and another one were waiting for each other. That
-/// happens to transactions that add rows next to each other.
-pub async fn retry_deadlocks<T, F>(run: impl Fn() -> F) -> sqlx::Result<T>
+/// Runs a transaction, and runs it again when another one was in its way. Either both were waiting for each other, which happens
+/// to transactions that add rows next to each other, or the other one kept its locks for too long. All statements have to be in
+/// one transaction that `run` starts, because a wait that was too long only undoes the last statement.
+pub async fn retry_locked<T, F>(run: impl Fn() -> F) -> sqlx::Result<T>
 where
     F: Future<Output = sqlx::Result<T>>,
 {
+    let mut lock_waits = 0;
     for _ in 1..MAX_ATTEMPTS {
-        match run().await {
-            Err(error) if is_deadlock(&error) => {}
-            outcome => return outcome,
+        let outcome = run().await;
+        match outcome.as_ref().err().and_then(error_number) {
+            Some(DEADLOCK) => {}
+            Some(LOCK_WAIT_TIMEOUT) if lock_waits + 1 < MAX_LOCK_WAITS => lock_waits += 1,
+            _ => return outcome,
         }
     }
     run().await
-}
-
-fn is_deadlock(error: &sqlx::Error) -> bool {
-    error
-        .as_database_error()
-        .is_some_and(|error| error.code().as_deref() == Some(DEADLOCK))
 }
 
 /// Failures of the infrastructure are never the client's fault, so all of them become internal errors.
@@ -567,10 +593,56 @@ internal!(
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
     use axum::body::to_bytes;
     use serde_json::{Value, json};
+    use sqlx::MySqlPool;
+    use tokio::time::sleep;
 
     use super::*;
+    use crate::testing::TestServer;
+
+    /// Changes a tag, but only waits for a second if somebody else has locked it.
+    async fn rename_tag(database: &MySqlPool, attempts: &AtomicUsize) -> sqlx::Result<()> {
+        attempts.fetch_add(1, Ordering::Relaxed);
+        let mut transaction = database.begin().await?;
+        sqlx::query("SET SESSION innodb_lock_wait_timeout = 1")
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query("UPDATE tags SET tag = 'renamed' WHERE tagId = 1")
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await
+    }
+
+    #[tokio::test]
+    async fn waits_again_for_a_lock_but_not_forever() {
+        let server = TestServer::start("retry_locked").await;
+        let (database, attempts) = (&server.database, AtomicUsize::new(0));
+        let lock = "SELECT tagId FROM tags WHERE tagId = 1 FOR UPDATE";
+
+        let mut other = database.begin().await.unwrap();
+        sqlx::query(lock).execute(&mut *other).await.unwrap();
+        let release = async {
+            sleep(Duration::from_millis(1500)).await;
+            other.rollback().await.unwrap();
+        };
+        let (renamed, ()) = tokio::join!(retry_locked(|| rename_tag(database, &attempts)), release);
+        renamed.unwrap();
+        assert_eq!(attempts.swap(0, Ordering::Relaxed), 2);
+
+        let mut other = database.begin().await.unwrap();
+        sqlx::query(lock).execute(&mut *other).await.unwrap();
+        let error = retry_locked(|| rename_tag(database, &attempts)).await.unwrap_err();
+        assert_eq!(error_number(&error), Some(LOCK_WAIT_TIMEOUT));
+        assert_eq!(attempts.load(Ordering::Relaxed), MAX_LOCK_WAITS);
+        other.rollback().await.unwrap();
+        server.stop().await;
+    }
 
     async fn body(error: AppError) -> (StatusCode, Value) {
         let response = error.into_response();

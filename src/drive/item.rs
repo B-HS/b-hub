@@ -143,7 +143,7 @@ impl Drive {
             }
             outcome
         };
-        self.background.complete(deletion).await
+        self.background.complete("deletion of files", deletion).await
     }
 
     /// Moves everything into one folder. Nothing moves when there is no such folder.
@@ -206,7 +206,7 @@ impl Drive {
             }
             outcome
         };
-        self.background.complete(change).await
+        self.background.complete("visibility of files", change).await
     }
 }
 

@@ -12,6 +12,8 @@ use crate::outbound::Outbound;
 
 const WINDOW: Duration = Duration::from_secs(60);
 const MAX_ALERTS_PER_WINDOW: usize = 20;
+/// Leaves alerts for the others when many different things go wrong in one service.
+const MAX_ALERTS_OF_ONE_SERVICE: usize = 5;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_CONTENT_LENGTH: usize = 1900;
 
@@ -46,7 +48,8 @@ impl Alerter {
         let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
         sent.retain(|_, sent_at| now.duration_since(*sent_at) < WINDOW);
         let kind = (event.service.clone(), event.error_code.clone());
-        if sent.len() >= MAX_ALERTS_PER_WINDOW || sent.contains_key(&kind) {
+        let of_service = sent.keys().filter(|(service, _)| *service == event.service).count();
+        if sent.len() >= MAX_ALERTS_PER_WINDOW || of_service >= MAX_ALERTS_OF_ONE_SERVICE || sent.contains_key(&kind) {
             return false;
         }
         sent.insert(kind, now);
@@ -71,8 +74,12 @@ mod tests {
     use super::*;
 
     fn event(code: &str) -> NewLogEvent {
+        event_of("b-hub-mail", code)
+    }
+
+    fn event_of(service: &str, code: &str) -> NewLogEvent {
         NewLogEvent {
-            service: "b-hub-mail".to_owned(),
+            service: service.to_owned(),
             error_code: code.to_owned(),
             ..NewLogEvent::default()
         }
@@ -86,9 +93,12 @@ mod tests {
         assert!(!alerter.reserve(&event("A"), now + WINDOW / 2));
         assert!(alerter.reserve(&event("A"), now + WINDOW));
 
-        let accepted = (0..MAX_ALERTS_PER_WINDOW * 2)
-            .filter(|index| alerter.reserve(&event(&index.to_string()), now + WINDOW))
-            .count();
-        assert_eq!(accepted, MAX_ALERTS_PER_WINDOW - 1);
+        let accept = |service: &str| {
+            let codes = (0..MAX_ALERTS_PER_WINDOW).map(|code| code.to_string());
+            codes.filter(|code| alerter.reserve(&event_of(service, code), now + WINDOW)).count()
+        };
+        assert_eq!(accept("b-hub-mail"), MAX_ALERTS_OF_ONE_SERVICE - 1);
+        let others: usize = (0..MAX_ALERTS_PER_WINDOW).map(|service| accept(&service.to_string())).sum();
+        assert_eq!(others, MAX_ALERTS_PER_WINDOW - MAX_ALERTS_OF_ONE_SERVICE);
     }
 }

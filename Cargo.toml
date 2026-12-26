@@ -50,7 +50,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_path_to_error = "0.1.20"
 sha2 = "0.11.3"
-sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "json", "macros", "mysql", "mysql-rsa", "runtime-tokio", "sqlx-toml"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "json", "macros", "migrate", "mysql", "mysql-rsa", "runtime-tokio", "sqlx-toml"] }
 strum = { version = "0.27", features = ["derive"] }
 subtle = "2.6.1"
 # The interface that tells how much work a picture is may change in any release.
@@ -68,6 +68,7 @@ webpki-roots = "1.0.12"
 sentry = { version = "0.49.6", default-features = false, features = ["backtrace", "contexts", "panic", "tracing", "reqwest", "rustls"] }
 
 [dev-dependencies]
+sentry = { version = "0.49.6", default-features = false, features = ["test"] }
 tokio = { version = "1.55.0", features = ["test-util"] }
 
 [profile.release]

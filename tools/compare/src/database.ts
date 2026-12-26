@@ -1,13 +1,21 @@
 import { SQL, RedisClient, spawn } from 'bun'
 import { resolve } from 'node:path'
-import { MYSQL_PORT, MYSQL_ROOT_PASSWORD, REDIS_PORT, REPOSITORY_DIR, SCHEMA_DATABASE, SIDES, SIDE_CONFIG, type Side } from './config'
+import { MYSQL_PORT, MYSQL_ROOT_PASSWORD, REDIS_PORT, REPOSITORY_DIR, RUST_BINARY, SCHEMA_DATABASE, SIDES, SIDE_CONFIG, type Side } from './config'
 
 const LOG_TABLES = ['log_events', 'weather_api_log']
+/** Records when the tables were made, which is never the same twice. */
+const MIGRATION_TABLE = 'hub_migration'
 
-/** The new hub also records who made a failed request. The original does not, so it is left out of comparisons. */
-const withoutUser = ({ details, ...row }: Record<string, unknown>) => {
-    if (typeof details !== 'object' || details === null) return { ...row, details }
-    return { ...row, details: Object.fromEntries(Object.entries(details).filter(([key]) => key !== 'userId')) }
+const GENERATED_ID_PATTERN = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/
+
+/**
+ * The new hub also records who made a failed request, and numbers requests that came without a number. The original does neither, so both are
+ * left out of comparisons.
+ */
+const withoutAdditions = ({ details, correlation_id: id, ...row }: Record<string, unknown>) => {
+    const event = { ...row, correlation_id: typeof id === 'string' && GENERATED_ID_PATTERN.test(id) ? null : id }
+    if (typeof details !== 'object' || details === null) return { ...event, details }
+    return { ...event, details: Object.fromEntries(Object.entries(details).filter(([key]) => key !== 'userId')) }
 }
 
 /** Runs SQL in a container, which `enter` opens. */
@@ -25,7 +33,18 @@ export const runMysqlIn = async (enter: string[], sql: string, database?: string
 
 export const runMysql = async (sql: string, database?: string) => runMysqlIn(['docker', 'compose', 'exec', '-T', 'mysql'], sql, database)
 
-const readSql = async (name: string) => Bun.file(resolve(REPOSITORY_DIR, 'database', name)).text()
+const readSeed = async () => Bun.file(resolve(REPOSITORY_DIR, 'database/seed.sql')).text()
+
+/** Creates the tables in the same way as on a server. */
+const migrate = async (port: number, database: string) => {
+    const child = spawn([RUST_BINARY, 'migrate'], {
+        env: { DATABASE_URL: `mysql://${database}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${port}/${database}` },
+        stdout: 'ignore',
+        stderr: 'pipe',
+    })
+    const [errorOutput, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited])
+    if (exitCode !== 0) throw new Error(`hub migrate 실행 실패(${exitCode}): ${errorOutput}`)
+}
 
 /** Changing a password, even to the same one, makes MySQL forget earlier logins. Every server then has to log in like after a restart. */
 const createDatabaseSql = (database: string) => `
@@ -37,17 +56,17 @@ const createDatabaseSql = (database: string) => `
 `
 
 /** Creates a database with the sample data. An older one of that name is lost. */
-export const createDatabase = async (run: typeof runMysql, database: string, adjustSeed = (seed: string) => seed) => {
-    const [schema, seed] = await Promise.all([readSql('schema.sql'), readSql('seed.sql')])
+export const createDatabase = async (run: typeof runMysql, port: number, database: string, adjustSeed = (seed: string) => seed) => {
     await run(createDatabaseSql(database))
-    await run(`SET FOREIGN_KEY_CHECKS = 0;\n${schema}\nSET FOREIGN_KEY_CHECKS = 1;\n${adjustSeed(seed)}`, database)
+    await migrate(port, database)
+    await run(adjustSeed(await readSeed()), database)
 }
 
 export const resetDatabases = async (adjustSeed = (seed: string) => seed) => {
     await Promise.all(
         SIDES.map(async (side) => {
             const { database, redisIndex } = SIDE_CONFIG[side]
-            await createDatabase(runMysql, database, adjustSeed)
+            await createDatabase(runMysql, MYSQL_PORT, database, adjustSeed)
             const redis = new RedisClient(`redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`)
             await redis.send('FLUSHDB', [])
             redis.close()
@@ -71,11 +90,13 @@ export const createDatabaseReaderAt = (port: number, database: string) => {
 
     const readTables = async () => {
         const tables: { name: string }[] =
-            await sql`SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = ${database} ORDER BY TABLE_NAME`
+            await sql`SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = ${database} AND TABLE_NAME <> ${MIGRATION_TABLE} ORDER BY TABLE_NAME`
         const entries = await Promise.all(
             tables.map(async ({ name }) => {
                 const rows: Record<string, unknown>[] = await sql.unsafe(`SELECT * FROM \`${database}\`.\`${name}\``)
-                const comparableRows = LOG_TABLES.includes(name) ? rows.map(({ id: _, ...row }) => ('details' in row ? withoutUser(row) : row)) : rows
+                const comparableRows = LOG_TABLES.includes(name)
+                    ? rows.map(({ id: _, ...row }) => ('details' in row ? withoutAdditions(row) : row))
+                    : rows
                 return [name, comparableRows.map((row) => JSON.stringify(row))] as const
             }),
         )

@@ -39,6 +39,7 @@ impl Senders {
             ["api", "blog", "posts" | "categories" | "tags" | "messages", ..] if !method.is_safe() => Self::Managers(&["blog"]),
             ["api", "blog", "comments", ..] if !method.is_safe() => Self::Writers(&["blog"]),
             ["api", "blog", ..] if method.is_safe() => Self::Readers(&["blog"]),
+            ["api", "health", "ready"] => Self::Readers(&[]),
             ["api", "resume", "web"] if method == Method::PATCH => Self::Managers(&["resume"]),
             ["api", "admin" | "logs", ..]
             | ["api", _, "admin", ..]
@@ -127,6 +128,12 @@ mod tests {
             let path = format!("/api/blog/{path}");
             assert_eq!(Senders::of(&Method::GET, &path), Senders::Readers(&["blog"]), "{path}");
         }
+    }
+
+    #[test]
+    fn tells_only_managers_how_the_server_does() {
+        assert_eq!(Senders::of(&Method::GET, "/api/health/ready"), Senders::Readers(&[]));
+        assert_eq!(Senders::of(&Method::GET, "/api/health"), Senders::Anyone);
     }
 
     #[test]

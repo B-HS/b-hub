@@ -30,6 +30,8 @@ use crate::{auth::ProviderCredentials, google, outbound::Outbound, time::Timesta
 const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 const RENEWAL_MARGIN: TimeDelta = TimeDelta::minutes(5);
 const RETRY_DELAYS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(3)];
+/// Messages with large attachments take a while.
+const TIMEOUT: Duration = Duration::from_mins(1);
 const PAGE_SIZE: usize = 100;
 const MAX_CONCURRENT_REQUESTS: usize = 15;
 const MAX_BATCH_CHANGES: usize = 1000;
@@ -591,7 +593,7 @@ impl Gmail {
         let mut may_renew = true;
         let mut delays = RETRY_DELAYS.into_iter();
         loop {
-            let attempt = request.try_clone().expect("no request streams its body");
+            let attempt = request.try_clone().expect("no request streams its body").timeout(TIMEOUT);
             let response = attempt.bearer_auth(&token).send().await?;
             match response.status() {
                 status if status.is_success() => return Ok(response),
