@@ -26,7 +26,7 @@
 | 뼈대 | `mod`, `config`, `error`, `extract`, `limits`, `number`, `origin`, `response`, `site`, `testing` | `mod`, `system` |
 | S1 계정, 입장권 | `account/`, `player`, `ticket` | `account`, `link` |
 | S2 곡, 점수, 리플레이 | `chart`, `score/`, `replay`, `rival`, `setting`, `build`, `room` | `play/` |
-| S3 난이도표, 레이팅 | `table`, `rating` | `table` |
+| S3 난이도표, 레이팅 | `table/`, `rating/` | `table` |
 | S4 코스, 단위 | `course`, `dan` | `course` |
 | S5, S6 순수 계산 | `analysis/`, `synthesis/` | 없음 |
 | S7, S11 AI | `ai/` | `ai`, `ai_record`, `ai_play` |
@@ -35,20 +35,21 @@
 | S10 공개 조회, 대시보드 | `browse`, `dashboard` | `browse`, `dashboard` |
 | S12 훈련곡 | `training` | `training` |
 
-뼈대, S1, S2, S5, S6 은 만들었다. 나머지는 자리만 있다.
+뼈대, S1, S2, S3, S5, S6 은 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 7절에 있다.
 
 - 경로는 전체를 글자로 적는다. 비교 도구가 글자로 읽는다. 같은 자리의 매개변수는 이름이 같아야 서버가 시작한다: `{hash}`, `{playerId}`, `{courseHash}`, `{tableId}`, `{folderId}`, `{scoreId}`, `{id}`.
 - 표의 이름에서 게임 계정의 id 는 `account_id` 이고 `user_id` 는 hub 사용자의 id 다. 섞으면 외래 키가 없는 표는 조용히 틀린다.
 
 ### 묶음이 서로 부르는 함수
 
-모양을 먼저 정했다. 아직 쓰지 않은 것은 503(`RbmsError::unwritten`)을 돌려준다. 실력 수치와 단위만은 빈 값을 돌려준다. 기록이 없는 사람의 답과 같아서 `/auth/me` 를 먼저 시험할 수 있다. **S3 과 S4 를 끝내기 전에 앱을 켜면 모두의 수치가 0 으로 보인다.**
+모양을 먼저 정했다. 아직 쓰지 않은 것은 503(`RbmsError::unwritten`)을 돌려준다. 단위만은 빈 값을 돌려준다. 기록이 없는 사람의 답과 같아서 `/auth/me` 를 먼저 시험할 수 있다. **S4 를 끝내기 전에 앱을 켜면 모두의 단위가 비어 보인다.**
 
 | 함수 | 만드는 묶음 | 쓰는 묶음 |
 | --- | --- | --- |
-| `Rbms::rank_points_of`, `rank_points` | S3 | S1, S2, S8, S10 |
+| `Rbms::rank_points_of`, `rank_points`, `forget_rank_points` | S3 | S1, S2, S8, S10 |
+| `Rbms::player_rating`, `rating_folders` | S3 | S10, S8 |
 | `Rbms::displayed_dans` | S4 | S1, S2, S10 |
-| `Rbms::tables`, `bundled_table`, `table_text` | S3 | S2, S4, S8, S10, S11 |
+| `Rbms::tables`, `table`, `table_records`, `bundled_table`, `table_text`, `search_tables` | S3 | S2, S4, S8, S10, S11 |
 | `Rbms::find_chart`, `chart_at`(경로의 해시), `is_blocked`, `refuse_blocked`, `ChartHashes::of` | S2 | S3, S9, S10, S12 |
 | `Rbms::fill_chart_text`(빈 제목을 표에서 채운다) | S2 | S8, S10 |
 | `Rbms::find_player`, `player`(없으면 404) | S2 | S4, S8, S10 |
@@ -57,7 +58,7 @@
 | `Rbms::create_folder`, `add_to_folder` | S8 | S11, S12 |
 | `Rbms::profile`, `PlayerProfile::new` | S1 | S2 |
 
-`Tables` 와 `Ratings` 는 메모리에 두는 사본의 자리다. `Rbms` 의 필드로 이미 있다. 코스와 난이도표의 파일은 `assets/rbms` 에 있고 `table.rs` 와 `course.rs` 의 상수로 읽는다.
+`Tables` 와 `Ratings` 는 메모리에 두는 사본의 자리다. `Rbms` 의 필드로 이미 있다. 코스와 난이도표의 파일은 `assets/rbms` 에 있고 `table/mod.rs` 와 `course.rs` 의 상수로 읽는다.
 
 ## 3. 핸들러를 쓰는 방법
 
@@ -173,3 +174,61 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 원본의 함수에서 뽑은 결과는 `tools/compare/golden/rbms` 에 있다. 정의는 `tools/compare/src/apps/rbms` 의 `account-golden.ts` 와 `play-golden.ts` 이고 `tools/compare` 에서 `bun run golden rbms` 로 다시 뽑는다.
 
 점수, 리플레이, 설정, 라이벌, 관리 주소를 원본과 나란히 견주는 항목은 `cases/play.ts` 다. 시드는 `play-seed.sql`(원본)과 `play-hub-seed.sql`(hub), 표의 이름은 `play-tables.ts` 에 있다. 게임이 보내는 파일은 `src/routes/rbms/play/tests.rs` 가 원본의 답과 함께 확인한다.
+
+## 7. 난이도표와 실력 수치
+
+### 표의 종류
+
+| 표 | 자료 | 바뀌는 때 |
+| --- | --- | --- |
+| `insane1` | `assets/rbms/tables/insane1` | 배포할 때. 해시는 `source.json` 에 있고 시험이 확인한다 |
+| `stella-st`, `stella-sl` | `rbms_table_snapshot`. 받은 바이트를 gzip 으로 보관한다 | 매일의 갱신 |
+| `blocked` | `rbms_chart_blocklist` 로 만든다. 비면 표가 없다 | 관리자가 곡을 더할 때 |
+| 등록한 표 | `rbms_difficulty_table` 과 폴더, 곡, 코스 | `POST /tables` |
+
+위의 셋과 등록한 표는 서로 다른 기능이다. `Rbms::tables` 는 등록한 표를 주지 않는다.
+
+| 주소 | 답 |
+| --- | --- |
+| `GET /fe/tables`, `/fe/tables/{tableId}` | 화면. 봉투가 있고 공개 캐시를 허용한다 |
+| `GET /fe/tables/{tableId}/records` | 로그인한 사람의 최고 기록. 일반 판과 자동 스크래치 판 가운데 나은 것 하나이고 같으면 일반 판이다 |
+| `GET /tables/{tableId}/header.json`, `data.json` | 게임과 다른 프로그램. 원본에서는 `/api` 밖에 있어 앞단이 넘겨야 한다 |
+| `GET /tables`, `/tables/{tableId}` | 등록한 표. 봉투가 없다 |
+| `POST /tables` | hub 로 로그인한 관리자가 표를 통째로 바꾼다 |
+
+- **`data.json` 의 바이트를 바꾸지 않는다.** 받은 표는 받은 그대로(앞의 BOM 만 뗀다), 묶인 표는 파일을 한 줄로 다시 쓴 것이다. `ETag` 는 답이 아니라 파일의 SHA-256 앞 32자다.
+- `data_url` 의 주소는 `RBMS_PUBLIC_URL` 로만 만든다.
+- 요청마다 사본의 해시와 시각만 읽고, 달라졌을 때만 다시 푼다. 사본을 읽지 못하면 그 표만 빠지고 한 번 기록한다.
+- 등록한 표의 저장은 표, 폴더, 코스의 세 단계가 따로 커밋된다. 같은 곡이 한 폴더에 두 번 있으면 500 이고 표의 이름은 이미 바뀐 뒤다. 목록에서 두 표가 함께 가진 코스는 양쪽에 두 번씩 나온다. 둘 다 원본과 같다.
+- `blocked` 의 곡 순서는 `icu_collator` 로 정한다. 원본의 `localeCompare` 는 수를 수로, 일본어와 기호를 유니코드의 순서로 견주는데 표준 라이브러리에는 없다.
+
+### 매일의 갱신
+
+`Rbms::refresh_tables(RefreshOptions)` 가 두 표를 차례로 받는다. `is_preview` 는 아무것도 쓰지 않고 같은 모양으로 답한다. 표 하나가 실패해도 다음 표로 넘어가고, 실패한 표는 전의 사본을 그대로 쓴다.
+
+| `outcome` | `reason` |
+| --- | --- |
+| `failed` | `fetch_failed`(접속, 20초, 리다이렉트), `http_status`, `too_large`(머리 1MiB, 곡 8MiB), `unexpected_error` |
+| `rejected` | `not_json`, `header_invalid`, `name_mismatch`, `symbol_mismatch`, `data_url_off_site`, `entries_invalid`, `duplicate_md5`, `too_few_entries`(처음에는 500곡부터), `shrank`(10% 넘게 줄었다), `changed_too_much`(25% 넘게 바뀌었다) |
+| `saved`, `unchanged` | 없음. 코스를 등록하지 못했으면 `course_sync_failed` |
+
+- 마지막 결과는 `rbms_table_snapshot.last_outcome` 에 `rejected:shrank` 처럼 남는다.
+- 계산 자리가 차 있으면 자리마다 여덟 번(약 24초)까지 다시 기다린다. 그래도 없으면 `failed:unexpected_error` 로 남는다. 이 시험은 다른 시험의 자리를 막아서 따로 돌린다: `cargo test --lib -- --ignored --exact rbms::table::refresh::tests::copies_a_table_although_others_are_busy`. DB 오류로 멈춘 때는 원본처럼 남기지 않는다.
+- `allows_large_changes` 는 마지막 두 거절만 넘긴다. 사람이 표를 본 뒤에 쓴다.
+- 표의 코스를 등록하고 단위를 주는 일은 `sync_table_courses`(`src/rbms/table/refresh.rs`)에 S4 의 함수를 이어야 돈다.
+
+### 실력 수치
+
+- 저장하지 않고 읽을 때마다 계산한다. 공식은 `src/rbms/rating/formula.rs` 다. 반올림하는 횟수와 순서까지 원본과 같아야 소수 둘째 자리가 맞는다.
+- 모두의 수치(`rank_points`)만 60초 두고 함께 온 요청은 한 번만 계산한다. 점수를 저장한 쪽은 커밋한 뒤에 `forget_rank_points` 를 부른다. 그때 이미 돌고 있던 계산의 결과는 그 뒤에 묻는 사람에게 주지 않는다. 한 사람의 수치는 늘 새로 계산한다.
+- **`rating_folders` 의 답을 저장하지 않는다.** 게임이 목록의 시각과 내용을 따로 읽어, 어긋나면 옛 내용을 계속 쓴다.
+- 공식을 바꾸면 `FORMULA_VERSION` 을 올린다. 올리지 않으면 게임이 폴더를 다시 받지 않는다.
+
+### 원본과 다른 것
+
+- JSON 이 128단계보다 깊거나 짝이 없는 서로게이트가 있으면 사본은 `not_json`, 등록은 `body` 의 400 이다. 원본은 읽는다.
+- `blocked` 의 맨 앞 폴더에 쓰는 `blocked-sp12.json` 은 원본 파일에서 출처를 적은 칸을 뺐다. 답에는 나오지 않던 칸이다.
+
+### 원본과 견준 자료
+
+골든의 정의는 `tools/compare/src/apps/rbms/{table,rating}-golden.ts` 다. 주소의 비교 항목은 같은 폴더의 `cases/table.ts` 이고, 자료는 `table-seed.sql`(원본)과 `table-hub-seed.sql` 이다.
