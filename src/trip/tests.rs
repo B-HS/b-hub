@@ -2,11 +2,15 @@ use serde_json::{Value, json};
 
 use super::{
     change::Change,
+    comment::NewComment,
     content::{Destination, EditedDay},
     input::{Checked, Fields, INVALID, Input, list, uuid},
     lifecycle::NewTrip,
     member::Invitation,
+    post::{NewPost, PostContent, excerpt},
+    profile::{PictureUpdate, ProfileUpdate, read_username},
     record::Edited,
+    report::NewReport,
     share::ShareRequest,
     template::Template,
 };
@@ -34,6 +38,10 @@ fn read(schema: &str, value: &Value) -> Checked<Value> {
         "memberInviteSchema" => Invitation::read(value).map(|_| value.clone()),
         "tripIdSchema" => value.as_str().ok_or(INVALID).and_then(uuid).map(Value::from),
         "tripTemplateSchema" => written(Template::read(value)),
+        "postCreateSchema" => written(NewPost::read(value)),
+        "postUpdateSchema" => written(PostContent::read(value)),
+        "commentCreateSchema" => written(NewComment::read(value)),
+        "reportCreateSchema" => written(NewReport::read(value)),
         _ => panic!("{schema} is unknown"),
     }
 }
@@ -43,6 +51,7 @@ fn reads_forms_and_templates_like_the_original() {
     let files = [
         include_str!("../../tools/compare/golden/trip/forms.json"),
         include_str!("../../tools/compare/golden/trip/templates.json"),
+        include_str!("../../tools/compare/golden/trip/community-forms.json"),
     ];
     let mut differences = Vec::new();
     for (case, expected) in files.into_iter().flat_map(golden::cases) {
@@ -56,6 +65,47 @@ fn reads_forms_and_templates_like_the_original() {
         }
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn reads_usernames_like_the_original() {
+    for (username, expected) in golden::cases(include_str!("../../tools/compare/golden/trip/usernames.json")) {
+        let body = json!({ "username": username });
+        let outcome = match read_username(Fields::of(&body).unwrap()) {
+            Ok(read) => json!({ "value": read }),
+            Err(issue) => json!({ "issue": issue.0 }),
+        };
+        assert_eq!(outcome, expected, "{username}");
+    }
+}
+
+#[test]
+fn reads_profiles_like_the_original() {
+    let write = |ProfileUpdate { name, bio, avatar, banner }| {
+        let mut written = json!({ "name": name, "bio": bio });
+        for (field, picture) in [("avatarUploadId", avatar), ("bannerUploadId", banner)] {
+            match picture {
+                PictureUpdate::Keep => {}
+                PictureUpdate::Remove => written[field] = Value::Null,
+                PictureUpdate::Replace(id) => written[field] = id.into(),
+            }
+        }
+        written
+    };
+    for (profile, expected) in golden::cases(include_str!("../../tools/compare/golden/trip/profile-forms.json")) {
+        let outcome = match ProfileUpdate::read(&profile) {
+            Ok(read) => json!({ "value": write(read) }),
+            Err(issue) => json!({ "issue": issue.0 }),
+        };
+        assert_eq!(outcome, expected, "{profile}");
+    }
+}
+
+#[test]
+fn shortens_posts_like_the_original() {
+    for (body, expected) in golden::cases(include_str!("../../tools/compare/golden/trip/excerpts.json")) {
+        assert_eq!(excerpt(&body), expected, "{body}");
+    }
 }
 
 #[test]

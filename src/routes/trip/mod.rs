@@ -1,31 +1,79 @@
+mod capabilities;
+mod community;
+mod me;
+mod profile;
+mod report;
 mod request;
 #[cfg(test)]
 mod tests;
 mod trips;
+mod upload;
 mod user_state;
 mod visitor;
 
 use axum::{
     Router,
-    middleware::from_fn_with_state,
+    extract::DefaultBodyLimit,
     routing::{delete, get, patch, post, put},
 };
 
+use super::site_auth;
 use crate::{
     AppState,
     error::AppError,
     jobs::Job,
-    trip::{Change, answer},
+    trip::{Change, Trip, answer},
 };
 
 /// Whether every address is there. Until then the application cannot be switched on, because clients take a missing one for an answer.
-pub const IS_COMPLETE: bool = false;
+pub const IS_COMPLETE: bool = true;
 
 /// Work that is started at certain times.
 pub const JOBS: [Job; 0] = [];
 
-pub fn router(state: &AppState) -> Router<AppState> {
+pub fn router(_state: &AppState) -> Router<AppState> {
     Router::new()
+        .route("/auth/start", get(site_auth::start::<Trip>))
+        .route("/auth/get-session", get(site_auth::show_session::<Trip>))
+        .route("/auth/sign-out", post(site_auth::sign_out::<Trip>))
+        .route("/capabilities", get(capabilities::show))
+        .route("/me/welcome", post(me::welcome))
+        .route("/me/invites/accept", post(me::accept_invites))
+        .route("/me/invites/waiting", get(me::waiting_invites))
+        .route("/me/profile", get(profile::settings).patch(profile::update))
+        .route("/me/username", put(profile::change_username))
+        .route("/me/blocks", get(profile::blocks))
+        .route("/me/blocks/{user_id}", put(profile::block).delete(profile::unblock))
+        .route("/profiles/{username}", get(profile::show))
+        .route("/profiles/{username}/posts", get(profile::posts))
+        .route("/profiles/{username}/trips", get(profile::trips))
+        .route("/profiles/{username}/liked-trips", get(profile::liked_trips))
+        .route("/home", get(community::home))
+        .route("/sitemap", get(community::sitemap))
+        .route("/boards", get(community::boards))
+        .route("/boards/{key}", get(community::board))
+        .route("/posts", get(community::posts).post(community::create_post))
+        .route(
+            "/posts/{id}",
+            get(community::post).patch(community::update_post).delete(community::delete_post),
+        )
+        .route("/posts/{id}/view", post(community::view_post))
+        .route("/posts/{id}/like", get(community::post_likes).put(community::set_post_like))
+        .route("/posts/{id}/comments", get(community::comments).post(community::create_comment))
+        .route("/posts/{id}/accepted-comment", put(community::accept_comment))
+        .route("/comments/{id}", delete(community::delete_comment))
+        .route("/reports", post(report::submit))
+        .route("/admin/reports", get(report::list))
+        .route("/admin/reports/{id}/hide", post(report::hide))
+        .route("/admin/reports/{id}/dismiss", post(report::dismiss))
+        .route("/admin/reports/{id}/ban", post(report::ban_reported))
+        .route("/admin/reports/{id}/reopen", post(report::reopen))
+        .route("/admin/posts/{id}/restore", post(report::restore_post))
+        .route("/admin/users/{user_id}/ban", put(report::ban).delete(report::unban))
+        .route(
+            "/uploads",
+            post(upload::create).layer(DefaultBodyLimit::max(upload::MAX_BODY_BYTES)),
+        )
         .route("/trips", get(trips::list).post(trips::create))
         .route("/trips/from-template", post(trips::create_from_template))
         .route("/trips/favorites", get(trips::favorites))
@@ -60,5 +108,4 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/explore", get(trips::explore))
         .fallback(async || answer(AppError::NotFound))
         .method_not_allowed_fallback(async || answer(AppError::MethodNotAllowed))
-        .layer(from_fn_with_state(state.clone(), visitor::refuse_foreign_sites))
 }

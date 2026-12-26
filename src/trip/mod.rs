@@ -1,74 +1,104 @@
 mod access;
+mod block;
+mod board;
 mod change;
+mod cleanup;
+mod comment;
 mod config;
 mod content;
 mod day;
 mod detail;
 mod error;
 mod explore;
+mod home;
 mod input;
+mod invite;
 mod kind;
 mod lifecycle;
 mod list;
 mod mark;
 mod member;
+mod page;
+mod picture;
 mod place;
+mod point;
+mod post;
 mod profile;
+mod purge;
 mod record;
+mod report;
 mod share;
+mod site;
 mod template;
 #[cfg(test)]
 mod tests;
 mod upload;
 mod user_state;
+mod welcome;
 
 use std::sync::Arc;
 
 use sqlx::{MySql, MySqlConnection, MySqlPool, Transaction, query};
+use tokio::sync::Mutex;
 
-use crate::{services::Services, time::Timestamp, user_cleanup::UserCleanup};
+use crate::{services::Services, time::Timestamp};
 
 pub use access::Level;
+pub use board::{Board, ListedBoard};
 pub use change::{Change, Saved};
+pub use comment::{Comment, CommentId, DeletedComment, NewComment};
 pub use config::TripConfig;
 pub use content::EditedDay;
 pub use day::SavedDay;
 pub use detail::TripDetail;
 pub use error::{Result, TripError, answer};
-pub use explore::{CardPage, Sort};
+pub use explore::{Among, CardPage, Sort};
+pub use home::{Home, Sitemap};
 pub use input::{Checked, Fields, INVALID, Input, uuid};
 pub use lifecycle::{NewTrip, TripId};
 pub use list::Summary;
 pub use mark::Likes;
 pub use member::{Invitation, Invited, Members, read_assignable_role};
+pub use page::{PAGE_SIZE, Paged};
+#[cfg(test)]
+pub use picture::PictureStorageConfig;
+pub use picture::{EMPTY, MAX_PICTURE_BYTES, NewPicture, SavedPicture, TOO_LARGE};
+pub use post::{NewPost, PostContent, PostDetail, PostFilter, PostItem, PostPlace};
+pub use profile::{Author, ProfileSettings, ProfileUpdate, PublicProfile, read_username};
+pub use record::comparable;
+pub use report::{AppliedReport, HandledReport, NewReport, Report, ReportId};
 pub use share::{ShareRequest, ShareSettings};
 pub use template::Template;
 pub use user_state::UserState;
+pub use welcome::{PRIVACY_VERSION, TERMS_VERSION, Welcomed};
 
-/// Where the application is unless the settings say otherwise.
-const PUBLIC_URL: &str = "https://trip.gumyo.net";
+use picture::PictureStorage;
 
 #[derive(Clone)]
 pub struct Trip {
     #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
-    /// The origin of the pages that belong to the application.
-    origin: Arc<str>,
+    /// Missing when nobody can upload anything.
+    pictures: Option<Arc<PictureStorage>>,
+    deletes_pictures: bool,
+    /// The connections for work that nobody waits for.
+    jobs: MySqlPool,
+    /// Held while a picture is deleted, which keeps a connection until the storage answers. So that is one connection at most.
+    deleting: Arc<Mutex<()>>,
 }
 
 impl Trip {
-    pub fn new(services: Services, config: TripConfig) -> Self {
-        let origin = config
-            .public_url
-            .map_or_else(|| PUBLIC_URL.to_owned(), |url| url.origin().ascii_serialization());
+    pub fn new(services: Services, jobs: MySqlPool, config: TripConfig) -> Self {
+        let pictures = config
+            .pictures
+            .map(|pictures| Arc::new(PictureStorage::new(*pictures, services.outbound.clone())));
         Self {
             services,
-            origin: origin.into(),
+            pictures,
+            deletes_pictures: config.deletes_pictures,
+            jobs,
+            deleting: Arc::default(),
         }
-    }
-
-    pub fn origin(&self) -> &str {
-        &self.origin
     }
 
     fn database(&self) -> &MySqlPool {
@@ -104,5 +134,3 @@ async fn touch(connection: &mut MySqlConnection, trip_id: &str) -> sqlx::Result<
     .await?;
     Ok(now)
 }
-
-impl UserCleanup for Trip {}

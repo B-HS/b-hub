@@ -16,7 +16,7 @@ use super::{
     record::{Edited, Row, assignments, columns, reconcile},
     template::{Template, default_kinds},
     touch,
-    upload::{find_attached, release},
+    upload::find_attached,
 };
 use crate::time::Timestamp;
 
@@ -89,7 +89,7 @@ impl Trip {
             Ok(released)
         })
         .await?;
-        release(&released);
+        self.release(released);
         Ok(())
     }
 
@@ -110,7 +110,7 @@ impl Trip {
             Ok(attached.into_values().map(|(_, key)| key).collect())
         })
         .await?;
-        release(&released);
+        self.release(released);
         Ok(())
     }
 }

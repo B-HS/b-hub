@@ -14,7 +14,7 @@ use super::{
     lock,
     record::{Edited, reconcile, update},
     touch,
-    upload::{check_uploads, find_attached, release, released},
+    upload::{check_uploads, find_attached, released},
 };
 use crate::time::Timestamp;
 
@@ -163,7 +163,7 @@ impl Trip {
             Ok((Saved { ids, updated_at }, released))
         })
         .await?;
-        release(&released);
+        self.release(released);
         Ok(saved)
     }
 }

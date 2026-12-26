@@ -128,6 +128,16 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// Like [`Self::text`], with something to say about a text that is too short or too long.
+    pub fn text_or(&self, name: &str, length: RangeInclusive<usize>, short: Issue, long: Issue) -> Checked<String> {
+        let trimmed = text::trim(self.required(name)?.as_str().ok_or(INVALID)?);
+        match length_of(trimmed) {
+            count if count < *length.start() => Err(short),
+            count if count > *length.end() => Err(long),
+            _ => Ok(trimmed.to_owned()),
+        }
+    }
+
     /// A text exactly as it was sent.
     pub fn raw_text(&self, name: &str, length: RangeInclusive<usize>) -> Checked<String> {
         let text = self.required(name)?.as_str().ok_or(INVALID)?;
@@ -140,6 +150,12 @@ impl<'a> Fields<'a> {
 
     pub fn optional_text(&self, name: &str, max_length: usize) -> Checked<Option<String>> {
         self.nullable(name).map(|_| self.text(name, 0..=max_length)).transpose()
+    }
+
+    pub fn optional_text_or(&self, name: &str, max_length: usize, long: Issue) -> Checked<Option<String>> {
+        self.nullable(name)
+            .map(|_| self.text_or(name, 0..=max_length, long, long))
+            .transpose()
     }
 
     /// One of several words.
