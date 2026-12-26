@@ -33,7 +33,13 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get},
 };
-use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLayer};
+use tower_http::{
+    compression::{
+        CompressionLayer,
+        predicate::{DefaultPredicate, NotForContentType, Predicate},
+    },
+    set_header::SetResponseHeaderLayer,
+};
 
 use crate::{
     AppState, auth,
@@ -46,6 +52,8 @@ use crate::{
 pub use caldav::discovery as caldav_discovery;
 
 const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
+/// Compressing these again gains nothing, and takes away the length that whoever downloads them shows.
+const COMPRESSED_ALREADY: NotForContentType = NotForContentType::const_new("application/zip");
 const REVALIDATE: HeaderValue = HeaderValue::from_static("public, max-age=0, must-revalidate");
 
 /// Whether an application can be switched on.
@@ -125,7 +133,7 @@ pub fn router(state: AppState) -> Router {
         .layer(from_fn_with_state(state.clone(), log_capture))
         .layer(from_fn(security_headers))
         .layer(SetResponseHeaderLayer::if_not_present(CACHE_CONTROL, REVALIDATE))
-        .layer(CompressionLayer::new())
+        .layer(CompressionLayer::new().compress_when(DefaultPredicate::new().and(COMPRESSED_ALREADY)))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }

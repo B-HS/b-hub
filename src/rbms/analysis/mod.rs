@@ -8,7 +8,7 @@ pub mod chart_features;
 pub mod constants;
 pub mod gauge;
 pub mod local_density;
-mod number;
+pub mod number;
 pub mod pattern_tags;
 pub mod play_cells;
 pub mod play_metrics;
