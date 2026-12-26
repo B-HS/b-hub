@@ -13,14 +13,13 @@ use crate::{
     background::Background,
     rbms::{
         Account, Paged, PlayerProfile, Rbms,
-        course::play::by_name,
         dan::DisplayedDan,
         error::Result,
         number::serialize_plain,
         rating::{RankPoints, patiently},
         score::{
             input::offset,
-            value::{deserialize_text_flag, deserialize_text_integer},
+            value::{deserialize_name, deserialize_text_flag, deserialize_text_integer},
         },
     },
 };
@@ -65,7 +64,7 @@ pub enum PlayerSort {
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct LeaderboardQuery {
-    #[serde(default, deserialize_with = "by_name")]
+    #[serde(default, deserialize_with = "deserialize_name")]
     #[garde(skip)]
     sort: PlayerSort,
     #[serde(default, deserialize_with = "deserialize_text_flag")]

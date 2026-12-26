@@ -1,4 +1,4 @@
-//! Compares every result with that of the original. `golden/extract.ts` tells how those were written.
+//! Compares every result with that of the original. `tools/compare/src/apps/rbms/analysis-golden.ts` tells how those were written.
 
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,7 @@ use super::{
 };
 use crate::golden;
 
-const TRACE_SUMMARIES: &str = include_str!("golden/analysis-trace-summary.json");
+const TRACE_SUMMARIES: &str = include_str!("../../../tools/compare/golden/rbms/analysis-trace-summary.json");
 
 /// The inputs, each with the text that the original wrote for its result.
 fn cases(file: &str) -> Vec<(Value, &str)> {
@@ -57,7 +57,10 @@ fn assert_same_text<T: Serialize>(result: &T, expected: &str, name: &str) {
 
 #[test]
 fn describes_charts_like_the_original() {
-    for (index, (input, output)) in cases(include_str!("golden/analysis-chart-features.json")).into_iter().enumerate() {
+    for (index, (input, output)) in cases(include_str!("../../../tools/compare/golden/rbms/analysis-chart-features.json"))
+        .into_iter()
+        .enumerate()
+    {
         let chart: ChartPattern = read(&input);
         let pattern = chart.to_pattern();
         let name_of = |tag| serde_json::to_value(tag).unwrap().as_str().unwrap().to_owned();
@@ -186,7 +189,10 @@ fn plays_of(input: &Value, summaries: &[Value]) -> Vec<ProfilePlay> {
 #[test]
 fn profiles_players_like_the_original() {
     let summaries: Vec<_> = golden::cases(TRACE_SUMMARIES).into_iter().map(|(_, output)| output).collect();
-    for (index, (input, output)) in cases(include_str!("golden/analysis-weakness-profile.json")).into_iter().enumerate() {
+    for (index, (input, output)) in cases(include_str!("../../../tools/compare/golden/rbms/analysis-weakness-profile.json"))
+        .into_iter()
+        .enumerate()
+    {
         let plays = plays_of(&input, &summaries);
         let window: ProfileWindow = read(&input["window"]);
         let keys: Vec<_> = input["keys"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
@@ -212,7 +218,7 @@ fn profiles_players_like_the_original() {
 
 #[test]
 fn reads_weakness_keys_like_the_original() {
-    for (input, output) in cases(include_str!("golden/analysis-weakness-key.json")) {
+    for (input, output) in cases(include_str!("../../../tools/compare/golden/rbms/analysis-weakness-key.json")) {
         let text = input.as_str().unwrap();
         let key: Option<WeaknessKey> = text.parse().ok();
         assert!(key.is_none_or(|key| key.to_string() == text));
@@ -259,7 +265,7 @@ fn assert_close(result: &Value, expected: &Value, name: &str) {
 
 #[test]
 fn calculates_like_the_original() {
-    for (case, output) in golden::cases(include_str!("golden/analysis-statistics.json")) {
+    for (case, output) in golden::cases(include_str!("../../../tools/compare/golden/rbms/analysis-statistics.json")) {
         let input = &case["input"];
         let number = |index: usize| input[index].as_f64().unwrap();
         let direction = || match input[2].as_str() {
@@ -312,7 +318,7 @@ fn calculates_like_the_original() {
 
 #[test]
 fn rounds_and_grades_like_the_original() {
-    for (case, output) in cases(include_str!("golden/analysis-values.json")) {
+    for (case, output) in cases(include_str!("../../../tools/compare/golden/rbms/analysis-values.json")) {
         let input = &case["input"];
         let number = |index: usize| input[index].as_f64().unwrap();
         let integer = |value: &Value| value.as_i64().unwrap();

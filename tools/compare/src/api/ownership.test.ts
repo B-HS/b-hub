@@ -3,6 +3,7 @@ import { OWNER_SECRETS, canNameBelongings } from '../belongings'
 import { findChangedRows, type TableRows } from '../diff'
 import { HUB_ENDPOINTS } from '../endpoints'
 import type { ForeignRequest, HubEndpoint } from '../endpoints/types'
+import { restoreSessions } from '../roles'
 import { useHub, type Hub } from './server'
 import { identify } from './visitors'
 
@@ -58,6 +59,7 @@ const ATTEMPTS = [...KNOWN_ENDPOINTS, ...HUB_ENDPOINTS].flatMap(({ method, path,
 /** Sends the request and reports what came of it, apart from the answer itself. */
 const send = async (hub: Hub, attempt: Attempt, actor: 'admin' | 'user'): Promise<Outcome> => {
     const { method, path, json, visitors } = attempt
+    if (visitors) await restoreSessions(hub.sql)
     await visitors?.restoreSessions?.(hub.sql)
     const before: TableRows = await hub.readTables()
     hub.takeUpstreamRequests()

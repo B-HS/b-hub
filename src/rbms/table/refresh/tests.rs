@@ -1,14 +1,18 @@
-use sqlx::query;
+use axum::http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
+use serde_json::{Value, json};
+use sqlx::{query, query_scalar, raw_sql};
 
 use super::*;
 use crate::{
     golden,
     rbms::{
+        table::command,
         table::testing::{
             Published, Publisher, SATELLITE_DATA, SATELLITE_HEADER, STELLA_DATA, STELLA_HEADER, entries, entry, stella_header,
         },
-        testing::{GameServer, Request},
+        testing::{GameServer, OWNER_TOKEN, Request},
     },
+    testing::CRON_SECRET,
 };
 
 const NORMAL: RefreshOptions = RefreshOptions {
@@ -121,7 +125,15 @@ fn names_everything_like_the_original() {
         serde_json::to_string(&report).unwrap(),
         r#"{"tableId":"stella-st","outcome":"rejected","reason":"duplicate_md5","entries":null,"added":null,"removed":null,"releveled":null,"courses":null,"awarded":null}"#
     );
-    report.courses = Some(CoursePlan::default());
+    report.courses = Some(GroupPlan {
+        id: String::new(),
+        inserted: 0,
+        changed: 0,
+        unchanged: 0,
+        deactivated: 0,
+        dan_courses: 0,
+        new_dan_hashes: Vec::new(),
+    });
     assert_eq!(
         serde_json::to_value(&report).unwrap()["courses"],
         serde_json::json!({ "id": "", "inserted": 0, "changed": 0, "unchanged": 0, "deactivated": 0, "danCourses": 0, "newDanHashes": [] })
@@ -405,5 +417,125 @@ async fn never_replaces_a_copy_that_it_has_not_seen() {
     let [stella, satellite] = refresh(&rbms, NORMAL).await;
     assert_eq!(stella, (Outcome::Failed, Some(Reason::UnexpectedError), None));
     assert_eq!(satellite.0, Outcome::Unchanged);
+    server.stop().await;
+}
+
+/// What became of the courses of the first table, by the names that the original answers with, and how many dans were given.
+async fn courses_of_stella(rbms: &Rbms, options: RefreshOptions) -> (Value, Value) {
+    let reports = rbms.refresh_tables(options).await.unwrap();
+    let mut courses = json!(reports[0].courses);
+    let names = courses.as_object_mut().unwrap();
+    let hashes = names.remove("newDanHashes").unwrap();
+    names.remove("id");
+    names.insert("new".to_owned(), hashes.as_array().unwrap().len().into());
+    (courses, json!(reports[0].awarded))
+}
+
+fn plan(inserted: usize, changed: usize, unchanged: usize, deactivated: usize, dans: usize, new: usize) -> Value {
+    json!({
+        "inserted": inserted, "changed": changed, "unchanged": unchanged, "deactivated": deactivated, "danCourses": dans, "new": new,
+    })
+}
+
+#[tokio::test]
+async fn registers_the_courses_of_a_table_and_gives_the_dans_that_were_earned_before() {
+    let (server, publisher, rbms) = start("rbms_refresh_courses").await;
+    let count = async |sql: &'static str| query_scalar::<_, i64>(sql).fetch_one(server.database()).await.unwrap();
+    assert_eq!(courses_of_stella(&rbms, PREVIEW).await, (plan(1, 0, 0, 0, 1, 1), Value::Null));
+    assert_eq!(count("SELECT COUNT(*) FROM rbms_course").await, 0);
+
+    // Somebody has played the course before the server knew it.
+    let preview = rbms.refresh_tables(PREVIEW).await.unwrap();
+    let hash = &preview[0].courses.as_ref().unwrap().new_dan_hashes[0];
+    let judge = json!({ "pgreat": 0, "great": 0, "good": 0, "bad": 0, "poor": 0, "miss": 0, "fast": 0, "slow": 0, "combobreak": 0 });
+    let stage = json!({ "gauge": "Class", "random": "Off", "lntype": 0 });
+    let run = json!({
+        "course_hash": hash, "player": { "id": "owner" }, "clear": "Normal", "ex_score": 0, "judge": judge, "played_at": 1_760_000_000_000_i64,
+        "gauge_value": 12.5, "gauge": "Class", "course_gauge": "LR2", "stages": [stage, stage],
+        "charts": [{ "md5": "0".repeat(31) + "1" }, { "md5": "0".repeat(31) + "2" }],
+    });
+    let sent = server.send(&Request::post("/courses").token(OWNER_TOKEN).json(run)).await;
+    assert_eq!(sent.status, 201);
+    assert_eq!(count("SELECT COUNT(*) FROM rbms_user_dan").await, 0);
+    assert_eq!(courses_of_stella(&rbms, NORMAL).await, (plan(1, 0, 0, 0, 1, 1), json!(1)));
+    let given = "SELECT COUNT(*) FROM rbms_user_dan WHERE account_id = 'rbms-user-owner' AND `system` = 'stella' AND label = 'st0'";
+    assert_eq!(count(given).await, 1);
+    // A chart for which the course gives no title gets that of the table.
+    let titles = "SELECT COUNT(*) FROM rbms_course_chart WHERE title LIKE 'title-%'";
+    assert_eq!(count(titles).await, 2);
+
+    // The table is the same, and so are its courses.
+    assert_eq!(courses_of_stella(&rbms, NORMAL).await, (plan(0, 0, 1, 0, 1, 0), Value::Null));
+    raw_sql("DELETE FROM rbms_course_group_member")
+        .execute(server.database())
+        .await
+        .unwrap();
+    // What went wrong the last time is made up for, although the table has not changed since.
+    assert_eq!(courses_of_stella(&rbms, NORMAL).await, (plan(0, 1, 0, 0, 1, 0), Value::Null));
+    let mut header = stella_header();
+    header["course"] = json!([]);
+    publisher.publish(STELLA_HEADER, &header);
+    assert_eq!(courses_of_stella(&rbms, NORMAL).await, (plan(0, 0, 0, 1, 0, 0), Value::Null));
+
+    // The table is stored even if its courses cannot be.
+    raw_sql("RENAME TABLE rbms_course_group_member TO hidden")
+        .execute(server.database())
+        .await
+        .unwrap();
+    publisher.publish(STELLA_DATA, &entries(610));
+    let expected = (Outcome::Saved, Some(Reason::CourseSyncFailed), Some([610, 10, 0, 0]));
+    assert_eq!(refresh_stella(&rbms, NORMAL).await, expected);
+    assert_eq!(row(&server, "stella-st").await.unwrap().entry_count, 610);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_daily_job_succeeds_although_a_table_does_not() {
+    let publisher = Publisher::start().await;
+    let server = GameServer::start_with_services("rbms_refresh_job", publisher.address(), None).await;
+    let ask = async |query: &str| {
+        let secret = HeaderValue::from_str(&format!("Bearer {CRON_SECRET}")).unwrap();
+        let path = format!("/api/jobs/rbms/refresh-tables{query}");
+        let headers = HeaderMap::from_iter([(AUTHORIZATION, secret)]);
+        let answer = server.server.post(&path, headers, Vec::new()).await;
+        assert_eq!(answer.status, 200);
+        let tables = answer.body["data"]["result"]["tables"].as_array().unwrap().iter();
+        let outcomes = tables.map(|table| table["outcome"].as_str().unwrap().to_owned());
+        outcomes.collect::<Vec<_>>()
+    };
+    assert_eq!(ask("?dryRun=true").await, ["saved", "saved"]);
+    assert_eq!(row(&server, "stella-st").await, None);
+    publisher.answer_with(STELLA_HEADER, Published::Redirect);
+    assert_eq!(ask("").await, ["failed", "saved"]);
+    assert!(row(&server, "stella-sl").await.is_some());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn somebody_can_accept_a_table_that_changed_a_lot() {
+    let (server, publisher, rbms) = start("rbms_refresh_command").await;
+    refresh(&rbms, NORMAL).await;
+    publisher.publish(STELLA_DATA, &entries(100));
+    let run = async |is_check: bool| {
+        let mut output = Vec::new();
+        let result = command::refresh(&rbms, is_check, &mut output).await;
+        (result.is_ok(), String::from_utf8(output).unwrap())
+    };
+    let (is_ok, text) = run(true).await;
+    assert!(
+        is_ok && text.contains("stella-st rejected shrank: 곡 100, 추가 0, 빠짐 500, 레벨 변경 0, 코스 추가 -, "),
+        "{text}"
+    );
+    assert_eq!(row(&server, "stella-st").await.unwrap().entry_count, 600);
+    let (is_ok, text) = run(false).await;
+    assert!(is_ok && text.contains("stella-st saved -: 곡 100"), "{text}");
+    assert_eq!(row(&server, "stella-st").await.unwrap().entry_count, 100);
+
+    // Nothing makes the server take a table that is broken.
+    publisher.publish(STELLA_DATA, &json!([]));
+    assert!(run(true).await.0);
+    assert!(!run(false).await.0);
+    publisher.answer_with(STELLA_HEADER, Published::Redirect);
+    assert!(!run(true).await.0);
     server.stop().await;
 }

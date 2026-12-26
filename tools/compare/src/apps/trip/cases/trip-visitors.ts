@@ -1,7 +1,8 @@
+import { resolve } from 'node:path'
 import golden from '../../../../golden/trip/image-size.json'
 import type { CapturedResponse, CompareCase, CompareSuite, Saved } from '../../../types'
 
-const INVITES = 'src/entities/trip/auth/accept-invites.ts'
+const READS = resolve(import.meta.dir, '../origin-reads.ts')
 const TRIP_ACTIONS = 'src/entities/trip/trip/trip.action.ts'
 const USER_ID = {
     owner: '0a000000-0000-4000-8000-000000000001',
@@ -55,7 +56,7 @@ const upload = (name: string, input: Upload, saved?: string): Case => ({
 const acceptInvites = (name: string, actor: keyof typeof USER_ID): Case => ({
     name: `초대 받기: ${name}`,
     request: {
-        action: { file: INVITES, name: 'acceptPendingInvitesForUser', args: [USER_ID[actor]] },
+        action: { file: READS, name: 'acceptInvites', args: [USER_ID[actor]] },
         path: '/api/me/invites/accept',
         actor,
         rust: { method: 'POST' },

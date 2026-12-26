@@ -13,6 +13,9 @@ const PROFILES = 'profile/profile.repository.ts'
 const TRIPS = 'trip/trip-explore.repository.ts'
 const HOUR_MS = 60 * 60 * 1000
 
+/** Whoever signs in accepts these. The function of the original has no envelope. */
+export const acceptInvites = async (userId: string) => succeed(await (await load('auth/accept-invites.ts')).acceptPendingInvitesForUser?.(userId))
+
 export const readBoards = async (count: number | null, viewerId: string | null) => {
     const { findBoards, findLatestPostsByBoard } = await load(POSTS)
     const boards = await findBoards?.()

@@ -603,6 +603,30 @@ async fn finishes_what_the_game_no_longer_waits_for() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn the_points_of_everybody_follow_every_run_that_counts() {
+    let server = GameServer::start("rbms_play_points").await;
+    let table: Value = serde_json::from_str(include_str!("../../../../assets/rbms/tables/insane1/data.json")).unwrap();
+    let md5 = &table[0]["md5"];
+    let points = async || {
+        let points = server.rbms().rank_points().await.unwrap();
+        points.get("rbms-user-owner").map_or(0.0, |points| points.total)
+    };
+    let on_rated = |body: Value| {
+        let chart = json!({ "md5": md5, "sha256": hash("e") });
+        submit(with(body, "chart", chart))
+    };
+    let mut last = points().await;
+    // The last one has a worse lamp than the one before, but more points.
+    for (clear, pgreat, seconds) in [("Easy", 500, 0), ("Hard", 600, 10), ("Easy", 950, 20)] {
+        assert_eq!(server.send(&on_rated(run("e", clear, pgreat, seconds))).await.status, 201);
+        let now = points().await;
+        assert!(now > last, "{clear} {pgreat}: {now} after {last}");
+        last = now;
+    }
+    server.stop().await;
+}
+
 /// The game sends a run again after a 503, so nothing says that it was refused.
 #[tokio::test]
 async fn asks_the_game_to_come_back_when_there_is_no_room() {
@@ -620,6 +644,10 @@ async fn asks_the_game_to_come_back_when_there_is_no_room() {
         upload,
         setting,
         Request::get(&format!("/replays/{}", replay.body["id"].as_str().unwrap())),
+        Request::post("/courses").token(OWNER_TOKEN).json(json!({
+            "course_hash": "a-course", "player": { "id": "owner" }, "clear": "Failed", "ex_score": 0, "played_at": PLAYED_AT,
+            "judge": { "pgreat": 0, "great": 0, "good": 0, "bad": 0, "poor": 0, "miss": 0, "fast": 0, "slow": 0, "combobreak": 0 },
+        })),
     ];
 
     let mut places = Vec::new();

@@ -87,7 +87,7 @@ fn same_run(played_at: i64) -> (i64, i64) {
 }
 
 /// Takes the number that was sent, or works it out if none was.
-fn claimed_or(claimed: i32, derived: i64) -> i32 {
+pub fn claimed_or(claimed: i32, derived: i64) -> i32 {
     if claimed > 0 {
         claimed
     } else {
@@ -197,6 +197,10 @@ impl Rbms {
             max_combo,
         };
         let is_new_best = verdict.is_ranked && is_better && self.improve_best(key, candidate).await?;
+        if verdict.is_ranked {
+            // Also a run that is not the best one can have the most points on its chart.
+            self.forget_rank_points();
+        }
         let rank = if verdict.is_ranked {
             Some(self.rank_of(&chart.sha256, &standing, key.is_scratch_auto, None).await?)
         } else {
@@ -260,6 +264,7 @@ impl Rbms {
                 max_combo: run.max_combo,
             };
             self.improve_best(key, candidate).await?;
+            self.forget_rank_points();
             rank = Some(self.rank_of(&chart.sha256, &standing, run.scratch_auto, None).await?);
         }
         Ok(Submitted {

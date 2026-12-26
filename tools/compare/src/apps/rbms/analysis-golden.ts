@@ -1,14 +1,7 @@
 import { resolve } from 'node:path'
+import { REPOSITORY_DIR } from '../../config'
 
-/**
- * The functions of the original (R-BMS, commit 5404662) whose results the tests of this folder repeat, in the form that
- * `tools/compare/src/golden` reads. To write the files again:
- *
- * 1. Copy this file next to `tools/compare/src/apps/rbms/golden.ts` and add `...ANALYSIS_GOLDEN` to its list.
- * 2. Put the `contract` folder of the original at `.cache/origins/contract` of this repository.
- * 3. Run `RBMS_ORIGIN_DIR=<R-BMS> bun run golden rbms` in `tools/compare` and move `golden/rbms/analysis-*.json` here.
- */
-
+/** What the analysis of charts and plays makes of made-up ones. */
 type Exports = Record<string, (...input: any[]) => any>
 type Note = [timeUs: number, lane: number, kind: number]
 type TempoPoint = { t_us: number; bpm: number; stop_us: number; scroll: number }
@@ -25,7 +18,7 @@ const NOW = 1_793_750_400_000
 
 const load = (file: string): Promise<Exports> => import(resolve(process.cwd(), file))
 const loadAnalysis = (name: string) => load(`${ANALYSIS_DIR}/${name}.ts`)
-const readContract = (file: string) => Bun.file(resolve(process.cwd(), '../contract', file)).json()
+const readContract = (file: string) => Bun.file(resolve(REPOSITORY_DIR, 'contract/rbms', file)).json()
 const range = (length: number) => Array.from({ length }, (_, index) => index)
 
 /** The same numbers every time (mulberry32). */
@@ -704,7 +697,7 @@ const VALUES: { file: string; name: string; input: unknown[] }[] = [
     ].map((features) => ({ file: 'chart-features', name: 'readChartFeatureExtras', input: [features] })),
 ]
 
-export const ANALYSIS_GOLDEN = [
+export const RBMS_ANALYSIS_GOLDEN = [
     {
         name: 'analysis-chart-features',
         file: `${ANALYSIS_DIR}/chart-features.ts`,

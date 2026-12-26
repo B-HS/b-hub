@@ -1,25 +1,27 @@
 //! Storing what somebody played.
 
-use axum::http::{HeaderMap, header::USER_AGENT};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use sqlx::types::Json;
 
-use super::{
-    input::{CourseSubmission, StagePlay},
-    play::{BuildTrust, ClearLamp, GaugeType, ScoreFlag, Standing, assist_grade, flags, is_scratch_auto, message},
-};
+use super::input::{CourseSubmission, StagePlay};
 use crate::{
     error::retry_locked,
-    extract::ForwardedFor,
-    javascript::{json, text},
-    rbms::{Account, Rbms, error::Result, new_id},
+    rbms::{
+        Account, Rbms,
+        error::Result,
+        new_id,
+        score::{
+            Audit, DUPLICATE_MESSAGE, Sender, Submitted,
+            best::Standing,
+            claimed_or,
+            play::{Gauge, Lamp, assist_grade},
+            policy::{BuildTrust, Flag, Verdict, is_scratch_auto},
+            value::Cut,
+        },
+    },
     time::Timestamp,
 };
-
-/// The game counts what it had already sent by this sentence.
-const DUPLICATE: &str = "duplicate submission ignored";
-const MAX_USER_AGENT_LENGTH: usize = 255;
 
 /// How one chart of a stored run was played, and which chart the game said it was.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -37,45 +39,17 @@ pub struct CourseRun {
     /// Nothing for somebody who was not signed in.
     pub account_id: Option<String>,
     pub course_hash: String,
-    pub clear: ClearLamp,
+    pub clear: Lamp,
     pub is_ranked: bool,
     pub is_scratch_auto: bool,
-    pub flags: Vec<ScoreFlag>,
+    pub flags: Vec<Flag>,
     /// Whether it would have been ranked without assistance. Nothing for runs from before the server wrote this down.
     pub is_ranked_without_assist: Option<bool>,
-    pub gauge: Option<GaugeType>,
+    pub gauge: Option<Gauge>,
     pub course_gauge: Option<String>,
     pub gauge_value: f64,
     pub stages: Option<Vec<StoredStage>>,
     pub played_at: i64,
-}
-
-/// What the game is told about a run that it sent.
-#[derive(Debug, Serialize)]
-pub struct Submitted {
-    accepted: bool,
-    rank: Option<i64>,
-    previous_best: Option<i64>,
-    message: String,
-    ranked: bool,
-    flags: Vec<ScoreFlag>,
-    is_new_best: bool,
-    score_id: String,
-}
-
-/// Who sent a run, for the records.
-pub struct Sender<'a> {
-    account_id: &'a str,
-    address: String,
-    user_agent: Option<String>,
-}
-
-/// What an administrator can look up about a run.
-struct AuditedRun<'a> {
-    id: &'a str,
-    submission: &'a CourseSubmission,
-    is_ranked: bool,
-    flags: &'a [ScoreFlag],
 }
 
 /// The best result of an account on a course.
@@ -85,26 +59,13 @@ struct Best<'a> {
     is_scratch_auto: bool,
     score_id: &'a str,
     standing: Standing,
-    max_combo: i64,
-}
-
-impl<'a> Sender<'a> {
-    pub fn new(account: &'a Account, client: &ForwardedFor, headers: &HeaderMap) -> Self {
-        let user_agent = headers
-            .get(USER_AGENT)
-            .map(|agent| String::from_utf8_lossy(agent.as_bytes()).into_owned());
-        Self {
-            account_id: &account.id,
-            address: client.address().to_owned(),
-            user_agent: user_agent.map(|agent| text::prefix(&agent, MAX_USER_AGENT_LENGTH).to_owned()),
-        }
-    }
+    max_combo: i32,
 }
 
 /// The flags that were stored with a run. Those that this server does not know are left out.
-pub fn stored_flags(extra: Option<&Value>) -> Vec<ScoreFlag> {
+pub fn stored_flags(extra: Option<&Value>) -> Vec<Flag> {
     let flags = extra.and_then(|extra| extra.get("flags")).and_then(Value::as_array);
-    let flags = flags.into_iter().flatten().filter_map(|flag| flag.as_str()?.parse().ok());
+    let flags = flags.into_iter().flatten().filter_map(|flag| Flag::deserialize(flag).ok());
     flags.collect()
 }
 
@@ -125,35 +86,36 @@ fn stored_stages(submission: &CourseSubmission) -> Option<Vec<StoredStage>> {
     Some(stages.collect()).filter(|stages: &Vec<_>| !stages.is_empty())
 }
 
-/// What the game added on its own, with what the server found out.
-pub fn extra(submission: &CourseSubmission, flags: &[ScoreFlag], is_ranked_without_assist: bool) -> String {
-    let mut extra: Map<String, Value> = submission.extra.clone();
-    if !flags.is_empty() {
-        let names = flags.iter().map(|flag| Value::from(<&str>::from(*flag)));
-        extra.insert("flags".to_owned(), names.collect());
-        extra.insert("scratch_auto".to_owned(), submission.scratch_auto.into());
-        extra.insert("assist".to_owned(), submission.assist.clone().into());
-        if flags.contains(&ScoreFlag::Assist) {
-            extra.insert("ranked_without_assist".to_owned(), is_ranked_without_assist.into());
+/// What the game added on its own, with what the server found out. Takes it out of the submission, because it can be large.
+pub fn take_extra(submission: &mut CourseSubmission, run: &CourseRun) -> String {
+    let mut extra = std::mem::take(&mut submission.extra);
+    if !run.flags.is_empty() {
+        let names = run.flags.iter().map(|flag| serde_json::json!(flag));
+        extra.add("flags", names.collect::<Value>());
+        extra.add("scratch_auto", submission.scratch_auto);
+        extra.add("assist", submission.assist.clone());
+        if run.flags.contains(&Flag::Assist) {
+            extra.add("ranked_without_assist", run.is_ranked_without_assist.unwrap_or_default());
         }
     }
-    json::to_string(&Value::Object(extra))
+    extra.into_json()
 }
 
 impl CourseRun {
     /// Works out what the server makes of a run that was not stored before.
     pub fn new(id: String, account_id: &str, submission: &CourseSubmission, trust: BuildTrust, is_build_hash_required: bool) -> Self {
-        let flags = flags(submission.scratch_auto, &submission.assist, &submission.rule, trust);
-        let is_blocked = CourseSubmission::is_blocked_by_build(trust, is_build_hash_required);
-        let blocks = |flag: &ScoreFlag| flag.blocks_rank();
+        let (scratch_auto, assist) = (submission.scratch_auto, &submission.assist);
+        let Verdict { is_ranked, flags } =
+            Verdict::of_course(scratch_auto, assist, submission.rule.as_str(), trust, is_build_hash_required);
+        let without_assist = flags.iter().copied().filter(|flag| *flag != Flag::Assist).collect();
         Self {
             id,
             account_id: Some(account_id.to_owned()),
             course_hash: submission.course_hash.clone(),
             clear: submission.clear,
-            is_ranked: !is_blocked && !flags.iter().any(blocks),
-            is_scratch_auto: is_scratch_auto(submission.scratch_auto, &submission.assist),
-            is_ranked_without_assist: Some(!is_blocked && !flags.iter().filter(|flag| **flag != ScoreFlag::Assist).any(blocks)),
+            is_ranked,
+            is_scratch_auto: is_scratch_auto(scratch_auto, assist),
+            is_ranked_without_assist: Some(Verdict::of(without_assist, trust, is_build_hash_required).is_ranked),
             flags,
             gauge: submission.gauge,
             course_gauge: submission.course_gauge.map(|gauge| <&str>::from(gauge).to_owned()),
@@ -162,81 +124,90 @@ impl CourseRun {
             played_at: submission.played_at,
         }
     }
+
+    fn verdict(&self) -> Verdict {
+        Verdict {
+            is_ranked: self.is_ranked,
+            flags: self.flags.clone(),
+        }
+    }
 }
 
 /// What a run counts for. A game that sends no points or mistakes leaves them to the server.
 pub fn standing(submission: &CourseSubmission) -> Standing {
-    let or_derived = |sent: i64, derived: i64| if sent > 0 { sent } else { derived };
+    let judgements = submission.judge.judgements();
     Standing {
         clear: submission.clear.id(),
-        assist_grade: assist_grade(submission.clear, submission.gauge),
-        ex_score: or_derived(submission.ex_score.0, submission.judge.ex_score()),
-        minbp: or_derived(submission.minbp.0, submission.judge.minbp()),
+        assist_grade: grade(submission.clear.id(), submission.gauge),
+        ex_score: claimed_or(submission.ex_score.get(), judgements.ex_score()),
+        minbp: claimed_or(submission.minbp.get(), judgements.minbp()),
     }
 }
 
+/// Older versions of the game do not tell the gauge.
+fn grade(clear: i8, gauge: Option<Gauge>) -> i8 {
+    gauge.map_or(0, |gauge| assist_grade(clear, gauge.id()))
+}
+
 impl Rbms {
-    /// Stores a run, unless the same one is there already. Returns whether it is new, and what the game is told. The game sends a run
-    /// again when it did not get an answer, so what could not be finished the last time is finished then.
-    pub async fn submit_course(&self, account: &Account, submission: &CourseSubmission, sender: &Sender<'_>) -> Result<(bool, Submitted)> {
-        let trust = self.course_build_trust(submission.build_hash()).await?;
+    /// Stores a run that was [checked](Self::check_course), unless the same one is there already. The game sends a run again when it did
+    /// not get an answer, so what could not be finished the last time is finished then.
+    pub async fn submit_course(&self, account: &Account, mut submission: CourseSubmission, sender: Sender<'_>) -> Result<Submitted> {
+        let trust = self.build_trust(submission.build()).await?;
         let is_required = self.config.is_build_hash_required;
-        let run = CourseRun::new(new_id("cs_"), &account.id, submission, trust, is_required);
-        let stored = self.resubmit_course(account, submission, &run).await?;
-        let is_new = stored.is_none();
-        let (run, answer) = if let Some(stored) = stored {
+        let run = CourseRun::new(new_id("cs_"), &account.id, &submission, trust, is_required);
+        let extra = take_extra(&mut submission, &run);
+        let (run, answer) = if let Some(stored) = self.resubmit_course(account, &submission, &run).await? {
             stored
         } else {
-            let answer = self.store_course_run(account, submission, &run).await?;
-            let audited = AuditedRun {
-                id: &run.id,
-                submission,
+            let answer = self.store_course_run(account, &submission, &run, &extra).await?;
+            let audit = Audit {
+                score_id: Some(&run.id),
+                build: submission.build(),
+                platform: submission.client_platform.as_ref().map(Cut::as_str),
                 is_ranked: run.is_ranked,
                 flags: &run.flags,
             };
-            self.audit_course(sender, Some(audited)).await;
+            self.record_submission(account, sender, audit).await;
             (run, answer)
         };
         if let Err(error) = self.award_dan(&run).await {
             tracing::error!(?error, "a dan could not be awarded");
         }
-        Ok((is_new, answer))
+        Ok(answer)
     }
 
-    async fn store_course_run(&self, account: &Account, submission: &CourseSubmission, run: &CourseRun) -> Result<Submitted> {
+    async fn store_course_run(&self, account: &Account, submission: &CourseSubmission, run: &CourseRun, extra: &str) -> Result<Submitted> {
         let standing = standing(submission);
-        let previous = sqlx::query!(
+        let previous = sqlx::query_as!(
+            Standing,
             "SELECT clear, assist_grade, ex_score, minbp FROM rbms_course_best WHERE course_hash = ? AND account_id = ? AND scratch_auto = ?",
             submission.course_hash,
             account.id,
             run.is_scratch_auto
         );
-        let previous = previous.fetch_optional(&self.services.database).await?.map(|best| Standing {
-            clear: best.clear,
-            assist_grade: best.assist_grade,
-            ex_score: best.ex_score.into(),
-            minbp: best.minbp.into(),
-        });
-        retry_locked(|| self.insert_course_run(submission, run, &standing)).await?;
-        let is_better = run.is_ranked && previous.is_none_or(|previous| standing.beats(&previous));
+        let previous = previous.fetch_optional(&self.services.database).await?;
+        retry_locked(|| self.insert_course_run(submission, run, &standing, extra)).await?;
+        let is_better = run.is_ranked && previous.is_none_or(|previous| standing.is_better_than(&previous));
         let best = Best {
             course_hash: &submission.course_hash,
             account_id: &account.id,
             is_scratch_auto: run.is_scratch_auto,
             score_id: &run.id,
             standing,
-            max_combo: submission.max_combo.0,
+            max_combo: submission.max_combo.get(),
         };
         let is_new_best = is_better && retry_locked(|| self.improve_course_best(&best)).await?;
         Ok(Submitted {
             accepted: true,
             rank: self.course_rank_if(run.is_ranked, &best).await?,
             previous_best: previous.map(|previous| previous.ex_score),
-            message: message(run.is_ranked, &run.flags),
+            message: run.verdict().message(),
             ranked: run.is_ranked,
             flags: run.flags.clone(),
             is_new_best,
             score_id: run.id.clone(),
+            is_new: true,
         })
     }
 
@@ -258,12 +229,12 @@ impl Rbms {
         let Some(row) = row.fetch_optional(&self.services.database).await? else {
             return Ok(None);
         };
-        let (clear, gauge) = (ClearLamp::from_id(row.clear), row.gauge.map(GaugeType::from_id));
+        let gauge = row.gauge.map(Gauge::from_id);
         let stored = CourseRun {
             id: row.id,
             account_id: Some(account.id.clone()),
             course_hash: submission.course_hash.clone(),
-            clear,
+            clear: Lamp::from_id(row.clear),
             is_ranked: row.ranked,
             is_scratch_auto: row.scratch_auto,
             flags: stored_flags(row.extra.as_ref()),
@@ -281,11 +252,11 @@ impl Rbms {
             score_id: &stored.id,
             standing: Standing {
                 clear: row.clear,
-                assist_grade: assist_grade(clear, gauge),
-                ex_score: row.ex_score.into(),
-                minbp: row.minbp.into(),
+                assist_grade: grade(row.clear, gauge),
+                ex_score: row.ex_score,
+                minbp: row.minbp,
             },
-            max_combo: row.max_combo.into(),
+            max_combo: row.max_combo,
         };
         if stored.is_ranked {
             retry_locked(|| self.improve_course_best(&best)).await?;
@@ -294,18 +265,24 @@ impl Rbms {
             accepted: true,
             rank: self.course_rank_if(stored.is_ranked, &best).await?,
             previous_best: None,
-            message: DUPLICATE.to_owned(),
+            message: DUPLICATE_MESSAGE.to_owned(),
             ranked: sent.is_ranked,
             flags: sent.flags.clone(),
             is_new_best: false,
             score_id: stored.id.clone(),
+            is_new: false,
         };
         Ok(Some((stored, answer)))
     }
 
-    async fn insert_course_run(&self, submission: &CourseSubmission, run: &CourseRun, standing: &Standing) -> sqlx::Result<()> {
+    async fn insert_course_run(
+        &self,
+        submission: &CourseSubmission,
+        run: &CourseRun,
+        standing: &Standing,
+        extra: &str,
+    ) -> sqlx::Result<()> {
         let judge = &submission.judge;
-        let is_ranked_without_assist = run.is_ranked_without_assist.unwrap_or_default();
         sqlx::query!(
             "INSERT INTO rbms_course_score (id, account_id, course_hash, clear, epg, lpg, egr, lgr, egd, lgd, ebd, lbd, epr, lpr, ems, lms,
                  pgreat, great, good, bad, poor, miss, fast, slow, combobreak, empty_poor, ex_score, max_ex_score, max_combo, gauge_value,
@@ -315,41 +292,41 @@ impl Rbms {
             run.account_id,
             run.course_hash,
             standing.clear,
-            judge.epg.0,
-            judge.lpg.0,
-            judge.egr.0,
-            judge.lgr.0,
-            judge.egd.0,
-            judge.lgd.0,
-            judge.ebd.0,
-            judge.lbd.0,
-            judge.epr.0,
-            judge.lpr.0,
-            judge.ems.0,
-            judge.lms.0,
-            judge.pgreat.0,
-            judge.great.0,
-            judge.good.0,
-            judge.bad.0,
-            judge.poor.0,
-            judge.miss.0,
-            judge.fast.0,
-            judge.slow.0,
-            judge.combobreak.0,
-            judge.empty_poor.0,
+            judge.epg,
+            judge.lpg,
+            judge.egr,
+            judge.lgr,
+            judge.egd,
+            judge.lgd,
+            judge.ebd,
+            judge.lbd,
+            judge.epr,
+            judge.lpr,
+            judge.ems,
+            judge.lms,
+            judge.pgreat,
+            judge.great,
+            judge.good,
+            judge.bad,
+            judge.poor,
+            judge.miss,
+            judge.fast,
+            judge.slow,
+            judge.combobreak,
+            judge.empty_poor,
             standing.ex_score,
-            submission.max_ex_score.0,
-            submission.max_combo.0,
+            submission.max_ex_score,
+            submission.max_combo,
             submission.gauge_value,
             standing.minbp,
             submission.trophy,
             run.is_scratch_auto,
             run.is_ranked,
             run.played_at,
-            run.gauge.map(GaugeType::id),
+            run.gauge.map(Gauge::id),
             run.course_gauge,
             run.stages.as_ref().map(Json),
-            extra(submission, &run.flags, is_ranked_without_assist)
+            extra
         )
         .execute(&self.services.database)
         .await?;
@@ -412,50 +389,6 @@ impl Rbms {
                 .map(Some)
         } else {
             Ok(None)
-        }
-    }
-
-    async fn course_build_trust(&self, hash: Option<&str>) -> Result<BuildTrust> {
-        let Some(hash) = hash else {
-            return Ok(BuildTrust::Unknown);
-        };
-        let build = sqlx::query_scalar!(r#"SELECT trusted AS "trusted: bool" FROM rbms_client_build WHERE sha256 = ?"#, hash);
-        Ok(match build.fetch_optional(&self.services.database).await? {
-            None => BuildTrust::Unknown,
-            Some(true) => BuildTrust::Trusted,
-            Some(false) => BuildTrust::Untrusted,
-        })
-    }
-
-    /// Writes down that somebody sent something that was refused.
-    pub async fn audit_refused_course(&self, sender: &Sender<'_>) {
-        self.audit_course(sender, None).await;
-    }
-
-    /// Writes down who sent a run, or that what they sent was refused. The run counts even if this fails.
-    async fn audit_course(&self, sender: &Sender<'_>, run: Option<AuditedRun<'_>>) {
-        let submission = run.as_ref().map(|run| run.submission);
-        let flags = run.as_ref().map_or(&[][..], |run| run.flags);
-        let audited = sqlx::query!(
-            "INSERT INTO rbms_submission_audit
-                 (id, score_id, account_id, client_build_sha256, client_platform, ip, user_agent, accepted, ranked, flags)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            new_id("au_"),
-            run.as_ref().map(|run| run.id),
-            sender.account_id,
-            submission.and_then(|submission| submission.client_build_sha256.as_deref()),
-            submission.and_then(|submission| submission.client_platform.as_deref()),
-            sender.address,
-            sender.user_agent,
-            run.is_some(),
-            run.as_ref().is_some_and(|run| run.is_ranked),
-            Json(flags)
-        );
-        if let Err(error) = audited.execute(&self.services.database).await {
-            tracing::warn!(
-                number = crate::error::error_number(&error),
-                "a submission could not be written down"
-            );
         }
     }
 }

@@ -15,13 +15,12 @@ use crate::{
     rbms::{
         Paged, Rbms,
         chart::ChartHashes,
-        course::play::by_name,
         error::{Code, Result},
         number::serialize_plain,
         score::{
             input::{RankingQuery, check_length, offset},
             record::ScoreRecord,
-            value::{deserialize_optional_text_integer, deserialize_text_flag, deserialize_text_integer},
+            value::{deserialize_name, deserialize_optional_text_integer, deserialize_text_flag, deserialize_text_integer},
         },
         table::Table,
     },
@@ -58,7 +57,7 @@ pub struct SearchQuery {
     #[serde(default, deserialize_with = "deserialize_optional_text_integer")]
     #[garde(inner(range(min = 0)))]
     level: Option<i64>,
-    #[serde(default, deserialize_with = "by_name")]
+    #[serde(default, deserialize_with = "deserialize_name")]
     #[garde(skip)]
     sort: ChartSort,
     #[serde(default = "first_page", deserialize_with = "deserialize_text_integer")]

@@ -10,23 +10,24 @@ use garde::Validate;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::play::{status_of, user_agent};
 use crate::{
     AppState,
     extract::ForwardedFor,
     rbms::{
         Code, Rbms, RbmsError, Result,
         course::{
-            CourseMeta, RankedRun, RankingQuery, Sender, Submitted,
+            CourseMeta, RankedRun, RankingQuery,
             catalog::{Catalog, CatalogEntry},
             input::CourseSubmission,
-            play::by_name,
         },
         dan::{DanChoice, DanSystem, OwnDans},
-        extract::{GameToken, RbmsPath, RbmsQuery, SiteAccount, read_json},
+        extract::{GameToken, RbmsPath, RbmsQuery, SiteAccount, parse, read_json},
         limits::{Limit, body},
+        room::Kind,
+        score::{Sender, Submitted, value::deserialize_name},
     },
     response::Success,
-    time::Timestamp,
 };
 
 const MAX_LABEL_LENGTH: usize = 64;
@@ -57,9 +58,9 @@ enum ChoiceMode {
 #[derive(Debug, Deserialize, Validate)]
 #[garde(allow_unvalidated)]
 struct DisplayInput {
-    #[serde(deserialize_with = "by_name")]
+    #[serde(deserialize_with = "deserialize_name")]
     system: DanSystem,
-    #[serde(deserialize_with = "by_name")]
+    #[serde(deserialize_with = "deserialize_name")]
     mode: ChoiceMode,
     #[serde(default)]
     label: Value,
@@ -92,7 +93,7 @@ impl DisplayInput {
     }
 }
 
-/// What was refused is written down as well, so the body is read in here.
+/// Stores a run. What was refused is written down as well, so the body is read in here.
 async fn submit(
     State(rbms): State<Rbms>,
     GameToken(account): GameToken,
@@ -100,20 +101,36 @@ async fn submit(
     request: Request,
 ) -> Result<(StatusCode, Json<Submitted>)> {
     rbms.limits.count(Limit::CourseSubmit, &account.id)?;
-    let sender = Sender::new(&account, &client, request.headers());
-    let read = read_json(request).await.and_then(|submission: CourseSubmission| {
-        submission.check(&account, Timestamp::now().millis(), rbms.config.is_build_hash_required)?;
-        Ok(submission)
-    });
-    let submission = match read {
-        Ok(submission) => submission,
+    let agent = user_agent(request.headers());
+    let checked = async {
+        let (body, place) = rbms.room.receive(Kind::Run, request).await?;
+        let submission: CourseSubmission = parse(&body)?;
+        rbms.check_course(&account, &submission)?;
+        Ok::<_, RbmsError>((submission, place))
+    };
+    let (submission, place) = match checked.await {
+        Ok(checked) => checked,
         Err(error) => {
-            rbms.audit_refused_course(&sender).await;
+            // A body that nobody has read says nothing about the run, and the game sends it again.
+            if error.code() != Code::ServiceUnavailable {
+                let sender = Sender {
+                    address: client.address(),
+                    user_agent: agent.as_deref(),
+                };
+                rbms.record_refusal(&account, sender).await;
+            }
             return Err(error);
         }
     };
-    let (is_new, answer) = rbms.submit_course(&account, &submission, &sender).await?;
-    Ok((if is_new { StatusCode::CREATED } else { StatusCode::OK }, Json(answer)))
+    let submitted = rbms.finish("course", place, move |rbms| async move {
+        let sender = Sender {
+            address: client.address(),
+            user_agent: agent.as_deref(),
+        };
+        rbms.submit_course(&account, submission, sender).await
+    });
+    let submitted = submitted.await?;
+    Ok((status_of(submitted.is_new), Json(submitted)))
 }
 
 async fn show(State(rbms): State<Rbms>, RbmsPath(course_hash): RbmsPath<String>) -> Result<Json<CourseMeta>> {

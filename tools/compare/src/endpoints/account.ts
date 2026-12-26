@@ -27,7 +27,7 @@ export const ACCOUNT_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: '/api/metrics/tokens', access: OPERATORS },
     { method: 'POST', path: '/api/metrics/tokens', access: OPERATORS },
     { method: 'DELETE', path: '/api/metrics/tokens/:id', access: OPERATORS },
-    { method: 'GET', path: '/api/metrics/devices', access: OPERATORS, needsMongo: true },
-    { method: 'GET', path: '/api/metrics/logs', access: OPERATORS, needsMongo: true },
-    { method: 'GET', path: '/api/metrics/series', access: OPERATORS, needsMongo: true },
+    { method: 'GET', path: '/api/metrics/devices', access: OPERATORS, isUnavailable: true },
+    { method: 'GET', path: '/api/metrics/logs', access: OPERATORS, isUnavailable: true },
+    { method: 'GET', path: '/api/metrics/series', access: OPERATORS, isUnavailable: true },
 ]

@@ -1,10 +1,10 @@
 //! The names that the game has for how charts are played, and what it counts. The game cannot read an answer with any other name.
 
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::FromRow;
 use strum::{EnumString, FromRepr, IntoStaticStr};
 
-use super::value::Count;
+use super::value::{Count, deserialize_name};
 use crate::javascript::{number::deserialize_integer, text::trim};
 
 const EX_PER_PGREAT: i64 = 2;
@@ -57,13 +57,11 @@ pub enum Arrangement {
     Converge,
 }
 
-/// Reads names as text. Otherwise something that is no text would count as a mistake in the notation, whose place nobody is told.
 macro_rules! deserialize_names {
     ($($name:ident),+) => {
         $(impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let name = String::deserialize(deserializer)?;
-                name.parse().map_err(|_| D::Error::custom("this name is not known"))
+                deserialize_name(deserializer)
             }
         })+
     };
@@ -143,6 +141,11 @@ impl Gauge {
 
     pub fn from_id(id: i8) -> Self {
         Self::from_repr(id).unwrap_or(Self::AssistEasy)
+    }
+
+    /// Whether it goes on from one chart of a course to the next.
+    pub const fn is_of_course(self) -> bool {
+        matches!(self, Self::Class | Self::ExClass | Self::ExHardClass)
     }
 }
 

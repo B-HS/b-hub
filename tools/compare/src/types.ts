@@ -1,3 +1,4 @@
+import type { Side } from './config'
 import type { Actor } from './session'
 
 /** A function that the browser calls through Next.js instead of an address of its own. */
@@ -37,6 +38,12 @@ export type CompareCase<Visitor extends string = Actor> = {
     request: RequestSpec<Visitor> | ((saved: Saved) => RequestSpec<Visitor>)
     normalize?: Normalizer[]
     additions?: string[]
+    /** Fields and headers of the original that the new hub leaves out on purpose. */
+    omissions?: string[]
+    /** Differences that are meant to be there. Any other value in the same place is still reported. */
+    knownDifferences?: { field: string; origin: string; rust: string; reason: string }[]
+    /** Makes of the answer of the new hub what the original writes, where the same comes in something else around it. */
+    readHubAnswer?: (response: CapturedResponse) => CapturedResponse
     extraStatements?: { count: number; reason: string }
     ignoredTables?: string[]
     ignoredRequests?: RegExp
@@ -49,7 +56,8 @@ export type UpstreamFixture = {
     match: RegExp
     status?: number
     headers?: Record<string, string>
-    body: string | Uint8Array<ArrayBuffer>
+    /** A function gets the body of the request, for answers that depend on it. */
+    body: string | Uint8Array<ArrayBuffer> | ((request: string) => string)
     /** Keeps the answer back until this is done, so that something else can happen in the meantime. */
     hold?: () => Promise<void>
     /** Keeps the request waiting, so that others can overtake it. */
@@ -74,4 +82,8 @@ export type CompareSuite<Visitor extends string = Actor> = {
     mailbox?: MailboxSeed
     cases: CompareCase<Visitor>[]
     upstream?: UpstreamFixture[]
+    /** Files with the sample data of this suite, instead of that of the app. */
+    seeds?: Record<Side, string[]>
+    /** A table whose rows look like this while something is still going on after an answer. */
+    unfinished?: { table: string; pattern: RegExp }
 }
