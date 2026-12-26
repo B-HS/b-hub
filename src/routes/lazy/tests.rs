@@ -218,7 +218,10 @@ impl Window<'_> {
         let cookies = self.cookies.iter().filter(|(place, ..)| *place == host);
         let cookies: Vec<_> = cookies.map(|(_, name, value)| format!("{name}={value}")).collect();
         let cookies = cookies.join("; ");
-        let mut sent = vec![("x-forwarded-for", client.as_str()), ("cookie", &cookies)];
+        let mut sent = vec![("cookie", cookies.as_str())];
+        if !headers.iter().any(|(name, _)| *name == "x-forwarded-for") {
+            sent.push(("x-forwarded-for", &client));
+        }
         sent.extend(headers);
         let answer = self.lazy.send(Method::GET, &path, &sent, String::new()).await;
         for cookie in answer.headers.get_all(header::SET_COOKIE) {
@@ -474,12 +477,15 @@ async fn whoever_tries_too_often_waits_at_the_hub() {
     let client = [("x-forwarded-for", "192.0.2.1")];
     let send = async |path: &str| lazy.send(Method::GET, path, &client, String::new()).await;
     let start = send("/api/lazy/auth/github").await.location().replace(HUB, "");
-    let mut statuses = Vec::new();
-    for _ in 0..50 {
-        statuses.push(send(&start).await.status);
+    for number in 0..11 {
+        let is_refused = send(&start).await.location().ends_with("&error=too_many_requests");
+        assert_eq!(is_refused, number == 10, "{number}");
     }
-    assert_eq!(statuses.first(), Some(&StatusCode::FOUND));
-    assert_eq!(statuses.last(), Some(&StatusCode::TOO_MANY_REQUESTS));
+    // The window comes back to the program, which closes it. An answer of the hub would stay in it.
+    let mut window = lazy.window((ADMIN, "admin@example.test"));
+    let started = window.open_with(&format!("{SITE}/auth/github"), &client).await;
+    let refused = window.open_with(started.location(), &client).await;
+    assert_eq!(window.open(refused.location()).await.location(), error_address("INTERNAL_ERROR"));
     let answer = send("/api/lazy/auth/github/callback?code=a&state=b").await;
     assert_eq!(answer.location(), error_address("OAUTH_STATE_MISMATCH"));
     lazy.server.stop().await;

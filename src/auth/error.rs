@@ -88,6 +88,13 @@ struct ErrorBody {
 }
 
 impl AuthError {
+    /// Writes down what nobody who asked can be told.
+    pub fn log(&self) {
+        if let Self::Database(error) = self {
+            tracing::error!(%error, "the authentication database failed");
+        }
+    }
+
     fn parts(&self) -> (StatusCode, Option<&'static str>) {
         match self {
             Self::Database(_) => (StatusCode::INTERNAL_SERVER_ERROR, None),
@@ -117,9 +124,7 @@ impl AuthError {
 
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
-        if let Self::Database(error) = &self {
-            tracing::error!(%error, "the authentication database failed");
-        }
+        self.log();
         let (status, code) = self.parts();
         let body = Json(ErrorBody {
             message: self.to_string(),
