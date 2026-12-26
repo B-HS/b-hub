@@ -7,7 +7,7 @@ services:
         restart: unless-stopped
         # The hub gives up on what is still going on after 50 seconds (src/main.rs).
         stop_grace_period: 60s
-        # Later sources win: .env holds the values of production, database.env and environment those of the test server.
+        # Later sources win. .env only gets values that were made for the test server. What could reach production is emptied below all the same.
         env_file:
             - path: .env
               format: raw
@@ -17,18 +17,31 @@ services:
             PORT: 9999
             BASE_URL: https://api.hyns.dev
             COOKIE_DOMAIN: .hyns.dev
-            CRON_SECRET: ''
+            FONT_DIRECTORY: /home/nonroot/fonts
             DISCORD_WEBHOOK_URL: ''
             MONGODB_URI: ''
-            R2_END_POINT: ''
-            # With the bucket of production, the purge would delete pictures that are in use there.
-            TRIP_R2_ACCOUNT_ID: ''
-            # With the key of production, copied questions would be asked at the cost of their users.
-            TRIP_APP_ENCRYPTION_KEY: ''
-            UPLOAD_SERVER_URL: ''
             UPSTREAM_ORIGIN: ''
+            # Works on copied rows would change the files that production uses.
+            R2_END_POINT: ''
+            R2_ACCESS_KEY_ID: ''
+            R2_SECRET_ACCESS_KEY: ''
             IIDX_R2_URL: ''
-            FONT_DIRECTORY: /home/nonroot/fonts
+            IIDX_R2_ACCESS_KEY: ''
+            IIDX_R2_SECRET_KEY: ''
+            TRIP_R2_ACCOUNT_ID: ''
+            TRIP_R2_ACCESS_KEY_ID: ''
+            TRIP_R2_SECRET_ACCESS_KEY: ''
+            # Whatever is signed with these would count in production as well. The jobs accept the secret of the upload server, too.
+            CRON_SECRET: ''
+            UPLOAD_SERVER_URL: ''
+            UPLOAD_SERVER_SECRET: ''
+            LAZY_JWT_SECRET: ''
+            RBMS_MATCH_SERVER_URL: ''
+            RBMS_MATCH_TICKET_PRIVATE_KEY: ''
+            # These open the AI keys of the users, who would pay for what is tried out here.
+            TRIP_APP_ENCRYPTION_KEY: ''
+            RBMS_AI_CREDENTIAL_KEKS: ''
+            RBMS_AI_CREDENTIAL_KEK_CURRENT: ''
         volumes:
             # The folder exists in the image, so that the volume belongs to the user that runs the hub.
             - home:/home/nonroot

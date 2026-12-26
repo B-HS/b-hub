@@ -1,0 +1,69 @@
+# Deploys to production. docs/memory/deploy.md tells how it works and what has to be set on GitHub.
+# The server only accepts images that this file signed on the branch prod, so both names have to change there as well.
+name: Deploy
+
+on:
+    push:
+        branches: [prod]
+        paths-ignore: ['docs/**']
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: deploy
+    cancel-in-progress: false
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    check:
+        if: github.ref == 'refs/heads/prod'
+        uses: ./.github/workflows/check.yml
+
+    deploy:
+        # Building, signing and sending share one job, because handing the image to another one would make it public.
+        needs: check
+        environment: prod
+        permissions:
+            contents: read
+            id-token: write
+        runs-on: ubuntu-24.04
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: ./.github/actions/image
+              with:
+                  tag: hub:${{ github.sha }}
+            - name: Sign the image
+              # The version that checks the signature on the server.
+              run: |
+                  docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:/work" --workdir /work \
+                      --env ACTIONS_ID_TOKEN_REQUEST_URL --env ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+                      gcr.io/projectsigstore/cosign:v2.5.0@sha256:e82eb6d42ccb6bc048d8d9e5e598e4d5178e1af6c00e54e02c9b0569c5f3ec11 \
+                      sign-blob --yes --new-bundle-format --bundle image.sigstore.json image.tar.gz > /dev/null
+            - run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends wireguard-tools > /dev/null
+            - name: Send the image and replace the hub
+              env:
+                  WIREGUARD_CONFIG: ${{ secrets.WIREGUARD_CONFIG }}
+                  DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+                  DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+                  DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+              run: |
+                  umask 077
+                  cd "$RUNNER_TEMP"
+                  trap 'sudo wg-quick down ./gumyo.conf &> /dev/null || true; rm -f gumyo.conf deploy-key known-hosts' EXIT
+                  printf '%s\n' "$WIREGUARD_CONFIG" > gumyo.conf
+                  printf '%s\n' "$DEPLOY_SSH_KEY" > deploy-key
+                  printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > known-hosts
+                  # It shows the addresses that it sets, and everybody can read this log.
+                  sudo wg-quick up ./gumyo.conf &> /dev/null || { echo '::error::WireGuard did not start.'; exit 1; }
+                  { base64 -w0 "$GITHUB_WORKSPACE/image.sigstore.json"; echo; cat "$GITHUB_WORKSPACE/image.tar.gz"; } |
+                      ssh -T -i deploy-key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+                          -o UserKnownHostsFile=known-hosts -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+                          "deploy@$DEPLOY_HOST" "deploy $GITHUB_SHA"

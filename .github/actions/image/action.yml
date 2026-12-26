@@ -1,0 +1,30 @@
+name: Image
+description: Builds the release and packs its image into image.tar.gz
+
+inputs:
+    tag:
+        description: Name of the image
+        required: true
+
+runs:
+    using: composite
+    steps:
+        # Building runs the code of every crate. In this container it reaches neither the credentials of the job nor the files
+        # that later steps run, and nothing that it starts outlives it. Nothing comes from a cache that other jobs write to.
+        - shell: bash
+          run: |
+              docker compose up -d --wait mysql
+              mkdir -p target
+              docker run --rm --network "container:$(docker compose ps -q mysql)" --user "$(id -u):$(id -g)" \
+                  --cap-drop ALL --security-opt no-new-privileges \
+                  --env DATABASE_URL=mysql://root:compare@127.0.0.1:3306/hub_schema \
+                  --volume "$PWD:/source:ro" --volume "$PWD/target:/source/target" --workdir /source \
+                  rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 \
+                  cargo build --release --locked
+              docker compose down
+        - shell: bash
+          env:
+              TAG: ${{ inputs.tag }}
+          run: |
+              docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$TAG" .
+              docker save "$TAG" | gzip > image.tar.gz
