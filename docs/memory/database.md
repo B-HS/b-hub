@@ -35,6 +35,7 @@
 | `20261227002000_iidx_create` | iidx 의 표 14개 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261227003000_trip_create` | trip 의 표 42개와 게시판 세 행. 원본의 마이그레이션으로 만든 구조에서 사용자 표 넷을 `trip_profile` 로 바꿨다 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261227004000_rbms_create` | rbms 의 표 43개 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261227005000_lazy_create` | lazy 의 표 2개 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 
