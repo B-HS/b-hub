@@ -4,6 +4,7 @@ import { findChangedRows, type TableRows } from '../diff'
 import { HUB_ENDPOINTS } from '../endpoints'
 import type { ForeignRequest, HubEndpoint } from '../endpoints/types'
 import { useHub, type Hub } from './server'
+import { identify } from './visitors'
 
 /** Endpoints that have been there before. They show that the test notices who owns something. */
 const KNOWN_ENDPOINTS: HubEndpoint[] = [
@@ -39,7 +40,7 @@ const NOT_FOUND = 404
 const FIRST_ERROR = 400
 const INTERNAL_ERROR = 500
 
-type Attempt = ForeignRequest & Pick<HubEndpoint, 'method'>
+type Attempt = ForeignRequest & Pick<HubEndpoint, 'method' | 'visitors'>
 type Outcome = { status: number; text: string; changed: string[]; outgoing: string[] }
 
 /** What is wrong if the same request does not do more for the owner. Without that it proves nothing about the stranger. */
@@ -50,15 +51,22 @@ const describeOwner = (owner: Outcome, stranger: Outcome, ownerIsRefused?: strin
     return '주인에게만 통한다'
 }
 
-const ATTEMPTS = [...KNOWN_ENDPOINTS, ...HUB_ENDPOINTS].flatMap(({ method, path, foreign }): [string, Attempt][] =>
-    foreign && foreign !== 'none' ? [[`${method} ${path}`, { method, ...foreign }]] : [],
+const ATTEMPTS = [...KNOWN_ENDPOINTS, ...HUB_ENDPOINTS].flatMap(({ method, path, foreign, visitors }): [string, Attempt][] =>
+    foreign && foreign !== 'none' ? [[`${method} ${path}`, { method, visitors, ...foreign }]] : [],
 )
 
 /** Sends the request and reports what came of it, apart from the answer itself. */
-const send = async (hub: Hub, { method, path, json }: Attempt, actor: 'admin' | 'user'): Promise<Outcome> => {
+const send = async (hub: Hub, attempt: Attempt, actor: 'admin' | 'user'): Promise<Outcome> => {
+    const { method, path, json, visitors } = attempt
+    await visitors?.restoreSessions?.(hub.sql)
     const before: TableRows = await hub.readTables()
     hub.takeUpstreamRequests()
-    const { status, text } = await hub.request(path, { method, actor, ...(method === 'GET' ? {} : { json: json ?? {} }) })
+    const { status, text } = await hub.request(path, {
+        method,
+        ...identify(attempt, actor),
+        ...(visitors ? { origin: visitors.origin } : {}),
+        ...(method === 'GET' ? {} : { json: json ?? {} }),
+    })
     const changes = [...findChangedRows(before, await hub.readTables())].filter(([table, rows]) => rows.length > 0 && !IGNORED_TABLES.has(table))
     return { status, text, changed: changes.map(([table]) => table), outgoing: hub.takeUpstreamRequests() }
 }

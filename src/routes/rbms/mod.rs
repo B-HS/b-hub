@@ -23,8 +23,15 @@ use axum::{
 use crate::{
     AppState,
     error::AppError,
+    jobs::Job,
     rbms::{Result, address, answer, check_origin},
 };
+
+/// Whether every address is there. Until then the application cannot be switched on, because clients take a missing one for an answer.
+pub const IS_COMPLETE: bool = false;
+
+/// Work that is started at certain times.
+pub const JOBS: [Job; 0] = [];
 
 /// Every file has the routes of one bundle and names whole paths, so that nobody has to change this one. Parameters at the same place
 /// need the same name everywhere: `{hash}`, `{playerId}`, `{courseHash}`, `{tableId}`, `{folderId}`, `{scoreId}`, `{id}`.

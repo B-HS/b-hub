@@ -10,7 +10,7 @@ use futures_util::FutureExt;
 
 use crate::{
     domain::Domain,
-    error::{AppError, ErrorReport},
+    error::{AppError, ErrorReport, reword},
     panic,
     switch::Switches,
 };
@@ -29,20 +29,22 @@ pub struct App {
     pub answer: Answer,
 }
 
-/// Marks answers of an application that is switched off. Its clients keep asking, which would fill the log with what everybody knows.
+/// Marks failures that do not belong in the log, because they are in it already or everybody knows of them. Clients of an application
+/// that is switched off keep asking, which would fill it.
 #[derive(Clone, Copy)]
-pub struct TurnedAway;
+pub struct Unrecorded;
 
 /// Keeps the trouble of an application to itself: it can be switched off, and a panic in it is a failure like any other.
-/// Its answers stay out of shared caches unless they say otherwise.
+/// Failures that its handlers leave to the hub are answered in the words of the application. Its answers stay out of shared caches unless
+/// they say otherwise.
 pub async fn isolate(State(app): State<App>, request: Request, next: Next) -> Response {
     let mut response = match app.switches.refusal(app.domain, request.method()).await {
         Some(refusal) => {
             let mut response = (app.answer)(refusal);
-            response.extensions_mut().insert(TurnedAway);
+            response.extensions_mut().insert(Unrecorded);
             response
         }
-        None => run(request, next, app.answer).await,
+        None => reword(run(request, next, app.answer).await, app.answer),
     };
     response.headers_mut().entry(CACHE_CONTROL).or_insert(PRIVATE);
     response
@@ -69,10 +71,16 @@ async fn run(request: Request, next: Next, answer: Answer) -> Response {
 mod tests {
     use axum::{
         Router,
-        http::{Method, header::RETRY_AFTER},
+        http::{
+            Method, StatusCode,
+            header::{RETRY_AFTER, SET_COOKIE},
+        },
         middleware::{from_fn, from_fn_with_state},
+        response::AppendHeaders,
         routing::get,
     };
+    use garde::Validate;
+    use serde::Deserialize;
     use serde_json::{Value, json};
     use sqlx::MySqlPool;
     use tokio::net::TcpListener;
@@ -80,6 +88,8 @@ mod tests {
     use super::*;
     use crate::{
         AppState, ConfigError,
+        error::Result,
+        extract::ValidQuery,
         middleware::{log_capture, request_log},
         testing::{Actor, TestServer, config},
     };
@@ -156,6 +166,65 @@ mod tests {
         let requests: Vec<(String, i32, String)> = requests.fetch_all(&server.database).await.unwrap();
         let expected = ["blog", "mail", "rbms"].map(|part| (format!("b-hub-{part}"), 500, "PANIC".to_owned()));
         assert_eq!(requests, expected);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn words_the_failures_that_handlers_leave_to_the_hub() {
+        #[derive(Deserialize, Validate)]
+        struct Paging {
+            #[garde(range(min = 1))]
+            page: u32,
+        }
+        let server = TestServer::start("isolate_words").await;
+        server.switch("rbms", "on").await;
+        let app = App {
+            domain: Domain::Rbms,
+            switches: server.state.switches.clone(),
+            answer: crate::rbms::answer,
+        };
+        let state = server.state.clone();
+        let list = async |ValidQuery(paging): ValidQuery<Paging>| paging.page.to_string();
+        let broken = async || -> Result<String> { Err(sqlx::Error::PoolTimedOut.into()) };
+        let limited = async || {
+            (
+                AppendHeaders([(SET_COOKIE, "a=1"), (SET_COOKIE, "b=2")]),
+                AppError::RateLimitExceeded,
+            )
+        };
+        let own = async || (StatusCode::CONFLICT, "taken");
+        let routes = Router::new()
+            .route("/list", get(list))
+            .route("/broken", get(broken))
+            .route("/limited", get(limited))
+            .route("/own", get(own))
+            .layer(from_fn_with_state(app, isolate));
+        let router = Router::new()
+            .nest("/api/rbms", routes)
+            .layer(from_fn_with_state(state.clone(), log_capture))
+            .with_state(state);
+        let address = serve(router).await;
+        let ask = async |path: &str| reqwest::get(format!("{address}/api/rbms/{path}")).await.unwrap();
+        for (path, status, code, message) in [
+            ("list?page=0", 400, "VALIDATION_ERROR", "요청 형식이 올바르지 않습니다."),
+            ("broken", 500, "INTERNAL_ERROR", "서버 내부 오류가 발생했습니다."),
+            ("limited", 429, "RATE_LIMITED", "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."),
+        ] {
+            let response = ask(path).await;
+            assert_eq!(response.status(), status, "{path}");
+            assert_eq!(
+                response.headers().get_all(SET_COOKIE).iter().count(),
+                if path == "limited" { 2 } else { 0 }
+            );
+            let body: Value = response.json().await.unwrap();
+            assert_eq!((&body["error"]["code"], &body["error"]["message"]), (&json!(code), &json!(message)));
+        }
+        assert_eq!(ask("list?page=2").await.text().await.unwrap(), "2");
+        assert_eq!(ask("own").await.text().await.unwrap(), "taken");
+        server.settle().await;
+        let reasons = sqlx::query_scalar("SELECT error_description FROM log_events WHERE error_code = 'INTERNAL_ERROR'");
+        let reasons: Vec<String> = reasons.fetch_all(&server.database).await.unwrap();
+        assert_eq!(reasons, [sqlx::Error::PoolTimedOut.to_string()]);
         server.stop().await;
     }
 

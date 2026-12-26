@@ -62,6 +62,7 @@ const ID_LENGTH: usize = 30;
 
 #[derive(Clone)]
 pub struct Rbms {
+    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
     pub config: Arc<RbmsConfig>,
     pub limits: Arc<Limits>,

@@ -18,6 +18,7 @@ use crate::{
     domain::Domain,
     drive::{Drive, GoogleDrive, UploadConfig},
     iidx::Iidx,
+    jobs::Jobs,
     lazy::Lazy,
     logs::Logs,
     luck::Luck,
@@ -62,6 +63,7 @@ pub struct AppState {
     /// Applications use these instead of `database`, so that none of them keeps the hub from working.
     pub app_databases: AppDatabases,
     pub switches: Switches,
+    pub jobs: Jobs,
     pub apps: Apps,
     pub auth: Auth,
     pub sites: Sites,
@@ -116,7 +118,7 @@ from_state!(luck: Luck, lazy: Lazy, iidx: Iidx, trip: Trip, rbms: Rbms);
 /// The server that receives large files from browsers.
 pub struct UploadServer {
     pub url: String,
-    /// Shared with the upload server and the scheduler.
+    /// Shared with the upload server.
     pub secret: Option<String>,
 }
 
@@ -182,6 +184,13 @@ impl AppState {
             Box::new(apps.trip.clone()),
             Box::new(apps.rbms.clone()),
         ]);
+        let jobs = Jobs::new(
+            app_databases.jobs.clone(),
+            background.clone(),
+            logs.clone(),
+            switches.clone(),
+            config.cron_secret.or_else(|| config.upload_server_secret.clone()),
+        );
         let csrf = Csrf::new(&config.auth_secret);
         let auth_config = AuthConfig {
             base_url: config.base_url,
@@ -238,6 +247,7 @@ impl AppState {
             database,
             app_databases,
             switches,
+            jobs,
             apps,
             background,
         })

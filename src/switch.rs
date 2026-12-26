@@ -11,7 +11,7 @@ use sqlx::{Connection, MySqlConnection, MySqlExecutor, MySqlPool, query};
 use strum::{EnumString, IntoStaticStr};
 use tokio::time::timeout;
 
-use crate::{domain::Domain, error::AppError};
+use crate::{domain::Domain, error::AppError, routes};
 
 /// How long what was read counts. Tests change the switches and look at once.
 const LIFETIME: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
@@ -38,7 +38,7 @@ pub struct Switches(Arc<Inner>);
 
 struct Inner {
     database: MySqlPool,
-    /// Off whatever the database says, or while it does not work.
+    /// Off whatever the database says, or while it does not work. Those that are not complete yet are among them.
     forced_off: Vec<Domain>,
     /// Their settings could not be read.
     misconfigured: Vec<Domain>,
@@ -70,7 +70,7 @@ impl Switches {
             }
             app
         });
-        Self::with_lifetime(database, forced_off.collect(), misconfigured, LIFETIME)
+        Self::with_lifetime(database, forced_off.chain(incomplete_apps()).collect(), misconfigured, LIFETIME)
     }
 
     fn with_lifetime(database: MySqlPool, forced_off: Vec<Domain>, misconfigured: Vec<Domain>, lifetime: Duration) -> Self {
@@ -162,6 +162,11 @@ fn app(name: &str) -> Option<Domain> {
     name.parse().ok().filter(|domain: &Domain| domain.is_app())
 }
 
+/// The applications that lack addresses. Tests treat all as complete, to try on empty ones what holds for every application.
+fn incomplete_apps() -> impl Iterator<Item = Domain> {
+    Domain::apps().filter(|app| !cfg!(test) && !routes::is_complete(*app))
+}
+
 async fn read(database: impl MySqlExecutor<'_>) -> sqlx::Result<HashMap<Domain, Mode>> {
     let rows = query!("SELECT domain, mode FROM domain_switch").fetch_all(database).await?;
     let modes = rows.into_iter().filter_map(|row| {
@@ -178,6 +183,9 @@ pub async fn switch_app(database_url: &str, change: Option<(&str, &str)>, mut ou
             let names: Vec<_> = Domain::apps().map(Domain::name).collect();
             let app = app(name).ok_or_else(|| format!("앱은 {} 가운데 하나입니다", names.join(", ")))?;
             let mode: Mode = mode.parse().map_err(|_| "상태는 on, read_only, off 가운데 하나입니다")?;
+            if mode != Mode::Off && incomplete_apps().any(|incomplete| incomplete == app) {
+                return Err(format!("{name} 의 주소를 아직 다 만들지 않은 이미지라 켤 수 없습니다"));
+            }
             Ok::<_, String>((app, mode))
         })
         .transpose()?;
@@ -194,7 +202,13 @@ pub async fn switch_app(database_url: &str, change: Option<(&str, &str)>, mut ou
     }
     let modes = read(&mut connection).await?;
     for app in Domain::apps() {
-        writeln!(output, "{}: {}", app.name(), modes.get(&app).copied().unwrap_or(Mode::On).name())?;
+        let mode = modes.get(&app).copied().unwrap_or(Mode::On).name();
+        let note = if incomplete_apps().any(|incomplete| incomplete == app) {
+            " (주소를 아직 다 만들지 않아 늘 503 입니다)"
+        } else {
+            ""
+        };
+        writeln!(output, "{}: {mode}{note}", app.name())?;
     }
     Ok(connection.close().await?)
 }

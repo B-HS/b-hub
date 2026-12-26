@@ -28,6 +28,7 @@ mod image_header;
 mod image_type;
 #[allow(dead_code, reason = "the applications that need this are not written yet")]
 mod javascript;
+mod jobs;
 mod lazy;
 mod like;
 mod listing;

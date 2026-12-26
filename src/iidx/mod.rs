@@ -14,6 +14,7 @@ pub use error::{IidxError, answer};
 
 #[derive(Clone)]
 pub struct Iidx {
+    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
     #[allow(dead_code, reason = "the routes that use this are not written yet")]
     config: Arc<IidxConfig>,

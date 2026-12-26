@@ -17,6 +17,7 @@ services:
             PORT: 9999
             BASE_URL: https://api.hyns.dev
             COOKIE_DOMAIN: .hyns.dev
+            CRON_SECRET: ''
             DISCORD_WEBHOOK_URL: ''
             MONGODB_URI: ''
             R2_END_POINT: ''

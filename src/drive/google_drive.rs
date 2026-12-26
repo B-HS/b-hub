@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use moka::future::Cache;
 use reqwest::{Method, Response, StatusCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::MySqlPool;
 use tokio::{sync::Mutex, time::Instant};
 
@@ -32,6 +32,13 @@ pub struct GoogleDrive {
 struct AccessToken {
     value: String,
     expires_at: Instant,
+}
+
+/// Google writes sizes as text, and has none for its own documents.
+#[derive(Deserialize)]
+struct FileMetadata {
+    size: Option<String>,
+    trashed: bool,
 }
 
 fn download_failed(error: &reqwest::Error) -> AppError {
@@ -98,6 +105,25 @@ impl GoogleDrive {
             .and_then(Response::error_for_status)
             .map_err(|error| download_failed(&error))?;
         Ok(Some(response))
+    }
+
+    /// Whether the drive has a file of this size, which is not in the trash. Fails when that cannot be found out.
+    pub async fn has(&self, id: &str, size_bytes: i64) -> Result<bool> {
+        let token = self.access_token().await.map_err(|error| download_failed(&error))?;
+        let token = token.ok_or(AppError::ServiceNotConfigured)?;
+        let request = self
+            .outbound
+            .request(Method::GET, format!("{FILES_URL}/{id}?fields=size,trashed&supportsAllDrives=true"))
+            .bearer_auth(token);
+        let find = async {
+            let response = request.send().await?;
+            if response.status() == StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            response.error_for_status()?.json::<FileMetadata>().await.map(Some)
+        };
+        let metadata = find.await.map_err(|error| download_failed(&error))?;
+        Ok(metadata.is_some_and(|file| !file.trashed && file.size.and_then(|size| size.parse().ok()) == Some(size_bytes)))
     }
 
     pub async fn delete(&self, id: &str) -> Result<(), reqwest::Error> {

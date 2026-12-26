@@ -6,6 +6,7 @@ import { ANY_METHOD, countRouteCalls, readDocumentedEndpoints, readRustRoutes, t
 import { ACTOR_SESSION_TOKEN } from '../session'
 import { CONSOLE_ORIGIN, FOREIGN_ORIGIN, type ApiResponse } from './request'
 import { useHub } from './server'
+import { findOwnOrigin, identify, usesCookies } from './visitors'
 
 /** Endpoints that have been there before. They show that the test can tell the roles apart. */
 const KNOWN_ENDPOINTS: HubEndpoint[] = [
@@ -26,7 +27,8 @@ const KNOWN_ENDPOINTS: HubEndpoint[] = [
     { method: 'POST', path: '/api/auth/admin/set-role', access: ['admin'] },
 ]
 const ENDPOINTS = [...KNOWN_ENDPOINTS, ...HUB_ENDPOINTS].map((endpoint) => [`${endpoint.method} ${endpoint.path}`, endpoint] as const)
-const STAFF_ENDPOINTS = ENDPOINTS.filter(([, { access }]) => Array.isArray(access))
+/** The sites that manage the hub have no part in an application with visitors of its own. */
+const STAFF_ENDPOINTS = ENDPOINTS.filter(([, { access, visitors }]) => Array.isArray(access) && !visitors)
 /** A list that has been there before. It shows that the test about pages finds lists. */
 const KNOWN_LIST: HubEndpoint = { method: 'GET', path: '/api/blog/posts', access: 'public' }
 const READING_ENDPOINTS = [KNOWN_LIST, ...HUB_ENDPOINTS]
@@ -34,7 +36,7 @@ const READING_ENDPOINTS = [KNOWN_LIST, ...HUB_ENDPOINTS]
     .map((endpoint) => [`GET ${endpoint.path}`, endpoint] as const)
 /** No list shows as many at once. */
 const TOO_MANY = 1_000_000
-const WRITING_ENDPOINTS = ENDPOINTS.filter(([, { method, access }]) => method !== 'GET' && access !== 'key')
+const WRITING_ENDPOINTS = ENDPOINTS.filter(([, endpoint]) => endpoint.method !== 'GET' && endpoint.access !== 'key' && usesCookies(endpoint))
 
 /** Routes that the original hides behind a wildcard or a file server, so that the document does not have them. All of them are public. */
 const UNDOCUMENTED = new Set(['GET /api/auth/callback/:', 'GET /api/image', 'GET /icon/:', 'POST /manage/login/logout'])
@@ -59,11 +61,13 @@ const restoreSessions = async () => {
             VALUES (${`permission-${name}`}, ${ACTOR_SESSION_TOKEN[name]}, ${userId}, ${expiresAt}, NOW(), NOW())`
 }
 
-const ask = async ({ method, path }: HubEndpoint, visitor: Visitor, origin?: string) => {
+const ask = async (endpoint: HubEndpoint, visitor: Visitor, origin?: string) => {
+    const { method, path, visitors } = endpoint
     await restoreSessions()
+    await visitors?.restoreSessions?.(getHub().sql)
     return getHub().request(toSamplePath(path), {
         method,
-        ...(visitor === 'nobody' ? {} : { actor: visitor }),
+        ...identify(endpoint, visitor),
         ...(origin ? { origin } : {}),
         ...(method === 'GET' ? {} : { json: {} }),
     })
@@ -72,7 +76,7 @@ const ask = async ({ method, path }: HubEndpoint, visitor: Visitor, origin?: str
 describe('역할', () => {
     test.each(ENDPOINTS)('%s', async (_, endpoint) => {
         const outcomes: Record<string, ReturnType<typeof describeOutcome>> = {}
-        for (const visitor of VISITORS) outcomes[visitor] = describeOutcome(await ask(endpoint, visitor, CONSOLE_ORIGIN), endpoint)
+        for (const visitor of VISITORS) outcomes[visitor] = describeOutcome(await ask(endpoint, visitor, findOwnOrigin(endpoint)), endpoint)
         expect(outcomes).toEqual(Object.fromEntries(VISITORS.map((visitor) => [visitor, expectOutcome(endpoint, visitor)])))
     })
 
@@ -128,27 +132,28 @@ test.each(WRITING_ENDPOINTS)('다른 사이트가 쿠키로 바꿀 수 없다: %
 })
 
 test.each(ENDPOINTS)('로그인한 응답을 공용 캐시에 남기지 않는다: %s', async (_, endpoint) => {
-    const response = await ask(endpoint, 'admin', CONSOLE_ORIGIN)
+    const response = await ask(endpoint, 'admin', findOwnOrigin(endpoint))
     expect(response.headers.get('cache-control')).not.toContain('public')
 })
 
 /** Reads as the administrator, where nothing depends on whose it is. Says so if the server does not answer at all. */
-const read = async (address: string) => {
+const read = async (address: string, endpoint: HubEndpoint) => {
     try {
-        return await getHub().request(address, { actor: 'admin', origin: CONSOLE_ORIGIN })
+        return await getHub().request(address, { ...identify(endpoint, 'admin'), origin: findOwnOrigin(endpoint) })
     } catch (error) {
         return { status: `응답이 없다: ${String(error)}`, json: undefined }
     }
 }
 const isList = (json: unknown) => typeof json === 'object' && json !== null && 'pagination' in json
 
-test.each(READING_ENDPOINTS)('목록이면 없는 쪽과 너무 많은 개수를 거절한다: %s', async (_, { path, foreign }) => {
+test.each(READING_ENDPOINTS)('목록이면 없는 쪽과 너무 많은 개수를 거절한다: %s', async (_, endpoint) => {
+    const { path, foreign } = endpoint
     const address = typeof foreign === 'object' ? foreign.path : toSamplePath(path)
-    const isPaged = isList((await read(address)).json)
+    const isPaged = isList((await read(address, endpoint)).json)
     if (path === KNOWN_LIST.path) expect(isPaged).toBe(true)
     if (!isPaged) return
     for (const query of ['page=0', 'limit=0', `limit=${TOO_MANY}`]) {
-        const { status } = await read(`${address}${address.includes('?') ? '&' : '?'}${query}`)
+        const { status } = await read(`${address}${address.includes('?') ? '&' : '?'}${query}`, endpoint)
         expect([query, status]).toEqual([query, 400])
     }
 })

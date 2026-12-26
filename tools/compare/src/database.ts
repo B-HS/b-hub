@@ -3,8 +3,8 @@ import { resolve } from 'node:path'
 import { MYSQL_PORT, MYSQL_ROOT_PASSWORD, REDIS_PORT, REPOSITORY_DIR, RUST_BINARY, SCHEMA_DATABASE, SIDES, SIDE_CONFIG, type Side } from './config'
 
 const LOG_TABLES = ['log_events', 'weather_api_log']
-/** Records when the tables were made, which is never the same twice. */
-const MIGRATION_TABLE = 'hub_migration'
+/** What only the new hub writes for itself, about how the tables were made and how jobs went. The times are never the same twice. */
+const HUB_TABLES = ['hub_migration', 'job_run']
 
 const GENERATED_ID_PATTERN = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/
 
@@ -90,7 +90,7 @@ export const createDatabaseReaderAt = (port: number, database: string) => {
 
     const readTables = async () => {
         const tables: { name: string }[] =
-            await sql`SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = ${database} AND TABLE_NAME <> ${MIGRATION_TABLE} ORDER BY TABLE_NAME`
+            await sql`SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = ${database} AND TABLE_NAME NOT IN ${sql(HUB_TABLES)} ORDER BY TABLE_NAME`
         const entries = await Promise.all(
             tables.map(async ({ name }) => {
                 const rows: Record<string, unknown>[] = await sql.unsafe(`SELECT * FROM \`${database}\`.\`${name}\``)

@@ -66,6 +66,7 @@ fn is_recorded(method: &Method, path: &str) -> bool {
     let segments: Vec<_> = path.split('/').filter(|segment| !segment.is_empty()).collect();
     match segments[..] {
         ["api", "health", ..]
+        | ["api", "jobs", _, _]
         | ["api", "logs", "batch"]
         | ["api", "metrics", "ingest", ..]
         | ["api", "spotify", "playing", ..]
@@ -95,6 +96,7 @@ mod tests {
             (Method::GET, "/api/rbms/health"),
             (Method::GET, "/api/rbms/version"),
             (Method::GET, "/api/lazy/health"),
+            (Method::POST, "/api/jobs/drive/evict-r2"),
             (Method::GET, "/api/iidx/files/avatars/a.webp"),
             (Method::POST, "/api/logs"),
             (Method::POST, "/api/logs/"),
@@ -115,6 +117,7 @@ mod tests {
             (Method::GET, "/api/healthy"),
             (Method::GET, "/api/rbms/players/a"),
             (Method::GET, "/api/luck/health"),
+            (Method::GET, "/api/jobs"),
             (Method::GET, "/api/blog/posts"),
             (Method::POST, "/api/auth/sign-out"),
         ] {

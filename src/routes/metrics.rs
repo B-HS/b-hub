@@ -7,6 +7,7 @@ use axum::{
     routing::{delete, get, post},
 };
 use chrono::TimeDelta;
+use futures_util::FutureExt;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -14,12 +15,13 @@ use serde_json::{Map, Value};
 use crate::{
     AppState,
     access::{Action, Stands, action, resource},
+    domain::Domain,
     error::{AppError, Result},
-    extract::{Id, Permitted, Reason, Scheduler, ValidJson, ValidQuery, bearer_token, header},
-    metrics::{
-        Archived, Device, LogFilter, LogRecord, Metrics, MetricsToken, NewMetricsToken, Point, Report, Scope, SeriesQuery, TokenSummary,
-    },
+    extract::{Id, Permitted, PreviousScheduler, Reason, ValidJson, ValidQuery, bearer_token, header},
+    jobs::{DAILY, Job, to_result},
+    metrics::{Device, LogFilter, LogRecord, MetricsToken, NewMetricsToken, Point, Report, Scope, SeriesQuery, TokenSummary},
     response::{Page, Success},
+    routes::jobs::run_for_previous_address,
     state::SharedMetrics,
     time::Timestamp,
 };
@@ -30,6 +32,16 @@ const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
 const MAX_BATCH_REPORTS: usize = 50;
 const DEFAULT_LIST_LIMIT: u32 = 50;
 const DEFAULT_SERIES_LIMIT: u32 = 500;
+
+pub const JOBS: [Job; 1] = [ARCHIVE];
+
+const ARCHIVE: Job = Job {
+    domain: Domain::Api,
+    name: "archive-metrics",
+    overdue_after: DAILY,
+    run: |state| async move { to_result(configured_metrics(&state)?.archive().await?) }.boxed(),
+    preview: |state| async move { to_result(configured_metrics(&state)?.preview_archive().await?) }.boxed(),
+};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -294,7 +306,6 @@ async fn revoke_token(Operator { metrics, .. }: Operator<action::Delete>, Id(id)
     Ok(Success(Revoked { revoked: true }))
 }
 
-async fn archive(_: Scheduler, State(metrics): State<Option<SharedMetrics>>) -> Result<Success<Archived>> {
-    let metrics: SharedMetrics = metrics.ok_or(AppError::ServiceNotConfigured)?;
-    Ok(Success(Metrics::archive(&metrics).await?))
+async fn archive(_: PreviousScheduler, State(state): State<AppState>) -> Result<Success<Value>> {
+    run_for_previous_address(&ARCHIVE, &state, &[]).await
 }

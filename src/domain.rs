@@ -57,7 +57,7 @@ impl Domain {
             "spotify" => Self::Spotify,
             "trender" => Self::Trender,
             "weather" => Self::Weather,
-            "admin" | "health" | "logs" | "me" | "metrics" => Self::Api,
+            "admin" | "health" | "jobs" | "logs" | "me" | "metrics" => Self::Api,
             _ => return None,
         })
     }
@@ -94,7 +94,7 @@ mod tests {
     use super::*;
 
     /// What applications may use. Everything else in `lib.rs` belongs to one part of the hub, or to another application.
-    const SHARED: [&str; 36] = [
+    const SHARED: &[&str] = &[
         "access",
         "api_token",
         "auth",
@@ -110,6 +110,7 @@ mod tests {
         "image_header",
         "image_type",
         "javascript",
+        "jobs",
         "like",
         "listing",
         "logs",
@@ -137,7 +138,7 @@ mod tests {
     /// Handlers that several applications add to their routes.
     const SHARED_ROUTES: &str = "crate::routes::site_auth";
     /// Where the applications are put together.
-    const ASSEMBLY: [&str; 4] = ["lib.rs", "config.rs", "state.rs", "routes/mod.rs"];
+    const ASSEMBLY: &[&str] = &["lib.rs", "config.rs", "state.rs", "routes/mod.rs", "routes/jobs.rs"];
 
     #[test]
     fn names_the_part_that_answers_a_path() {
@@ -253,7 +254,10 @@ mod tests {
         let words: BTreeSet<_> = word.find_iter(&code).map(|word| word.as_str()).collect();
         let statement = Regex::new(r"(?i)\b(?:from|join|into|update|table)\s+`?(\w+)").unwrap();
         let in_statements: BTreeSet<_> = statement.captures_iter(&code).map(|found| found.extract::<1>().1[0]).collect();
-        let change = Regex::new(&format!(r"(?i)\b(?:delete(?:\s+from)?|into|update|table)\s+`?{USERS}\b")).unwrap();
+        let change = Regex::new(&format!(
+            r"(?i)\b(?:(?:delete(?:\s+from)?|into|update|table)\s+`?{USERS}\b|set\s+`?{USERS}`?\.)"
+        ))
+        .unwrap();
         // Tests make the users that they need.
         let served = code.split("#[cfg(test)]\nmod tests").next().unwrap();
         let changes_users = !path.ends_with("tests.rs") && change.is_match(served);
@@ -293,7 +297,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let modules = captures(r"(?m)^(?:pub )?mod (\w+);", include_str!("lib.rs"));
         for shared in SHARED {
-            assert!(modules.contains(&shared), "{shared} is no module");
+            assert!(modules.contains(shared), "{shared} is no module");
         }
         let migrations = read_folder("database/migrations");
         let tables = captures(r"CREATE TABLE `(\w+)`", &migrations);
@@ -352,6 +356,7 @@ mod tests {
             r#"query!("SELECT * FROM rbms_score, trip_day")"#,
             r#"query!("UPDATE `domain_switch` SET mode = 'on'")"#,
             r#"query!("UPDATE user SET role = 'admin' WHERE id = ?")"#,
+            r#"query!("UPDATE rbms_score JOIN user ON TRUE SET user.role = 'admin'")"#,
             r#"query!("INSERT INTO `user` (id) VALUES (?)")"#,
             r#"query!("DELETE FROM user WHERE id = ?")"#,
             r#"query!("DELETE user FROM user JOIN rbms_score ON TRUE")"#,
