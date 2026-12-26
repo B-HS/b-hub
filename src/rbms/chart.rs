@@ -4,7 +4,10 @@ use super::{
     Rbms,
     error::{Code, Result},
 };
-use crate::{error::retry_locked, time::Timestamp};
+use crate::{
+    error::{is_duplicate, retry_locked},
+    time::Timestamp,
+};
 
 const MD5_LENGTH: usize = 32;
 const SHA256_LENGTH: usize = 64;
@@ -57,6 +60,15 @@ pub struct SeenChart<'a> {
 pub struct KnownChart {
     pub sha256: String,
     pub md5: Option<String>,
+}
+
+impl From<SeenChart<'_>> for KnownChart {
+    fn from(seen: SeenChart<'_>) -> Self {
+        Self {
+            sha256: seen.sha256.to_owned(),
+            md5: seen.md5.map(str::to_owned),
+        }
+    }
 }
 
 fn first_filled<'a>(stored: &'a str, seen: &'a str) -> &'a str {
@@ -122,19 +134,29 @@ impl Rbms {
         }
     }
 
-    /// Stores a chart that somebody has played. Of one that is there already, only what is empty is filled in.
+    /// Stores a chart that somebody has played. Of one that is there already, only what is empty is filled in. A MD5 that another chart
+    /// has is left out, because the game would send a run that is refused for that again and again.
     pub async fn ensure_chart(&self, seen: SeenChart<'_>) -> Result<KnownChart> {
         let hashes = ChartHashes {
             md5: None,
             sha256: Some(seen.sha256),
         };
-        let Some(stored) = self.find_chart(hashes).await? else {
-            self.insert_chart(seen).await?;
-            return Ok(KnownChart {
-                sha256: seen.sha256.to_owned(),
-                md5: seen.md5.map(str::to_owned),
-            });
-        };
+        let mut stored = self.find_chart(hashes).await?;
+        if stored.is_none() {
+            for new in [seen, SeenChart { md5: None, ..seen }] {
+                match self.insert_chart(new).await {
+                    Ok(()) => return Ok(new.into()),
+                    Err(error) if is_duplicate(&error) => {}
+                    Err(error) => return Err(error.into()),
+                }
+                // Somebody else was the first one to play it a moment ago, or another chart has the MD5.
+                stored = self.find_chart(hashes).await?;
+                if stored.is_some() {
+                    break;
+                }
+            }
+        }
+        let stored = stored.ok_or(sqlx::Error::RowNotFound)?;
         let md5 = stored
             .md5
             .as_deref()
@@ -143,36 +165,35 @@ impl Rbms {
             .or(stored.md5.as_deref());
         let (title, artist) = (first_filled(&stored.title, seen.title), first_filled(&stored.artist, seen.artist));
         let level = stored.level.or(seen.level);
-        if (md5, title, artist, level) != (stored.md5.as_deref(), &stored.title, &stored.artist, stored.level) {
-            retry_locked(async || {
-                sqlx::query!(
-                    "UPDATE rbms_chart SET md5 = ?, title = ?, artist = ?, level = ?, updated_at = ? WHERE sha256 = ?",
-                    md5,
-                    title,
-                    artist,
-                    level,
-                    Timestamp::now(),
-                    stored.sha256
-                )
-                .execute(&self.services.database)
-                .await
-            })
-            .await?;
+        let filled = SeenChart {
+            md5,
+            title,
+            artist,
+            level,
+            ..seen
+        };
+        if (md5, title, artist, level) == (stored.md5.as_deref(), &stored.title, &stored.artist, stored.level) {
+            return Ok(filled.into());
         }
-        Ok(KnownChart {
-            md5: md5.map(str::to_owned),
-            sha256: stored.sha256,
-        })
+        match self.fill_chart(filled).await {
+            Ok(()) => Ok(filled.into()),
+            Err(error) if is_duplicate(&error) => {
+                let filled = SeenChart {
+                    md5: stored.md5.as_deref(),
+                    ..filled
+                };
+                self.fill_chart(filled).await?;
+                Ok(filled.into())
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
-    /// Two players can be the first ones at the same time, so the later one replaces what the other one has just stored.
-    async fn insert_chart(&self, seen: SeenChart<'_>) -> Result<()> {
+    async fn insert_chart(&self, seen: SeenChart<'_>) -> sqlx::Result<()> {
         retry_locked(async || {
             sqlx::query!(
                 "INSERT INTO rbms_chart (sha256, md5, title, artist, level, mode, notes, lntype, extra)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}') AS new
-                 ON DUPLICATE KEY UPDATE md5 = new.md5, title = new.title, artist = new.artist, level = new.level, mode = new.mode,
-                     notes = new.notes, lntype = new.lntype, updated_at = ?",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}')",
                 seen.sha256,
                 seen.md5,
                 seen.title,
@@ -180,14 +201,31 @@ impl Rbms {
                 seen.level,
                 seen.mode,
                 seen.notes,
-                seen.lntype,
-                Timestamp::now()
+                seen.lntype
             )
             .execute(&self.services.database)
             .await
         })
-        .await?;
-        Ok(())
+        .await
+        .map(drop)
+    }
+
+    async fn fill_chart(&self, filled: SeenChart<'_>) -> sqlx::Result<()> {
+        retry_locked(async || {
+            sqlx::query!(
+                "UPDATE rbms_chart SET md5 = ?, title = ?, artist = ?, level = ?, updated_at = ? WHERE sha256 = ?",
+                filled.md5,
+                filled.title,
+                filled.artist,
+                filled.level,
+                Timestamp::now(),
+                filled.sha256
+            )
+            .execute(&self.services.database)
+            .await
+        })
+        .await
+        .map(drop)
     }
 
     /// Takes what is missing about a chart from the difficulty tables that come with the server.
