@@ -83,11 +83,15 @@ pub async fn migrate(database_url: &str, command: MigrationCommand, output: impl
     let mut connection = MySqlConnection::connect(database_url).await?;
     connection.execute(WAIT_FOR_TABLE).await?;
     take_turn(&mut connection).await?;
-    match command {
-        MigrationCommand::Apply => apply(&mut connection, output).await?,
-        MigrationCommand::Check => check(&mut connection, output).await?,
-        MigrationCommand::Baseline(version) => baseline(&mut connection, version, output).await?,
-    }
+    let result = match command {
+        MigrationCommand::Apply => apply(&mut connection, output).await,
+        MigrationCommand::Check => check(&mut connection, output).await,
+        MigrationCommand::Baseline(version) => baseline(&mut connection, version, output).await,
+    };
+    // The database notices a while after the end of a connection that its locks are free, and somebody may try again at once.
+    let released = connection.execute("DO RELEASE_ALL_LOCKS()").await;
+    result?;
+    released?;
     Ok(connection.close().await?)
 }
 
@@ -102,7 +106,8 @@ pub async fn unapplied_migrations(database: &MySqlPool) -> sqlx::Result<Vec<Stri
         .collect())
 }
 
-/// Keeps others from changing the structure until the connection ends. What they are doing would look like something that broke off.
+/// Keeps others from changing the structure until the locks of the connection are released. What they are doing would look like
+/// something that broke off.
 async fn take_turn(connection: &mut MySqlConnection) -> Result<()> {
     // Locks belong to the whole database server, which other databases of a hub may share.
     let taken: Option<i64> = query_scalar("SELECT GET_LOCK(CONCAT('migrate:', SHA2(DATABASE(), 224)), 0)")
@@ -406,10 +411,8 @@ mod tests {
     async fn refuses_a_baseline_that_the_tables_contradict() {
         let url = create_empty_database("migration_baseline").await;
         for version in [1, BASELINE + 100, 99_990_101_000_000] {
-            assert!(matches!(
-                run(&url, MigrationCommand::Baseline(version)).await.0,
-                Err(MigrationError::NotTheFirst(BASELINE))
-            ));
+            let (result, _) = run(&url, MigrationCommand::Baseline(version)).await;
+            assert!(matches!(result, Err(MigrationError::NotTheFirst(BASELINE))), "{result:?}");
         }
         assert!(matches!(
             run(&url, MigrationCommand::Baseline(BASELINE)).await.0,
