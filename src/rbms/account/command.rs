@@ -11,6 +11,7 @@ use super::{end_sessions, has_account_already, input::is_login_id, link::sign_ou
 use crate::{
     error::retry_locked,
     mask::{masked, printable},
+    rbms::ai,
     time::Timestamp,
 };
 
@@ -20,7 +21,8 @@ enum Change {
     /// Links an account that is linked to nobody, for somebody who does not know its password. Nobody else shall sign in with it
     /// either, but the game stays signed in.
     Link,
-    /// Takes an account from whom it is linked to, along with the password and everything that was signed in.
+    /// Takes an account from whom it is linked to, along with the password, the keys for AI services and everything that was
+    /// signed in.
     Move,
 }
 
@@ -49,7 +51,7 @@ pub async fn change_account_link(
         (Change::Link, Some(_)) => return Err("다른 hub 사용자에게 연결된 계정입니다. 옮기려면 move 를 쓰세요.".into()),
         (Change::Move, None) => return Err("아무에게도 연결되지 않은 계정입니다. 이으려면 link 를 쓰세요.".into()),
         (Change::Link, None) => "비밀번호를 비우고 웹의 로그인을 끊습니다. 게임의 로그인은 그대로 둡니다.",
-        (Change::Move, Some(_)) => "지금의 연결을 끊고, 비밀번호를 비우고, 모든 로그인을 끊습니다.",
+        (Change::Move, Some(_)) => "지금의 연결을 끊고, 비밀번호와 등록한 AI 키를 지우고, 모든 로그인을 끊습니다.",
     };
 
     writeln!(output, "게임 계정: {} ({})", printable(&account.name), account.login_id)?;
@@ -113,7 +115,8 @@ async fn link(database: &MySqlPool, account_id: &str, user_id: &str) -> sqlx::Re
     .await
 }
 
-/// Whoever has the account now may know its password and hold tokens for it, so neither may work afterwards.
+/// Whoever has the account now may know its password and hold tokens for it, so neither may work afterwards. The
+/// keys for AI services are paid for by whom the account is taken from.
 async fn take_over(database: &MySqlPool, account: &GameAccount, user_id: &str) -> sqlx::Result<bool> {
     retry_locked(async || {
         let mut transaction = database.begin().await?;
@@ -129,6 +132,7 @@ async fn take_over(database: &MySqlPool, account: &GameAccount, user_id: &str) -
         let is_moved = moved.execute(&mut *transaction).await?.rows_affected() > 0;
         if is_moved {
             sign_out_everywhere(&mut transaction, &account.id).await?;
+            ai::forget_all(&mut transaction, &account.id).await?;
         }
         transaction.commit().await?;
         Ok(is_moved)
@@ -147,6 +151,10 @@ mod tests {
     use super::*;
     use crate::rbms::{
         Caller, Code,
+        ai::{
+            Provider,
+            testing::{AiServer, Reply},
+        },
         testing::{FREE_PASSWORD, FREE_TOKEN, GameServer, OWNER_TOKEN, PASSWORD, Request},
     };
 
@@ -211,6 +219,39 @@ mod tests {
             server.send(&Request::get("/auth/me").session("hub-other")).await.body["id"],
             "owner"
         );
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_moved_account_starts_without_keys_for_ai_services() {
+        let server = AiServer::start("rbms_command_move_keys").await;
+        let (owner, other) = ("rbms-user-owner", "rbms-user-free");
+        for account_id in [owner, other] {
+            server.register(account_id, Provider::Openai, Some("gpt-a")).await;
+        }
+        server.stand_in.reply(Reply {
+            body: "{}".to_owned(),
+            delay: Duration::from_millis(500),
+            ..Reply::default()
+        });
+        // The answer about this key only comes when somebody else has the account.
+        let late = server.ai().register(owner, Provider::Anthropic, "made-up-key-of-before");
+        let moved = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            run(&server.game, ["move", "owner", "compare-user-other"], "y\n").await.0
+        };
+        let (late, moved) = tokio::join!(late, moved);
+        assert_eq!(moved, Ok(()));
+        assert_eq!(late.unwrap_err().code(), Code::Unauthorized);
+        assert_eq!(server.ai().credentials(owner).await.unwrap(), []);
+        assert_eq!(server.ai().credentials(other).await.unwrap().len(), 1);
+
+        server.stand_in.take_requests();
+        let models = Request::get("/fe/me/ai/credentials/openai/models").session("hub-other");
+        assert_eq!(server.game.send(&models).await.code(), "AI_CREDENTIAL_NOT_FOUND");
+        assert!(server.stand_in.take_requests().is_empty());
+        server.register(owner, Provider::Openai, None).await;
+        assert_eq!(server.ai().credentials(owner).await.unwrap().len(), 1);
         server.stop().await;
     }
 

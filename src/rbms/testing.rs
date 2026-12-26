@@ -12,6 +12,7 @@ use axum::{
 use reqwest::redirect::Policy;
 use serde_json::Value;
 use sqlx::{MySqlPool, raw_sql};
+use url::Url;
 
 use super::{Rbms, RbmsConfig, address, ticket};
 use crate::{config::AppConfigs, testing::TestServer};
@@ -90,6 +91,10 @@ impl Request {
         Self::new(Method::PUT, path)
     }
 
+    pub fn patch(path: &str) -> Self {
+        Self::new(Method::PATCH, path)
+    }
+
     pub fn delete(path: &str) -> Self {
         Self::new(Method::DELETE, path)
     }
@@ -151,20 +156,35 @@ impl GameServer {
             rules_version: Some("rules-1".to_owned()),
             ..ticket::tests::config("wss://match.example.test")
         };
-        Box::pin(Self::start_with(name, config)).await
+        Box::pin(Self::start_with(name, config, None)).await
+    }
+
+    /// Starts a server that finds something else in the place of all other services. It can keep keys for some of them.
+    pub async fn start_with_services(name: &str, stand_in: Url, ai_credential_keks: Option<String>) -> Self {
+        let config = RbmsConfig {
+            public_url: Some(PUBLIC_URL.parse().unwrap()),
+            ai_credential_kek_current: ai_credential_keks.as_ref().map(|_| "v1".to_owned()),
+            ai_credential_keks,
+            ..RbmsConfig::default()
+        };
+        Box::pin(Self::start_with(name, config, Some(stand_in))).await
     }
 
     /// Starts a server on which nothing is set up.
     pub async fn start_unconfigured(name: &str) -> Self {
-        Box::pin(Self::start_with(name, RbmsConfig::default())).await
+        Box::pin(Self::start_with(name, RbmsConfig::default(), None)).await
     }
 
-    async fn start_with(name: &str, rbms: RbmsConfig) -> Self {
+    async fn start_with(name: &str, rbms: RbmsConfig, stand_in: Option<Url>) -> Self {
         let apps = AppConfigs {
             rbms: Ok(rbms),
             ..AppConfigs::default()
         };
-        let server = TestServer::start_configured(name, |config| config.apps = apps).await;
+        let server = TestServer::start_configured(name, |config| {
+            config.apps = apps;
+            config.stand_in = stand_in.or(config.stand_in.take());
+        })
+        .await;
         server.switch("rbms", "on").await;
         raw_sql(SEED).execute(&server.database).await.unwrap();
         Self {

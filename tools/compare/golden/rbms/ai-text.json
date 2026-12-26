@@ -1,0 +1,17 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/service/domain/ai/ai-digest.ts"},
+    "cases": [
+        {"input":{"text":"","max":5},"output":{"cut":"","clean":"","fits":false}},
+        {"input":{"text":"   ","max":5},"output":{"cut":"","clean":"","fits":false}},
+        {"input":{"text":" ab ","max":5},"output":{"cut":"ab","clean":"ab","fits":true}},
+        {"input":{"text":"abcde","max":5},"output":{"cut":"abcde","clean":"abcde","fits":true}},
+        {"input":{"text":"abcdef","max":5},"output":{"cut":"abcde","clean":"abcde","fits":false}},
+        {"input":{"text":" 😀😀😀😀😀😀 ","max":5},"output":{"cut":"😀😀😀😀😀","clean":"😀😀😀😀😀","fits":false}},
+        {"input":{"text":"a\u0000b","max":5},"output":{"cut":"a\u0000b","clean":"ab","fits":false}},
+        {"input":{"text":"a\nb","max":5},"output":{"cut":"a\nb","clean":"ab","fits":false}},
+        {"input":{"text":"\u001f a ","max":5},"output":{"cut":"\u001f a","clean":"a","fits":false}},
+        {"input":{"text":"a","max":5},"output":{"cut":"a","clean":"a","fits":true}},
+        {"input":{"text":"한 글　","max":5},"output":{"cut":"한 글","clean":"한 글","fits":true}},
+        {"input":{"text":"ab    cd","max":5},"output":{"cut":"ab   ","clean":"ab   ","fits":false}}
+    ]
+}
