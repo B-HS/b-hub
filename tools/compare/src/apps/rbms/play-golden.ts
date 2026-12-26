@@ -82,7 +82,7 @@ const listsOf = (schema: string, body: unknown): Change[] =>
         return isRecord(value) ? [{ schema, path, value: Object.values(value) }] : []
     })
 
-const changesOf = (schema: string, body: unknown, values = VALUES): Change[] => [
+export const changesOf = (schema: string, body: unknown, values = VALUES): Change[] => [
     { schema, path: [], value: body },
     ...pathsOf(body).flatMap((path) => values.map((value) => ({ schema, path, ...value }))),
     ...listsOf(schema, body),
@@ -102,7 +102,7 @@ const applyChange = (body: unknown, { path, ...change }: Change): unknown => {
 const wholeBodies = new Map<string, unknown>()
 
 /** Which field of a body the original refuses first, or `null` if it accepts everything. */
-const defineInputs = (name: string, file: string, inputs: Change[]) =>
+export const defineInputs = (name: string, file: string, inputs: Change[]) =>
     defineGolden<Change>({
         name,
         file,

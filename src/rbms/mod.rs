@@ -32,7 +32,7 @@ mod table;
 #[cfg(test)]
 pub mod testing;
 mod ticket;
-mod trace;
+pub mod trace;
 mod training;
 
 use std::sync::Arc;

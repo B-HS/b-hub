@@ -33,11 +33,11 @@
 | S11a 기록으로 만드는 AI 기능 | `ai/record/`, `ai/table_progress` | `ai_record` |
 | S11b 판으로 만드는 AI 기능 | `ai/play/`, `ai/weakness_profile` | `ai_play` |
 | S8 폴더 | `folder` | `folder` |
-| S9 추적, 곡 패턴 | `trace` | `trace` |
+| S9 추적, 곡 패턴 | `trace/` | `trace` |
 | S10 공개 조회, 대시보드 | `browse`, `dashboard` | `browse`, `dashboard` |
 | S12 훈련곡 | `training` | `training` |
 
-뼈대와 S1~S7 은 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 8절, 코스와 단위는 9절, AI 는 10절에 있다.
+뼈대와 S1~S7, S9 는 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 8절, 코스와 단위는 9절, AI 는 10절, 추적과 곡 패턴은 11절에 있다.
 
 - 경로는 전체를 글자로 적는다. 비교 도구가 글자로 읽는다. 같은 자리의 매개변수는 이름이 같아야 서버가 시작한다: `{hash}`, `{playerId}`, `{courseHash}`, `{tableId}`, `{folderId}`, `{scoreId}`, `{id}`.
 - 표의 이름에서 게임 계정의 id 는 `account_id` 이고 `user_id` 는 hub 사용자의 id 다. 섞으면 외래 키가 없는 표는 조용히 틀린다.
@@ -342,3 +342,77 @@ let ai = self.ai.interpret(&feature, subject, &digest, move |output| refine(outp
 - 언어는 핸들러에서 추출기 `Language` 로 받는다. 쿠키 `NEXT_LOCALE`, `Accept-Language`, 한국어 순서다. 언어를 주소로 나눈 화면은 요청에 `Accept-Language` 를 직접 적어야 한다.
 - 한도는 답을 읽을 때 `Limit::AiFeature`, 부를 때 `Limit::AiFeatureRun` 이고 열쇠는 계정의 id 와 기능의 이름이다. 목표와 폴더를 저장하는 주소는 원본대로 `AiSettingWrite` 와 `FolderWrite` 를 쓴다. 본문의 상한은 `limits::body` 의 `AI`, `AI_RECORD_QUERY`, `AI_PRACTICE_FOLDER` 다.
 - 시험은 `ai::testing::AiServer` 로 한다. `register` 로 키를 넣고 `stand_in.reply_with` 로 공급자의 답을 정한다. 기능마다 `assert_original::<Recommendation>(&feature(language), language)` 로 지시문, 형식, 버전, 해시를 원본과 견준다. 11개 기능의 세 언어가 모두 `tools/compare/golden/rbms/ai-feature.json` 에 있다.
+
+## 11. 추적과 곡 패턴
+
+추적은 게임이 노트마다 어떻게 판정했는지를 적은 기록이고, 곡 패턴은 관리자가 올린 곡의 노트 배치다. **둘 다 어떤 주소로도 돌려주지 않는다.** 여기에서 계산한 수만 밖으로 나간다.
+
+| 주소 | 누가 | 하는 일 |
+| --- | --- | --- |
+| `POST /charts/{hash}/traces` | 게임 | 추적을 저장하고 분석한다. 새로 저장하면 201, 그 점수에 이미 있으면 본문과 관계없이 200 |
+| `GET`, `PUT /fe/me/traces/sharing` | 웹 | 라이벌에게 구간의 결과를 보일지. 처음에는 끈 상태다 |
+| `PUT /admin/chart-patterns/{md5}` | 스크립트 | 곡 패턴을 저장한다. 새 것은 201, 바뀌었거나 같으면 200 |
+| `GET /admin/chart-patterns/coverage` | 스크립트 | 내장된 난이도표의 곡 가운데 패턴이 있는 수와 없는 곡 |
+| `POST /admin/chart-patterns/recompute`, `/admin/traces/recompute` | 스크립트 | 옛 버전의 결과를 다시 계산한다. `{ limit, after }` 를 보내고 답의 `next_after` 를 다음 `after` 로 쓴다 |
+| `GET /admin/traces/usage` | 스크립트 | 추적의 양과 다시 계산할 분석의 수 |
+
+쓰는 곳이 없던 `GET /fe/me/traces/usage` 는 만들지 않았다.
+
+- 추적을 받는 순서는 토큰, 한도, 주소의 해시, 본문, 차단된 곡, 점수(남의 것이면 404), 이미 있는 추적, 점수와의 대조다. 게임은 4xx 를 받은 추적을 다시 보내지 않으므로 이 순서와 이유(`details.field`, `reason`)를 바꾸지 않는다.
+- 대조에는 허용 오차가 없다(`trace/check.rs`). 도달하지 못한 노트는 플레이어가 나간 판이면 POOR 로 세고 게이지가 비어 끝난 판이면 세지 않는다. POPN_9K 는 BAD 와 POOR 를 비교하지 않는다.
+- 게이지의 값은 f64 로 읽는다. f32 로 읽고 다시 쓰면 글자가 달라져 결과도 원본과 달라진다.
+- 저장하는 글자는 원본의 `JSON.stringify` 와 바이트까지 같다. 칸의 순서를 바꾸면 `byte_size` 와 패턴의 `content_hash` 가 달라진다. 압축한 바이트는 다를 수 있다.
+- **분석이 실패해도 추적은 남는다.** 답은 201 이고 `analysis` 가 `pending` 이다. 다음에 읽거나 다시 계산할 때 또 해 본다.
+- 읽을 수 없는 추적은 `rbms_play_analysis` 에 `pattern_join = 'failed'` 로 표시하고, 분석의 버전이 오를 때까지 건드리지 않는다.
+- 결과의 모양이나 계산을 바꾸면 `analysis/constants.rs` 의 버전을 올리고 위의 두 주소로 다시 계산한다. 패턴을 먼저, 추적을 나중에 한다.
+- 답의 `storage.level` 은 그 사람의 추적이 5,000개와 512 MiB 에 얼마나 가까운지다. 90% 부터 `near`, 넘으면 `over` 다.
+
+### 메모리
+
+| 것 | 한꺼번에 | 자리를 돌려주는 때 |
+| --- | --- | --- |
+| 추적의 본문 | 8 MiB(가장 큰 것 네 개) | 분석까지 끝났을 때 |
+| 패턴의 본문 | 8 MiB | 저장이 끝났을 때 |
+| 분석한 판의 목록 | 3개 | `AnalyzedPlays` 를 놓았을 때 |
+
+- 추적의 본문은 `receive_trace` 로 받는다. 한 계정에서 한 번에 하나씩 도착하고, 다음 것은 앞의 것이 다 올 때까지 3초를 기다린 뒤 503 을 받는다. 게임은 추적을 하나씩 보낸다.
+- 추적의 분석은 `Lane::Large` 라서 하나씩 돈다. 열은 정해진 길이를 넘는 순간 읽기를 멈춘다.
+- 친 게이지의 표본이 20,000개(약 2시간 45분)를 넘거나 요약의 글자가 1 MiB 를 넘으면 분석이 실패한 것으로 본다. 노트 64,000개인 판의 요약도 100 KB 를 넘지 않는다. 지어낸 추적 하나가 분석에 수백 MiB, 요약에 10 MiB 를 쓸 수 있고, 약점 프로필은 요약을 300개까지 함께 읽는다.
+- 목록 하나는 요약의 글자를 24 MiB 까지 읽고 나머지는 `stale` 로 센다.
+
+### 다음 묶음이 읽는 함수
+
+모두 `Rbms` 의 함수이고 형식은 `rbms::trace` 에 있다. 추적과 패턴의 표를 직접 읽지 않는다.
+
+| 함수 | 주는 것 | 쓰는 묶음 |
+| --- | --- | --- |
+| `recent_plays(account_id, limit)` | 최근의 판. 자동 연주는 뺀다 | S11b 보고서, 게이지 |
+| `plays_since(account_id, since, limit)` | 그 시각 뒤에 친 판 가운데 노트별 수치가 있는 것(7키) | S11b 약점 프로필, S11a 주간 요약 |
+| `plays_of_scores(account_id, score_ids)` | 점수마다의 판. 순서가 없다 | S11b 판정 습관, S12 |
+| `play_of_score(account_id, score_id)` | 점수 하나의 판 | S11b 코치, 비교 |
+| `best_play(account_id, chart_sha256, is_scratch_auto, except_score_id)` | 그 곡에서 EX 가 가장 높은 판 | S11b 비교 |
+| `rival_segments(account_id, rival_id, chart_sha256, is_scratch_auto)` | 라이벌의 구간별 결과. 서로 라이벌이고 상대가 공유를 켰을 때만 | S11b 비교 |
+| `plays_fingerprint(account_id, since)` | 저장한 프로필을 다시 써도 되는지 정하는 네 값 | S11b 약점 프로필 |
+| `trace_count(account_id, chart_sha256)` | 그 곡의 추적 수 | S12 삭제 |
+| `chart_features(md5s)` | 곡의 특징과 옛 버전인지. `tag_shares()` 가 태그마다의 비율이다 | S11a `chart_tags`, S12 |
+| `store_pattern(PreparedPattern::read(json)?, account_id)` | 패턴을 저장한다. `read` 는 `heavy::run` 에서 부른다 | S12 |
+
+- 판의 분석이 없거나 옛 버전이면 읽으면서 다시 계산한다. 한 번에 열 판까지이고 나머지는 `stale`, 분석할 수 없는 판은 `failed` 로 센다. 오류로 끝나지 않는다. 곡의 특징도 열 곡까지 다시 계산한다.
+- 다른 목록을 읽기 전에 앞의 `AnalyzedPlays` 를 놓는다. 여러 사람이 하나씩 들고 둘째를 기다리면 모두 503 이 된다.
+- 프로필의 표(`rbms_play_profile`)는 S11b 가 읽고 쓴다.
+
+### 원본과 다른 것
+
+| 것 | 이유 |
+| --- | --- |
+| DB 오류나 차례를 얻지 못해 분석하지 못한 추적은 실패로 표시하지 않는다 | 원본은 이때도 표시해 버전이 오를 때까지 다시 해 보지 않았다. 여기에는 원본에 없던 시간 제한이 있다 |
+| 게이지의 표본이나 요약이 너무 큰 추적은 저장만 하고 분석하지 않는다 | 위의 메모리 규칙. 게임이 만드는 추적은 여기에 닿지 않는다 |
+| 이름이 같은 칸이 두 번 있는 본문은 400 이다. 원본은 뒤의 값을 읽었다 | 게임은 이런 본문을 만들지 않는다 |
+| UTF-8 이 깨진 본문의 코드는 `VALIDATION_ERROR` 다. 원본은 `IR_TRACE_MISMATCH` 였고 둘 다 400 이다 | 본문을 읽는 방법이 앱 전체에서 같다 |
+| 한 계정의 추적은 한 번에 하나씩 받는다 | 위의 메모리 규칙 |
+| 너무 큰 추적(413)도 한도에 센다 | 게임은 2 MiB 를 넘는 추적을 보내지 않는다 |
+| `uploaded_by_account_id` 는 관리자에게 이어진 게임 계정이고 없으면 비어 있다 | 스크립트가 hub 의 토큰을 쓴다 |
+
+### 원본과 견준 자료
+
+골든의 정의는 `tools/compare/src/apps/rbms/trace-golden.ts`, 주소의 비교 항목은 `cases/trace.ts`, 표의 이름은 `trace-tables.ts` 다. 자료는 `trace-seed.sql`(원본)과 `trace-hub-seed.sql` 이고 사람은 `play-seed.sql` 의 것을 쓴다.

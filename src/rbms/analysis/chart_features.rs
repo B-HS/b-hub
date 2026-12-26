@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use strum::VariantArray;
+use strum::{EnumString, VariantArray};
 
 use super::{
     constants::{
@@ -26,8 +26,9 @@ use crate::javascript::number::round;
 const DENSITY_AVERAGE_FLOOR_DIVISOR: f64 = 4.0;
 
 /// How the ends of long notes are judged.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, EnumString, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum LongNoteKind {
     Ln,
     Cn,
