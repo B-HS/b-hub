@@ -53,7 +53,7 @@
 
 ### 로컬과 CI
 
-`compose.yml` 의 MySQL 은 처음 뜰 때 `database/migrations` 의 파일을 이름 순서로 실행해 `hub_schema` 를 만든다. `sqlx::query!` 를 컴파일할 때 이 DB 와 대조한다. 파일을 더했으면 다시 만든다.
+`compose.yml` 의 MySQL 은 `innodb-native-foreign-keys=ON` 으로 뜬다. CI 도 이 파일을 쓴다. 따로 띄울 때도 이 옵션을 준다. 외래 키를 InnoDB 가 확인하는지에 따라 잠금과 오류가 달라질 수 있다. 처음 뜰 때 `database/migrations` 의 파일을 이름 순서로 실행해 `hub_schema` 를 만든다. `sqlx::query!` 를 컴파일할 때 이 DB 와 대조한다. 파일을 더했으면 다시 만든다.
 
 ```bash
 docker compose up -d --wait --force-recreate mysql

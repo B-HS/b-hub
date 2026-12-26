@@ -5,7 +5,6 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use axum::{body::Bytes, http::header::ACCEPT, http::header::USER_AGENT};
 use reqwest::StatusCode;
 use serde::Serialize;
-use serde_json::Value;
 use strum::IntoStaticStr;
 use url::Url;
 
@@ -20,6 +19,11 @@ use crate::{
     heavy::{self, Busy, Lane},
     rbms::{
         Rbms,
+        course::{
+            catalog::{self, GroupPlan},
+            table::{TableSource, read_table},
+        },
+        dan::award_for_courses,
         error::{RbmsError, Result},
     },
     time::Timestamp,
@@ -88,41 +92,8 @@ pub struct TableRefreshReport {
     pub added: Option<usize>,
     pub removed: Option<usize>,
     pub releveled: Option<usize>,
-    pub courses: Option<CoursePlan>,
-    /// How many dans players got for results that they had already.
-    pub awarded: Option<usize>,
-}
-
-/// The courses that a table lists, for registering them.
-#[allow(dead_code, reason = "bundle S4 reads these")]
-pub struct TableCourses<'a> {
-    pub source: &'static RemoteTable,
-    /// The list as its maker wrote it.
-    pub courses: Option<&'a Value>,
-    /// Name the charts for which a course has no title.
-    pub entries: &'a [TableEntry],
-    pub header_sha256: &'a str,
-    pub data_sha256: &'a str,
-    pub data_url: &'a str,
-    pub fetched_at: i64,
-}
-
-/// What registering the courses of a table changes.
-#[derive(Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CoursePlan {
-    pub id: String,
-    pub inserted: usize,
-    pub changed: usize,
-    pub unchanged: usize,
-    pub deactivated: usize,
-    pub dan_courses: usize,
-    pub new_dan_hashes: Vec<String>,
-}
-
-pub struct CourseSync {
-    pub plan: CoursePlan,
-    /// Missing if no course became one that dans are earned with.
+    pub courses: Option<GroupPlan>,
+    /// How many dans players got for results that they had already. Missing if no course began to earn one.
     pub awarded: Option<usize>,
 }
 
@@ -421,22 +392,12 @@ impl Rbms {
         report: TableRefreshReport,
         options: RefreshOptions,
     ) -> TableRefreshReport {
-        let courses = TableCourses {
-            source,
-            courses: table.header.course.as_ref(),
-            entries: &table.entries,
-            header_sha256: &table.header_sha256,
-            data_sha256: &table.data_sha256,
-            data_url: table.data_url.as_str(),
-            fetched_at,
-        };
-        match self.sync_table_courses(&courses, options.is_preview).await {
-            Ok(Some(sync)) => TableRefreshReport {
-                courses: Some(sync.plan),
-                awarded: sync.awarded,
+        match self.sync_table_courses(source, table, fetched_at, options.is_preview).await {
+            Ok((plan, awarded)) => TableRefreshReport {
+                courses: Some(plan),
+                awarded,
                 ..report
             },
-            Ok(None) => report,
             Err(error) => {
                 tracing::error!(table = source.id, ?error, "registering the courses of a difficulty table failed");
                 TableRefreshReport {
@@ -447,12 +408,50 @@ impl Rbms {
         }
     }
 
-    /// Registers the courses that a table lists and gives players the dans that they have earned with new ones. Until bundle S4 is
-    /// connected here, nothing happens.
-    #[allow(clippy::unused_async, clippy::unused_self, reason = "bundle S4 reads the database here")]
-    async fn sync_table_courses(&self, _courses: &TableCourses<'_>, _is_preview: bool) -> Result<Option<CourseSync>> {
-        Ok(None)
+    /// Registers the courses that a table lists, and gives players the dans that they have earned with those that are new. Returns what
+    /// has changed, and how many dans were given if there could be any.
+    async fn sync_table_courses(
+        &self,
+        source: &'static RemoteTable,
+        table: &Downloaded,
+        fetched_at: i64,
+        is_preview: bool,
+    ) -> Result<(GroupPlan, Option<usize>)> {
+        let database = &self.services.database;
+        let list = TableSource {
+            id: source.id,
+            name: source.name,
+            source_name: source.source_name,
+            maker: source.maker,
+            page_url: source.page_url,
+            header_url: source.header_url,
+            data_url: table.data_url.as_str(),
+            header_sha256: &table.header_sha256,
+            data_sha256: &table.data_sha256,
+            fetched_at,
+            keys: source.keys,
+            position: source.group_position,
+        };
+        let titles = table.entries.iter().map(|entry| (entry.md5.as_str(), entry.title.as_str()));
+        let courses = read_table(&list, table.header.course.as_ref(), titles);
+        let plan = only(catalog::plan(database, &courses).await?)?;
+        if is_preview || !plan.has_changes() {
+            return Ok((plan, None));
+        }
+        let plan = only(catalog::store(database, &courses).await?)?;
+        if plan.new_dan_hashes.is_empty() {
+            return Ok((plan, None));
+        }
+        let totals = award_for_courses(database, &plan.new_dan_hashes, false).await?;
+        Ok((plan, Some(totals.awarded + totals.awarded_assisted)))
     }
+}
+
+/// The courses of a table are one group.
+fn only(mut plans: Vec<GroupPlan>) -> Result<GroupPlan> {
+    plans
+        .pop()
+        .ok_or_else(|| RbmsError::internal("the courses of the table are in no group"))
 }
 
 /// Does something as soon as it is its turn. Nobody waits for a refresh and the next one is a day away, so this is more patient than what

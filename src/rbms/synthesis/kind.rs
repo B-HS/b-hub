@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn trains_keys_like_the_original() {
-        for (input, output) in golden::cases(include_str!("golden/training-kinds.json")) {
+        for (input, output) in golden::cases(include_str!("../../../tools/compare/golden/rbms/training-kinds.json")) {
             assert_eq!(json!(kinds_of_key(input.as_str().unwrap())), output, "{input}");
         }
     }

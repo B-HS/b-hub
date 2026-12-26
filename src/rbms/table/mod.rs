@@ -2,6 +2,7 @@
 //! and the one of the charts that are excluded.
 
 mod blocked;
+mod command;
 mod copy;
 mod published;
 mod refresh;
@@ -30,8 +31,8 @@ use blocked::BlockedVersion;
 use copy::CopyVersion;
 use published::{REMOTE_TABLES, RemoteTable};
 
-#[allow(unused_imports, reason = "the scheduled job that starts this is not connected yet")]
-pub use refresh::{CoursePlan, CourseSync, Outcome, Reason, RefreshOptions, TableCourses, TableRefreshReport};
+pub use command::copy_large_changes;
+pub use refresh::{RefreshOptions, TableRefreshReport};
 pub use registered::TableInput;
 #[allow(unused_imports, reason = "the routes of other bundles name these")]
 pub use view::{TableDetail, TableRecord, TableRecords, TableSummary};

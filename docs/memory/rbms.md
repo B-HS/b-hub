@@ -137,7 +137,7 @@
 
 | 것 | 한꺼번에 | 자리를 돌려주는 때 |
 | --- | --- | --- |
-| 점수의 본문 | 4 MiB | 저장이 끝났을 때 |
+| 점수와 코스의 본문 | 4 MiB | 저장이 끝났을 때 |
 | 설정의 본문 | 4 MiB | 답을 만들었을 때 |
 | 리플레이의 본문 | 32 MiB | 저장이 끝났을 때 |
 | `GET /replays/{id}` 의 답 | 4개 | 답을 다 보냈을 때 |
@@ -182,7 +182,7 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 
 `hub-owner`, `hub-owner-stale`(로그인한 지 이틀), `hub-admin`, `hub-other`(게임 계정이 없다)는 hub 로 로그인한 세션의 쿠키이고, 같은 글자가 hub 의 API 토큰이기도 하다. 게임 비밀번호로 만든 세션은 `server.sign_in("rbms-user-owner")` 로 얻는다.
 
-원본의 함수에서 뽑은 결과는 `tools/compare/golden/rbms` 에 있다. 정의는 `tools/compare/src/apps/rbms` 의 `account-golden.ts` 와 `play-golden.ts` 이고 `tools/compare` 에서 `bun run golden rbms` 로 다시 뽑는다.
+원본의 함수에서 뽑은 결과는 `tools/compare/golden/rbms` 에 있다. 정의는 `tools/compare/src/apps/rbms` 의 `*-golden.ts` 이고 `golden.ts` 가 모두 잇는다. `tools/compare` 에서 `bun run golden rbms` 로 다시 뽑는다.
 
 점수, 리플레이, 설정, 라이벌, 관리 주소를 원본과 나란히 견주는 항목은 `cases/play.ts` 다. 시드는 `play-seed.sql`(원본)과 `play-hub-seed.sql`(hub), 표의 이름은 `play-tables.ts` 에 있다. 게임이 보내는 파일은 `src/routes/rbms/play/tests.rs` 가 원본의 답과 함께 확인한다.
 
@@ -228,12 +228,12 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 - 마지막 결과는 `rbms_table_snapshot.last_outcome` 에 `rejected:shrank` 처럼 남는다.
 - 계산 자리가 차 있으면 자리마다 여덟 번(약 24초)까지 다시 기다린다. 그래도 없으면 `failed:unexpected_error` 로 남는다. 이 시험은 다른 시험의 자리를 막아서 따로 돌린다: `cargo test --lib -- --ignored --exact rbms::table::refresh::tests::copies_a_table_although_others_are_busy`. DB 오류로 멈춘 때는 원본처럼 남기지 않는다.
 - `allows_large_changes` 는 마지막 두 거절만 넘긴다. 사람이 표를 본 뒤에 쓴다.
-- 표의 코스를 등록하고 단위를 주는 일은 `sync_table_courses`(`src/rbms/table/refresh.rs`)에 S4 의 함수를 이어야 돈다.
+- 코스와 단위까지 이은 방법, 정기 작업, 크게 바뀐 표를 받아들이는 명령은 11절에 있다.
 
 ### 실력 수치
 
 - 저장하지 않고 읽을 때마다 계산한다. 공식은 `src/rbms/rating/formula.rs` 다. 반올림하는 횟수와 순서까지 원본과 같아야 소수 둘째 자리가 맞는다.
-- 모두의 수치(`rank_points`)만 60초 두고 함께 온 요청은 한 번만 계산한다. 점수를 저장한 쪽은 커밋한 뒤에 `forget_rank_points` 를 부른다. 그때 이미 돌고 있던 계산의 결과는 그 뒤에 묻는 사람에게 주지 않는다. 한 사람의 수치는 늘 새로 계산한다.
+- 모두의 수치(`rank_points`)만 60초 두고 함께 온 요청은 한 번만 계산한다. 점수를 저장한 쪽은 커밋한 뒤에 `forget_rank_points` 를 부른다. 순위에 드는 판이면 최고 기록이 아니어도 부른다. 램프가 낮아도 점수가 높으면 수치가 바뀌기 때문이다. 그때 이미 돌고 있던 계산의 결과는 그 뒤에 묻는 사람에게 주지 않는다. 한 사람의 수치는 늘 새로 계산한다.
 - **`rating_folders` 의 답을 저장하지 않는다.** 게임이 목록의 시각과 내용을 따로 읽어, 어긋나면 옛 내용을 계속 쓴다.
 - 공식을 바꾸면 `FORMULA_VERSION` 을 올린다. 올리지 않으면 게임이 폴더를 다시 받지 않는다.
 
@@ -342,3 +342,42 @@ let ai = self.ai.interpret(&feature, subject, &digest, move |output| refine(outp
 - 언어는 핸들러에서 추출기 `Language` 로 받는다. 쿠키 `NEXT_LOCALE`, `Accept-Language`, 한국어 순서다. 언어를 주소로 나눈 화면은 요청에 `Accept-Language` 를 직접 적어야 한다.
 - 한도는 답을 읽을 때 `Limit::AiFeature`, 부를 때 `Limit::AiFeatureRun` 이고 열쇠는 계정의 id 와 기능의 이름이다. 목표와 폴더를 저장하는 주소는 원본대로 `AiSettingWrite` 와 `FolderWrite` 를 쓴다. 본문의 상한은 `limits::body` 의 `AI`, `AI_RECORD_QUERY`, `AI_PRACTICE_FOLDER` 다.
 - 시험은 `ai::testing::AiServer` 로 한다. `register` 로 키를 넣고 `stand_in.reply_with` 로 공급자의 답을 정한다. 기능마다 `assert_original::<Recommendation>(&feature(language), language)` 로 지시문, 형식, 버전, 해시를 원본과 견준다. 11개 기능의 세 언어가 모두 `tools/compare/golden/rbms/ai-feature.json` 에 있다.
+
+## 11. 묶음을 이은 자리
+
+### 표의 갱신에서 단위까지
+
+`refresh_tables` 는 표마다 이 순서로 한다. 원본과 같다.
+
+1. 표를 받아 견주고 사본을 저장한다. 거절하거나 실패했으면 여기서 끝난다. 다른 서버가 먼저 저장한 때도 같다.
+2. `course::table::read_table` 로 머리의 코스를 읽고 `catalog::plan` 으로 바뀔 것을 센다. 표가 그대로여도 한다. 앞에서 코스만 실패한 것을 이때 다시 한다.
+3. 바뀔 것이 있으면 `catalog::store` 로 저장한다. 미리 보기는 2번에서 멈춘다.
+4. 새로 단위를 주게 된 코스가 있으면 `dan::award_for_courses` 로 전에 친 판을 판정한다. 그런 코스가 없으면 답의 `awarded` 는 0 이 아니라 `null` 이다.
+
+2번부터 실패하면 표의 결과는 그대로 두고 `reason` 만 `course_sync_failed` 가 된다. 코스를 저장한 뒤 4번에서 실패하면 다음 갱신은 그 코스를 새것으로 보지 않는다. `/hub rbms-dans` 로 다시 준다.
+
+### 정기 작업과 명령
+
+`rbms/refresh-tables` 가 매일 15:00 UTC 에 돈다. 조회 제한이 긴 `app_databases.jobs` 의 접속을 쓴다. 표 하나가 실패해도 작업은 성공이고, 표마다의 결과가 `job_run.result` 의 `tables` 에 있다. 모든 표를 보지도 못한 때(DB 오류)만 실패다. 원본의 cron 도 이렇게 답했다. 그래서 **계속 실패하는 표는 `JOB_OVERDUE` 로 알려지지 않는다.** 서버의 기록에 `a difficulty table was not copied` 가 `error` 로 남는다.
+
+크게 바뀐 표는 저절로 받아들이지 않는다. 사람이 표를 본 뒤 서버에서 받아들인다.
+
+```bash
+/hub rbms-tables --check                  # 날마다의 갱신이 하게 될 일을 보인다. 아무것도 바꾸지 않는다
+/hub rbms-tables --accept-large-changes   # 줄거나 많이 바뀐 표도 저장한다
+```
+
+표마다 결과와 수를 한 줄로 보인다. 받지 못한 표가 있으면 실패로 끝난다. 거절된 표는 `--accept-large-changes` 에서만 실패다.
+
+### 점수와 코스가 함께 쓰는 것
+
+코스의 램프, 게이지, 배치, 판정 수, 순위의 비교, 표지와 순위 대상, 빌드 확인, 감사 기록, 답의 모양은 모두 `score` 의 것이다. 코스에만 있는 것은 게이지의 계산 방식(`CourseGauge`)과 곡마다의 사실(`StagePlay`)이다.
+
+- 코스의 `extra` 도 `Extra` 로 받는다. 서버가 찾은 `flags`, `scratch_auto`, `assist`, `ranked_without_assist` 는 글자 뒤에 이어 적는다(`Extra::add`). 게임이 같은 이름을 보냈으면 이름이 두 번 나오고, MySQL 은 뒤의 것을 남긴다. 그래서 서버의 값이 이긴다.
+- 너무 큰 본문(413)은 코스에서만 거절로 적는다. 원본이 그렇다. 자리가 없어 돌려보낸 것(503)은 적지 않는다.
+- 256KB 본문 150개를 한꺼번에 보냈을 때의 최고 메모리는 `extra` 가 큰 본문에서 1,567 MiB 에서 109 MiB 로, 빈 곡으로 채운 본문에서 430 MiB 에서 135 MiB 로 줄었다. 앞은 모두 201, 뒤는 모두 400 이다(macOS, `opt-level = 1`, 2026-12-26). 메모리를 제한한 Linux 에서는 재지 않았다.
+- 개수에 상한이 있는 목록은 `deserialize_few`, `deserialize_few_objects` 로 받는다. 상한보다 하나까지만 남기고 나머지는 읽고 버린다. 답의 코드와 `field` 는 다 남길 때와 같다.
+
+### 원본과 견준 자료
+
+`cases/refresh.ts` 가 갱신, 코스 등록, 단위를 원본의 cron 과 견준다. 갱신 전에 친 판 여섯 가운데 둘이 단위를 얻고, 원본이 둘을 주지 않으면 비교가 오류로 멈춘다. 모든 묶음은 `tools/compare/src/apps/rbms/app.ts` 가 잇는다. 묶음마다 시드가 다르다.

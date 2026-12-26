@@ -29,6 +29,11 @@
 | `DELETE /api/drive/admin/assets/:assetId` | admin |
 | `DELETE /api/drive/assets/:assetId` | 로그인 |
 | `DELETE /api/drive/folders/:folderId` | 로그인 |
+| `DELETE /api/iidx/account/link` | 로그인 |
+| `DELETE /api/iidx/blocks/:handle` | 로그인 |
+| `DELETE /api/iidx/board/comments/:id` | 로그인 |
+| `DELETE /api/iidx/board/posts/:id` | 로그인 |
+| `DELETE /api/iidx/profiles/:handle/follow` | 로그인 |
 | `DELETE /api/logs/:id/resolve` | admin, operator |
 | `DELETE /api/logs/device-keys/:id` | admin, operator |
 | `DELETE /api/mail/accounts/:accountId` | 로그인 |
@@ -36,12 +41,28 @@
 | `DELETE /api/mail/drafts/:id` | 로그인 |
 | `DELETE /api/mail/uploads/:uploadId` | 로그인 |
 | `DELETE /api/metrics/tokens/:id` | admin, operator |
+| `DELETE /api/rbms/auth/token/current` | 로그인 |
+| `DELETE /api/rbms/fe/account/link` | 로그인 |
+| `DELETE /api/rbms/fe/me/ai/credentials/:provider` | 로그인 |
+| `DELETE /api/rbms/fe/tokens/:tokenId` | 로그인 |
 | `DELETE /api/resume/:id` | 로그인 |
 | `DELETE /api/resume/admin/:id` | admin |
 | `DELETE /api/spotify/accounts/:accountId` | 로그인 |
 | `DELETE /api/spotify/admin/keys/:id` | admin |
 | `DELETE /api/spotify/keys/:id` | 로그인 |
 | `DELETE /api/spotify/widget-tokens/:id` | 로그인 |
+| `DELETE /api/trip/admin/users/:userId/ban` | admin |
+| `DELETE /api/trip/ai/keys/:provider` | 로그인 |
+| `DELETE /api/trip/comments/:id` | 로그인 |
+| `DELETE /api/trip/developer-tokens/:id` | 로그인 |
+| `DELETE /api/trip/me/blocks/:userId` | 로그인 |
+| `DELETE /api/trip/posts/:id` | 로그인 |
+| `DELETE /api/trip/trips/:id` | 로그인 |
+| `DELETE /api/trip/trips/:id/days/:dayId` | 로그인 |
+| `DELETE /api/trip/trips/:id/days/:dayId/checks` | 로그인 |
+| `DELETE /api/trip/trips/:id/invites/:inviteId` | 로그인 |
+| `DELETE /api/trip/trips/:id/members/:userId` | 로그인 |
+| `DELETE /api/trip/v1/trips/:id` | 키·토큰 |
 | `DELETE /api/weather/admin/cache` | admin, operator |
 | `DELETE /api/weather/admin/keys/:id` | admin, operator |
 | `DELETE /api/weather/keys/:id` | 로그인 |
@@ -180,11 +201,41 @@
 | `GET /api/drive/usage` | 로그인 |
 | `GET /api/health` | 공개 |
 | `GET /api/health/ready` | 공개 |
+| `GET /api/iidx/account` | 로그인 |
+| `GET /api/iidx/auth/callback` | 공개 |
+| `GET /api/iidx/auth/get-session` | 공개 |
+| `GET /api/iidx/auth/start` | 공개 |
+| `GET /api/iidx/blocks` | 로그인 |
+| `GET /api/iidx/board/mine` | 로그인 |
+| `GET /api/iidx/board/posts` | 공개 |
+| `GET /api/iidx/board/posts/:id` | 공개 |
+| `GET /api/iidx/board/posts/:id/comments` | 공개 |
+| `GET /api/iidx/catalog` | 공개 |
+| `GET /api/iidx/catalog/state` | 공개 |
+| `GET /api/iidx/extension/session` | 공개 |
+| `GET /api/iidx/files/*` | 공개 |
+| `GET /api/iidx/import/status` | 로그인 |
+| `GET /api/iidx/preferences/display` | 로그인 |
+| `GET /api/iidx/profiles/:handle` | 공개 |
+| `GET /api/iidx/profiles/:handle/records` | 공개 |
+| `GET /api/iidx/profiles/me` | 로그인 |
+| `GET /api/iidx/records` | 로그인 |
+| `GET /api/iidx/sitemap` | 공개 |
+| `GET /api/iidx/users` | 공개 |
+| `GET /api/jobs` | admin, operator |
+| `GET /api/lazy/auth/github` | 공개 |
+| `GET /api/lazy/auth/github/callback` | 공개 |
+| `GET /api/lazy/catalog` | 공개 |
+| `GET /api/lazy/health` | 공개 |
+| `GET /api/lazy/profile` | 로그인 |
 | `GET /api/logs` | admin, operator |
 | `GET /api/logs/:id` | admin, operator |
 | `GET /api/logs/device-keys` | admin, operator |
 | `GET /api/logs/purge` | 키·토큰 |
 | `GET /api/logs/stats` | admin, operator |
+| `GET /api/luck/episodes` | 공개 |
+| `GET /api/luck/results/:episode` | 공개 |
+| `GET /api/luck/results/latest` | 공개 |
 | `GET /api/mail/accounts` | 로그인 |
 | `GET /api/mail/accounts/:accountId` | 로그인 |
 | `GET /api/mail/accounts/connect/google` | 로그인 |
@@ -212,6 +263,43 @@
 | `GET /api/metrics/logs` | admin, operator |
 | `GET /api/metrics/series` | admin, operator |
 | `GET /api/metrics/tokens` | admin, operator |
+| `GET /api/rbms/admin/ai/limits` | admin |
+| `GET /api/rbms/admin/builds` | admin |
+| `GET /api/rbms/admin/chart-blocklist` | admin |
+| `GET /api/rbms/auth/callback` | 공개 |
+| `GET /api/rbms/auth/get-session` | 공개 |
+| `GET /api/rbms/auth/me` | 로그인 |
+| `GET /api/rbms/auth/start` | 공개 |
+| `GET /api/rbms/charts/:hash/best` | 공개 |
+| `GET /api/rbms/charts/:hash/ranking` | 공개 |
+| `GET /api/rbms/charts/:hash/replays` | 공개 |
+| `GET /api/rbms/courses/:courseHash` | 공개 |
+| `GET /api/rbms/courses/:courseHash/ranking` | 공개 |
+| `GET /api/rbms/fe/account` | 로그인 |
+| `GET /api/rbms/fe/courses` | 공개 |
+| `GET /api/rbms/fe/courses/:courseHash/catalog` | 공개 |
+| `GET /api/rbms/fe/me/ai/credentials` | 로그인 |
+| `GET /api/rbms/fe/me/ai/credentials/:provider/models` | 로그인 |
+| `GET /api/rbms/fe/me/ai/settings` | 로그인 |
+| `GET /api/rbms/fe/me/ai/usage` | 로그인 |
+| `GET /api/rbms/fe/me/dans` | 로그인 |
+| `GET /api/rbms/fe/me/settings` | 로그인 |
+| `GET /api/rbms/fe/tables` | 공개 |
+| `GET /api/rbms/fe/tables/:tableId` | 공개 |
+| `GET /api/rbms/fe/tables/:tableId/records` | 로그인 |
+| `GET /api/rbms/fe/tokens` | 로그인 |
+| `GET /api/rbms/health` | 공개 |
+| `GET /api/rbms/players/:playerId` | 공개 |
+| `GET /api/rbms/players/:playerId/rival-overtakes` | 본인 |
+| `GET /api/rbms/players/:playerId/rivals` | 공개 |
+| `GET /api/rbms/players/:playerId/scores` | 공개 |
+| `GET /api/rbms/players/:playerId/settings/:name` | 본인 |
+| `GET /api/rbms/replays/:id` | 공개 |
+| `GET /api/rbms/tables` | 공개 |
+| `GET /api/rbms/tables/:tableId` | 공개 |
+| `GET /api/rbms/tables/:tableId/data.json` | 공개 |
+| `GET /api/rbms/tables/:tableId/header.json` | 공개 |
+| `GET /api/rbms/version` | 공개 |
 | `GET /api/resume` | 로그인 |
 | `GET /api/resume/:id` | 로그인 |
 | `GET /api/resume/admin` | admin |
@@ -231,6 +319,42 @@
 | `GET /api/spotify/playing/:token/widget` | 공개 |
 | `GET /api/spotify/playlists` | 로그인 |
 | `GET /api/spotify/widget-tokens` | 로그인 |
+| `GET /api/trip/admin/reports` | admin |
+| `GET /api/trip/ai/conversations/:id` | 로그인 |
+| `GET /api/trip/ai/keys` | 로그인 |
+| `GET /api/trip/ai/models` | 로그인 |
+| `GET /api/trip/auth/get-session` | 공개 |
+| `GET /api/trip/auth/start` | 공개 |
+| `GET /api/trip/boards` | 공개 |
+| `GET /api/trip/boards/:key` | 공개 |
+| `GET /api/trip/capabilities` | 공개 |
+| `GET /api/trip/developer-tokens` | 로그인 |
+| `GET /api/trip/explore` | 공개 |
+| `GET /api/trip/home` | 공개 |
+| `GET /api/trip/me/blocks` | 로그인 |
+| `GET /api/trip/me/invites/waiting` | 로그인 |
+| `GET /api/trip/me/profile` | 로그인 |
+| `GET /api/trip/posts` | 공개 |
+| `GET /api/trip/posts/:id` | 공개 |
+| `GET /api/trip/posts/:id/comments` | 공개 |
+| `GET /api/trip/posts/:id/like` | 공개 |
+| `GET /api/trip/profiles/:username` | 공개 |
+| `GET /api/trip/profiles/:username/liked-trips` | 공개 |
+| `GET /api/trip/profiles/:username/posts` | 공개 |
+| `GET /api/trip/profiles/:username/trips` | 공개 |
+| `GET /api/trip/shared/:slug` | 공개 |
+| `GET /api/trip/sitemap` | 공개 |
+| `GET /api/trip/trips` | 로그인 |
+| `GET /api/trip/trips/:id` | 로그인 |
+| `GET /api/trip/trips/:id/like` | 공개 |
+| `GET /api/trip/trips/:id/members` | 로그인 |
+| `GET /api/trip/trips/:id/template` | 로그인 |
+| `GET /api/trip/trips/:id/user-state` | 로그인 |
+| `GET /api/trip/trips/favorites` | 로그인 |
+| `GET /api/trip/v1/openapi.json` | 공개 |
+| `GET /api/trip/v1/token` | 키·토큰 |
+| `GET /api/trip/v1/trips` | 키·토큰 |
+| `GET /api/trip/v1/trips/:id` | 키·토큰 |
 | `GET /api/weather/admin/cache` | admin, operator |
 | `GET /api/weather/admin/keys` | admin, operator |
 | `GET /api/weather/admin/logs` | admin, operator |
@@ -248,7 +372,6 @@
 | `GET /caldav/:token/default` | 공개 |
 | `GET /caldav/:token/default/` | 공개 |
 | `GET /caldav/:token/default/:uid` | 공개 |
-| `GET /docs` | 공개 |
 | `GET /favicon.ico` | 공개 |
 | `GET /manage` | 로그인 |
 | `GET /manage/ai/providers` | 로그인 |
@@ -295,16 +418,24 @@
 | `PATCH /api/calendar/subscription` | 로그인 |
 | `PATCH /api/drive/assets/:assetId` | 로그인 |
 | `PATCH /api/drive/folders/:folderId` | 로그인 |
+| `PATCH /api/iidx/board/posts/:id` | 로그인 |
+| `PATCH /api/iidx/preferences/display` | 로그인 |
+| `PATCH /api/iidx/profiles/me` | 로그인 |
+| `PATCH /api/iidx/records` | 로그인 |
 | `PATCH /api/logs/:id/resolve` | admin, operator |
 | `PATCH /api/mail/accounts/:accountId` | 로그인 |
 | `PATCH /api/mail/accounts/:accountId/connection` | 로그인 |
 | `PATCH /api/mail/admin/accounts/:id` | admin |
+| `PATCH /api/rbms/fe/me/ai/credentials/:provider` | 로그인 |
 | `PATCH /api/resume/:id` | 로그인 |
 | `PATCH /api/resume/admin/:id` | admin |
 | `PATCH /api/resume/web` | admin |
 | `PATCH /api/spotify/accounts/:accountId` | 로그인 |
 | `PATCH /api/spotify/admin/widget-tokens/:id` | admin |
 | `PATCH /api/spotify/widget-tokens/:id/active` | 로그인 |
+| `PATCH /api/trip/me/profile` | 로그인 |
+| `PATCH /api/trip/posts/:id` | 로그인 |
+| `PATCH /api/trip/trips/:id/members/:userId` | 로그인 |
 | `PATCH /api/weather/keys/:id/limit` | admin, operator |
 | `POST /admin/ai/providers/:id/delete` | admin |
 | `POST /admin/ai/providers/:id/status` | admin |
@@ -416,6 +547,18 @@
 | `POST /api/drive/lifecycle/clean-uploads` | 키·토큰 |
 | `POST /api/drive/lifecycle/evict-local` | 키·토큰 |
 | `POST /api/drive/lifecycle/evict-r2` | 키·토큰 |
+| `POST /api/iidx/account` | 로그인 |
+| `POST /api/iidx/account/link` | 로그인 |
+| `POST /api/iidx/auth/sign-in/email` | 공개 |
+| `POST /api/iidx/auth/sign-out` | 공개 |
+| `POST /api/iidx/auth/sign-up/email` | 공개 |
+| `POST /api/iidx/board/posts` | 로그인 |
+| `POST /api/iidx/board/posts/:id/comments` | 로그인 |
+| `POST /api/iidx/cache/refresh` | 로그인 |
+| `POST /api/iidx/catalog/sync` | admin |
+| `POST /api/iidx/import/records` | 로그인 |
+| `POST /api/iidx/uploads` | 로그인 |
+| `POST /api/jobs/:domain/:name` | 키·토큰 |
 | `POST /api/logs` | 키·토큰 |
 | `POST /api/logs/batch` | 키·토큰 |
 | `POST /api/logs/device-keys` | admin, operator |
@@ -443,9 +586,46 @@
 | `POST /api/metrics/ingest` | 키·토큰 |
 | `POST /api/metrics/ingest/batch` | 키·토큰 |
 | `POST /api/metrics/tokens` | admin, operator |
+| `POST /api/rbms/admin/builds` | admin |
+| `POST /api/rbms/auth/login` | 공개 |
+| `POST /api/rbms/auth/register` | 공개 |
+| `POST /api/rbms/auth/sign-out` | 공개 |
+| `POST /api/rbms/charts/:hash/replays` | 로그인 |
+| `POST /api/rbms/courses` | 로그인 |
+| `POST /api/rbms/fe/account` | 로그인 |
+| `POST /api/rbms/fe/account/link` | 로그인 |
+| `POST /api/rbms/fe/auth/login` | 공개 |
+| `POST /api/rbms/fe/auth/register` | 공개 |
+| `POST /api/rbms/fe/me/ai/credentials/:provider/validate` | 로그인 |
+| `POST /api/rbms/fe/tokens` | 로그인 |
+| `POST /api/rbms/match/ticket` | 로그인 |
+| `POST /api/rbms/scores` | 로그인 |
+| `POST /api/rbms/tables` | admin |
 | `POST /api/resume` | 로그인 |
 | `POST /api/spotify/keys` | 로그인 |
 | `POST /api/spotify/widget-tokens` | 로그인 |
+| `POST /api/trip/admin/posts/:id/restore` | admin |
+| `POST /api/trip/admin/reports/:id/ban` | admin |
+| `POST /api/trip/admin/reports/:id/dismiss` | admin |
+| `POST /api/trip/admin/reports/:id/hide` | admin |
+| `POST /api/trip/admin/reports/:id/reopen` | admin |
+| `POST /api/trip/ai/jobs` | 로그인 |
+| `POST /api/trip/ai/jobs/:id/retry` | 로그인 |
+| `POST /api/trip/ai/proposals/:id/apply` | 로그인 |
+| `POST /api/trip/ai/proposals/:id/decision` | 로그인 |
+| `POST /api/trip/auth/sign-out` | 공개 |
+| `POST /api/trip/developer-tokens` | 로그인 |
+| `POST /api/trip/me/invites/accept` | 로그인 |
+| `POST /api/trip/me/welcome` | 로그인 |
+| `POST /api/trip/posts` | 로그인 |
+| `POST /api/trip/posts/:id/comments` | 로그인 |
+| `POST /api/trip/posts/:id/view` | 공개 |
+| `POST /api/trip/reports` | 로그인 |
+| `POST /api/trip/trips` | 로그인 |
+| `POST /api/trip/trips/:id/members` | 로그인 |
+| `POST /api/trip/trips/from-template` | 로그인 |
+| `POST /api/trip/uploads` | 로그인 |
+| `POST /api/trip/v1/trips` | 키·토큰 |
 | `POST /api/weather/keys` | 로그인 |
 | `POST /manage/ai/providers` | 로그인 |
 | `POST /manage/ai/providers/:id/delete` | 로그인 |
@@ -513,8 +693,43 @@
 | `PUT /api/blog/posts/:id/draft` | admin, editor |
 | `PUT /api/calendar/events/:uid` | 로그인 |
 | `PUT /api/calendar/groups/order` | 로그인 |
+| `PUT /api/iidx/account/password` | 로그인 |
+| `PUT /api/iidx/blocks/:handle` | 로그인 |
+| `PUT /api/iidx/profiles/:handle/follow` | 로그인 |
+| `PUT /api/lazy/profile` | 로그인 |
 | `PUT /api/mail/accounts/order` | 로그인 |
 | `PUT /api/mail/drafts/:id` | 로그인 |
+| `PUT /api/rbms/admin/ai/limits` | admin |
+| `PUT /api/rbms/admin/chart-blocklist` | admin |
+| `PUT /api/rbms/fe/account/password` | 로그인 |
+| `PUT /api/rbms/fe/me/ai/credentials/:provider` | 로그인 |
+| `PUT /api/rbms/fe/me/ai/settings` | 로그인 |
+| `PUT /api/rbms/fe/me/dans/display` | 로그인 |
+| `PUT /api/rbms/players/:playerId/rivals` | 본인 |
+| `PUT /api/rbms/players/:playerId/settings/:name` | 본인 |
+| `PUT /api/trip/admin/users/:userId/ban` | admin |
+| `PUT /api/trip/ai/keys/:provider` | 로그인 |
+| `PUT /api/trip/me/blocks/:userId` | 로그인 |
+| `PUT /api/trip/me/username` | 로그인 |
+| `PUT /api/trip/posts/:id/accepted-comment` | 로그인 |
+| `PUT /api/trip/posts/:id/like` | 로그인 |
+| `PUT /api/trip/trips/:id/basics` | 로그인 |
+| `PUT /api/trip/trips/:id/bookings` | 로그인 |
+| `PUT /api/trip/trips/:id/bookings/:bookingId/check` | 로그인 |
+| `PUT /api/trip/trips/:id/content` | 로그인 |
+| `PUT /api/trip/trips/:id/day-order` | 로그인 |
+| `PUT /api/trip/trips/:id/days` | 로그인 |
+| `PUT /api/trip/trips/:id/days/:dayId/memo` | 로그인 |
+| `PUT /api/trip/trips/:id/favorite` | 로그인 |
+| `PUT /api/trip/trips/:id/flights` | 로그인 |
+| `PUT /api/trip/trips/:id/info-sections` | 로그인 |
+| `PUT /api/trip/trips/:id/like` | 로그인 |
+| `PUT /api/trip/trips/:id/lodgings` | 로그인 |
+| `PUT /api/trip/trips/:id/schedule-items/:itemId/check` | 로그인 |
+| `PUT /api/trip/trips/:id/schedule-kinds` | 로그인 |
+| `PUT /api/trip/trips/:id/share` | 로그인 |
+| `PUT /api/trip/trips/:id/sidebar` | 로그인 |
+| `PUT /api/trip/v1/trips/:id` | 키·토큰 |
 | `PUT /caldav/:token/:uid` | 공개 |
 | `PUT /caldav/:token/default/:uid` | 공개 |
 | `REPORT /caldav/:token` | 공개 |

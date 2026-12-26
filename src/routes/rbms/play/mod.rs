@@ -10,10 +10,21 @@ mod tests;
 use axum::{
     Router,
     extract::DefaultBodyLimit,
+    http::{HeaderMap, StatusCode, header::USER_AGENT},
     routing::{get, post, put},
 };
 
 use crate::{AppState, rbms::limits::body};
+
+/// How something that was sent is answered: it is new, or it was stored before.
+pub const fn status_of(is_new: bool) -> StatusCode {
+    if is_new { StatusCode::CREATED } else { StatusCode::OK }
+}
+
+pub fn user_agent(headers: &HeaderMap) -> Option<String> {
+    let agent = headers.get(USER_AGENT)?;
+    Some(String::from_utf8_lossy(agent.as_bytes()).into_owned())
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()

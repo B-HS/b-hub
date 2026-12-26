@@ -1,9 +1,14 @@
 //! Whether a run on a course earns its dan.
 
-use crate::rbms::course::{
-    CourseRun, StoredStage,
-    definition::{CourseChart, CourseDan, long_note_type},
-    play::{ClearLamp, GaugeType, RandomOption, ScoreFlag},
+use crate::rbms::{
+    course::{
+        CourseRun, StoredStage,
+        definition::{CourseChart, CourseDan, long_note_type},
+    },
+    score::{
+        play::{Arrangement, Gauge, Lamp},
+        policy::Flag,
+    },
 };
 
 /// Why a run earns no dan. Nobody is told, but the first reason that applies is always the same one.
@@ -39,15 +44,15 @@ pub struct Earned<'a> {
     /// Whether the player had help. A run earns either kind, and never both.
     pub is_assisted: bool,
     pub course_gauge: &'a str,
-    pub gauge: GaugeType,
+    pub gauge: Gauge,
 }
 
 /// The ways of shuffling the notes that a course allows, if it limits them.
-fn allowed_randoms(constraint: &[&str]) -> Option<&'static [RandomOption]> {
+fn allowed_randoms(constraint: &[&str]) -> Option<&'static [Arrangement]> {
     if constraint.contains(&"grade") {
-        Some(&[RandomOption::Off])
+        Some(&[Arrangement::Off])
     } else if constraint.contains(&"grade_mirror") {
-        Some(&[RandomOption::Off, RandomOption::Mirror])
+        Some(&[Arrangement::Off, Arrangement::Mirror])
     } else {
         None
     }
@@ -65,20 +70,20 @@ fn is_same_chart(stage: &StoredStage, chart: &CourseChart) -> bool {
 /// Older runs do not say so. They count as if nothing but the assistance had kept them from being ranked, unless a flag tells otherwise.
 fn is_ranked_without_assist(run: &CourseRun) -> bool {
     run.is_ranked_without_assist
-        .unwrap_or_else(|| !run.flags.iter().any(|flag| *flag != ScoreFlag::Assist && flag.blocks_rank()))
+        .unwrap_or_else(|| !run.flags.iter().any(|flag| *flag != Flag::Assist && flag.blocks_rank()))
 }
 
 /// Compares a run with what its course asks for. How the gauge is worked out does not matter, and neither do the conditions on the speed
 /// and the judgements, which the game does not report.
 pub fn judge<'a>(run: &'a CourseRun, course: &'a DanCourse) -> Result<Earned<'a>, Ineligible> {
-    let has_assist_flag = run.flags.contains(&ScoreFlag::Assist);
+    let has_assist_flag = run.flags.contains(&Flag::Assist);
     let dan = course.dan.as_ref().ok_or(Ineligible::NotADanCourse)?;
     let account_id = run.account_id.as_deref().ok_or(Ineligible::Guest)?;
     let is_kept_out = !has_assist_flag || !is_ranked_without_assist(run);
     if !run.is_ranked && is_kept_out {
         return Err(Ineligible::Unranked);
     }
-    if run.clear < ClearLamp::AssistEasy || run.gauge_value <= 0.0 {
+    if run.clear < Lamp::AssistEasy || run.gauge_value <= 0.0 {
         return Err(Ineligible::NotCleared);
     }
     let (Some(stages), Some(course_gauge), Some(gauge)) = (&run.stages, &run.course_gauge, run.gauge) else {
@@ -99,11 +104,11 @@ pub fn judge<'a>(run: &'a CourseRun, course: &'a DanCourse) -> Result<Earned<'a>
     if long_note_type(&course.constraint).is_some_and(|required| stages.iter().any(|stage| stage.play.lntype != i64::from(required))) {
         return Err(Ineligible::LnModeMismatch);
     }
-    let has_scratch_auto = run.is_scratch_auto || run.flags.contains(&ScoreFlag::ScratchAuto);
+    let has_scratch_auto = run.is_scratch_auto || run.flags.contains(&Flag::ScratchAuto);
     Ok(Earned {
         account_id,
         dan,
-        is_assisted: has_scratch_auto || run.clear < ClearLamp::Easy || has_assist_flag,
+        is_assisted: has_scratch_auto || run.clear < Lamp::Easy || has_assist_flag,
         course_gauge,
         gauge,
     })
@@ -121,17 +126,12 @@ mod tests {
             id: String::new(),
             account_id: run["userId"].as_str().map(str::to_owned),
             course_hash: String::new(),
-            clear: ClearLamp::from_id(i8::try_from(run["clear"].as_i64().unwrap()).unwrap()),
+            clear: Lamp::from_id(i8::try_from(run["clear"].as_i64().unwrap()).unwrap()),
             is_ranked: run["ranked"].as_bool().unwrap(),
             is_scratch_auto: run["scratchAuto"].as_bool().unwrap(),
-            flags: run["flags"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|flag| flag.as_str().unwrap().parse().unwrap())
-                .collect(),
+            flags: serde_json::from_value(run["flags"].clone()).unwrap(),
             is_ranked_without_assist: run["rankedWithoutAssist"].as_bool(),
-            gauge: run["gauge"].as_i64().map(|gauge| GaugeType::from_id(i8::try_from(gauge).unwrap())),
+            gauge: run["gauge"].as_i64().map(|gauge| Gauge::from_id(i8::try_from(gauge).unwrap())),
             course_gauge: run["courseGauge"].as_str().map(str::to_owned),
             gauge_value: run["gaugeValue"].as_f64().unwrap(),
             stages: serde_json::from_value(run["stages"].clone()).unwrap(),

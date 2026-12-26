@@ -20,18 +20,40 @@ use axum::{
     response::Response,
 };
 
+use futures_util::FutureExt;
+use serde_json::{Value, json};
+
 use crate::{
     AppState,
+    domain::Domain,
     error::AppError,
-    jobs::Job,
-    rbms::{Result, address, answer, check_origin},
+    jobs::{DAILY, Job, to_result},
+    rbms::{RefreshOptions, Result, address, answer, check_origin},
 };
 
 /// Whether every address is there. Until then the application cannot be switched on, because clients take a missing one for an answer.
 pub const IS_COMPLETE: bool = false;
 
 /// Work that is started at certain times.
-pub const JOBS: [Job; 0] = [];
+pub const JOBS: [Job; 1] = [Job {
+    domain: Domain::Rbms,
+    name: "refresh-tables",
+    overdue_after: DAILY,
+    run: |state| refresh_tables(state, false).boxed(),
+    preview: |state| refresh_tables(state, true).boxed(),
+}];
+
+/// A table that could not be copied is in the answer and in the log. The job is only a failure when no table could be looked at.
+async fn refresh_tables(state: AppState, is_preview: bool) -> Result<Value, AppError> {
+    let rbms = state.apps.rbms.with_database(state.app_databases.jobs.clone());
+    let options = RefreshOptions {
+        is_preview,
+        ..RefreshOptions::default()
+    };
+    let tables = rbms.refresh_tables(options).await;
+    let tables = tables.map_err(|error| AppError::InternalError(format!("{error:?}").into()))?;
+    to_result(json!({ "tables": tables }))
+}
 
 /// Every file has the routes of one bundle and names whole paths, so that nobody has to change this one. Parameters at the same place
 /// need the same name everywhere: `{hash}`, `{playerId}`, `{courseHash}`, `{tableId}`, `{folderId}`, `{scoreId}`, `{id}`.

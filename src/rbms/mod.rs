@@ -42,6 +42,7 @@ use limits::Limits;
 use rating::Ratings;
 use room::Room;
 use serde::Serialize;
+use sqlx::MySqlPool;
 use table::Tables;
 
 use crate::{services::Services, token::generate_short};
@@ -55,7 +56,7 @@ pub use origin::{address, check_origin, require_json, require_own_page};
 pub use player::PlayerProfile;
 #[allow(unused_imports, reason = "the routes that answer with lists are not written yet")]
 pub use response::Paged;
-pub use table::{TableInput, TableRecords, TableSummary};
+pub use table::{RefreshOptions, TableInput, TableRecords, TableSummary, copy_large_changes};
 pub use ticket::{Ticket, TicketSigner, Unavailable};
 
 const SERVER_NAME: &str = "rbms-ir";
@@ -67,7 +68,6 @@ const ID_LENGTH: usize = 30;
 
 #[derive(Clone)]
 pub struct Rbms {
-    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
     pub config: Arc<RbmsConfig>,
     pub limits: Arc<Limits>,
@@ -131,6 +131,13 @@ impl Rbms {
             tables: Tables::default(),
             ratings: Ratings::default(),
         }
+    }
+
+    /// The same application with other connections, such as those for work that takes longer than requests may.
+    pub fn with_database(&self, database: MySqlPool) -> Self {
+        let mut other = self.clone();
+        other.services.database = database;
+        other
     }
 
     pub fn info(&self) -> ServerInfo {
