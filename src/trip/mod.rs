@@ -1,9 +1,11 @@
 mod access;
+mod ai;
 mod change;
 mod config;
 mod content;
 mod day;
 mod detail;
+mod developer_api;
 mod error;
 mod explore;
 mod input;
@@ -29,11 +31,17 @@ use sqlx::{MySql, MySqlConnection, MySqlPool, Transaction, query};
 use crate::{services::Services, time::Timestamp, user_cleanup::UserCleanup};
 
 pub use access::Level;
+pub use ai::{Applied, Conversation, Decided, Decision, KeyStatus, Model, NewJob, NewKey, Provider, QueuedJob, RetriedJob};
+#[cfg(test)]
+pub use ai::{JobOutcome, testing::StandIn};
 pub use change::{Change, Saved};
 pub use config::TripConfig;
 pub use content::EditedDay;
 pub use day::SavedDay;
 pub use detail::TripDetail;
+pub use developer_api::{
+    Action, ApiToken, Authorized, Conditions, DOCUMENT, IssuedToken, Mutation, NewToken, Rate, Scope, etag, fingerprint,
+};
 pub use error::{Result, TripError, answer};
 pub use explore::{CardPage, Sort};
 pub use input::{Checked, Fields, INVALID, Input, uuid};
@@ -45,6 +53,8 @@ pub use share::{ShareRequest, ShareSettings};
 pub use template::Template;
 pub use user_state::UserState;
 
+use ai::Assistant;
+
 /// Where the application is unless the settings say otherwise.
 const PUBLIC_URL: &str = "https://trip.gumyo.net";
 
@@ -53,6 +63,7 @@ pub struct Trip {
     services: Services,
     /// The origin of the pages that belong to the application.
     origin: Arc<str>,
+    assistant: Arc<Assistant>,
 }
 
 impl Trip {
@@ -63,6 +74,7 @@ impl Trip {
         Self {
             services,
             origin: origin.into(),
+            assistant: Assistant::new(config.encryption_key.as_deref()),
         }
     }
 

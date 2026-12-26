@@ -1,6 +1,9 @@
+mod ai;
+mod developer_api;
 mod request;
 #[cfg(test)]
 mod tests;
+mod tokens;
 mod trips;
 mod user_state;
 mod visitor;
@@ -51,7 +54,19 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/trips/{id}/days/{day_id}/memo", put(user_state::save_memo))
         .route("/shared/{slug}", get(trips::shared))
         .route("/explore", get(trips::explore))
+        .route("/ai/keys", get(ai::keys))
+        .route("/ai/keys/{provider}", put(ai::save_key).delete(ai::remove_key))
+        .route("/ai/models", get(ai::models))
+        .route("/ai/conversations/{id}", get(ai::conversation))
+        .route("/ai/jobs", post(ai::create_job))
+        .route("/ai/jobs/{id}/retry", post(ai::retry_job))
+        .route("/ai/proposals/{id}/decision", post(ai::decide_proposal))
+        .route("/ai/proposals/{id}/apply", post(ai::apply_proposal))
+        .route("/developer-tokens", get(tokens::list).post(tokens::create))
+        .route("/developer-tokens/{id}", delete(tokens::revoke))
         .fallback(async || answer(AppError::NotFound))
         .method_not_allowed_fallback(async || answer(AppError::MethodNotAllowed))
         .layer(from_fn_with_state(state.clone(), visitor::refuse_foreign_sites))
+        // Programs prove who they are with a token, which no browser sends on its own.
+        .nest("/v1", developer_api::router())
 }

@@ -1,0 +1,15 @@
+{
+    "origin": {"revision":"df64040","file":"src/shared/trip/server/is-ai-encryption-key-valid.ts"},
+    "cases": [
+        {"input":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=","output":true},
+        {"input":"//////////////////////////////////////////8=","output":true},
+        {"input":"__________________________________________8","output":true},
+        {"input":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","output":true},
+        {"input":"BwcHBwcHBwcHBwcHBwcH\nBwcHBwcHBwcHBwcHBwcHBwc=","output":true},
+        {"input":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==","output":false},
+        {"input":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH","output":false},
+        {"input":"0707070707070707070707070707070707070707070707070707070707070707","output":false},
+        {"input":"","output":false},
+        {"input":"key","output":false}
+    ]
+}

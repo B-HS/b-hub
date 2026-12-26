@@ -35,9 +35,7 @@ impl Trip {
         retry(async || {
             let mut transaction = self.database().begin().await?;
             lock(&mut transaction, trip_id).await?;
-            let id = store_day(&mut transaction, trip_id, &day.day).await?;
-            let saved = save_below(&mut transaction, trip_id, id, day).await?;
-            touch(&mut transaction, trip_id).await?;
+            let saved = save_day_within(&mut transaction, trip_id, day).await?;
             transaction.commit().await?;
             Ok(saved)
         })
@@ -81,6 +79,14 @@ impl Trip {
         })
         .await
     }
+}
+
+/// Saves a day of a trip that the transaction has locked, and raises the revision of the trip.
+pub async fn save_day_within(connection: &mut MySqlConnection, trip_id: &str, day: &EditedDay) -> Result<SavedDay> {
+    let id = store_day(connection, trip_id, &day.day).await?;
+    let saved = save_below(connection, trip_id, id, day).await?;
+    touch(connection, trip_id).await?;
+    Ok(saved)
 }
 
 async fn place_day(connection: &mut MySqlConnection, id: &str, index: i32) -> sqlx::Result<()> {

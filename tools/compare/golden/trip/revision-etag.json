@@ -1,0 +1,9 @@
+{
+    "origin": {"revision":"df64040","file":"src/entities/trip/developer-api/handler.ts"},
+    "cases": [
+        {"input":0,"output":"\"Luv63_jc0MDPGwYV1f3BalfIckhs4NzUrLa1R8Eb5fE\""},
+        {"input":1,"output":"\"uTiPHJ8sIGoVRvPhHAhmf26JgXbx_XHa_dKgenlrX0k\""},
+        {"input":42,"output":"\"mL_Us-thrMHsM718GDgjeMQxI9R9QO0-FJ6ZXLBhCn4\""},
+        {"input":4294967296,"output":"\"T7qr7pdxsphVmY3oaflETNTGTrfOAaD0pk0ccISPIA8\""}
+    ]
+}

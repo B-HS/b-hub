@@ -44,7 +44,7 @@ pub struct TripDetail {
     pub viewer_role: Option<Role>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Owner {
     pub id: String,
     pub name: String,

@@ -58,9 +58,7 @@ impl Trip {
     pub async fn create(&self, owner_id: &str, new: &NewTrip) -> Result<TripId> {
         retry(async || {
             let mut transaction = self.database().begin().await?;
-            let id = insert_trip(&mut transaction, owner_id, &new.basics, None).await?;
-            insert_kinds(&mut transaction, &id, &default_kinds(&new.locale)).await?;
-            reconcile(&mut transaction, &id, &new.destinations).await?;
+            let id = insert_new(&mut transaction, owner_id, new, &new.locale).await?;
             transaction.commit().await?;
             Ok(TripId { id })
         })
@@ -70,8 +68,7 @@ impl Trip {
     pub async fn create_from_template(&self, owner_id: &str, template: &Template) -> Result<TripId> {
         retry(async || {
             let mut transaction = self.database().begin().await?;
-            let id = insert_trip(&mut transaction, owner_id, &template.basics, template.sidebar_note.as_deref()).await?;
-            fill(&mut transaction, &id, template).await?;
+            let id = insert_from_template(&mut transaction, owner_id, template).await?;
             transaction.commit().await?;
             Ok(TripId { id })
         })
@@ -93,26 +90,43 @@ impl Trip {
         Ok(())
     }
 
-    /// Removes a trip. Its days go first, because their entries hold on to the kinds of the trip, which MySQL may otherwise try to remove
-    /// before them.
     pub async fn remove(&self, trip_id: &str) -> Result<()> {
-        let released: Vec<_> = retry(async || {
+        let released = retry(async || {
             let mut transaction = self.database().begin().await?;
             query!("SELECT id FROM trip_trip WHERE id = ? FOR UPDATE", trip_id)
                 .fetch_optional(&mut *transaction)
                 .await?;
-            let attached = find_attached(&mut transaction, trip_id).await?;
-            remove_below::<Day>(&mut transaction, trip_id).await?;
-            query!("DELETE FROM trip_trip WHERE id = ?", trip_id)
-                .execute(&mut *transaction)
-                .await?;
+            let released = remove_rows(&mut transaction, trip_id).await?;
             transaction.commit().await?;
-            Ok(attached.into_values().map(|(_, key)| key).collect())
+            Ok(released)
         })
         .await?;
         release(&released);
         Ok(())
     }
+}
+
+/// Adds a trip that has only just begun, with the kinds of entries in a language.
+pub async fn insert_new(connection: &mut MySqlConnection, owner_id: &str, new: &NewTrip, locale: &str) -> sqlx::Result<String> {
+    let id = insert_trip(connection, owner_id, &new.basics, None).await?;
+    insert_kinds(connection, &id, &default_kinds(locale)).await?;
+    reconcile(connection, &id, &new.destinations).await?;
+    Ok(id)
+}
+
+pub async fn insert_from_template(connection: &mut MySqlConnection, owner_id: &str, template: &Template) -> Result<String> {
+    let id = insert_trip(connection, owner_id, &template.basics, template.sidebar_note.as_deref()).await?;
+    fill(connection, &id, template).await?;
+    Ok(id)
+}
+
+/// Removes a trip and returns the keys of the uploads that it showed. Its days go first, because their entries hold on to the kinds of
+/// the trip, which MySQL may otherwise try to remove before them.
+pub async fn remove_rows(connection: &mut MySqlConnection, trip_id: &str) -> sqlx::Result<Vec<String>> {
+    let attached = find_attached(connection, trip_id).await?;
+    remove_below::<Day>(connection, trip_id).await?;
+    query!("DELETE FROM trip_trip WHERE id = ?", trip_id).execute(connection).await?;
+    Ok(attached.into_values().map(|(_, key)| key).collect())
 }
 
 /// Adds a trip together with its owner as the first member.
@@ -147,7 +161,8 @@ async fn insert_trip(
     Ok(id)
 }
 
-async fn replace(connection: &mut MySqlConnection, trip_id: &str, template: &Template) -> Result<Vec<String>> {
+/// Replaces the content of a trip and returns the keys of uploads that it does not show anymore.
+pub async fn replace(connection: &mut MySqlConnection, trip_id: &str, template: &Template) -> Result<Vec<String>> {
     let sql = format!("UPDATE trip_trip SET {}, sidebar_note = ? WHERE id = ?", assignments::<Basics>());
     let statement = template.basics.bind(sqlx::query(AssertSqlSafe(sql)));
     statement

@@ -188,9 +188,8 @@ fn rows<T>(stored: Vec<Stored<T>>) -> Vec<T> {
     stored.into_iter().map(|stored| stored.row).collect()
 }
 
-/// Leaves out places that are not known anymore, because the template could not be read again with them.
-impl From<TripDetail> for Template {
-    fn from(trip: TripDetail) -> Self {
+impl Template {
+    pub fn with_unknown_places(trip: TripDetail) -> Self {
         let keys: HashMap<_, _> = trip
             .schedule_kinds
             .iter()
@@ -219,20 +218,10 @@ impl From<TripDetail> for Template {
             section: section.section.row,
             blocks: rows(section.blocks),
         });
-        let airport = trip
-            .basics
-            .departure_airport_code
-            .filter(|code| AIRPORT_CODES.contains(&code.as_str()));
         Self {
-            basics: Basics {
-                departure_airport_code: airport,
-                ..trip.basics
-            },
+            basics: trip.basics,
             sidebar_note: trip.sidebar_note,
-            destinations: rows(trip.destinations)
-                .into_iter()
-                .filter(|destination| COUNTRY_CODES.contains(&destination.country_code.as_str()))
-                .collect(),
+            destinations: rows(trip.destinations),
             flights: rows(trip.flights),
             lodgings: rows(trip.lodgings),
             sidebar_links: rows(trip.sidebar_links),
@@ -241,6 +230,19 @@ impl From<TripDetail> for Template {
             info_sections: sections.collect(),
             schedule_kinds: rows(trip.schedule_kinds),
         }
+    }
+}
+
+/// Leaves out places that are not known anymore, because the template could not be read again with them.
+impl From<TripDetail> for Template {
+    fn from(trip: TripDetail) -> Self {
+        let mut template = Self::with_unknown_places(trip);
+        let airport = &mut template.basics.departure_airport_code;
+        *airport = airport.take().filter(|code| AIRPORT_CODES.contains(&code.as_str()));
+        template
+            .destinations
+            .retain(|destination| COUNTRY_CODES.contains(&destination.country_code.as_str()));
+        template
     }
 }
 
