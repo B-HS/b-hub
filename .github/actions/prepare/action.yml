@@ -1,0 +1,14 @@
+name: Prepare
+description: Installs Rust and starts the database that queries are checked against while compiling
+
+runs:
+    using: composite
+    steps:
+        - shell: bash
+          run: |
+              docker compose up -d --wait mysql &
+              # .github/actions/image builds with the same version.
+              rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt
+              rustup default 1.100.0
+              wait $!
+        - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

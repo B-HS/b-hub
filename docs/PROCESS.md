@@ -320,22 +320,15 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/migrations` 로 만
 - 이미지는 서버에서 빌드하지 않는다. 밖에서 `linux/amd64` 로 빌드해 올린다.
 - 메모리 실측: 원본은 운영에서 평균 344MB(최대 372MB). Rust 뼈대 시험 서버는 20~28MB, 완성본 추정 30~100MB.
 - MongoDB 는 Atlas 에 그대로 둔다.
+- 위의 구성은 시험 서버의 것이다. 운영은 `docs/memory/deploy.md` 의 방법으로 배포한다.
 - 서버에 필요한 프로그램과 설치 여부는 `docs/memory/server-programs.md` 에 적는다. KiCad 는 설치하지 않는다(사용자 결정 2026-12-25).
 
 ### 배포 방법
 
-`rust-migration` 에 push 하면 GitHub Actions(`.github/workflows/hub.yml`)가 시험 DB 를 띄워 검사하고 이미지를 만든다. 서버의 secret 이 등록돼 있으면 이어서 배포한다. 문서만 바꾼 push 는 건너뛴다.
+`docs/memory/deploy.md` 에 있다. 다른 브랜치의 push 와 PR 은 검사만 한다. `prod` 브랜치에 push 하면 운영에, `hub.yml` 을 직접 시작하면 시험 서버에 배포한다.
 
-nginx 의 `conf.d` 에 `deploy/nginx/hub.conf` 를 둔다. 이 파일은 자동으로 옮기지 않는다.
-
-`HUB_ENV` 는 운영 값이므로 시험 서버에서 달라야 하는 값은 `deploy/compose.yml` 의 `environment` 와 서버의 `database.env` 가 덮어쓴다. `database.env` 가 `hub_test` 를 가리키지 않으면 배포를 멈춘다. 9단계에서 운영으로 전환할 때 이 두 가지를 함께 없앤다.
-
-1. `check` 와 `image` 를 동시에 실행한다. `check` 는 형식 검사, clippy, 단위 테스트이고 `image` 는 릴리스 빌드와 이미지 생성이다. 컴파일에 쓰는 `DATABASE_URL` 은 워크플로에 적힌 시험 DB 주소다. 이미지는 실행 파일만 담고 7일 동안 산출물로 남는다. 릴리스는 `lto = "thin"` 으로 빌드한다. `fat` 보다 요청당 CPU 를 5% 안팎 더 쓰지만 hub 코드만 바꾼 빌드가 절반 이하로 줄었다(코어 4개 기준 291초 → 130초).
-2. 둘 다 통과하면 `deploy` 가 이미지를 서버로 보내고 `deploy/activate.sh` 가 새 이미지로 `/hub migrate` 를 실행한 뒤 컨테이너를 교체한다. 마이그레이션이 실패하면 배포를 멈추고 옛 컨테이너가 계속 돈다. DB 를 읽는 주소가 응답하지 않으면 직전 이미지로 되돌리고 실패로 끝난다. 컴파일하는 동안 실행되는 코드가 서버 키를 읽지 못하게 작업을 나눴다.
-3. 필요한 secret: `HOST_IP`, `HOST_PORT`, `HOST_CREDENTIAL`(SSH 개인 키), `HOST_KNOWN_HOSTS`(`ssh-keyscan -p <포트> <주소>` 의 결과), `TARGET_ROOT_FOLDER`(서버의 hub 폴더). 없으면 배포를 건너뛴다. 사용자 이름은 변수 `HOST_USER` 로 바꾸고 기본값은 `hs` 다. `HUB_ENV` 에는 운영용 `.env` 전체를 넣는다. 배포할 때마다 서버의 `.env` 로 옮기고, 내용이 달라졌으면 이전 것을 `.env.previous` 로 남긴다.
-4. nginx 는 컨테이너 주소를 요청할 때 조회하므로 reload 하지 않아도 되고, hub 가 꺼져 있어도 다른 사이트는 영향을 받지 않는다.
-
-시험용 DB 는 `deploy/prepare-test.sh` 가 만든다. 운영 DB 를 읽어 `hub_test` 로 복사하고, 복사본에서 세션과 외부 계정의 자격증명을 지운 뒤 주소를 `database.env` 에 쓴다. MySQL root 비밀번호를 물으므로 사용자가 실행한다.
+- 시험 서버의 nginx 의 `conf.d` 에 `deploy/nginx/hub.conf` 를 둔다. 이 파일은 자동으로 옮기지 않는다. nginx 는 컨테이너 주소를 요청할 때 조회하므로 reload 하지 않아도 되고, hub 가 꺼져 있어도 다른 사이트는 영향을 받지 않는다.
+- 릴리스는 `lto = "thin"` 으로 빌드한다. `fat` 보다 요청당 CPU 를 5% 안팎 더 쓰지만 hub 코드만 바꾼 빌드가 절반 이하로 줄었다(코어 4개 기준 291초 → 130초).
 
 Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 
@@ -345,7 +338,7 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 - `api.gumyo.net` TLS 인증서. 현재 서버 인증서는 `*.hyns.dev` 만 포함하므로 시험에는 충분하고, 전환 전에 `api.gumyo.net` 용을 DNS 검증 방식으로 미리 발급한다
 - 크론 4개. 원본 인수 문서에는 비활성으로 적혀 있어 실제 상태를 먼저 확인한다. 꺼져 있었다면 밀린 것이 많으므로 `docs/memory/jobs.md` 3절대로 수를 먼저 본다
 - 원본에 없는 작업 셋을 `deploy/crontab` 에 더했다: 끝나지 않은 업로드 지우기, 끝난 세션과 로그인 시도 지우기, 늦은 작업 알리기
-- 무중단 배포와 되돌리기. 지금은 컨테이너를 교체하는 몇 초 동안 502 가 난다
+- 무중단 배포와 되돌리기. 시험 서버는 컨테이너를 교체하는 몇 초 동안 502 가 난다. 운영은 새 컨테이너가 준비된 뒤에 바꾼다
 
 ### 배포 전에 운영 DB 에 넣을 스키마 변경
 
@@ -406,7 +399,7 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
     - [ ] `api.hyns.dev` 에 복사본 DB 를 연결하고 로그인 쿠키, 클라이언트 IP, SSE 스트리밍 확인. `deploy/prepare-test.sh` 를 사용자가 서버에서 실행한 뒤 진행한다
     - [x] MySQL 접속 문제. 인증 캐시가 비어 있으면 `caching_sha2_password` 계정으로 접속하지 못했다. sqlx 에 `mysql-rsa` 를 추가해 해결했다(사용자 결정 2026-12-23). 원본의 `mysql2` 와 같은 방식이다. 비교 도구는 시작할 때마다 캐시를 비워 이 경우를 함께 검사한다. 운영 계정의 인증 방식은 확인하지 않았다
     - [x] 배포용 Dockerfile, GitHub Actions, 서버 compose 와 nginx 설정 작성. 아래 "배포 방법" 참고
-    - [x] push 하면 `api.hyns.dev` 까지 자동 배포. 2026-12-23 첫 배포 확인(교체 약 10초). 되돌리기는 로컬에서만 시험했다
+    - [x] push 하면 `api.hyns.dev` 까지 자동 배포. 2026-12-23 첫 배포 확인(교체 약 10초). 되돌리기는 로컬에서만 시험했다. 2026-12-26 부터는 직접 시작할 때만 배포한다
     - [x] 환경변수 예시 파일 `.env.example`. 필수 값 세 개만 채워 서버가 시작하는 것을 확인했다
     - [ ] 운영 DB 백업. 전환 직전에 새로 만든다
     - [x] 로컬 MySQL·MongoDB·Redis 와 합성 데이터. 운영 데이터는 쓰지 않는다
@@ -469,6 +462,10 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
 - [x] 8-3. 브라우저 시험: 앱 8개의 화면을 Rust hub 에 연결해 조작, 시나리오 52개 통과. `bblog` 12, `Storage` 9, `Calendar` 8, `mail` 14, `RESUME` 2, `Rirekisyo` 3, `weather` 2, `Banga` 2
 - [x] 8-4. 모노레포 `gumyo.net` 의 앱으로 연동 테스트(219개 동작)와 브라우저 시험(시나리오 52개)을 다시 실행해 모두 통과. 원본 저장소와 비교하면 hub 를 부르는 코드는 import 경로와 코드 정렬만 다르다
 - [ ] 9. 전환
+    - [x] 운영 배포의 워크플로와 시험 서버의 보강(`docs/memory/deploy.md`). GitHub 와 서버에서는 아직 돌리지 않았다
+    - [x] 배포 검토의 지적 반영: 릴리스 빌드를 권한 없는 컨테이너로 옮기고, 이미지의 바탕을 다이제스트로 고정하고, 환경변수를 GitHub 에서 서버로 옮기던 단계를 뺐다
+    - [ ] 시험 서버의 secret 을 `test` environment 로 옮기고 저장소의 것을 정리. 사용자가 한다
+    - [ ] GitHub 의 `prod` 브랜치 보호와 environment(승인 포함), secret 등록, 첫 배포. 사용자가 한다
     - [ ] `api.gumyo.net` 인증서 발급, 쿠키 도메인·OAuth·DB 를 운영 값으로 교체, 비교 도구 전체 재실행
     - [ ] 운영 DB 백업 → 스키마 변경 → DNS 를 Lightsail 로 변경 → 크론 이전 → 소비자별 확인
     - [ ] Vercel b-hub 는 그대로 두었다가 안정된 뒤 중지(중지 전 사용자 확인). 문제가 생기면 DNS 를 되돌린다. 스키마는 되돌리지 않아도 된다. 숨긴 댓글만 "배포 전에 운영 DB 에 넣을 스키마 변경" 의 마지막 문단대로 처리한다
@@ -521,9 +518,9 @@ luck, lazy, iidx, trip, rbms 의 서버를 hub 로 옮기기 전에 함께 쓸 �
     - [ ] 배포 이미지에서 `docker exec` 로 실행해 본다. 지금까지는 macOS 에서 만든 실행 파일로만 확인했다
 - [ ] 6. `tools/compare` 의 권한·소유권 검사에 새 주소를 넣고 `docs/memory/endpoint-permissions.md` 를 다시 만든다. 도구가 경로를 원본에서 읽으므로 새 주소는 따로 적어야 한다. 지금 그 문서의 trender 표는 손으로 적은 것이다. 시드에 trender 를 더한 뒤로 `tools/compare` 를 실행하지 않았으므로 다른 검사도 함께 다시 돌린다
 - [ ] 7. 운영 크기의 데이터로 기사 목록의 실행 계획을 다시 본다. 시험은 기사 5,600개로 본다
-- [ ] 8. 시험 서버가 운영의 `TRENDER_WEBHOOK_SECRET` 을 쓰지 않게 한다. `HUB_ENV` 에 이 값을 넣기 전에 서버의 `database.env` 에 같은 이름의 빈 줄을 더한다. 자세한 것은 `trender-operations.md` 3절
+- [ ] 8. 시험 서버가 운영의 `TRENDER_WEBHOOK_SECRET` 을 쓰지 않게 한다. `deploy/prepare-test.sh` 가 `database.env` 에 같은 이름의 빈 줄을 적는다. 전에 만든 파일이면 다시 만든다. 자세한 것은 `trender-operations.md` 3절
 - [ ] 9. 시험 서버에 배포한다
-    - [ ] `hub_test` 에 기준을 먼저 적는다("배포 전에 운영 DB 에 넣을 스키마 변경"). `rust-migration` 에 합치면 자동으로 배포되고 테이블도 이때 만든다. CI 도 그 브랜치에서만 돌므로 `feat/trender` 를 push 해도 검사가 실행되지 않는다
+    - [ ] `hub_test` 에 기준을 먼저 적는다("배포 전에 운영 DB 에 넣을 스키마 변경"). `hub.yml` 을 직접 시작해 배포하고 테이블도 이때 만든다
     - [ ] `GET /api/trender/sources?lang=ko` 가 200 인지, `/hub trender-link` 가 목록을 보이는지 확인한다
     - [ ] nginx 를 거친 수집 요청을 확인한다. `deploy/nginx/hub.conf` 의 본문 한도는 30MB 라 5MiB 를 막지 않는다
 - [ ] 10. `hub_test` 에서 데이터 이전을 처음부터 끝까지 해 본다. 원본에 접속한 적이 없어 행 수, 정렬 규칙, 정해지지 않은 기업 값이 있는지를 모른다
