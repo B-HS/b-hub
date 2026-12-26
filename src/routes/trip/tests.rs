@@ -330,8 +330,8 @@ async fn shows_a_new_trip_with_the_kinds_of_its_language() {
 
     let summary = &site.get(Person::Owner, "/trips").await.data()[0];
     assert_eq!(
-        (&summary["role"], &summary["isFavorite"], &summary["dayCount"]),
-        (&json!("owner"), &json!(false), &json!(0))
+        (&summary["role"], &summary["isFavorite"], &summary["dayCount"], &summary["isPublic"]),
+        (&json!("owner"), &json!(false), &json!(0), &json!(false))
     );
     assert_eq!(
         summary["destinations"],
@@ -675,6 +675,9 @@ async fn shares_a_trip_at_an_address_of_its_own() {
 
     let settings = site.put(Person::Owner, &share, json!({ "isPublic": true })).await.data();
     assert_eq!(settings, json!({ "slug": slug, "isPublic": true }));
+    for summary in list(&site.get(Person::Owner, "/trips").await.data()) {
+        assert_eq!(summary["isPublic"], summary["id"] == id);
+    }
     let public = site.get(Person::Nobody, &shared).await.data();
     let mut trip = site.detail(&id).await;
     trip.as_object_mut().unwrap().remove("viewerRole");
@@ -1161,8 +1164,10 @@ async fn shows_public_trips_in_pages() {
     assert_eq!((&card["shareSlug"], &card["owner"]["username"]), (&json!("first"), &json!("owner")));
     let popular = site.get(Person::Nobody, "/explore?sort=popular&page=7").await.data();
     assert_eq!((&popular["items"][0]["id"], &popular["page"]), (&json!("trip-19"), &json!(1)));
-    let more = "INSERT INTO trip_trip (id, owner_id, title, destination, start_date, end_date, is_public, share_slug)
-                SELECT CONCAT('more-', LEFT(id, 30)), owner_id, title, destination, start_date, end_date, TRUE, CONCAT('more-', id) FROM trip_trip";
+    // The latest trip comes first, which has to stay the same however long this takes.
+    let more = "INSERT INTO trip_trip (id, owner_id, title, destination, start_date, end_date, is_public, share_slug, updated_at)
+                SELECT CONCAT('more-', LEFT(id, 30)), owner_id, title, destination, start_date, end_date, TRUE, CONCAT('more-', id), '2026-01-01'
+                FROM trip_trip";
     site.run(more).await;
     let last = site.get(Person::Nobody, "/explore?sort=unknown&page=99").await.data();
     assert_eq!(
