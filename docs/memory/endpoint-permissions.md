@@ -36,6 +36,7 @@
 | `DELETE /api/mail/drafts/:id` | 로그인 |
 | `DELETE /api/mail/uploads/:uploadId` | 로그인 |
 | `DELETE /api/metrics/tokens/:id` | admin, operator |
+| `DELETE /api/rbms/fe/me/folders/:folderId` | 로그인 |
 | `DELETE /api/resume/:id` | 로그인 |
 | `DELETE /api/resume/admin/:id` | admin |
 | `DELETE /api/spotify/accounts/:accountId` | 로그인 |
@@ -212,6 +213,29 @@
 | `GET /api/metrics/logs` | admin, operator |
 | `GET /api/metrics/series` | admin, operator |
 | `GET /api/metrics/tokens` | admin, operator |
+| `GET /api/rbms/admin/chart-patterns/coverage` | admin |
+| `GET /api/rbms/admin/traces/usage` | admin |
+| `GET /api/rbms/fe/activity/recent` | 공개 |
+| `GET /api/rbms/fe/charts/:hash/leaderboard` | 공개 |
+| `GET /api/rbms/fe/charts/search` | 공개 |
+| `GET /api/rbms/fe/leaderboards/players` | 공개 |
+| `GET /api/rbms/fe/me/dashboard/calendar` | 로그인 |
+| `GET /api/rbms/fe/me/dashboard/courses` | 로그인 |
+| `GET /api/rbms/fe/me/dashboard/overview` | 로그인 |
+| `GET /api/rbms/fe/me/dashboard/replays` | 로그인 |
+| `GET /api/rbms/fe/me/dashboard/rivals` | 로그인 |
+| `GET /api/rbms/fe/me/dashboard/tables/:tableId/progress` | 로그인 |
+| `GET /api/rbms/fe/me/folders` | 로그인 |
+| `GET /api/rbms/fe/me/folders/:folderId` | 로그인 |
+| `GET /api/rbms/fe/me/folders/containing/:hash` | 로그인 |
+| `GET /api/rbms/fe/me/traces/sharing` | 로그인 |
+| `GET /api/rbms/fe/players/:playerId/play-days` | 공개 |
+| `GET /api/rbms/fe/players/:playerId/rating` | 공개 |
+| `GET /api/rbms/fe/players/:playerId/recent` | 공개 |
+| `GET /api/rbms/fe/players/:playerId/stats` | 공개 |
+| `GET /api/rbms/fe/stats/summary` | 공개 |
+| `GET /api/rbms/players/:playerId/folders` | 본인 |
+| `GET /api/rbms/players/:playerId/folders/:folderId` | 본인 |
 | `GET /api/resume` | 로그인 |
 | `GET /api/resume/:id` | 로그인 |
 | `GET /api/resume/admin` | admin |
@@ -299,6 +323,7 @@
 | `PATCH /api/mail/accounts/:accountId` | 로그인 |
 | `PATCH /api/mail/accounts/:accountId/connection` | 로그인 |
 | `PATCH /api/mail/admin/accounts/:id` | admin |
+| `PATCH /api/rbms/fe/me/folders/:folderId` | 로그인 |
 | `PATCH /api/resume/:id` | 로그인 |
 | `PATCH /api/resume/admin/:id` | admin |
 | `PATCH /api/resume/web` | admin |
@@ -443,6 +468,12 @@
 | `POST /api/metrics/ingest` | 키·토큰 |
 | `POST /api/metrics/ingest/batch` | 키·토큰 |
 | `POST /api/metrics/tokens` | admin, operator |
+| `POST /api/rbms/admin/chart-patterns/recompute` | admin |
+| `POST /api/rbms/admin/traces/recompute` | admin |
+| `POST /api/rbms/charts/:hash/traces` | 로그인 |
+| `POST /api/rbms/fe/me/folders` | 로그인 |
+| `POST /api/rbms/fe/me/folders/:folderId/items` | 로그인 |
+| `POST /api/rbms/fe/me/folders/:folderId/items/remove` | 로그인 |
 | `POST /api/resume` | 로그인 |
 | `POST /api/spotify/keys` | 로그인 |
 | `POST /api/spotify/widget-tokens` | 로그인 |
@@ -515,6 +546,10 @@
 | `PUT /api/calendar/groups/order` | 로그인 |
 | `PUT /api/mail/accounts/order` | 로그인 |
 | `PUT /api/mail/drafts/:id` | 로그인 |
+| `PUT /api/rbms/admin/chart-patterns/:md5` | admin |
+| `PUT /api/rbms/fe/me/folders/:folderId/items` | 로그인 |
+| `PUT /api/rbms/fe/me/folders/order` | 로그인 |
+| `PUT /api/rbms/fe/me/traces/sharing` | 로그인 |
 | `PUT /caldav/:token/:uid` | 공개 |
 | `PUT /caldav/:token/default/:uid` | 공개 |
 | `REPORT /caldav/:token` | 공개 |
