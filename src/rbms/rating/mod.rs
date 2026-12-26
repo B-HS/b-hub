@@ -16,12 +16,7 @@ use moka::{future::Cache, policy::EvictionPolicy};
 use serde::Serialize;
 use sqlx::{MySqlPool, QueryBuilder};
 
-use super::{
-    Rbms,
-    error::{RbmsError, Result},
-    number::serialize_plain,
-    table::Table,
-};
+use super::{Rbms, error::Result, number::serialize_plain, table::Table};
 use crate::{
     domain::Domain,
     heavy::{self, Lane},
@@ -35,6 +30,14 @@ pub use formula::lamp_name;
 const LIFETIME: Duration = Duration::from_mins(1);
 /// Has to grow with every change of the formula, so that the game reads its two folders again.
 const FORMULA_VERSION: i64 = 1;
+
+/// Lets a query about everybody take longer than those that the game waits for. This follows `SELECT`.
+macro_rules! patiently {
+    () => {
+        "/*+ MAX_EXECUTION_TIME(30000) */"
+    };
+}
+pub(super) use patiently;
 
 /// The points of a player.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -181,7 +184,7 @@ impl Ratings {
         let generation = self.generation.load(Ordering::SeqCst);
         let calculate = async { calculate.await.map(Arc::new) };
         let points = self.everybody.try_get_with(generation, calculate).await;
-        points.map(|points| points.as_ref().clone()).map_err(shared)
+        points.map(|points| points.as_ref().clone()).map_err(Arc::unwrap_or_clone)
     }
 
     fn forget(&self) {
@@ -219,7 +222,6 @@ impl Rbms {
     }
 
     /// The points of everybody who has a result, as they were in the last minute.
-    #[allow(dead_code, reason = "bundle S10 uses this")]
     pub async fn rank_points(&self) -> Result<HashMap<String, RankPoints>> {
         let calculate = async {
             let (tables, bests) = tokio::try_join!(self.tables(), self.bests_of(None))?;
@@ -236,7 +238,6 @@ impl Rbms {
     }
 
     /// How an account is rated, for the page of the player.
-    #[allow(dead_code, reason = "bundle S10 uses this")]
     pub async fn player_rating(&self, account_id: &str) -> Result<PlayerRating> {
         Ok(self.rate_account(account_id).await?.into())
     }
@@ -392,8 +393,12 @@ fn points_of_all(charts: &Charts, bests: Vec<(String, Best)>) -> HashMap<String,
 /// Reads the best results of accounts, or of everybody. The best lamp and the most points of a chart need not be from the same play,
 /// because a better lamp often comes with fewer points.
 async fn read_bests(database: &MySqlPool, account_ids: Option<&[&str]>) -> sqlx::Result<Vec<(String, Best)>> {
-    let mut select = QueryBuilder::new(
-        "SELECT best.account_id, chart.md5, best.clear, best.assist_grade, best.ex_score AS lamp_ex_score,
+    let mut select = QueryBuilder::new("SELECT ");
+    if account_ids.is_none() {
+        select.push(patiently!());
+    }
+    select.push(
+        " best.account_id, chart.md5, best.clear, best.assist_grade, best.ex_score AS lamp_ex_score,
                 plays.best_ex_score, plays.latest_at, score.notes, best.minbp, best.scratch_auto, best.updated_at
          FROM rbms_chart_best best
          JOIN rbms_chart chart ON chart.sha256 = best.chart_sha256
@@ -438,11 +443,6 @@ async fn read_bests(database: &MySqlPool, account_ids: Option<&[&str]>) -> sqlx:
         (row.account_id, best)
     });
     Ok(bests.collect())
-}
-
-/// Everybody who waited for the same points gets the same failure.
-fn shared(error: Arc<RbmsError>) -> RbmsError {
-    Arc::try_unwrap(error).unwrap_or_else(|error| RbmsError::from(error.code()).with_cause("the points of everybody are missing"))
 }
 
 #[cfg(test)]
