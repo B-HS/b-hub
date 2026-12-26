@@ -1,0 +1,27 @@
+{
+    "origin": {"revision":"df64040","file":"src/shared/lib/image-file.ts"},
+    "cases": [
+        {"input":"\ta\tb\t","output":{"trimmed":"a\tb","length":5}},
+        {"input":"\na\nb\n","output":{"trimmed":"a\nb","length":5}},
+        {"input":"\u000ba\u000bb\u000b","output":{"trimmed":"a\u000bb","length":5}},
+        {"input":"\fa\fb\f","output":{"trimmed":"a\fb","length":5}},
+        {"input":"\ra\rb\r","output":{"trimmed":"a\rb","length":5}},
+        {"input":" a b ","output":{"trimmed":"a b","length":5}},
+        {"input":"ab","output":{"trimmed":"ab","length":5}},
+        {"input":" a b ","output":{"trimmed":"a b","length":5}},
+        {"input":" a b ","output":{"trimmed":"a b","length":5}},
+        {"input":"᠎a᠎b᠎","output":{"trimmed":"᠎a᠎b᠎","length":5}},
+        {"input":" a b ","output":{"trimmed":"a b","length":5}},
+        {"input":" a b ","output":{"trimmed":"a b","length":5}},
+        {"input":"​a​b​","output":{"trimmed":"​a​b​","length":5}},
+        {"input":" a b ","output":{"trimmed":"a b","length":5}},
+        {"input":" a b ","output":{"trimmed":"a b","length":5}},
+        {"input":" a b ","output":{"trimmed":"a b","length":5}},
+        {"input":" a b ","output":{"trimmed":"a b","length":5}},
+        {"input":"　a　b　","output":{"trimmed":"a　b","length":5}},
+        {"input":"﻿a﻿b﻿","output":{"trimmed":"a﻿b","length":5}},
+        {"input":"","output":{"trimmed":"","length":0}},
+        {"input":" ﻿\n ","output":{"trimmed":"","length":4}},
+        {"input":"가😀","output":{"trimmed":"가😀","length":3}}
+    ]
+}

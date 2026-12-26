@@ -1,0 +1,18 @@
+{
+    "origin": {"revision":"df64040","file":"src/shared/lib/image-file.ts"},
+    "cases": [
+        {"input":"0","output":0},
+        {"input":"-0","output":0},
+        {"input":"3","output":3},
+        {"input":"3.0","output":3},
+        {"input":"-3.0","output":-3},
+        {"input":"3e2","output":300},
+        {"input":"3.5","output":null},
+        {"input":"1e-3","output":null},
+        {"input":"9007199254740991","output":9007199254740991},
+        {"input":"9007199254740992","output":null},
+        {"input":"-9007199254740991.0","output":-9007199254740991},
+        {"input":"1e21","output":null},
+        {"input":"18446744073709551615","output":null}
+    ]
+}

@@ -1,0 +1,11 @@
+{
+    "origin": {"revision":"fdfc4d5","file":"src/lib/json.ts"},
+    "cases": [
+        {"input":{"b":1,"a":[{"d":null,"c":true}],"한글":"값","B":2},"output":"{\"B\":2,\"a\":[{\"c\":true,\"d\":null}],\"b\":1,\"한글\":\"값\"}"},
+        {"input":{"9":"b","10":"a","𠀀":1,"�":2},"output":"{\"10\":\"a\",\"9\":\"b\",\"𠀀\":1,\"�\":2}"},
+        {"input":{"whole":1,"half":0.5,"large":1e+21,"small":1e-7},"output":"{\"half\":0.5,\"large\":1e+21,\"small\":1e-7,\"whole\":1}"},
+        {"input":{"text":"따옴표 \" 와 \\ 와 \n 와 \u0001 와  "},"output":"{\"text\":\"따옴표 \\\" 와 \\\\ 와 \\n 와 \\u0001 와  \"}"},
+        {"input":[],"output":"[]"},
+        {"input":null,"output":"null"}
+    ]
+}
