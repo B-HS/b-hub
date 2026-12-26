@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readValue } from './apps/create-app'
+import { RBMS_IDENTIFIERS } from './apps/rbms/identifiers'
 import { BETTER_AUTH_VALUES, UUID_PATTERN, createIdentifierPattern } from './apps/requests'
 import { createIdentifierLabels, findSharedIdentifiers } from './identifiers'
 import { normalizeText } from './normalize'
@@ -54,6 +55,23 @@ describe('id 에 번호를 매겨 견주기', () => {
             new Map([...right].map(([table, rows]) => [table, rows.toSorted()])),
         )
         expect(left.get('parent')?.toSorted()).toEqual(['둘째 <id 2>', '첫째 <id 3>'])
+    })
+})
+
+describe('rbms 의 id', () => {
+    const label = (text: string) => createIdentifierLabels(RBMS_IDENTIFIERS, new Set()).labelText(text)
+
+    test('게임도 계산하는 해시는 그대로 견준다', () => {
+        const [md5, sha256] = ['0a'.repeat(16), '0b'.repeat(32)]
+        const row = JSON.stringify({ course_hash: sha256, data_sha256: sha256, newDanHashes: [sha256], md5, input_hash: sha256 })
+        expect(label(row)).toBe(row)
+        expect(label(`"${md5}"`)).toBe(`"${md5}"`)
+    })
+
+    test('서버가 만든 값에는 번호를 매긴다', () => {
+        expect(label(`{"token_hash":"${'0b'.repeat(32)}"}`)).toBe('{"token_hash":"<id 1>"}')
+        expect(label(`{"account_id":"${'0a'.repeat(16)}"}`)).toBe('{"account_id":"<id 1>"}')
+        expect(label(`"cs_${'0a'.repeat(15)}" "${'aB3'.repeat(10)}xy"`)).toBe('"<id 1>" "<id 2>"')
     })
 })
 

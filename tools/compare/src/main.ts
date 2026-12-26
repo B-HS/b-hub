@@ -15,6 +15,7 @@ import {
     compareTables,
     findChangedRows,
     isKeptPrivate,
+    isKnown,
     isOwnOrigin,
     isPersonal,
     type Difference,
@@ -30,8 +31,12 @@ const SELF_FLAG = '--self'
 const APP_OPTION = '--app='
 const UPSTREAM_TABLE = '외부 요청'
 const PICTURE_CONTENT_TYPE = 'image/png'
+/** What no original sends. The new hub gives every request a number, which would shift those of all other identifiers. */
+const OWN_HEADERS = new Set([MISSING_CONTENT_TYPE_HEADER, 'x-correlation-id'])
 const SETTLE_INTERVAL_MS = 10
 const MAX_PRINTED_FAILURES = 8
+const UNFINISHED_INTERVAL_MS = 50
+const MAX_UNFINISHED_CHECKS = 200
 const TEXT_CONTENT_TYPE_PATTERN = /^(text\/|application\/(json|xml|javascript)|image\/svg)|\+(json|xml)/
 const DATABASE_NORMALIZERS: Normalizer[] = [
     { pattern: /\\?"duration_?[mM]s\\?":\s*\d+/g, label: 'duration' },
@@ -82,9 +87,7 @@ const sendRequest = async (side: Side, baseUrl: string, request: AppRequest, ind
     const isBinary = bytes.length > 0 && !TEXT_CONTENT_TYPE_PATTERN.test(contentType ?? 'text/plain')
     return {
         status: response.status,
-        headers: [...response.headers.entries()].filter(
-            ([name]) => name !== MISSING_CONTENT_TYPE_HEADER && !(isContentTypeMissing && name === 'content-type'),
-        ),
+        headers: [...response.headers.entries()].filter(([name]) => !OWN_HEADERS.has(name) && !(isContentTypeMissing && name === 'content-type')),
         body: isBinary ? `${bytes.length}:${Bun.SHA256.hash(bytes, 'hex')}` : new TextDecoder().decode(bytes),
         isBinary,
         ...(contentType === PICTURE_CONTENT_TYPE ? { picture: bytes } : {}),
@@ -152,13 +155,28 @@ const createSideContext = async (side: Side, suite: CompareSuite<string>) => {
     }
     const state = await readInitialState()
 
-    const run = async ({ request, save }: AppCase) => {
-        const spec = typeof request === 'function' ? request(state.saved) : request
-        const response = await sendRequest(side, server.baseUrl, spec, state.requests)
-        state.requests += 1
-        state.saved = { ...state.saved, ...readSaved(save, response, IMPLEMENTATIONS[side]) }
+    /** Something may be written while the tables are read. Then neither would fit to the other. */
+    const readSettled = async (): Promise<{ activity: number; tables: TableRows }> => {
         const activity = await waitForBackgroundWrites(reader)
         const tables = await readAllTables()
+        return (await reader.readActivity()) === activity ? { activity, tables } : readSettled()
+    }
+
+    const waitUntilFinished = async (checks = MAX_UNFINISHED_CHECKS): Promise<void> => {
+        const { table, pattern } = suite.unfinished ?? {}
+        if (!table || checks === 0 || !(await readAllTables()).get(table)?.some((row) => pattern?.test(row))) return
+        await Bun.sleep(UNFINISHED_INTERVAL_MS)
+        return waitUntilFinished(checks - 1)
+    }
+
+    const run = async ({ request, save, readHubAnswer }: AppCase) => {
+        const spec = typeof request === 'function' ? request(state.saved) : request
+        const answer = await sendRequest(side, server.baseUrl, spec, state.requests)
+        const response = IMPLEMENTATIONS[side] === 'rust' && readHubAnswer ? readHubAnswer(answer) : answer
+        state.requests += 1
+        state.saved = { ...state.saved, ...readSaved(save, response, IMPLEMENTATIONS[side]) }
+        await waitUntilFinished()
+        const { activity, tables } = await readSettled()
         const changes = new Map(findChangedRows(state.tables, tables))
         const isRequestLogWritten = (changes.get(REQUEST_LOG_TABLE)?.length ?? 0) > 0
         changes.delete(REQUEST_LOG_TABLE)
@@ -182,7 +200,17 @@ const keepPictures = async (name: string, origin: RunResult, rust: RunResult) =>
 }
 
 const findDifferences = (
-    { intended, pictureTolerance = 0, normalize = [], additions = [], extraStatements, ignoredTables = [], ignoredRequests }: AppCase,
+    {
+        intended,
+        pictureTolerance = 0,
+        normalize = [],
+        additions = [],
+        omissions = [],
+        extraStatements,
+        ignoredTables = [],
+        ignoredRequests,
+        knownDifferences = [],
+    }: AppCase,
     origin: RunResult,
     rust: RunResult,
     areStatementsCounted: boolean,
@@ -194,7 +222,7 @@ const findDifferences = (
     const statementDifference =
         areStatementsCounted &&
         rust.response.status < FIRST_ERROR_STATUS &&
-        rust.statementCount > origin.statementCount + (extraStatements?.count ?? 0)
+        rust.statementCount > origin.statementCount + ((extraStatements ?? app.extraStatements)?.count ?? 0)
             ? [{ field: 'SQL 실행 횟수', origin: String(origin.statementCount), rust: String(rust.statementCount) }]
             : []
     const responseDifferences = origin.spec.action
@@ -206,6 +234,8 @@ const findDifferences = (
         ...responseDifferences.filter(
             (difference) =>
                 !(difference.origin === MISSING && additions.includes(difference.field)) &&
+                !(difference.rust === MISSING && omissions.includes(difference.field)) &&
+                !isKnown(knownDifferences, difference) &&
                 !(isPersonal(rust.spec, rust.response) && isKeptPrivate(difference)) &&
                 !isOwnOrigin(rust.spec, difference) &&
                 !app.isIntended?.(difference),
@@ -236,7 +266,7 @@ const createLabelling = (origin: TableRows, rust: TableRows) => {
 }
 
 const runSuite = async (suite: CompareSuite<string>) => {
-    await app.reset(IMPLEMENTATIONS)
+    await app.reset(IMPLEMENTATIONS, suite.seeds)
     if (suite.mailbox) await Promise.all([resetMailboxes(suite.mailbox), connectMailAccounts()])
     const [origin, rust] = await Promise.all([createSideContext('origin', suite), createSideContext('rust', suite)])
     const label = createLabelling(origin.initialTables, rust.initialTables)

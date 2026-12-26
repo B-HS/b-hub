@@ -44,15 +44,15 @@ export type OriginAppDefinition = Omit<CompareApp, 'name' | 'prepare' | 'reset' 
             kind: 'sqlite' | 'mysql'
             /** The folder with the migrations and their journal. */
             migrations: string
-            /** A file with SQL for the sample data, in the form of the original. */
-            seed: string
+            /** Files with SQL for the sample data, in the form of the original. */
+            seeds: string[]
         }
         /** The tables of the new hub, where a table has another name or shape there. Others only get the prefix of the app. */
         tables?: Record<string, { name?: string; convert?: (row: Row) => Row | null } | null>
         hub?: {
             environment?: Record<string, string>
-            /** A file with SQL for the same sample data in the tables of the new hub. */
-            seed?: string
+            /** Files with SQL for the same sample data in the tables of the new hub. */
+            seeds?: string[]
         }
     }
 
@@ -70,6 +70,8 @@ const readMigrations = async (directory: string) => {
     const files = await Promise.all(entries.map(async ({ tag }) => Bun.file(resolve(directory, `${tag}.sql`)).text()))
     return files.flatMap((text) => text.split(STATEMENT_BREAK)).filter((statement) => statement.trim() !== '')
 }
+
+const readSeeds = async (files: string[]) => (await Promise.all(files.map(async (file) => Bun.file(file).text()))).join('\n')
 
 const endStatement = (statement: string) => (statement.trimEnd().endsWith(';') ? statement : `${statement.trimEnd()};`)
 
@@ -128,9 +130,9 @@ export const createOriginApp = (definition: OriginAppDefinition): CompareApp => 
             ? `file:${databaseFile(side)}`
             : `mysql://${originDatabase(side)}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${originDatabase(side)}`
 
-    const resetOrigin = async (side: Side) => {
+    const resetOrigin = async (side: Side, seeds = database.seeds) => {
         const migrations = await readMigrations(resolve(originDirectory, database.migrations))
-        const seed = await Bun.file(database.seed).text()
+        const seed = await readSeeds(seeds)
         if (database.kind === 'sqlite') {
             await mkdir(resolve(CACHE_DIR, 'databases'), { recursive: true })
             await Promise.all(['', '-journal', '-wal', '-shm'].map((suffix) => rm(`${databaseFile(side)}${suffix}`, { force: true })))
@@ -142,11 +144,11 @@ export const createOriginApp = (definition: OriginAppDefinition): CompareApp => 
         await rememberLogin(databaseUrl(side))
     }
 
-    const resetHub = async (side: Side) => {
+    const resetHub = async (side: Side, seeds = hub.seeds ?? []) => {
         await resetDatabase(side)
         // Applications are off in the beginning, and one that is off answers everything with 503.
         await runMysql(`UPDATE domain_switch SET mode = 'on' WHERE domain = '${name}'`, SIDE_CONFIG[side].database)
-        if (hub.seed) await runMysql(await Bun.file(hub.seed).text(), SIDE_CONFIG[side].database)
+        if (seeds.length > 0) await runMysql(await readSeeds(seeds), SIDE_CONFIG[side].database)
     }
 
     const createOriginLaunch = (side: Side): ServerLaunch => {
@@ -191,8 +193,10 @@ export const createOriginApp = (definition: OriginAppDefinition): CompareApp => 
         prepare: async () => {
             await prepareOrigin(origin)
         },
-        reset: async (implementations) => {
-            await Promise.all(SIDES.map(async (side) => (implementations[side] === 'origin' ? resetOrigin(side) : resetHub(side))))
+        reset: async (implementations, seeds) => {
+            await Promise.all(
+                SIDES.map(async (side) => (implementations[side] === 'origin' ? resetOrigin(side, seeds?.origin) : resetHub(side, seeds?.rust))),
+            )
         },
         startServer: async (implementation, side) =>
             implementation === 'origin' ? launchServer(side, createOriginLaunch(side)) : startHub(side, hub.environment),

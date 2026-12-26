@@ -37,7 +37,7 @@ export const lazyApp = createOriginApp({
         GITHUB_CLIENT_SECRET: 'compare-github-secret',
         SERVER_BASE_URL: PUBLIC_URL,
     }),
-    database: { kind: 'sqlite', migrations: 'drizzle', seed: resolve(import.meta.dir, 'seed.sql') },
+    database: { kind: 'sqlite', migrations: 'drizzle', seeds: [resolve(import.meta.dir, 'seed.sql')] },
     tables: {
         lazyenv_users: null,
         lazyenv_environments: { name: 'lazy_environments', convert },
@@ -45,7 +45,7 @@ export const lazyApp = createOriginApp({
     },
     hub: {
         environment: { LAZY_JWT_SECRET: SECRET, LAZY_PUBLIC_URL: PUBLIC_URL },
-        seed: resolve(import.meta.dir, 'hub-seed.sql'),
+        seeds: [resolve(import.meta.dir, 'hub-seed.sql')],
     },
     signIn: (visitor) => {
         const user = VISITORS.get(visitor)

@@ -1,4 +1,6 @@
+import type { SQL } from 'bun'
 import type { HubEndpoint } from './endpoints/types'
+import { ACTOR_SESSION_TOKEN } from './session'
 
 /** The original does not know these roles, so its sample data has nobody with them. */
 export const ADD_ROLES = `
@@ -15,6 +17,14 @@ export const ROLE_SESSIONS = [
     ['editor', 'compare-user-editor', '2036-01-01'],
     ['operator', 'compare-user-operator', '2036-01-01'],
 ] as const
+
+/** Endpoints may end sessions, so every request starts with fresh ones. */
+export const restoreSessions = async (sql: SQL) => {
+    for (const [name, userId, expiresAt] of ROLE_SESSIONS)
+        await sql`
+            REPLACE INTO session (id, token, user_id, expires_at, created_at, updated_at)
+            VALUES (${`permission-${name}`}, ${ACTOR_SESSION_TOKEN[name]}, ${userId}, ${expiresAt}, NOW(), NOW())`
+}
 
 /** Everybody a permission test asks as. */
 export const VISITORS = ['nobody', 'expired', 'user', 'editor', 'operator', 'admin'] as const
