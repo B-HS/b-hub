@@ -3,14 +3,24 @@ use serde_json::{Value, json};
 use super::{
     definition::{CourseChart, bundled, canonical_constraints, course_hash, long_note_type},
     input::CourseSubmission,
-    play::{BuildTrust, ClearLamp, GaugeType, message},
-    submit::{CourseRun, extra, standing},
+    submit::{CourseRun, standing, take_extra},
     table::{TableSource, read_table},
 };
 use crate::{
     golden,
     javascript::json,
-    rbms::{Account, Code, dan::DanSystem, error::Result, extract::parse},
+    rbms::{
+        Account, Code, Rbms, RbmsConfig,
+        dan::DanSystem,
+        error::Result,
+        extract::parse,
+        score::{
+            play::{Gauge, Lamp},
+            policy::{BuildTrust, Verdict},
+        },
+        testing::GameServer,
+    },
+    time::Timestamp,
 };
 
 /// How JavaScript writes a value, for comparing it with what the original returned.
@@ -96,6 +106,32 @@ fn reads_the_courses_of_tables_like_the_original() {
     assert!(read_table(&source, None, []).groups[0].courses.is_empty());
 }
 
+#[test]
+fn long_lists_are_refused_without_being_kept() {
+    let judge = json!({ "pgreat": 0, "great": 0, "good": 0, "bad": 0, "poor": 0, "miss": 0, "fast": 0, "slow": 0, "combobreak": 0 });
+    let stage = json!({ "gauge": "Class", "random": "Off", "lntype": 0 });
+    for (name, item, max) in [("charts", json!({}), 64), ("stages", stage, 64), ("assist", json!("a"), 16)] {
+        let body = |count: usize| {
+            let run =
+                json!({ "course_hash": "a", "player": { "id": "a" }, "clear": "Hard", "ex_score": 0, "judge": judge, "played_at": 0 });
+            let mut run = run.as_object().unwrap().clone();
+            run.insert(name.to_owned(), vec![item.clone(); count].into());
+            Value::from(run)
+        };
+        assert!(read(&body(max)).is_ok(), "{name}");
+        for count in [max + 1, 5000] {
+            let error = read(&body(count)).unwrap_err();
+            assert_eq!((error.code(), error.field()), (Code::ValidationError, Some(name)));
+            let kept: CourseSubmission = serde_json::from_value(body(count)).unwrap();
+            assert_eq!(kept.charts.len().max(kept.stages.len()).max(kept.assist.len()), max + 1, "{name}");
+        }
+        // A mistake behind the last one that may be there is still what is told.
+        let mut wrong = body(max + 10);
+        wrong[name][max + 5] = json!(1);
+        assert_eq!(read(&wrong).unwrap_err().field(), Some(format!("{name}.{}", max + 5).as_str()));
+    }
+}
+
 /// Everything that is stored of a run, by the names of the original.
 fn row(submission: &CourseSubmission, run: &CourseRun) -> Value {
     let standing = standing(submission);
@@ -115,10 +151,10 @@ fn row(submission: &CourseSubmission, run: &CourseRun) -> Value {
         "scratchAuto": run.is_scratch_auto,
         "ranked": run.is_ranked,
         "playedAt": run.played_at,
-        "gauge": run.gauge.map(GaugeType::id),
+        "gauge": run.gauge.map(Gauge::id),
         "courseGauge": run.course_gauge,
         "stages": run.stages,
-        "extra": serde_json::from_str::<Value>(&extra(submission, &run.flags, run.is_ranked_without_assist.unwrap())).unwrap(),
+        "extra": serde_json::from_str::<Value>(&take_extra(&mut submission.clone(), run)).unwrap(),
     });
     let same = "epg lpg egr lgr egd lgd ebd lbd epr lpr ems lms pgreat great good bad poor miss fast slow combobreak";
     for name in same.split(' ') {
@@ -154,7 +190,7 @@ fn assess(input: &Value) -> Value {
             "accepted": true,
             "rank": run.is_ranked.then_some(1),
             "previous_best": null,
-            "message": message(run.is_ranked, &run.flags),
+            "message": Verdict { is_ranked: run.is_ranked, flags: run.flags.clone() }.message(),
             "ranked": run.is_ranked,
             "flags": run.flags,
             "is_new_best": run.is_ranked,
@@ -191,30 +227,38 @@ fn accepts_what_the_game_sends() {
     }
 }
 
-#[test]
-fn checks_a_run_in_the_order_of_the_original() {
+#[tokio::test]
+async fn checks_a_run_in_the_order_of_the_original() {
+    let server = GameServer::start("rbms_course_order").await;
+    let strict = RbmsConfig {
+        is_build_hash_required: true,
+        ..RbmsConfig::default()
+    };
+    let strict = Rbms::new(server.rbms().services.clone(), strict);
     let account = Account {
         id: "id".to_owned(),
         login_id: "owner".to_owned(),
         name: String::new(),
         rank: String::new(),
     };
-    let now = 1_000_000 - 5 * 60 * 1000;
+    let now = Timestamp::now().millis();
     let mut body = play();
-    assert!(read(&body).unwrap().check(&account, now, false).is_ok());
+    body["played_at"] = json!(now + 4 * 60 * 1000);
+    assert!(server.rbms().check_course(&account, &read(&body).unwrap()).is_ok());
     // Each of these is only noticed once those after it are no longer wrong.
     for (name, wrong, code, field) in [
         ("ex_score", json!(1), Code::ValidationError, Some("ex_score")),
         ("client_build_sha256", json!(""), Code::ValidationError, Some("client_build_sha256")),
-        ("played_at", json!(1_000_001), Code::ValidationError, Some("played_at")),
+        ("played_at", json!(now + 6 * 60 * 1000), Code::ValidationError, Some("played_at")),
         ("player", json!({ "id": "Owner" }), Code::Forbidden, None),
         ("api_version", json!(2), Code::IrApiVersionUnsupported, None),
     ] {
         body[name] = wrong;
-        let error = read(&body).unwrap().check(&account, now, true).unwrap_err();
+        let error = strict.check_course(&account, &read(&body).unwrap()).unwrap_err();
         let field = if name == "ex_score" { Some("client_build_sha256") } else { field };
         assert_eq!((error.code(), error.field()), (code, field), "{name}");
     }
+    server.stop().await;
 }
 
 #[test]
@@ -228,8 +272,8 @@ fn refuses_names_that_the_database_cannot_store() {
 
 #[test]
 fn orders_lamps_like_the_original() {
-    assert_eq!(ClearLamp::from_id(2), ClearLamp::AssistEasy);
-    assert_eq!(ClearLamp::from_id(11), ClearLamp::NoPlay);
-    assert!(ClearLamp::Easy > ClearLamp::LightAssistEasy);
-    assert_eq!(GaugeType::from_id(6), GaugeType::Class);
+    assert_eq!(Lamp::from_id(2), Lamp::AssistEasy);
+    assert_eq!(Lamp::from_id(11), Lamp::NoPlay);
+    assert!(Lamp::Easy > Lamp::LightAssistEasy);
+    assert_eq!(Gauge::from_id(6), Gauge::Class);
 }

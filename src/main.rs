@@ -41,13 +41,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         ["rbms-courses", "--check"] => store_courses(true),
         ["rbms-dans"] => award_dans(false),
         ["rbms-dans", "--check"] => award_dans(true),
+        ["rbms-tables", "--check"] => copy_tables(true),
+        ["rbms-tables", "--accept-large-changes"] => copy_tables(false),
         ["luck-copy"] => copy_luck_results(false),
         ["luck-copy", "--check"] => copy_luck_results(true),
         ["migrate", "--baseline", version] => migrate(MigrationCommand::Baseline(version.parse()?)),
         _ => Err(
             "the commands are migrate [--check | --baseline <version>], domain [<app> on|read_only|off], revoke-access <user id>, \
                    rbms-account link|move <game id> <hub id>, \
-                   iidx-account audit|delete|sign-out <handle or address>, iidx-account link|move <handle or address> <hub id>, rbms-courses [--check], rbms-dans [--check], luck-copy [--check] and trender-link; without one, the server starts"
+                   iidx-account audit|delete|sign-out <handle or address>, iidx-account link|move <handle or address> <hub id>, rbms-courses [--check], rbms-dans [--check], rbms-tables --check|--accept-large-changes, luck-copy [--check] and trender-link; without one, the server starts"
                 .into(),
         ),
     }
@@ -85,6 +87,13 @@ fn store_courses(is_check: bool) -> Result<(), Box<dyn Error>> {
 fn award_dans(is_check: bool) -> Result<(), Box<dyn Error>> {
     let database_url = hub::database_url()?;
     Runtime::new()?.block_on(hub::award_dans_again(&database_url, is_check, io::stdout().lock()))
+}
+
+fn copy_tables(is_check: bool) -> Result<(), Box<dyn Error>> {
+    // Tells why a table could not be copied.
+    fmt().with_writer(io::stderr).with_max_level(LevelFilter::ERROR).init();
+    let database_url = hub::database_url()?;
+    Runtime::new()?.block_on(hub::copy_large_changes(&database_url, is_check, io::stdout().lock()))
 }
 
 async fn link_previous_users() -> Result<(), Box<dyn Error>> {

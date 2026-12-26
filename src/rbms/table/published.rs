@@ -28,10 +28,8 @@ pub struct RemoteTable {
     /// The only host that a header may name, so that a changed one cannot send the server anywhere else.
     pub host: &'static str,
     /// How many keys its courses are played with.
-    #[allow(dead_code, reason = "bundle S4 registers the courses with this")]
     pub keys: i32,
     /// Where its courses are among those of other tables.
-    #[allow(dead_code, reason = "bundle S4 registers the courses with this")]
     pub group_position: i32,
 }
 

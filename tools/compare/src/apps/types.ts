@@ -19,7 +19,7 @@ export type CompareApp = {
     /** Gets the original ready to run. */
     prepare: () => Promise<void>
     /** Gives every side fresh sample data. */
-    reset: (implementations: Record<Side, Side>) => Promise<void>
+    reset: (implementations: Record<Side, Side>, seeds?: CompareSuite<string>['seeds']) => Promise<void>
     startServer: (implementation: Side, side: Side) => Promise<RunningServer>
     createReader: (implementation: Side, side: Side) => DatabaseReader
     /** The headers of a request that somebody sends who is signed in. */
@@ -34,6 +34,8 @@ export type CompareApp = {
     identifiers?: RegExp
     /** Whether a difference between the answers is meant to be there in every case. */
     isIntended?: (difference: Difference) => boolean
+    /** How many more statements a request may take in the new hub than in the original, where nothing else is said. */
+    extraStatements?: { count: number; reason: string }
     /** Whether `5` and `5.0` differ, because a program reads the answers that takes only one of them. */
     areNumberFormsCompared?: boolean
 }

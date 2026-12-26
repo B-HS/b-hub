@@ -3,6 +3,8 @@ import { SQL } from 'bun'
 import { CACHE_DIR, MYSQL_PORT, MYSQL_ROOT_PASSWORD, REPOSITORY_DIR, SIDES, SIDE_CONFIG, type Side } from './config'
 import { resetDatabases, runMysql } from './database'
 import { HUB_ENDPOINTS, readEndpoints, toSamplePath, type Endpoint } from './endpoints'
+import { APP_ENVIRONMENT } from './endpoints/app-visitors'
+import type { HubEndpoint } from './endpoints/types'
 import { createCsrfToken } from './page-requests'
 import { ADD_ROLES, ROLE_SESSIONS, VISITORS, expectOutcome, type Outcome, type Visitor } from './roles'
 import { buildOrigin, startServer } from './servers'
@@ -32,9 +34,11 @@ const addressOf = (index: number) => `203.0.${Math.floor(index / HOSTS_PER_SUBNE
 
 await resetDatabases()
 await Promise.all(SIDES.map((side) => runMysql(ADD_ROLES, SIDE_CONFIG[side].database)))
+/** The applications are off in the beginning. */
+await runMysql("UPDATE domain_switch SET mode = 'on'", SIDE_CONFIG.rust.database)
 await buildOrigin()
 const upstreams = SIDES.map((side) => createUpstreamServer(side, []))
-const [origin, rust] = await Promise.all([startServer('origin'), startServer('rust')])
+const [origin, rust] = await Promise.all([startServer('origin'), startServer('rust', 'rust', { environment: APP_ENVIRONMENT })])
 const servers = { origin, rust }
 const databases = {
     origin: new SQL(`mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${SIDE_CONFIG.origin.database}`, { max: 1 }),
@@ -51,6 +55,12 @@ const restoreSession = async (side: Side, actor: Visitor) => {
         VALUES (${`permission-${name}`}, ${ACTOR_SESSION_TOKEN[name]}, ${userId}, ${expiresAt}, NOW(), NOW())`
 }
 
+/** What a request has that shows who sends it. Applications have visitors of their own, whom the original does not know. */
+const identify = (side: Side, visitors: HubEndpoint['visitors'], actor: Visitor) => ({
+    origin: visitors?.origin ?? ORIGINS[side],
+    ...(actor === 'nobody' ? {} : (visitors?.createHeaders(actor) ?? { cookie: createSessionCookie(actor) })),
+})
+
 const createBody = ({ method, path }: Endpoint, actor: Visitor) => {
     if (method === 'GET' || method === 'HEAD') return {}
     if (!PAGE_PATTERN.test(path)) return { body: '{}', type: 'application/json' }
@@ -58,14 +68,14 @@ const createBody = ({ method, path }: Endpoint, actor: Visitor) => {
     return { body: new URLSearchParams(isKnown ? { _csrf: createCsrfToken(actor) } : {}).toString(), type: 'application/x-www-form-urlencoded' }
 }
 
-const ask = async (side: Side, endpoint: Endpoint, actor: Visitor, index: number): Promise<Answer> => {
+const ask = async (side: Side, endpoint: Endpoint & Pick<HubEndpoint, 'visitors'>, actor: Visitor, index: number): Promise<Answer> => {
     await restoreSession(side, actor)
+    await endpoint.visitors?.restoreSessions?.(databases[side])
     const { body, type } = createBody(endpoint, actor)
     const headers = {
-        origin: ORIGINS[side],
+        ...identify(side, endpoint.visitors, actor),
         'x-forwarded-for': addressOf(index),
         ...(type ? { 'content-type': type } : {}),
-        ...(actor === 'nobody' ? {} : { cookie: createSessionCookie(actor) }),
     }
     const response = await fetch(`${servers[side].baseUrl}${toSamplePath(endpoint.path)}`, {
         method: endpoint.method,
@@ -90,14 +100,19 @@ const describe = (answers: Record<Visitor, Answer>) => {
     if (answers.nobody.outcome === 'open') return '공개'
     if (answers.admin.outcome === 'login') return '키·토큰'
     if (answers.user.outcome === 'open') return '로그인'
-    return ['admin', 'editor', 'operator'].filter((actor) => answers[actor as Visitor].outcome === 'open').join(', ')
+    // Endpoints that name somebody in their address only answer that one.
+    return ['admin', 'editor', 'operator'].filter((actor) => answers[actor as Visitor].outcome === 'open').join(', ') || '본인'
 }
 
 const problems: string[] = []
 const rows: { name: string; access: string }[] = []
 const counts = { checked: 0, guardedEarlier: 0 }
 try {
-    const shared = (await readEndpoints(origin.baseUrl)).filter(({ method, path }) => !LEFT_OUT.has(`${method} ${path}`))
+    // What the new hub has given another purpose is in the list of its own endpoints.
+    const redefined = new Set(HUB_ENDPOINTS.map(({ method, path }) => `${method} ${path}`))
+    const shared = (await readEndpoints(origin.baseUrl)).filter(
+        ({ method, path }) => !LEFT_OUT.has(`${method} ${path}`) && !redefined.has(`${method} ${path}`),
+    )
     const askRust = async (endpoint: Endpoint, index: number) => {
         const entries: [Visitor, Answer][] = []
         for (const [offset, actor] of VISITORS.entries()) entries.push([actor, await ask('rust', endpoint, actor, index * VISITORS.length + offset)])
@@ -142,7 +157,13 @@ if (process.argv.includes(WRITE_DOCS_FLAG)) {
     const table = rows.toSorted((left, right) => left.name.localeCompare(right.name)).map(({ name, access }) => `| \`${name}\` | ${access} |`)
     const intro =
         '# 엔드포인트별 접근 권한\n\n`tools/compare` 에서 `bun run src/permissions.ts --write-docs` 로 만든 표다. 직접 고치지 않는다. 역할 정의는 `src/access.rs` 에 있다.\n'
-    await Bun.write(resolve(REPOSITORY_DIR, DOCS_PATH), `${intro}\n| 엔드포인트 | 누가 쓸 수 있나 |\n| --- | --- |\n${table.join('\n')}\n`)
+    const docs = Bun.file(resolve(REPOSITORY_DIR, DOCS_PATH))
+    // What this tool does not ask is written below by hand.
+    const [, ...sections] = (await docs.text()).split(/(?=^## )/m)
+    await Bun.write(
+        docs,
+        `${intro}\n| 엔드포인트 | 누가 쓸 수 있나 |\n| --- | --- |\n${table.join('\n')}\n${sections.length > 0 ? `\n${sections.join('')}` : ''}`,
+    )
 }
 process.stdout.write(
     `엔드포인트 ${rows.length}개, 요청 ${counts.checked}건, 문제 ${problems.length}건, 원본보다 먼저 막은 것 ${counts.guardedEarlier}건\n${problems.join('\n')}\n`,

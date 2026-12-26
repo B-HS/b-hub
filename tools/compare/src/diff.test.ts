@@ -7,6 +7,7 @@ import {
     findChangedRows,
     isHubHeader,
     isKeptPrivate,
+    isKnown,
     isOwnOrigin,
     isPersonal,
 } from './diff'
@@ -191,4 +192,15 @@ describe('hub 가 모든 앱에 붙이는 머리글', () => {
     test('다른 값이거나 빠졌으면 차이다', () => {
         expect(findUnintended([['strict-transport-security', 'max-age=1']])).toEqual(['header strict-transport-security', 'header x-frame-options'])
     })
+})
+
+test('미리 적은 차이는 양쪽의 값이 모두 맞을 때만 차이가 아니다', () => {
+    const known = [{ field: 'header cache-control', origin: 'private, no-store', rust: 'no-cache' }]
+    const find = (rust: string, origin = 'private, no-store') => {
+        const [left, right] = [origin, rust].map((value) => createResponse({ headers: [['cache-control', value]] }))
+        return left && right ? compareResponses(left, right).filter((difference) => !isKnown(known, difference)).length : undefined
+    }
+    expect(find('no-cache')).toBe(0)
+    expect(find('public')).toBe(1)
+    expect(find('no-cache', 'no-store')).toBe(1)
 })

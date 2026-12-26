@@ -1,4 +1,4 @@
-import type { CompareCase, CompareSuite } from '../../../types'
+import type { CapturedResponse, CompareCase, CompareSuite } from '../../../types'
 
 const DRAW = {
     ltEpsd: 3,
@@ -13,26 +13,54 @@ const DRAW = {
     ...{ winType0: '', winType1: 1, winType2: 0, winType3: 0, sumWnNope: 99_288, gmSqNo: 3 },
 }
 
-const get = (path: string): CompareCase<string> => ({ name: path, request: { path } })
+/**
+ * The site keeps the addresses that everybody knows and asks the new hub for what they show. It decides about caches and other sites, so those
+ * headers are not compared.
+ */
+const readData =
+    (read: (data: Record<string, unknown>) => unknown) =>
+    ({ body, headers, ...response }: CapturedResponse): CapturedResponse => ({
+        ...response,
+        headers: headers.filter(([name]) => name !== 'cache-control'),
+        body: response.status === OK_STATUS ? JSON.stringify(read(JSON.parse(body).data)) : body,
+    })
+const OK_STATUS = 200
+const OF_SITE: Partial<CompareCase<string>> = {
+    omissions: ['header access-control-allow-origin', 'header cache-control'],
+    additions: ['header x-ratelimit-limit', 'header x-ratelimit-remaining'],
+}
+const NUMBERS_REASON = '숫자를 읽는 일은 단일 앱이 하고, hub 는 틀린 값을 거절한다'
+
+const list = (query: string, more: Partial<CompareCase<string>> = {}): CompareCase<string> => ({
+    name: `/api/episodes${query}`,
+    request: { path: `/api/episodes${query}`, rust: { path: `/api/luck/episodes${query}` } },
+    readHubAnswer: readData((data) => data),
+    ...OF_SITE,
+    ...more,
+})
+const show = (episode: string, more: Partial<CompareCase<string>> = {}): CompareCase<string> => ({
+    name: `/api/lotto/${episode}`,
+    request: { path: `/api/lotto/${episode}`, rust: { path: `/api/luck/results/${episode}` } },
+    readHubAnswer: readData(({ result }) => result),
+    ...OF_SITE,
+    ...more,
+})
 
 export const publicSuite: CompareSuite<string> = {
     name: 'public',
     upstream: [{ match: /srchLtEpsd=3$/, body: JSON.stringify({ data: { list: [DRAW] } }) }],
     cases: [
-        get('/api/episodes'),
-        get('/api/episodes?limit=1&offset=1'),
-        get('/api/episodes?limit=0&offset=abc'),
-        get('/api/lotto/1'),
-        get('/api/lotto/2'),
+        list(''),
+        list('?limit=1&offset=1'),
+        list('?limit=0&offset=abc', { intended: { status: 400, reason: NUMBERS_REASON } }),
+        show('1'),
+        show('2'),
         // The first request gets the result from the lottery and stores it, the second one finds it.
-        get('/api/lotto/3'),
-        { ...get('/api/lotto/3'), name: '저장한 회차' },
-        get('/api/lotto/4'),
-        get('/api/lotto/0'),
-        get('/api/lotto/%31'),
-        get('/api/lotto/99999'),
-        get('/api/nothing'),
-        { name: '허용하지 않는 방식', request: { path: '/api/episodes', method: 'POST' } },
-        { name: '사전 요청', request: { path: '/api/episodes', method: 'OPTIONS' } },
+        show('3'),
+        show('3', { name: '저장한 회차' }),
+        show('4', { intended: { status: 200, reason: '결과가 없는 회차는 실패가 아니라 null 이다' } }),
+        show('0'),
+        show('%31'),
+        show('99999'),
     ],
 }

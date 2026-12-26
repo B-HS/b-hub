@@ -1,7 +1,3 @@
-/**
- * How the golden files in this folder were made. Copy it to `tools/compare/src/apps/rbms/golden-training.ts`, add the entries of
- * `RBMS_TRAINING_GOLDEN` to `RBMS_GOLDEN`, and run `RBMS_ORIGIN_DIR=<the original> bun run golden rbms` in `tools/compare`.
- */
 import { resolve } from 'node:path'
 import { defineGolden } from '../../golden/types'
 

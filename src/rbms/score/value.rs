@@ -3,6 +3,7 @@
 use std::{
     fmt::{self, Formatter},
     marker::PhantomData,
+    str::FromStr,
 };
 
 use serde::{
@@ -76,6 +77,13 @@ impl Count {
 impl From<i64> for Count {
     fn from(count: i64) -> Self {
         Self(i32::try_from(count.max(0)).unwrap_or(i32::MAX))
+    }
+}
+
+/// Reads a column, which holds nothing below zero.
+impl From<i32> for Count {
+    fn from(count: i32) -> Self {
+        Self(count)
     }
 }
 
@@ -169,10 +177,57 @@ pub fn deserialize_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deseri
     Object::deserialize(deserializer).map(|Object(value)| value)
 }
 
+/// Reads a word by its name. Otherwise something that is no text would count as a mistake in the notation, whose place nobody is told.
+pub fn deserialize_name<'de, D: Deserializer<'de>, T: FromStr>(deserializer: D) -> Result<T, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    name.parse().map_err(|_| D::Error::custom("this name is not known"))
+}
+
+/// Like [`deserialize_name`], for a field that may be `null`. One that may be missing also needs a default.
+pub fn deserialize_optional_name<'de, D: Deserializer<'de>, T: FromStr>(deserializer: D) -> Result<Option<T>, D::Error> {
+    let name = Option::<String>::deserialize(deserializer)?;
+    name.map(|name| name.parse().map_err(|_| D::Error::custom("this name is not known")))
+        .transpose()
+}
+
 /// Like [`deserialize_object`], for a list of them.
 pub fn deserialize_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Vec<T>, D::Error> {
     let values = Vec::<Object<T>>::deserialize(deserializer)?;
     Ok(values.into_iter().map(|Object(value)| value).collect())
+}
+
+/// Like [`deserialize_objects`], for a list that is only accepted with up to `MAX` of them. See [`deserialize_few`].
+pub fn deserialize_few_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>, const MAX: usize>(
+    deserializer: D,
+) -> Result<Vec<T>, D::Error> {
+    let values: Vec<Object<T>> = deserialize_few::<_, _, MAX>(deserializer)?;
+    Ok(values.into_iter().map(|Object(value)| value).collect())
+}
+
+struct FewVisitor<T, const MAX: usize>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>, const MAX: usize> Visitor<'de> for FewVisitor<T, MAX> {
+    type Value = Vec<T>;
+
+    fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
+        formatter.write_str("a list")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Vec<T>, A::Error> {
+        let mut kept = Vec::new();
+        while let Some(item) = items.next_element()? {
+            if kept.len() <= MAX {
+                kept.push(item);
+            }
+        }
+        Ok(kept)
+    }
+}
+
+/// Reads a list that is only accepted with up to `MAX` items. Of a longer one, a single item more is kept, by which its rule refuses it.
+/// The rest is read as well, because a mistake in it is told first, but it takes no memory.
+pub fn deserialize_few<'de, D: Deserializer<'de>, T: Deserialize<'de>, const MAX: usize>(deserializer: D) -> Result<Vec<T>, D::Error> {
+    deserializer.deserialize_seq(FewVisitor::<T, MAX>(PhantomData))
 }
 
 impl Default for Extra {
@@ -182,6 +237,17 @@ impl Default for Extra {
 }
 
 impl Extra {
+    /// Adds a field. It counts instead of one with the same name, because the database keeps the last one.
+    pub fn add(&mut self, name: &str, value: impl Into<Value>) {
+        self.0.pop();
+        if self.0.len() > 1 {
+            self.0.push(',');
+        }
+        for part in [&json::to_string(&name.into()), ":", &json::to_string(&value.into()), "}"] {
+            self.0.push_str(part);
+        }
+    }
+
     /// The numbers are written like in JavaScript, so that whole ones are stored as such.
     pub fn into_json(self) -> String {
         self.0
@@ -387,6 +453,34 @@ mod tests {
             assert_eq!(serde_json::from_str::<Extra>(sent).unwrap().into_json(), stored);
         }
         assert_eq!(Extra::default().into_json(), "{}");
+    }
+
+    #[test]
+    fn keeps_no_more_of_a_list_than_shows_that_it_is_too_long() {
+        let read = |count: usize| {
+            let text = format!("[{}]", vec!["\"a\""; count].join(","));
+            deserialize_few::<_, String, 3>(&mut serde_json::Deserializer::from_str(&text)).unwrap()
+        };
+        for (sent, kept) in [(0, 0), (3, 3), (4, 4), (5, 4), (50_000, 4)] {
+            let list = read(sent);
+            assert_eq!(list.len(), kept);
+            assert!(list.capacity() < 10, "{sent}");
+        }
+        for wrong in ["null", "{}", "[1]", r#"["a", "a", "a", "a", "a", 1]"#, r#"["a""#] {
+            let mut text = serde_json::Deserializer::from_str(wrong);
+            assert!(deserialize_few::<_, String, 3>(&mut text).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn adds_fields_behind_those_that_came() {
+        let mut extra = Extra::default();
+        extra.add("flags", vec!["ASSIST"]);
+        extra.add("\"", true);
+        assert_eq!(extra.into_json(), r#"{"flags":["ASSIST"],"\"":true}"#);
+        let mut extra: Extra = serde_json::from_str(r#"{ "flags": 1, "a": {} }"#).unwrap();
+        extra.add("flags", 2);
+        assert_eq!(extra.into_json(), r#"{"flags":1,"a":{},"flags":2}"#);
     }
 
     #[test]

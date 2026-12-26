@@ -31,7 +31,7 @@ const readTripId = ({ body }: CapturedResponse) => {
 export const tripSuite: CompareSuite<string> = {
     name: 'trips',
     cases: [
-        get('세션', '/api/auth/get-session', 'owner'),
+        { ...get('세션', '/api/auth/get-session', 'owner'), intended: { status: 200, reason: '세션의 답은 모든 사이트가 같은 모양이다' } },
         get('목록 비로그인', '/api/trips'),
         get('빈 목록', '/api/trips', 'owner'),
         { name: '만들기 비로그인', request: create(NEW_TRIP) },

@@ -1,13 +1,20 @@
 import { resolve } from 'node:path'
 import { spawn } from 'bun'
 import { CACHE_DIR } from './config'
+import { GOLDEN_DIR, findUndescribed, listGoldenFiles } from './golden/files'
 import { GOLDEN_FUNCTIONS } from './golden/index'
 import type { GoldenCase, GoldenFunction } from './golden/types'
 import { LAZY_ORIGIN, RBMS_ORIGIN, SITES_ORIGIN, prepareOrigin, type OriginSource } from './origins'
 
 const CHECK_FLAG = '--check'
-const GOLDEN_DIR = resolve(import.meta.dir, '../golden')
-const ORIGINS: Record<string, OriginSource> = { iidx: SITES_ORIGIN, lazy: LAZY_ORIGIN, luck: SITES_ORIGIN, rbms: RBMS_ORIGIN, trip: SITES_ORIGIN }
+const ORIGINS: Record<string, OriginSource> = {
+    iidx: SITES_ORIGIN,
+    lazy: LAZY_ORIGIN,
+    luck: SITES_ORIGIN,
+    rbms: RBMS_ORIGIN,
+    shared: SITES_ORIGIN,
+    trip: SITES_ORIGIN,
+}
 
 const args = process.argv.slice(2)
 const isCheck = args.includes(CHECK_FLAG)
@@ -50,4 +57,6 @@ for (const app of appNames) {
         process.stdout.write(`${app} ${golden.name}: ${isSame ? '그대로' : isCheck ? '다름' : '저장함'}\n`)
     }
 }
-process.exit(isCheck && changed.length > 0 ? 1 : 0)
+const undescribed = findUndescribed(listGoldenFiles(), GOLDEN_FUNCTIONS).filter((file) => appNames.some((app) => file.startsWith(`${app}/`)))
+for (const file of undescribed) process.stdout.write(`${file}: 정의 없음\n`)
+process.exit(isCheck && changed.length + undescribed.length > 0 ? 1 : 0)

@@ -1,9 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { HUB_ENDPOINTS, toSamplePath } from '../endpoints'
 import type { HubEndpoint } from '../endpoints/types'
-import { ROLE_SESSIONS, VISITORS, expectOutcome, type Outcome, type Visitor } from '../roles'
+import { VISITORS, expectOutcome, restoreSessions, type Outcome, type Visitor } from '../roles'
 import { ANY_METHOD, countRouteCalls, readDocumentedEndpoints, readRustRoutes, toRoutePattern } from '../rust-routes'
-import { ACTOR_SESSION_TOKEN } from '../session'
 import { CONSOLE_ORIGIN, FOREIGN_ORIGIN, type ApiResponse } from './request'
 import { useHub } from './server'
 import { findOwnOrigin, identify, usesCookies } from './visitors'
@@ -36,6 +35,7 @@ const READING_ENDPOINTS = [KNOWN_LIST, ...HUB_ENDPOINTS]
     .map((endpoint) => [`GET ${endpoint.path}`, endpoint] as const)
 /** No list shows as many at once. */
 const TOO_MANY = 1_000_000
+const PRIVATE_ENDPOINTS = ENDPOINTS.filter(([, { isCacheable = false }]) => !isCacheable)
 const WRITING_ENDPOINTS = ENDPOINTS.filter(([, endpoint]) => endpoint.method !== 'GET' && endpoint.access !== 'key' && usesCookies(endpoint))
 
 /** Routes that the original hides behind a wildcard or a file server, so that the document does not have them. All of them are public. */
@@ -44,26 +44,17 @@ const FIRST_SERVER_ERROR = 500
 const METHOD_NOT_ALLOWED = 405
 
 /** Endpoints that nobody can use must not pass for open ones. */
-const describeOutcome = ({ status }: ApiResponse, { needsMongo = false }: HubEndpoint): Outcome | `broken ${number}` => {
+const describeOutcome = ({ status }: ApiResponse, { isUnavailable = false }: HubEndpoint): Outcome | `broken ${number}` => {
     if (status === 401) return 'login'
     if (status === 403) return 'denied'
-    return status === METHOD_NOT_ALLOWED || (status >= FIRST_SERVER_ERROR && !needsMongo) ? `broken ${status}` : 'open'
+    return status === METHOD_NOT_ALLOWED || (status >= FIRST_SERVER_ERROR && !isUnavailable) ? `broken ${status}` : 'open'
 }
 
 const getHub = useHub()
 
-/** Endpoints may end sessions, so every request starts with fresh ones. */
-const restoreSessions = async () => {
-    const { sql } = getHub()
-    for (const [name, userId, expiresAt] of ROLE_SESSIONS)
-        await sql`
-            REPLACE INTO session (id, token, user_id, expires_at, created_at, updated_at)
-            VALUES (${`permission-${name}`}, ${ACTOR_SESSION_TOKEN[name]}, ${userId}, ${expiresAt}, NOW(), NOW())`
-}
-
 const ask = async (endpoint: HubEndpoint, visitor: Visitor, origin?: string) => {
     const { method, path, visitors } = endpoint
-    await restoreSessions()
+    await restoreSessions(getHub().sql)
     await visitors?.restoreSessions?.(getHub().sql)
     return getHub().request(toSamplePath(path), {
         method,
@@ -114,7 +105,9 @@ describe('관리 기능의 출처', () => {
     })
 
     test('역할로 여는 경로는 모두 관리하지 않는 사이트에서 막는다', async () => {
-        const isForStaff = ({ path, access }: { path: string; access: string }) => path.startsWith('/api/') && access.startsWith('admin')
+        const ofApps = new Set(HUB_ENDPOINTS.filter(({ visitors }) => visitors).map(({ method, path }) => `${method} ${path}`))
+        const isForStaff = ({ method, path, access }: { method: string; path: string; access: string }) =>
+            path.startsWith('/api/') && access.startsWith('admin') && !ofApps.has(`${method} ${path}`)
         const endpoints = (await readDocumentedEndpoints()).filter(isForStaff)
         const answers = await Promise.all(
             endpoints.map(async ({ method, path }) => {
@@ -131,7 +124,7 @@ test.each(WRITING_ENDPOINTS)('다른 사이트가 쿠키로 바꿀 수 없다: %
     expect((await ask(endpoint, 'admin', FOREIGN_ORIGIN)).status).toBe(403)
 })
 
-test.each(ENDPOINTS)('로그인한 응답을 공용 캐시에 남기지 않는다: %s', async (_, endpoint) => {
+test.each(PRIVATE_ENDPOINTS)('로그인한 응답을 공용 캐시에 남기지 않는다: %s', async (_, endpoint) => {
     const response = await ask(endpoint, 'admin', findOwnOrigin(endpoint))
     expect(response.headers.get('cache-control')).not.toContain('public')
 })

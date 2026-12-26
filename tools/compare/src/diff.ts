@@ -101,6 +101,9 @@ const compareFailureBodies = (origin: CapturedResponse, rust: CapturedResponse, 
     if (isMarkup(origin.body) && isMarkup(rust.body)) return compareMarkup(origin, rust, normalizers)
     const originError = readError(origin)
     const rustError = readError(rust)
+    // Some refusals are no errors, such as a conflict that comes with what is stored.
+    if (originError === undefined && rustError === undefined && isRecord(parseJson(origin.body)))
+        return compareValues('body', parseBody(origin, normalizers), parseBody(rust, normalizers), normalizers)
     if (rustError === undefined) return [createDifference('오류 봉투', originError, rust.body)]
     if (originError === undefined) return []
     if (isSentenceOfLibrary(originError)) return compareValues('error.code', originError.code, rustError.code, normalizers)
@@ -266,6 +269,10 @@ export const isKeptPrivate = ({ field, origin, rust }: Difference) =>
 /** A request that comes from another site on each side is also allowed for another site. */
 export const isOwnOrigin = ({ rustHeaders }: RequestSpec<string>, { field, rust }: Difference) =>
     rustHeaders?.origin !== undefined && field === 'header access-control-allow-origin' && rust === describe(rustHeaders.origin)
+
+/** Whether a case says that this value and no other is what each side answers. */
+export const isKnown = (known: { field: string; origin: string; rust: string }[], { field, origin, rust }: Difference) =>
+    known.some((entry) => entry.field === field && describe(entry.origin) === origin && describe(entry.rust) === rust)
 
 export type TableRows = ReadonlyMap<string, string[]>
 

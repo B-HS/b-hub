@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { CACHE_DIR, MYSQL_ROOT_PASSWORD, RUST_BINARY, createEnvironment } from '../config'
 import { createDatabase, createDatabaseReaderAt, runMysqlIn } from '../database'
+import { APP_ENVIRONMENT } from '../endpoints/app-visitors'
 import { ADD_ROLES } from '../roles'
 import { ACTOR_SESSION_TOKEN } from '../session'
 import type { UpstreamFixture } from '../types'
@@ -21,7 +22,7 @@ const UPSTREAM_PORT = 19220 + SLOT
 const MONGO_URI = 'mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200&connectTimeoutMS=200'
 const START_TIMEOUT_MS = 20_000
 /** Creating the database takes longer while other tests run on the same machine. */
-const HOOK_TIMEOUT_MS = 60_000
+export const HOOK_TIMEOUT_MS = 60_000
 const POLL_MS = 20
 const WAIT_TIMEOUT_MS = 3000
 
@@ -71,6 +72,7 @@ export const startHub = async ({ environment = {}, upstream = [] }: HubOptions =
                 databaseUrl: `mysql://${DATABASE}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${DATABASE}`,
                 mongoUri: MONGO_URI,
             }),
+            ...APP_ENVIRONMENT,
             ...environment,
         },
         stdout: Bun.file(resolve(CACHE_DIR, `api-${SLOT}.log`)),

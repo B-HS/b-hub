@@ -1,9 +1,10 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use axum::http::HeaderMap;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use sqlx::{MySqlPool, query, query_as, query_scalar, raw_sql};
+use tokio::time::{sleep, timeout};
 
 use crate::{
     rbms::{
@@ -395,6 +396,47 @@ async fn finishes_a_run_that_was_only_stored_before() {
     assert_eq!(count(server.database(), recent).await, 0);
     submit(&server, OWNER_TOKEN, scored("owner", "a-course", 2, "Hard", 100, 4)).await;
     assert_eq!(count(server.database(), recent).await, 1);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finishes_a_run_that_the_game_no_longer_waits_for() {
+    let server = GameServer::start("rbms_course_impatience").await;
+    submit(&server, OWNER_TOKEN, scored("owner", "a-course", 0, "Hard", 100, 5)).await;
+    let mut other = server.database().begin().await.unwrap();
+    raw_sql("SELECT course_hash FROM rbms_course_best FOR UPDATE")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let better = submit(&server, OWNER_TOKEN, scored("owner", "a-course", 10, "Hard", 200, 5));
+    assert!(timeout(Duration::from_millis(500), better).await.is_err());
+    other.rollback().await.unwrap();
+    while server.server.state.background.running().contains_key("course") {
+        sleep(Duration::from_millis(20)).await;
+    }
+    let best = "SELECT CAST(ex_score AS SIGNED) FROM rbms_course_best";
+    assert_eq!(count(server.database(), best).await, 200);
+    let written = "SELECT COUNT(*) FROM rbms_submission_audit WHERE accepted";
+    assert_eq!(count(server.database(), written).await, 2);
+    server.stop().await;
+}
+
+/// The database keeps the last of several fields with the same name, which is that of the server.
+#[tokio::test]
+async fn what_the_server_finds_out_counts_instead_of_what_the_game_adds() {
+    let server = GameServer::start("rbms_course_extra").await;
+    let extra = json!({ "flags": "mine", "note": [1.0, { "a": null }], "scratch_auto": 1, "ranked_without_assist": 7 });
+    let body = with(play("owner", "a-course", 0), json!({ "extra": extra, "assist": ["BPM_GUIDE"] }));
+    assert_eq!(submit(&server, OWNER_TOKEN, body).await.status, 201);
+    let stored: Value = query_scalar("SELECT extra FROM rbms_course_score")
+        .fetch_one(server.database())
+        .await
+        .unwrap();
+    let expected = json!({
+        "note": [1, { "a": null }], "flags": ["ASSIST", "UNKNOWN_BUILD"], "scratch_auto": false, "assist": ["BPM_GUIDE"],
+        "ranked_without_assist": true,
+    });
+    assert_eq!(stored, expected);
     server.stop().await;
 }
 
