@@ -5,6 +5,7 @@ type Row = Record<string, unknown>
 type Play = { run: number; chart_sha256: string; played_at: number }
 
 const RBMS_DIR = resolve(import.meta.dir, '../../../../../src/rbms')
+const GOLDEN_DIR = resolve(import.meta.dir, '../../../golden/rbms')
 const DAY_MS = 86_400_000
 /** When the plays of the golden files were analyzed. */
 const GOLDEN_NOW = Date.UTC(2026, 10, 4)
@@ -14,10 +15,10 @@ const TRAINING_RUN = 42
 
 export const TRAINING_IDS = { full: `tc_${'a'.repeat(32)}`, old: `tc_${'b'.repeat(32)}`, foreign: `tc_${'c'.repeat(32)}` }
 
-const readJson = async <Content>(path: string): Promise<Content> => Bun.file(resolve(RBMS_DIR, path)).json()
-const { cases: profiles } = await readJson<{ cases: { input: { plays: Play[] } }[] }>('analysis/golden/analysis-weakness-profile.json')
-const { cases: summaries } = await readJson<{ cases: { output: Row }[] }>('analysis/golden/analysis-trace-summary.json')
-const { spec } = await readJson<{ spec: Row & { sections: Row[] } }>('synthesis/contract/basic-160.spec.json')
+const readJson = async <Content>(...path: string[]): Promise<Content> => Bun.file(resolve(...path)).json()
+const { cases: profiles } = await readJson<{ cases: { input: { plays: Play[] } }[] }>(GOLDEN_DIR, 'analysis-weakness-profile.json')
+const { cases: summaries } = await readJson<{ cases: { output: Row }[] }>(GOLDEN_DIR, 'analysis-trace-summary.json')
+const { spec } = await readJson<{ spec: Row & { sections: Row[] } }>(RBMS_DIR, 'synthesis/contract/basic-160.spec.json')
 const chart = new Uint8Array(await Bun.file(resolve(RBMS_DIR, 'synthesis/contract/basic-160.bms')).arrayBuffer())
 
 /** Profiles only have the plays of the last weeks, so these move with the calendar. */

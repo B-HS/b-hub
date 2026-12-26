@@ -9,7 +9,7 @@ mod play;
 #[allow(dead_code, reason = "the features are not written yet")]
 mod prompt;
 mod provider;
-mod record;
+pub mod record;
 mod secret_box;
 mod setting;
 mod shape;

@@ -1,0 +1,20 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/service/domain/ai/weekly-summary.service.ts"},
+    "cases": [
+        {"input":{"now":1792368000000,"week":null},"output":1792368000000},
+        {"input":{"now":1792367999999,"week":null},"output":1791763200000},
+        {"input":{"now":1792972799999,"week":null},"output":1792368000000},
+        {"input":{"now":1792972800000,"week":null},"output":1792972800000},
+        {"input":{"now":1798761600000,"week":null},"output":1798416000000},
+        {"input":{"now":1835395200000,"week":null},"output":1835308800000},
+        {"input":{"now":1792540800000,"week":"2026-10-12"},"output":1791763200000},
+        {"input":{"now":1792540800000,"week":"2026-10-19"},"output":1792368000000},
+        {"input":{"now":1792540800000,"week":"2026-10-20"},"output":null},
+        {"input":{"now":1792540800000,"week":"2026-10-26"},"output":null},
+        {"input":{"now":1792540800000,"week":"2026-02-30"},"output":null},
+        {"input":{"now":1792540800000,"week":"2026-13-01"},"output":null},
+        {"input":{"now":1792540800000,"week":"0000-01-03"},"output":-62167046400000},
+        {"input":{"now":1792540800000,"week":"1969-12-29"},"output":-259200000},
+        {"input":{"now":1792540800000,"week":"2024-02-26"},"output":1708905600000}
+    ]
+}
