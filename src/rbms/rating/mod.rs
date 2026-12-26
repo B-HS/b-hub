@@ -243,7 +243,6 @@ impl Rbms {
 
     /// The charts that count and those that would raise the points most, as folders for the game. A player without points has neither.
     /// These must not be kept: the game remembers what it reads together with the time that it saw in the list.
-    #[allow(dead_code, reason = "bundle S8 uses this")]
     pub async fn rating_folders(&self, account_id: &str) -> Result<Vec<RatingFolder>> {
         Ok(self.rate_account(account_id).await?.into_folders())
     }

@@ -1,0 +1,9 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/service/domain/folder/folder.service.ts"},
+    "cases": [
+        {"input":{"now":100,"previous":0},"output":100},
+        {"input":{"now":100,"previous":99},"output":100},
+        {"input":{"now":100,"previous":100},"output":101},
+        {"input":{"now":100,"previous":101},"output":102}
+    ]
+}
