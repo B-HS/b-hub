@@ -21,8 +21,13 @@ const MIB: usize = 1024 * KIB;
 const RUNS: usize = 4 * MIB;
 const SETTINGS: usize = 4 * MIB;
 const REPLAYS: usize = 32 * MIB;
+const FOLDERS: usize = 4 * MIB;
+/// The charts of folders that may be on their way to somebody, four times as many as the largest folder has.
+const FOLDER_ITEMS: usize = 8000;
 /// Fewer than the application has connections, so that runs can still be stored.
 const ANSWERS_AT_ONCE: usize = 4;
+/// Changes of folders keep a connection while they wait for each other. This leaves the others to everybody else.
+const FOLDER_CHANGES_AT_ONCE: usize = 2;
 /// How long somebody may wait for a place.
 const PATIENCE: Duration = Duration::from_secs(3);
 /// How long a body may take to arrive. The game gives up long before.
@@ -36,12 +41,16 @@ pub enum Kind {
     Run,
     Setting,
     Replay,
+    Folder,
 }
 
 pub struct Room {
     runs: Arc<Semaphore>,
     settings: Arc<Semaphore>,
     replays: Arc<Semaphore>,
+    folders: Arc<Semaphore>,
+    folder_items: Arc<Semaphore>,
+    folder_changes: Arc<Semaphore>,
     answers: Arc<Semaphore>,
 }
 
@@ -68,6 +77,9 @@ impl Default for Room {
             runs: room(RUNS),
             settings: room(SETTINGS),
             replays: room(REPLAYS),
+            folders: room(FOLDERS),
+            folder_items: Arc::new(Semaphore::new(FOLDER_ITEMS)),
+            folder_changes: Arc::new(Semaphore::new(FOLDER_CHANGES_AT_ONCE)),
             answers: Arc::new(Semaphore::new(ANSWERS_AT_ONCE)),
         }
     }
@@ -96,6 +108,7 @@ impl Room {
             Kind::Run => (&self.runs, body::SCORE),
             Kind::Setting => (&self.settings, body::SETTING),
             Kind::Replay => (&self.replays, body::REPLAY),
+            Kind::Folder => (&self.folders, body::FOLDER),
         };
         let place = take(room, size_of(request.headers(), max)).await?;
         let body = timeout(ARRIVAL, read_body(request)).await;
@@ -106,6 +119,17 @@ impl Room {
     /// Waits until a large answer may be read from the database.
     pub async fn answer(&self) -> Result<Place> {
         take(&self.answers, 1).await
+    }
+
+    /// Waits until a folder with so many charts may be read from the database.
+    pub async fn folder(&self, items: i32) -> Result<Place> {
+        let items = usize::try_from(items).unwrap_or_default().clamp(1, FOLDER_ITEMS);
+        take(&self.folder_items, u32::try_from(items).unwrap_or(u32::MAX)).await
+    }
+
+    /// Waits until a folder may be changed. The place comes before the connection to the database.
+    pub async fn folder_change(&self) -> Result<Place> {
+        take(&self.folder_changes, 1).await
     }
 }
 
@@ -155,6 +179,7 @@ mod tests {
             (Kind::Run, body::SCORE, RUNS),
             (Kind::Setting, body::SETTING, SETTINGS),
             (Kind::Replay, body::REPLAY, REPLAYS),
+            (Kind::Folder, body::FOLDER, FOLDERS),
         ] {
             let mut places = Vec::new();
             // Some of these do not tell their size, and some claim more than they may send.
@@ -188,5 +213,33 @@ mod tests {
         assert_eq!(room.answer().await.unwrap_err().code(), Code::ServiceUnavailable);
         assert_eq!(answers.pop().unwrap(), "aaa");
         room.answer().await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn takes_as_much_room_as_a_folder_has_charts() {
+        let room = Room::default();
+        let mut large = Vec::new();
+        for _ in 0..FOLDER_ITEMS / 2000 {
+            large.push(room.folder(2000).await.unwrap());
+        }
+        assert_eq!(room.folder(0).await.unwrap_err().code(), Code::ServiceUnavailable);
+        large.pop();
+        room.folder(-1).await.unwrap();
+        room.folder(2000).await.unwrap();
+        large.clear();
+        // One that is larger than all of the room still gets it.
+        room.folder(i32::MAX).await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn changes_few_folders_at_once() {
+        let room = Room::default();
+        let mut places = Vec::new();
+        for _ in 0..FOLDER_CHANGES_AT_ONCE {
+            places.push(room.folder_change().await.unwrap());
+        }
+        assert_eq!(room.folder_change().await.unwrap_err().code(), Code::ServiceUnavailable);
+        places.pop();
+        room.folder_change().await.unwrap();
     }
 }
