@@ -1,0 +1,26 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/dto/ai-play.ts"},
+    "cases": [
+        {"input":{"against":"best"},"output":{"against":"best"}},
+        {"input":{"against":"rival"},"output":{"against":"rival"}},
+        {"input":{"against":"friend"},"output":{"field":"against"}},
+        {"input":{"against":""},"output":{"field":"against"}},
+        {"input":{"against":null},"output":{"field":"against"}},
+        {"input":{"against":1},"output":{"field":"against"}},
+        {"input":{"against":"rival","rival":"a"},"output":{"against":"rival","rival":"a"}},
+        {"input":{"against":"rival","rival":"A_b-9"},"output":{"against":"rival","rival":"A_b-9"}},
+        {"input":{"against":"rival","rival":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"output":{"against":"rival","rival":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}},
+        {"input":{"against":"rival","rival":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"output":{"field":"rival"}},
+        {"input":{"against":"rival","rival":""},"output":{"field":"rival"}},
+        {"input":{"against":"rival","rival":"a b"},"output":{"field":"rival"}},
+        {"input":{"against":"rival","rival":"a\n"},"output":{"field":"rival"}},
+        {"input":{"against":"rival","rival":"é"},"output":{"field":"rival"}},
+        {"input":{"against":"rival","rival":null},"output":{"field":"rival"}},
+        {"input":{"against":"rival","rival":1},"output":{"field":"rival"}},
+        {"input":{},"output":{"against":"best"}},
+        {"input":{"rival":"a","extra":1},"output":{"against":"best","rival":"a"}},
+        {"input":[],"output":{"field":"body"}},
+        {"input":null,"output":{"field":"body"}},
+        {"input":"text","output":{"field":"body"}}
+    ]
+}

@@ -1,6 +1,7 @@
 //! The analyzed runs that the features for players read. A summary only leaves the server as what one of them makes of it.
 
-use futures_util::TryStreamExt;
+use std::collections::HashMap;
+
 use sqlx::{FromRow, MySql, QueryBuilder};
 
 use super::analysis::{Failure, Stored};
@@ -12,7 +13,7 @@ use crate::{
         analysis::{gauge::RunEnd, trace_analysis::TraceSummary},
         course::catalog::push_list,
         error::Result,
-        room::Place,
+        room::ListPlace,
     },
 };
 
@@ -20,6 +21,8 @@ use crate::{
 const MAX_REPEATED: usize = 10;
 /// How much text of summaries one read takes. Three hundred runs with ten thousand notes each have less.
 const MAX_TEXT_SIZE: usize = 24 * 1024 * 1024;
+/// How many summaries one query fetches. Nothing is fetched for the runs after those that were too much.
+const SUMMARIES_AT_ONCE: usize = 10;
 
 const SELECT: &str = "
     SELECT trace.id AS trace_id, trace.score_id, trace.chart_sha256, trace.chart_md5, trace.played_at, score.clear, score.ex_score,
@@ -27,11 +30,9 @@ const SELECT: &str = "
            score.minbp, score.gauge, score.random, score.scratch_auto, score.judge_rate, score.assist, score.autoplay, score.auto_offset,
            score.constant, score.green_number,
            EXISTS (SELECT 1 FROM rbms_training_chart training
-                   WHERE training.account_id = trace.account_id AND training.sha256 = trace.chart_sha256) AS is_training,
-           analysis.analysis_version, CAST(analysis.summary AS CHAR) AS summary
+                   WHERE training.account_id = trace.account_id AND training.sha256 = trace.chart_sha256) AS is_training
     FROM rbms_play_trace trace
     JOIN rbms_score score ON score.id = trace.score_id
-    LEFT JOIN rbms_play_analysis analysis ON analysis.trace_id = trace.id
     WHERE trace.account_id = ";
 
 /// A run with its result, the way it was played, and its summary.
@@ -72,11 +73,15 @@ pub struct TracedPlay {
 /// the first one before.
 pub struct AnalyzedPlays {
     pub plays: Vec<AnalyzedPlay>,
-    /// How many were left out because their analysis is of an older version.
+    /// How many were left out because their analysis is of an older version. The next read may have more of them.
     pub stale: usize,
+    /// How many were left out because the summaries of the later ones are so large. The next read leaves them out again.
+    pub oversized: usize,
+    /// How many were analyzed again for this, which changes the fingerprint.
+    pub repeated: usize,
     /// How many cannot be analyzed.
     pub failed: usize,
-    _place: Option<Place>,
+    pub place: Option<ListPlace>,
 }
 
 /// What a rival shows of their best run on a chart.
@@ -121,18 +126,19 @@ pub struct PlaysFingerprint {
 }
 
 #[derive(FromRow)]
-struct PlayRow {
-    #[sqlx(flatten)]
-    play: TracedPlay,
-    analysis_version: Option<i32>,
-    summary: Option<String>,
+struct AnalysisRow {
+    trace_id: String,
+    analysis_version: i32,
+    summary: String,
 }
 
-impl PlayRow {
-    fn read(self) -> (TracedPlay, Stored) {
-        let stored = Stored::read(self.analysis_version, self.summary.as_deref());
-        (self.play, stored)
-    }
+/// A run with its analysis, unless that is missing.
+type PlayRow = (TracedPlay, Option<AnalysisRow>);
+
+fn read((play, analysis): PlayRow) -> (TracedPlay, Stored) {
+    let version = analysis.as_ref().map(|analysis| analysis.analysis_version);
+    let stored = Stored::read(version, analysis.as_ref().map(|analysis| analysis.summary.as_str()));
+    (play, stored)
 }
 
 fn select(account_id: &str) -> QueryBuilder<MySql> {
@@ -142,48 +148,63 @@ fn select(account_id: &str) -> QueryBuilder<MySql> {
 }
 
 impl Rbms {
-    /// Reads the rows of a query. What comes after too much text is only counted.
+    /// Reads the runs of a query, and then their summaries. What comes after too much text is only counted.
     async fn read_plays(&self, mut query: QueryBuilder<MySql>) -> Result<(Vec<PlayRow>, usize)> {
-        let mut rows = query.build_query_as::<PlayRow>().fetch(&self.services.database);
-        let (mut kept, mut size, mut left_out) = (Vec::new(), 0, 0);
-        while let Some(row) = rows.try_next().await? {
-            size += row.summary.as_ref().map_or(0, String::len);
-            if size > MAX_TEXT_SIZE {
-                left_out += 1;
-            } else {
-                kept.push(row);
+        let plays: Vec<TracedPlay> = query.build_query_as().fetch_all(&self.services.database).await?;
+        let (count, mut kept, mut size) = (plays.len(), Vec::new(), 0);
+        let mut plays = plays.into_iter().peekable();
+        while plays.peek().is_some() {
+            let some: Vec<_> = plays.by_ref().take(SUMMARIES_AT_ONCE).collect();
+            let mut analyses = self.analyses_of(&some).await?;
+            for play in some {
+                let analysis = analyses.remove(&play.trace_id);
+                size += analysis.as_ref().map_or(0, |analysis| analysis.summary.len());
+                if size > MAX_TEXT_SIZE {
+                    let left_out = count - kept.len();
+                    return Ok((kept, left_out));
+                }
+                kept.push((play, analysis));
             }
         }
-        Ok((kept, left_out))
+        Ok((kept, 0))
+    }
+
+    async fn analyses_of(&self, plays: &[TracedPlay]) -> Result<HashMap<String, AnalysisRow>> {
+        let mut query =
+            QueryBuilder::new("SELECT trace_id, analysis_version, CAST(summary AS CHAR) AS summary FROM rbms_play_analysis WHERE trace_id");
+        push_list(&mut query, plays.iter().map(|play| play.trace_id.as_str()));
+        let analyses: Vec<AnalysisRow> = query.build_query_as().fetch_all(&self.services.database).await?;
+        Ok(analyses.into_iter().map(|analysis| (analysis.trace_id.clone(), analysis)).collect())
     }
 
     /// Takes the summaries that are current, and analyzes the first ones of the others again.
-    async fn analyzed(&self, account_id: &str, query: QueryBuilder<MySql>, place: Option<Place>) -> Result<AnalyzedPlays> {
-        let (rows, stale) = self.read_plays(query).await?;
+    async fn analyzed(&self, account_id: &str, query: QueryBuilder<MySql>, place: Option<ListPlace>) -> Result<AnalyzedPlays> {
+        let (rows, oversized) = self.read_plays(query).await?;
         let mut found = AnalyzedPlays {
             plays: Vec::new(),
-            stale,
+            stale: 0,
+            oversized,
+            repeated: 0,
             failed: 0,
-            _place: place,
+            place,
         };
         if rows.is_empty() {
             return Ok(found);
         }
-        let read = move || rows.into_iter().map(PlayRow::read).collect::<Vec<_>>();
-        let mut repeated = 0;
-        for (play, stored) in heavy::run(Domain::Rbms, Lane::Shared, read).await? {
+        let work = move || rows.into_iter().map(read).collect::<Vec<_>>();
+        for (play, stored) in heavy::run(Domain::Rbms, Lane::Shared, work).await? {
             let summary = match stored {
                 Stored::Current(summary) => *summary,
                 Stored::Failed => {
                     found.failed += 1;
                     continue;
                 }
-                Stored::Old if repeated == MAX_REPEATED => {
+                Stored::Old if found.repeated == MAX_REPEATED => {
                     found.stale += 1;
                     continue;
                 }
                 Stored::Old => {
-                    repeated += 1;
+                    found.repeated += 1;
                     match self.repeat_analysis(account_id, &play.trace_id).await {
                         Ok(summary) => summary,
                         Err(Failure::Broken(_)) => {
@@ -204,7 +225,7 @@ impl Rbms {
 
     /// The latest runs of a player, without those that the game played.
     pub async fn recent_plays(&self, account_id: &str, limit: u32) -> Result<AnalyzedPlays> {
-        let place = self.room.plays().await?;
+        let place = self.room.plays(account_id).await?;
         let mut query = select(account_id);
         query.push(" AND score.autoplay = FALSE ORDER BY trace.played_at DESC, trace.id DESC LIMIT ");
         query.push_bind(limit);
@@ -214,7 +235,12 @@ impl Rbms {
     /// The runs of a player since then, in milliseconds, that were taken apart note by note. The latest one comes first, and at most this
     /// many are looked at.
     pub async fn plays_since(&self, account_id: &str, since: i64, limit: u32) -> Result<AnalyzedPlays> {
-        let place = self.room.plays().await?;
+        let place = self.room.plays(account_id).await?;
+        self.plays_since_in(place, account_id, since, limit).await
+    }
+
+    /// The same for whoever has the place already.
+    pub async fn plays_since_in(&self, place: ListPlace, account_id: &str, since: i64, limit: u32) -> Result<AnalyzedPlays> {
         let mut query = select(account_id);
         query.push(" AND trace.played_at >= ").push_bind(since);
         query.push(" AND score.autoplay = FALSE ORDER BY trace.played_at DESC, trace.id DESC LIMIT ");
@@ -226,13 +252,15 @@ impl Rbms {
 
     /// The runs of a player that belong to these scores, in no order. A score without a trace is missing.
     pub async fn plays_of_scores(&self, account_id: &str, score_ids: &[&str]) -> Result<AnalyzedPlays> {
-        let place = self.room.plays().await?;
+        let place = self.room.plays(account_id).await?;
         if score_ids.is_empty() {
             return Ok(AnalyzedPlays {
                 plays: Vec::new(),
                 stale: 0,
+                oversized: 0,
+                repeated: 0,
                 failed: 0,
-                _place: None,
+                place: None,
             });
         }
         let mut query = select(account_id);
