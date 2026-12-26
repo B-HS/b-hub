@@ -10,6 +10,7 @@ on:
     workflow_call:
 
 permissions:
+    actions: read
     contents: read
 
 jobs:
@@ -23,4 +24,10 @@ jobs:
             - uses: ./.github/actions/prepare
             - run: cargo fmt --check
             - run: cargo clippy --all-targets --locked -- -D warnings
-            - run: cargo test --locked
+            - name: cargo test
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  skipped=$(bash .github/unaffected-tests.sh)
+                  # shellcheck disable=SC2086 # several arguments
+                  cargo test --locked -- $skipped
