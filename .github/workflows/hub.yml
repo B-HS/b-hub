@@ -1,9 +1,8 @@
-name: Hub
+# Deploys to the test server, only when somebody starts it. docs/memory/deploy.md tells how.
+name: Test server
 
 on:
-    push:
-        branches: [rust-migration]
-        paths-ignore: ['docs/**']
+    workflow_dispatch:
 
 permissions:
     contents: read
@@ -12,93 +11,50 @@ concurrency:
     group: hub
     cancel-in-progress: false
 
-env:
-    # Queries are checked against this database while compiling. It only exists during the build.
-    DATABASE_URL: mysql://root:compare@127.0.0.1:23306/hub_schema
-    RUST_VERSION: 1.100.0
+defaults:
+    run:
+        shell: bash
 
 jobs:
     check:
-        runs-on: ubuntu-24.04
-        timeout-minutes: 30
-        steps:
-            - uses: actions/checkout@v7
-            - name: Start the database and install Rust
-              run: |
-                  docker compose up -d --wait mysql &
-                  rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --component rustfmt
-                  rustup default "$RUST_VERSION"
-                  wait $!
-            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-            - run: cargo fmt --check
-            - run: cargo clippy --all-targets --locked -- -D warnings
-            - run: cargo test --locked
-
-    image:
-        # The image runs on Debian 13, whose C library has to be at least as new as the one here.
-        runs-on: ubuntu-24.04
-        timeout-minutes: 30
-        steps:
-            - uses: actions/checkout@v7
-            - name: Start the database and install Rust
-              run: |
-                  docker compose up -d --wait mysql &
-                  rustup toolchain install "$RUST_VERSION" --profile minimal
-                  rustup default "$RUST_VERSION"
-                  wait $!
-            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-            - run: cargo build --release --locked
-            - run: |
-                  docker build --tag hub:latest .
-                  docker save hub:latest | gzip > hub.tar.gz
-            - uses: actions/upload-artifact@v7
-              with:
-                  name: hub-image
-                  path: hub.tar.gz
-                  compression-level: 0
-                  retention-days: 7
+        uses: ./.github/workflows/check.yml
 
     deploy:
-        # A job of its own, so that nothing that runs while compiling can read the key of the server.
-        needs: [check, image]
+        needs: check
+        environment: test
         runs-on: ubuntu-24.04
-        timeout-minutes: 15
-        env:
-            HOST_IP: ${{ secrets.HOST_IP }}
-            HOST_PORT: ${{ secrets.HOST_PORT }}
-            HOST_USER: ${{ vars.HOST_USER || 'hs' }}
-            HOST_KNOWN_HOSTS: ${{ secrets.HOST_KNOWN_HOSTS }}
-            TARGET_ROOT_FOLDER: ${{ secrets.TARGET_ROOT_FOLDER }}
-            HEALTH_URL: https://api.hyns.dev/api/blog/categories
+        timeout-minutes: 45
         steps:
-            - if: env.HOST_IP == ''
-              run: echo "::notice::The secrets of the server are not set, so nothing is deployed."
-            - if: env.HOST_IP != ''
-              uses: actions/checkout@v7
-            - if: env.HOST_IP != ''
-              uses: actions/download-artifact@v8
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  name: hub-image
-            - if: env.HOST_IP != ''
+                  persist-credentials: false
+            # Whatever an artifact of a public repository holds is public, so the image goes to the server from here.
+            - uses: ./.github/actions/image
+              with:
+                  tag: hub:latest
+            - name: Send the image and replace the hub
               env:
+                  HOST_IP: ${{ secrets.HOST_IP }}
+                  HOST_PORT: ${{ secrets.HOST_PORT }}
+                  HOST_USER: ${{ vars.HOST_USER || 'hs' }}
+                  HOST_KNOWN_HOSTS: ${{ secrets.HOST_KNOWN_HOSTS }}
                   HOST_CREDENTIAL: ${{ secrets.HOST_CREDENTIAL }}
+                  TARGET_ROOT_FOLDER: ${{ secrets.TARGET_ROOT_FOLDER }}
+                  HEALTH_URL: https://api.hyns.dev/api/blog/categories
               run: |
-                  install -d -m 700 ~/.ssh
-                  printf '%s\n' "$HOST_CREDENTIAL" > ~/.ssh/server
-                  printf '%s\n' "$HOST_KNOWN_HOSTS" > ~/.ssh/known_hosts
-                  chmod 600 ~/.ssh/server
-                  printf 'Host server\n  HostName %s\n  Port %s\n  User %s\n  IdentityFile ~/.ssh/server\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
-                      "$HOST_IP" "$HOST_PORT" "$HOST_USER" > ~/.ssh/config
-            - if: env.HOST_IP != ''
-              env:
-                  HUB_ENV: ${{ secrets.HUB_ENV }}
-              run: |
-                  scp -q deploy/compose.yml deploy/activate.sh "server:$TARGET_ROOT_FOLDER/"
-                  if [[ -n $HUB_ENV ]]; then
-                      printf '%s\n' "$HUB_ENV" | ssh server "bash '$TARGET_ROOT_FOLDER/activate.sh' configure"
-                  fi
-                  ssh server "bash '$TARGET_ROOT_FOLDER/activate.sh' load" < hub.tar.gz
+                  umask 077
+                  settings=$RUNNER_TEMP/ssh
+                  mkdir "$settings"
+                  trap 'rm -r "$settings"' EXIT
+                  printf '%s\n' "$HOST_CREDENTIAL" > "$settings/key"
+                  printf '%s\n' "$HOST_KNOWN_HOSTS" > "$settings/known-hosts"
+                  options=(-o "Port=$HOST_PORT" -o "User=$HOST_USER" -i "$settings/key" -o IdentitiesOnly=yes -o BatchMode=yes
+                      -o "UserKnownHostsFile=$settings/known-hosts" -o StrictHostKeyChecking=yes)
+                  activate() { ssh -T "${options[@]}" "$HOST_IP" "bash '$TARGET_ROOT_FOLDER/activate.sh' $1"; }
+
+                  scp -q "${options[@]}" deploy/compose.yml deploy/activate.sh "$HOST_IP:$TARGET_ROOT_FOLDER/"
+                  activate load < image.tar.gz
                   if ! curl -fsS -o /dev/null --retry 10 --retry-delay 3 --retry-all-errors "$HEALTH_URL"; then
-                      ssh server "bash '$TARGET_ROOT_FOLDER/activate.sh' rollback"
+                      activate rollback
                       exit 1
                   fi
