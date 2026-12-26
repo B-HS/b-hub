@@ -10,15 +10,39 @@ export const RUST_BINARY = resolve(process.env.CARGO_TARGET_DIR ?? resolve(REPOS
 
 export const MYSQL_ROOT_PASSWORD = 'compare'
 export const SCHEMA_DATABASE = 'hub_schema'
-export const MYSQL_PORT = 23306
-export const REDIS_PORT = 26379
+
+const readPort = (name: string, port: number) => Number(process.env[name] ?? port)
+/** These are the ports of compose.yml. Another set of containers is started with compose.ports.yml. */
+export const MYSQL_PORT = readPort('COMPARE_MYSQL_PORT', 23306)
+export const REDIS_PORT = readPort('COMPARE_REDIS_PORT', 26379)
+
+/** Comparisons that run at the same time each need a number of their own, from 0 to 9, besides their own containers. */
+const SLOT = Number(process.env.COMPARE_SERVER_SLOT ?? 0)
+const PORTS_PER_SLOT = 1000
+const inSlot = (port: number) => port + SLOT * PORTS_PER_SLOT
 
 export const SIDES = ['origin', 'rust'] as const
 export type Side = (typeof SIDES)[number]
 
 export const SIDE_CONFIG = {
-    origin: { port: 19101, upstreamPort: 19201, database: 'hub_origin', redisIndex: 1, mongoPort: 27117, imapPort: 23143, smtpPort: 19301 },
-    rust: { port: 19102, upstreamPort: 19202, database: 'hub_rust', redisIndex: 2, mongoPort: 27118, imapPort: 23144, smtpPort: 19302 },
+    origin: {
+        port: inSlot(19101),
+        upstreamPort: inSlot(19201),
+        database: 'hub_origin',
+        redisIndex: 1,
+        mongoPort: readPort('COMPARE_MONGO_PORT', 27117),
+        imapPort: readPort('COMPARE_IMAP_PORT', 23143),
+        smtpPort: inSlot(19301),
+    },
+    rust: {
+        port: inSlot(19102),
+        upstreamPort: inSlot(19202),
+        database: 'hub_rust',
+        redisIndex: 2,
+        mongoPort: readPort('COMPARE_MONGO_RUST_PORT', 27118),
+        imapPort: readPort('COMPARE_IMAP_RUST_PORT', 23144),
+        smtpPort: inSlot(19302),
+    },
 } as const satisfies Record<
     Side,
     { port: number; upstreamPort: number; database: string; redisIndex: number; mongoPort: number; imapPort: number; smtpPort: number }

@@ -167,11 +167,84 @@ export const compareResponses = (
     ]
 }
 
+const UNAUTHORIZED_STATUS = 401
+
+/** Reads the status that a function means. It returns that of a failure inside its answer and sends visitors to sign in where an address refuses them. */
+const readActionStatus = ({ status, body }: CapturedResponse) => {
+    if (status >= FIRST_ERROR_STATUS) return status
+    if (status >= FIRST_REDIRECT_STATUS) return UNAUTHORIZED_STATUS
+    const answer = parseJson(body)
+    if (!isRecord(answer) || answer.success !== false) return status
+    return isRecord(answer.error) && typeof answer.error.status === 'number' ? answer.error.status : FIRST_ERROR_STATUS
+}
+
+/**
+ * Compares what a function returns with the answer of an address. A function has no headers of its own, so only the cookies count,
+ * and no way to say how it succeeded, as an address does with 201.
+ */
+export const compareActionResponses = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[] = []) => {
+    const [originStatus, rustStatus] = [readActionStatus(origin), readActionStatus(rust)]
+    const isRefused = originStatus >= FIRST_ERROR_STATUS
+    if (isRefused ? originStatus !== rustStatus : rustStatus >= FIRST_ERROR_STATUS) return [createDifference('status', originStatus, rustStatus)]
+    const [originCookies, rustCookies] = [origin, rust].map((response) => readHeader(response, 'set-cookie', normalizers))
+    return [
+        ...(originCookies === rustCookies ? [] : [createDifference('header set-cookie', originCookies, rustCookies)]),
+        ...(isRefused ? compareFailureBodies(origin, rust, normalizers) : compareSuccessBodies(origin, rust, normalizers, 0)),
+    ]
+}
+
+/** A number as it is written. */
+class NumberForm {
+    constructor(readonly text: string) {}
+}
+const parseNumberForms = (text: string): unknown => {
+    try {
+        return JSON.parse(text, (_, value: unknown, context?: { source?: string }) =>
+            typeof value === 'number' ? new NumberForm(context?.source ?? '') : value,
+        )
+    } catch {
+        return undefined
+    }
+}
+
+const WHOLE_NUMBER_PATTERN = /^-?\d+$/
+
+/** Finds whole numbers that only the original writes without a decimal point. A strict program reads `5.0` as another type. */
+export const compareNumberForms = (origin: string, rust: string) => {
+    const compare = (path: string, left: unknown, right: unknown): Difference[] => {
+        if (Array.isArray(left) && Array.isArray(right)) return left.flatMap((value, index) => compare(`${path}[${index}]`, value, right[index]))
+        if (left instanceof NumberForm && right instanceof NumberForm) {
+            const isAlike = !WHOLE_NUMBER_PATTERN.test(left.text) || WHOLE_NUMBER_PATTERN.test(right.text)
+            return isAlike ? [] : [{ field: `${path} 숫자 모양`, origin: left.text, rust: right.text }]
+        }
+        if (!isRecord(left) || !isRecord(right)) return []
+        return Object.entries(left).flatMap(([key, value]) => compare(`${path}.${key}`, value, right[key]))
+    }
+    return compare('body', parseNumberForms(origin), parseNumberForms(rust))
+}
+
 const PRIVATE_CACHE_CONTROL = 'private, no-store'
+/** Lets no cache store an answer either, so it means the same. */
+const UNCACHED = 'no-store'
 const ADMINISTRATION_PATTERN = /^\/api\/(?:[^/]+\/)?admin(?:\/|$)/
 
+/** What the new hub adds to every answer below `/api`, whichever application gives it. */
+const HUB_HEADERS: Readonly<Record<string, string>> = {
+    'content-security-policy':
+        "default-src 'none'; script-src 'none'; style-src 'none'; img-src 'self' https: data:; connect-src 'self'; frame-ancestors 'none'",
+    'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+    'referrer-policy': 'strict-origin-when-cross-origin',
+    'strict-transport-security': 'max-age=31536000; includeSubDomains',
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+}
+
+/** Whether a header only differs because the new hub decides about it for all applications alike. Any other value is still a difference. */
+export const isHubHeader = ({ field, rust }: Difference) =>
+    Object.entries(HUB_HEADERS).some(([name, value]) => field === `header ${name}` && rust === describe(value))
+
 /** Whether only one user may see the answer to a request, which includes the cookies of somebody who signs in. */
-export const isPersonal = ({ actor, headers, path }: RequestSpec, answer: Pick<CapturedResponse, 'headers'>) =>
+export const isPersonal = ({ actor, headers, path }: RequestSpec<string>, answer: Pick<CapturedResponse, 'headers'>) =>
     actor !== undefined ||
     headers?.cookie !== undefined ||
     ADMINISTRATION_PATTERN.test(path.split('?')[0] ?? '') ||
@@ -179,10 +252,12 @@ export const isPersonal = ({ actor, headers, path }: RequestSpec, answer: Pick<C
 
 /** The new hub keeps personal answers out of shared caches. The original lets every cache store them. */
 export const isKeptPrivate = ({ field, origin, rust }: Difference) =>
-    field === 'header cache-control' && origin === describe(PLATFORM_CACHE_CONTROL) && rust === describe(PRIVATE_CACHE_CONTROL)
+    field === 'header cache-control' &&
+    [PLATFORM_CACHE_CONTROL, UNCACHED].some((value) => origin === describe(value)) &&
+    rust === describe(PRIVATE_CACHE_CONTROL)
 
 /** A request that comes from another site on each side is also allowed for another site. */
-export const isOwnOrigin = ({ rustHeaders }: RequestSpec, { field, rust }: Difference) =>
+export const isOwnOrigin = ({ rustHeaders }: RequestSpec<string>, { field, rust }: Difference) =>
     rustHeaders?.origin !== undefined && field === 'header access-control-allow-origin' && rust === describe(rustHeaders.origin)
 
 export type TableRows = ReadonlyMap<string, string[]>

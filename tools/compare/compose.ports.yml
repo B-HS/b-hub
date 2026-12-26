@@ -1,0 +1,21 @@
+# Lets the comparison run beside another one on the same machine. Used together with compose.yml:
+#   COMPOSE_FILE=compose.yml:tools/compare/compose.ports.yml COMPOSE_PROJECT_NAME=<name>
+services:
+    mysql:
+        ports: !override
+            - '127.0.0.1:${COMPARE_MYSQL_PORT}:3306'
+    mongo:
+        ports: !override
+            - '127.0.0.1:${COMPARE_MONGO_PORT}:27017'
+    mongo-rust:
+        ports: !override
+            - '127.0.0.1:${COMPARE_MONGO_RUST_PORT}:27017'
+    redis:
+        ports: !override
+            - '127.0.0.1:${COMPARE_REDIS_PORT}:6379'
+    imap:
+        ports: !override
+            - '127.0.0.1:${COMPARE_IMAP_PORT}:31143'
+    imap-rust:
+        ports: !override
+            - '127.0.0.1:${COMPARE_IMAP_RUST_PORT}:31143'

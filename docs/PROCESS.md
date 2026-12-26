@@ -266,6 +266,8 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 | `bun run browser` | 실제 앱을 빌드해 브라우저로 조작한 결과. 화면, DB, 메일 서버, 밖으로 나간 요청을 함께 본다. 아래 "브라우저 시험" 참고 |
 | `bun run consumers` | `bblog`, `Storage`, `Calendar`, `mail` 의 API 함수를 그대로 실행한 결과와 브라우저의 CORS 검사 |
 
+원본이 따로 있는 앱(luck, lazy, iidx, trip, rbms)의 비교와 골든 파일은 `docs/memory/compare-apps.md` 에 있다.
+
 원본에 없는 API 는 `bun run api` 로 시험한다. 원본을 쓰지 않으며 `check` 에 들어 있지 않다. MySQL 컨테이너 `hub-admin-mysql`(포트 23326)과 `cargo build` 가 먼저 필요하고, 다른 DB 는 `HUB_API_MYSQL_CONTAINER` 와 `HUB_API_MYSQL_PORT` 로 정한다. 동시에 돌릴 때는 `HUB_API_SLOT` 에 서로 다른 번호를 준다. 새 경로의 권한과 남의 자원 시험은 `src/endpoints/<도메인>.ts` 에 적은 목록으로 실행한다. 라우터에 있는 경로가 이 목록과 `docs/memory/endpoint-permissions.md` 어디에도 없으면 실패한다. 경로를 읽는 `src/rust-routes.ts` 는 경로를 문자열로 적은 `.route`, `.nest`, `.merge` 만 안다. 로그인한 본인이 쓰는 경로에는 모두 남의 것을 부르는 요청(`foreign`)을 적는다. 매개변수가 없는 목록은 자기 주소와 `status: 200` 을 적으면 관리자의 것이 섞여 나오는지 확인한다. 누구의 것도 보이거나 바꾸지 않는 경로만 `none` 을 적는다. 주인에게는 같은 요청이 통해야 하고, 시험 환경에 없는 서버 때문에 주인도 거절되면 `ownerIsRefused` 에 이유를 적는다. 응답에 `pagination` 이 있는 경로는 `page=0`, `limit=0`, 너무 큰 `limit` 을 거절하는지 자동으로 확인한다. 가짜 저장소는 진짜처럼 동작하고, `useHub` 의 `upstream` 에 `/r2/` 주소의 응답을 적으면 그것을 준다. 저장소가 실패할 때를 이렇게 시험한다. 메일의 API 시험은 `tools/compare/src/api/imap-server.ts` 의 가짜 IMAP 서버와 `smtp.ts` 의 가짜 SMTP 서버를 쓴다. 암호화한 연결은 시험하지 않는다.
 
 ### 브라우저 시험
