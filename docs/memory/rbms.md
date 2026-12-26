@@ -37,7 +37,7 @@
 | S10 공개 조회, 대시보드 | `browse`, `dashboard` | `browse`, `dashboard` |
 | S12 훈련곡 | `training` | `training` |
 
-뼈대와 S1~S7 은 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 8절, 코스와 단위는 9절, AI 는 10절에 있다.
+뼈대와 S1~S8 은 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 8절, 코스와 단위는 9절, AI 는 10절, 폴더는 11절에 있다.
 
 - 경로는 전체를 글자로 적는다. 비교 도구가 글자로 읽는다. 같은 자리의 매개변수는 이름이 같아야 서버가 시작한다: `{hash}`, `{playerId}`, `{courseHash}`, `{tableId}`, `{folderId}`, `{scoreId}`, `{id}`.
 - 표의 이름에서 게임 계정의 id 는 `account_id` 이고 `user_id` 는 hub 사용자의 id 다. 섞으면 외래 키가 없는 표는 조용히 틀린다.
@@ -59,7 +59,7 @@
 | `score::policy`(표지와 순위 대상), `Standing`, `check_time`, `check_build`, `build_trust`, `record_submission`, `record_refusal` | S2 | S4 |
 | `Rbms::course_catalog` | S4 | S10 |
 | `course::table::read_table`, `course::catalog::plan`, `store`, `dan::award_for_courses` | S4 | S3 |
-| `Rbms::create_folder`, `add_to_folder` | S8 | S11, S12 |
+| `Rbms::create_folder`, `add_to_folder`, `replace_folder`, `remove_folder`, `folder`, `folders`(11절) | S8 | S11, S12 |
 | `Rbms::profile`, `PlayerProfile::new` | S1 | S2 |
 | `rbms.ai.interpret`, `last_interpretation`, `credentials` | S7 | S11, S12 |
 | `Rbms::level_summary`, `chart_tags`, `level_label` | S11a | S11b, S12 |
@@ -342,3 +342,44 @@ let ai = self.ai.interpret(&feature, subject, &digest, move |output| refine(outp
 - 언어는 핸들러에서 추출기 `Language` 로 받는다. 쿠키 `NEXT_LOCALE`, `Accept-Language`, 한국어 순서다. 언어를 주소로 나눈 화면은 요청에 `Accept-Language` 를 직접 적어야 한다.
 - 한도는 답을 읽을 때 `Limit::AiFeature`, 부를 때 `Limit::AiFeatureRun` 이고 열쇠는 계정의 id 와 기능의 이름이다. 목표와 폴더를 저장하는 주소는 원본대로 `AiSettingWrite` 와 `FolderWrite` 를 쓴다. 본문의 상한은 `limits::body` 의 `AI`, `AI_RECORD_QUERY`, `AI_PRACTICE_FOLDER` 다.
 - 시험은 `ai::testing::AiServer` 로 한다. `register` 로 키를 넣고 `stand_in.reply_with` 로 공급자의 답을 정한다. 기능마다 `assert_original::<Recommendation>(&feature(language), language)` 로 지시문, 형식, 버전, 해시를 원본과 견준다. 11개 기능의 세 언어가 모두 `tools/compare/golden/rbms/ai-feature.json` 에 있다.
+
+## 11. 폴더
+
+| 주소 | 하는 일 |
+| --- | --- |
+| `GET /fe/me/folders`, `POST /fe/me/folders` | 화면. 목록과 만들기(201) |
+| `PUT /fe/me/folders/order` | 폴더 모두의 새 순서. 지금 있는 것과 다르면 400 `set_mismatch` |
+| `GET`, `PATCH`, `DELETE /fe/me/folders/{folderId}` | 폴더 하나와 곡, 이름과 설명, 지우기(204) |
+| `POST`, `PUT /fe/me/folders/{folderId}/items`, `POST …/items/remove` | 곡 더하기(500곡까지), 통째로 저장(2,000곡까지), 빼기 |
+| `GET /fe/me/folders/containing/{hash}` | 그 MD5 의 곡이 든 폴더의 id |
+| `GET /players/{playerId}/folders`, `…/folders/{folderId}` | 게임. 본인만 읽는다. 봉투가 없고 목록 끝에 수치 폴더 둘이 붙는다 |
+
+쓰지 않는 `POST …/import`, `PUT …/items/order`, `PATCH …/items/{md5}` 는 만들지 않았다.
+
+- **무엇이든 바뀌면 `updated_at` 이 전보다 커져야 한다.** 게임은 이 값이 그대로면 폴더를 다시 받지 않는다. 새 값은 `max(지금, 이전 + 1)` 이다. 폴더를 지워 뒤의 폴더가 당겨질 때만 그대로 둔다. 자리는 목록에 나온다.
+- 쓰기는 모두 `change_folders` 안에서 `begin_folder_change` 로 시작한다. 앞의 함수가 DB 연결을 잡기 전에 자리를 얻는다. 한꺼번에 둘까지 저장하고, 3초 안에 자리가 나지 않으면 503 이다. 남은 연결은 점수 제출과 읽기가 쓴다. 계정의 행을 잠그므로 한 사람의 폴더는 한 번에 하나만 바뀐다. 폴더 50개, 폴더마다 2,000곡, 한 사람 20,000곡을 세는 일과 저장이 한 트랜잭션 안에 있다. 폴더의 표를 다른 곳에서 직접 고치지 않는다.
+- 통째로 저장할 때 `base_updated_at` 이 지금과 다르면 409 `IR_FOLDER_CONFLICT` 이고 아무것도 바뀌지 않는다. 이름이 겹치면 409 `IR_FOLDER_NAME_TAKEN` 이고 곡도 그대로다. DB 는 대소문자와 악센트가 다른 이름을 같게 본다.
+- 새로 넣는 곡의 제목과 작곡가는 친 사람이 있는 곡, 내장 난이도표, 보낸 값의 순서로 채운다. 이미 든 곡은 통째로 저장해도 메모만 바뀐다.
+- 폴더 하나를 읽을 때 시각을 먼저, 곡을 나중에 읽는다. 거꾸로 하면 게임이 새 시각에 옛 곡을 붙여 보관한다.
+- `download_url` 은 그 사람에게 만들어 준 훈련곡에만 있고 다른 곡에는 칸이 없다. 게임은 `null` 을 읽지 못한다. 주소는 `RBMS_PUBLIC_URL` 과 `folder::download_path` 로 만들고, 게임이 저장해 두므로 바꾸지 않는다.
+- 본문은 `Kind::Folder` 로 한꺼번에 4 MiB 까지, 읽는 폴더는 모두 합해 8,000곡까지 들고 있는다. 넘으면 3초 기다린 뒤 503 이다. 읽는 폴더의 자리는 답을 다 보낼 때까지 잡으므로 nginx 의 응답 버퍼(`proxy_buffering`, 기본값)를 켜 둔다.
+
+다른 묶음이 부르는 함수다. 글자는 부르는 쪽이 NFC 로 바꾸고 길이를 맞춘다. 고치는 함수는 자리가 없으면 `ServiceUnavailable` 로 실패하고 아무것도 바꾸지 않는다. 다른 트랜잭션을 연 채로 부르지 않는다.
+
+| 함수 | 하는 일 |
+| --- | --- |
+| `create_folder(account_id, name, description)` | 만들고 id 를 준다. 이름이 겹치면 `IrFolderNameTaken`, 50개를 넘으면 `IrFolderLimitExceeded` |
+| `add_to_folder(account_id, folder_id, items)` | 없는 곡만 끝에 더한다. 넘치면 하나도 넣지 않는다 |
+| `replace_folder(account_id, folder_id, &FolderContent)` | 통째로 바꾼다. `base_updated_at` 을 넣으면 그 사이에 바뀐 폴더를 덮지 않는다. 폴더마다의 2,000곡은 원본처럼 화면의 본문에서만 본다 |
+| `remove_folder(account_id, folder_id)` | 지운다. 없으면 `false` |
+| `folder(account_id, folder_id, origin)`, `folders(account_id)` | 폴더 하나와 목록. `origin` 이 `None` 이면 `download_url` 이 없다. 자리가 있는지는 `folders` 의 수와 `folder::MAX_FOLDERS` 를 견준다 |
+
+원본과 다른 것이다.
+
+- 동시에 만들어도 50개와 20,000곡을 넘지 않는다.
+- 곡 빼기, 이름 바꾸기, 순서 바꾸기가 겹쳐도 `updated_at` 이 뒤로 가지 않는다.
+- 계정의 행을 잠그므로, 폴더를 저장하는 동안 온 같은 사람의 점수는 그 저장이 끝난 뒤에 들어간다. 점수의 외래 키가 같은 행을 본다. 원본은 폴더의 행만 잠갔다.
+- 저장이 몰리면 503 이다. 원본은 자리가 날 때까지 기다렸다. 429 와 503 에 `Retry-After` 가 있다.
+- 본문에 같은 이름의 칸이 두 번 있거나 짝 없는 서로게이트가 있으면 201 대신 400 이다. 화면은 이런 본문을 만들지 않는다.
+
+골든의 정의는 `tools/compare/src/apps/rbms/folder-golden.ts`, 주소의 비교 항목은 `cases/folders.ts`, 자료는 `folder-seed.sql`(원본)과 `folder-hub-seed.sql`, 표의 이름은 `folder-tables.ts` 다. 사람은 `play-seed.sql` 의 것을 쓴다.

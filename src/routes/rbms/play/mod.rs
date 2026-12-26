@@ -15,6 +15,8 @@ use axum::{
 
 use crate::{AppState, rbms::limits::body};
 
+pub use player::require_self;
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/scores", post(chart::submit_score).layer(DefaultBodyLimit::max(body::SCORE)))
