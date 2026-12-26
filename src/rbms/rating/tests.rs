@@ -5,7 +5,11 @@ use super::*;
 use crate::{
     golden,
     javascript::json,
-    rbms::{table::TableEntry, testing::GameServer},
+    rbms::{
+        browse::testing::{impatient, seed_crowd},
+        table::TableEntry,
+        testing::GameServer,
+    },
 };
 
 fn text(value: &Value) -> String {
@@ -236,5 +240,18 @@ async fn takes_the_lamp_and_the_points_from_different_plays() {
         .await
         .unwrap();
     assert!(stamp().await > before);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn has_more_time_for_everybody() {
+    let server = GameServer::start("rbms_rating_patience").await;
+    seed_crowd(server.database()).await;
+    let database = impatient(&server).await;
+    let ids: Vec<_> = (0..20).map(|number| format!("crowd{number}")).collect();
+    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    assert!(read_bests(&database, Some(&ids)).await.is_err());
+    assert_eq!(read_bests(&database, None).await.unwrap().len(), 20_000);
+    database.close().await;
     server.stop().await;
 }

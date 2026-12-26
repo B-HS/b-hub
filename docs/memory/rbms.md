@@ -37,7 +37,7 @@
 | S10 공개 조회, 대시보드 | `browse`, `dashboard` | `browse`, `dashboard` |
 | S12 훈련곡 | `training` | `training` |
 
-뼈대와 S1~S9 는 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 8절, 코스와 단위는 9절, AI 는 10절, 폴더는 11절, 추적과 곡 패턴은 12절에 있다.
+뼈대와 S1~S10 은 만들었다. 나머지는 자리만 있다. 난이도표와 실력 수치는 8절, 코스와 단위는 9절, AI 는 10절, 폴더는 11절, 추적과 곡 패턴은 12절, 공개 조회와 대시보드는 13절에 있다.
 
 - 경로는 전체를 글자로 적는다. 비교 도구가 글자로 읽는다. 같은 자리의 매개변수는 이름이 같아야 서버가 시작한다: `{hash}`, `{playerId}`, `{courseHash}`, `{tableId}`, `{folderId}`, `{scoreId}`, `{id}`.
 - 표의 이름에서 게임 계정의 id 는 `account_id` 이고 `user_id` 는 hub 사용자의 id 다. 섞으면 외래 키가 없는 표는 조용히 틀린다.
@@ -233,7 +233,7 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 ### 실력 수치
 
 - 저장하지 않고 읽을 때마다 계산한다. 공식은 `src/rbms/rating/formula.rs` 다. 반올림하는 횟수와 순서까지 원본과 같아야 소수 둘째 자리가 맞는다.
-- 모두의 수치(`rank_points`)만 60초 두고 함께 온 요청은 한 번만 계산한다. 점수를 저장한 쪽은 커밋한 뒤에 `forget_rank_points` 를 부른다. 그때 이미 돌고 있던 계산의 결과는 그 뒤에 묻는 사람에게 주지 않는다. 한 사람의 수치는 늘 새로 계산한다.
+- 모두의 수치(`rank_points`)만 60초 두고 함께 온 요청은 한 번만 계산한다. 점수를 저장한 쪽은 커밋한 뒤에 `forget_rank_points` 를 부른다. 그때 이미 돌고 있던 계산의 결과는 그 뒤에 묻는 사람에게 주지 않는다. 한 사람의 수치는 늘 새로 계산한다. 순위표는 이 수치를 받아 따로 60초 둔다(11절).
 - **`rating_folders` 의 답을 저장하지 않는다.** 게임이 목록의 시각과 내용을 따로 읽어, 어긋나면 옛 내용을 계속 쓴다.
 - 공식을 바꾸면 `FORMULA_VERSION` 을 올린다. 올리지 않으면 게임이 폴더를 다시 받지 않는다.
 
@@ -457,3 +457,27 @@ let ai = self.ai.interpret(&feature, subject, &digest, move |output| refine(outp
 ### 원본과 견준 자료
 
 골든의 정의는 `tools/compare/src/apps/rbms/trace-golden.ts`, 주소의 비교 항목은 `cases/trace.ts`, 표의 이름은 `trace-tables.ts` 다. 자료는 `trace-seed.sql`(원본)과 `trace-hub-seed.sql` 이고 사람은 `play-seed.sql` 의 것을 쓴다.
+
+## 13. 공개 조회와 대시보드
+
+모두 `/fe` 아래의 `GET` 이고 봉투로 감싼다. 공개 조회는 방문자마다 `Limit::PublicRead`, 대시보드는 계정마다 `Limit::Dashboard` 하나를 함께 쓴다. 틀린 쿼리도 세도록 핸들러가 쿼리를 `Result` 로 받아 한도 다음에 본다.
+
+| 주소 | 답 |
+| --- | --- |
+| `/fe/charts/search` | 곡 검색. 빈 제목은 묶인 표에서 찾아 채우고, 그 제목으로도 찾는다 |
+| `/fe/charts/{hash}/leaderboard` | 곡, 순위 50개, 곡을 실은 난이도표 `tables` |
+| `/fe/activity/recent`, `/fe/players/{playerId}/recent` | 최근 판. 앞의 것은 순위에 드는 판만, 뒤의 것은 전부 |
+| `/fe/players/{playerId}/stats`, `rating`, `play-days` | 램프 수, 실력 수치, 30일의 플레이 |
+| `/fe/leaderboards/players`, `/fe/stats/summary` | 순위표, 전체 수 |
+| `/fe/me/dashboard/{overview,calendar,courses,rivals,replays}`, `/fe/me/dashboard/tables/{tableId}/progress` | 웹에 로그인한 사람의 것. 게임의 토큰으로는 401 이다 |
+
+- **`tables` 는 원본의 답에 없다.** 원본은 화면이 직접 찾았다. 모양은 `[{ table_id, name, symbol, level, level_index }]` 이고 원본처럼 묶인 표(`insane1`)만 본다. `level_index` 는 `/fe/tables/{tableId}` 의 `levels` 에서 그 레벨의 자리다. 화면이 레벨의 닻(`lv-other-<자리>`)을 만들 때 쓴다. 아무도 치지 않은 곡은 `chart` 가 `null` 이지만 `tables` 는 나온다.
+- **하루는 한국 시간의 자정에 시작한다**(`src/rbms/browse/play_days.rs` 의 `Window`). 서버는 플레이 시간을 모른다. 앞 판이 끝난 지 10분 안에 끝난 판은 그 간격, 나머지는 2분으로 센다. 오늘 판이 없어도 어제까지의 연속은 끊기지 않는다. 한 주는 월요일에 시작한다.
+- 일반과 자동 스크래치 가운데 나은 기록만 셀 때는 매크로 `is_better_result!` 를 SQL 에 붙인다. 코스의 기록에도 쓴다.
+- 순위표와 대시보드의 순위는 모든 사람의 수를 함께 센 것 하나에서 나온다(`browse/leaderboard.rs`). 60초 두고 함께 온 요청은 한 번만 센다. 실력 수치도 이때 함께 60초 둔다. `forget_rank_points` 는 이것을 버리지 않는다. 게임이 점수를 이어서 보내는 동안 열 때마다 모두를 다시 세지 않게 하기 위해서다. 그래서 새 점수는 최대 60초 늦게 보인다. 새로 세지 못하면 마지막으로 센 것을 한 시간까지 준다. 처음 온 사람이 떠나도 끝까지 센다. 정렬과 쪽 나누기는 메모리에서 한다. 단위는 두지 않고 매번 읽는다.
+- 원본은 값이 같은 곡과 같은 시각의 판에 순서를 정하지 않아 쪽을 넘길 때 겹치거나 빠질 수 있다. 여기서는 해시와 id 로 끝까지 정한다. 실력 수치가 같은 사람은 클리어한 곡, 친 곡, 아이디 순이다.
+- 글자가 되지 않는 주소(`/fe/players/%FF/stats`)는 500 대신 404 다.
+- 모두를 세는 두 조회(`browse/leaderboard.rs` 의 `SELECT_PLAYERS`, `rating/mod.rs` 의 `read_bests`)만 매크로 `patiently!` 로 조회 제한을 30초로 늘렸다. 60만 판, 최고 기록 48만 개를 넣은 로컬 DB(디버그 빌드)에서 순위표의 첫 답이 19초였다. 사람만 세면 3.4초였다.
+- `/fe/activity/recent` 는 `STRAIGHT_JOIN` 으로 판부터 읽는다. 판이 많아지면 MySQL 이 계정부터 읽어 모든 판을 정렬하기 때문이다. 60만 판에서 2.2초가 0.4밀리초로 줄었다. 색인은 이미 있는 `rbms_score_recent_idx` 를 쓴다.
+
+원본과 견주는 항목은 `cases/browse.ts`, 자료는 `browse-seed.sql`(원본)과 `browse-hub-seed.sql` 이다. 사람은 play 의 시드, 코스는 course 의 시드에 있어 그 뒤에 넣는다. 골든의 정의는 `browse-golden.ts` 다(`play-days`, `dashboard-grades`, `dashboard-table`).

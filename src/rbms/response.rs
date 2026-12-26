@@ -5,16 +5,14 @@ use axum::{
 use serde::Serialize;
 
 /// One page of a list for the pages. Unlike elsewhere in the hub, an empty list has one page.
-#[allow(dead_code, reason = "the routes that answer with lists are not written yet")]
 pub struct Paged<T> {
     pub items: Vec<T>,
-    pub page: u32,
+    pub page: u64,
     pub limit: u32,
     pub total: i64,
 }
 
 #[derive(Serialize)]
-#[allow(dead_code, reason = "the routes that answer with lists are not written yet")]
 struct Body<T> {
     success: bool,
     data: Vec<T>,
@@ -23,9 +21,8 @@ struct Body<T> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code, reason = "the routes that answer with lists are not written yet")]
 struct Pagination {
-    page: u32,
+    page: u64,
     limit: u32,
     total: i64,
     total_pages: i64,
