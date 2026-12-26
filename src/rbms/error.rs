@@ -168,7 +168,7 @@ pub enum Code {
 
 /// A failure as this application answers it. The game deletes its token after a 401 and gives up a record after any other 4xx, so what
 /// the server itself is to blame for has to be a 5xx.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RbmsError {
     code: Code,
     details: Option<Box<Details>>,
@@ -179,7 +179,7 @@ pub struct RbmsError {
 }
 
 /// The only details that clients are told.
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 struct Details {
     #[serde(skip_serializing_if = "Option::is_none")]
     field: Option<String>,

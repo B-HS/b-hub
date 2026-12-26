@@ -186,7 +186,6 @@ impl Rbms {
     }
 
     /// Finds charts by their title or artist in the tables that come with the server, and returns their MD5.
-    #[allow(dead_code, reason = "bundle S10 uses this")]
     #[allow(clippy::unused_self, reason = "other bundles call it like this")]
     pub fn search_tables(&self, query: &str) -> Vec<&'static str> {
         let query = comparable(text::trim(query));
