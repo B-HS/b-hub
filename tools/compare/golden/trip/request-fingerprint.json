@@ -1,0 +1,10 @@
+{
+    "origin": {"revision":"df64040","file":"src/entities/trip/developer-api/idempotency.ts"},
+    "cases": [
+        {"input":{"method":"POST","path":"/api/v1/trips","body":{"title":"도쿄 여행","nights":2,"ratio":0.1}},"output":"bdb88c38ec690f1323ebfb50c6208e44483ab57ce69dafaf69160c492dd111a6"},
+        {"input":{"method":"POST","path":"/api/v1/trips","body":{"nights":2,"title":"도쿄 여행","ratio":0.1}},"output":"3a711d36c204aef9bb22619f39c28847496bfc47894c2b6803f156a397862f8b"},
+        {"input":{"method":"POST","path":"/api/v1/trips?dry=1","body":null},"output":"d6c6158ba942dc2fde796efa624bbfcc1e0711b9c1d6b55a4a9ebb27d3ad13c7"},
+        {"input":{"method":"DELETE","path":"/sites/trip/api/v1/trips/1","body":null},"output":"e2673f3e761b242e6d7262aad49cb5348c5ef172f90591c23fc94b670f304485"},
+        {"input":{"method":"PUT","path":"/api/v1/trips/%ED%95%9C","body":{"text":"\" \\ \n  ","large":1e+21,"small":1e-7}},"output":"26e6c6b7cf7c9a74196cda888d8fbf199ba585fa21cb35b078bbaf0eb13ddce4"}
+    ]
+}

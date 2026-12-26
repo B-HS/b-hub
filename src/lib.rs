@@ -17,11 +17,17 @@ mod error;
 mod extract;
 mod filename;
 mod fingerprint;
+#[cfg(test)]
+mod golden;
 mod google;
 #[allow(dead_code, reason = "the applications that need this are not written yet")]
 mod heavy;
 mod iidx;
+#[allow(dead_code, reason = "the applications that need this are not written yet")]
+mod image_header;
 mod image_type;
+#[allow(dead_code, reason = "the applications that need this are not written yet")]
+mod javascript;
 mod lazy;
 mod like;
 mod listing;
@@ -35,12 +41,16 @@ mod outbound;
 mod pages;
 mod painter;
 mod panic;
+#[allow(dead_code, reason = "the applications that need this are not written yet")]
+mod password;
 mod public_host;
 mod public_url;
 mod rate_limit;
 mod rbms;
 mod response;
 mod resume;
+#[allow(dead_code, reason = "the applications that need this are not written yet")]
+mod rich_text;
 mod routes;
 mod services;
 mod signed_state;
