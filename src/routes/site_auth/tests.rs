@@ -831,6 +831,23 @@ async fn explains_what_went_wrong_without_going_in_circles() {
         .change("UPDATE user SET banned = TRUE WHERE id = 'compare-user-admin'")
         .await;
     assert_eq!(browser.sign_in(IIDX).await, at(IIDX, "/table?error=BANNED_USER"));
+    // The page to sign in on is in the language of the one that they asked for, and leads there again.
+    for (next, page, kept) in [
+        ("/en/folders", "/en/login", Some("/en/folders")),
+        ("/folders?a=1", "/login", Some("/folders?a=1")),
+        ("/ja", "/ja/login", None),
+        ("/", "/login", None),
+        ("//evil.test", "/login", None),
+        ("/en/login?next=//evil.test", "/en/login", None),
+    ] {
+        let next: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
+        for site in [RBMS, TRIP] {
+            let arrived = browser.visit(&format!("{site}/api/auth/start?provider=github&next={next}")).await;
+            assert_eq!((arrived.origin(), arrived.path()), (at(site, "/").origin(), page), "{next}");
+            assert_eq!(parameter(&arrived, "next").as_deref(), kept, "{next}");
+            assert_eq!(parameter(&arrived, "error").as_deref(), Some("BANNED_USER"));
+        }
+    }
     internet.server.stop().await;
 }
 

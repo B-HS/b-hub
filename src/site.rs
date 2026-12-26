@@ -23,6 +23,8 @@ use crate::{
 /// How long visitors may take to sign in.
 pub const SIGN_IN_LIFETIME: Duration = Duration::from_mins(10);
 pub const HOME: &str = "/";
+/// What pages begin with whose language is not the default one of the sites.
+const LANGUAGE_PREFIXES: [&str; 2] = ["/en", "/ja"];
 
 /// The sites whose users sign in with the hub.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, EnumIter, EnumString, IntoStaticStr)]
@@ -184,10 +186,11 @@ impl SiteAddress {
         (page.origin() == self.url.origin()).then(|| without_error(page))
     }
 
-    /// The page to see before another one, which it has to lead to. Whoever asked for the first one itself gets it as they did, unless
-    /// it would lead them to another site or to itself again.
+    /// The page to see before another one, which it has to lead to, in the same language. Whoever asked for the first one itself gets it
+    /// as they did, unless it would lead them to another site or to itself again.
     pub fn page_before(&self, first: &str, next: &str) -> Url {
-        let (mut first, next) = (self.page(Some(first)), self.page(Some(next)));
+        let next = self.page(Some(next));
+        let mut first = self.join(&format!("{}{first}", language_prefix(&next)));
         if first.path() == next.path() {
             let leads_on = |path: &str| self.own_page(path).is_some_and(|page| page.path() != first.path());
             let is_sound = next.query_pairs().all(|(name, path)| name != "next" || leads_on(&path));
@@ -204,18 +207,17 @@ impl SiteAddress {
         self.join(self.site.callback_path())
     }
 
-    /// The page on which visitors read why they are not signed in. It finds the reason in its address, as `error`.
+    /// The page on which visitors read why they are not signed in. It finds the reason in its address, as `error`. They can try again
+    /// from there, so it keeps where they wanted to go.
     pub fn failure_page(&self, next: Option<&str>) -> Url {
-        self.site.failure_path().map_or_else(|| self.page(next), |path| self.join(path))
-    }
-
-    /// The same for a page that visitors can try again from, so it keeps where they wanted to go.
-    pub fn failure_page_before(&self, next: Option<&str>) -> Url {
         let next = self.page(next);
+        let Some(path) = self.site.failure_path() else { return next };
+        let language = language_prefix(&next);
         let next = &next[Position::BeforePath..Position::AfterQuery];
-        match self.site.failure_path() {
-            Some(path) if next != HOME => self.page_before(path, next),
-            _ => self.failure_page(Some(next)),
+        if [HOME, language].contains(&next) {
+            self.join(&format!("{language}{path}"))
+        } else {
+            self.page_before(path, next)
         }
     }
 
@@ -292,6 +294,15 @@ fn is_page_path(path: &str) -> bool {
         && !["/", "%2f", "%5c"].iter().any(|prefix| lowercase.starts_with(prefix))
 }
 
+/// What the paths of the pages in the language of this one begin with.
+fn language_prefix(page: &Url) -> &'static str {
+    let is_prefix = |prefix: &&str| {
+        let rest = page.path().strip_prefix(prefix);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    LANGUAGE_PREFIXES.into_iter().find(is_prefix).unwrap_or_default()
+}
+
 /// Removes the reason why nobody was signed in from an address. The rest stays as it was written.
 pub fn without_error(mut address: Url) -> Url {
     let is_error = |pair: &&str| form_urlencoded::parse(pair.as_bytes()).any(|(name, _)| name == "error");
@@ -366,6 +377,11 @@ mod tests {
             ("//evil.test", "/connect?next=%2F"),
             ("/connect?next=%2Fimport", "/connect?next=%2Fimport"),
             ("/connect?next=//evil.test", "/connect"),
+            ("/en", "/en/connect?next=%2Fen"),
+            ("/ja/table", "/ja/connect?next=%2Fja%2Ftable"),
+            ("/en/connect?next=%2Fen%2Fimport", "/en/connect?next=%2Fen%2Fimport"),
+            ("/en/connect?next=//evil.test", "/en/connect"),
+            ("/enter", "/connect?next=%2Fenter"),
         ] {
             let page = iidx.page_before("/connect", next);
             assert_eq!(page.as_str(), format!("https://iidx.hyns.dev{expected}"));
@@ -375,14 +391,7 @@ mod tests {
     #[test]
     fn says_what_went_wrong_where_the_site_expects_it() {
         let sites = sites();
-        for (site, expected) in [
-            (Site::Trip, "https://trip.gumyo.net/login"),
-            (Site::Rbms, "https://bms.hyuns.uk/login"),
-            (Site::Iidx, "https://iidx.hyns.dev/table?tab=1"),
-        ] {
-            assert_eq!(sites.at(site).unwrap().failure_page(Some("/table?tab=1")).as_str(), expected);
-        }
-        let trip = sites.at(Site::Trip).unwrap();
+        let [trip, rbms, iidx] = [Site::Trip, Site::Rbms, Site::Iidx].map(|site| sites.at(site).unwrap());
         for (next, expected) in [
             (None, "/login"),
             (Some("/"), "/login"),
@@ -397,12 +406,26 @@ mod tests {
             (Some("/login?next=%2F%5Cevil.test"), "/login"),
             (Some("/login?next=%2Fa&%6eext=%2F%2Fevil.test"), "/login"),
             (Some("/login?next=%2Flogin%3Fnext%3D%2F%2Fevil.test"), "/login"),
+            (Some("/en"), "/en/login"),
+            (Some("/en?error=old"), "/en/login"),
+            (Some("/en/folders"), "/en/login?next=%2Fen%2Ffolders"),
+            (Some("/ja/login?next=%2Fja%2Ffolders"), "/ja/login?next=%2Fja%2Ffolders"),
+            (Some("/ja/login?next=//evil.test"), "/ja/login"),
+            (Some("/en//evil.test"), "/en/login?next=%2Fen%2F%2Fevil.test"),
+            (Some("/english"), "/login?next=%2Fenglish"),
         ] {
-            let page = trip.failure_page_before(next);
-            assert_eq!(page.as_str(), format!("https://trip.gumyo.net{expected}"), "{next:?}");
+            for (site, address) in [(trip, "https://trip.gumyo.net"), (rbms, "https://bms.hyuns.uk")] {
+                assert_eq!(site.failure_page(next).as_str(), format!("{address}{expected}"), "{next:?}");
+            }
         }
-        let iidx = sites.at(Site::Iidx).unwrap();
-        assert_eq!(iidx.failure_page_before(Some("/table")).as_str(), "https://iidx.hyns.dev/table");
+        // It has no page of its own for that, so visitors return to where they started.
+        for (next, expected) in [
+            ("/table?tab=1", "/table?tab=1"),
+            ("/en/connect?next=%2Fen%2Fimport", "/en/connect?next=%2Fen%2Fimport"),
+            ("//evil.test", "/"),
+        ] {
+            assert_eq!(iidx.failure_page(Some(next)).as_str(), format!("https://iidx.hyns.dev{expected}"));
+        }
     }
 
     #[test]

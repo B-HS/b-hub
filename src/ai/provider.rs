@@ -1,4 +1,11 @@
-use reqwest::{Method, RequestBuilder, Response};
+use async_stream::try_stream;
+use axum::body::Bytes;
+use base64::{Engine, prelude::BASE64_STANDARD};
+use futures_util::Stream;
+use reqwest::{
+    Body, Method, RequestBuilder, Response,
+    header::{CONTENT_LENGTH, CONTENT_TYPE},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::Url;
@@ -10,6 +17,7 @@ use super::{
 use crate::{
     error::{AppError, Result},
     outbound::Outbound,
+    storage::StorageError,
 };
 
 const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1";
@@ -19,6 +27,8 @@ const ANTHROPIC_MAX_TEMPERATURE: f64 = 1.0;
 const ANTHROPIC_MAX_PAGES: usize = 20;
 const OLLAMA_URL: &str = "https://ollama.com/api";
 const MAX_REASON_CHARS: usize = 500;
+/// How many bytes become a piece of base64 that does not depend on the others.
+const BASE64_GROUP: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr, strum::EnumString)]
 #[serde(rename_all = "lowercase")]
@@ -43,13 +53,15 @@ pub enum Role {
     Assistant,
 }
 
-#[derive(Clone, Debug)]
+/// An image that the storage has begun to send. Bodies have the placeholder in its place until they are sent themselves.
+#[derive(Debug)]
 pub struct Image {
     pub mime_type: String,
-    pub base64: String,
+    pub placeholder: String,
+    pub content: Response,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ChatMessage {
     pub role: Role,
     pub content: String,
@@ -57,7 +69,7 @@ pub struct ChatMessage {
 }
 
 /// What a model is asked.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Question {
     pub model_id: String,
     pub system: Option<String>,
@@ -124,6 +136,51 @@ async fn read<T: DeserializeOwned>(request: RequestBuilder, to_error: fn(String)
         .map_err(|error| to_error(error.to_string()))
 }
 
+/// Gives a request its body. The images of a question go from the storage to the provider piece by piece, because all of them
+/// together can take more memory than there is.
+pub fn with_body(request: RequestBuilder, body: &Value, question: Question) -> RequestBuilder {
+    let images: Vec<_> = question.messages.into_iter().flat_map(|message| message.images).collect();
+    if images.is_empty() {
+        return request.json(body);
+    }
+    let text = body.to_string();
+    let request = request.header(CONTENT_TYPE, "application/json");
+    let request = match length_with(&text, &images) {
+        Some(length) => request.header(CONTENT_LENGTH, length),
+        None => request,
+    };
+    request.body(Body::wrap_stream(fill_in(text, images)))
+}
+
+/// How long a body is once it has the images, unless the storage does not tell their sizes.
+fn length_with(text: &str, images: &[Image]) -> Option<u64> {
+    images.iter().try_fold(text.len() as u64, |length, image| {
+        let encoded = image.content.content_length()?.div_ceil(BASE64_GROUP as u64) * 4;
+        Some(length - image.placeholder.len() as u64 + encoded)
+    })
+}
+
+/// Writes a body with the images in the places of their placeholders, which it has in the same order.
+fn fill_in(text: String, images: Vec<Image>) -> impl Stream<Item = Result<Bytes, StorageError>> + Send + 'static {
+    try_stream! {
+        let mut rest = text.as_str();
+        for Image { placeholder, mut content, .. } in images {
+            let (before, after) = rest.split_once(&placeholder).expect("bodies have a place for every image");
+            yield Bytes::copy_from_slice(before.as_bytes());
+            let mut waiting = Vec::new();
+            while let Some(piece) = content.chunk().await? {
+                waiting.extend_from_slice(&piece);
+                let whole = waiting.len() - waiting.len() % BASE64_GROUP;
+                yield BASE64_STANDARD.encode(&waiting[..whole]).into();
+                waiting.drain(..whole);
+            }
+            yield BASE64_STANDARD.encode(waiting).into();
+            rest = after;
+        }
+        yield Bytes::copy_from_slice(rest.as_bytes());
+    }
+}
+
 impl Client {
     pub async fn models(&self) -> Result<Vec<ModelInfo>> {
         match self {
@@ -133,15 +190,17 @@ impl Client {
         }
     }
 
-    pub async fn ask(&self, question: &Question) -> Result<Completion> {
+    pub async fn ask(&self, question: Question) -> Result<Completion> {
+        let model_id = question.model_id.clone();
         match self {
             Self::Anthropic { outbound, key } => {
                 let request = anthropic(outbound.request_patiently(Method::POST, format!("{ANTHROPIC_URL}/messages")), key);
-                let answer: AnthropicMessage = read(request.json(&anthropic_body(question, false)), AppError::AiCompletionFailed).await?;
+                let request = with_body(request, &anthropic_body(&question, false), question);
+                let answer: AnthropicMessage = read(request, AppError::AiCompletionFailed).await?;
                 let texts = answer.content.into_iter().filter(|block| block.kind == "text");
                 Ok(Completion {
                     content: texts.filter_map(|block| block.text).collect(),
-                    model_id: answer.model.unwrap_or_else(|| question.model_id.clone()),
+                    model_id: answer.model.unwrap_or(model_id),
                     input_tokens: answer.usage.input_tokens,
                     output_tokens: answer.usage.output_tokens,
                 })
@@ -150,10 +209,11 @@ impl Client {
                 let request = outbound
                     .request_patiently(Method::POST, format!("{OLLAMA_URL}/chat"))
                     .bearer_auth(key);
-                let answer: OllamaMessage = read(request.json(&ollama_body(question, false)), AppError::AiCompletionFailed).await?;
+                let request = with_body(request, &ollama_body(&question, false), question);
+                let answer: OllamaMessage = read(request, AppError::AiCompletionFailed).await?;
                 Ok(Completion {
                     content: answer.message.and_then(|message| message.content).unwrap_or_default(),
-                    model_id: answer.model.unwrap_or_else(|| question.model_id.clone()),
+                    model_id: answer.model.unwrap_or(model_id),
                     input_tokens: answer.prompt_eval_count,
                     output_tokens: answer.eval_count,
                 })
@@ -163,12 +223,13 @@ impl Client {
     }
 
     /// Asks a model and passes on its answer while it is being written.
-    pub async fn stream(&self, question: &Question) -> Result<EventStream> {
+    pub async fn stream(&self, question: Question) -> Result<EventStream> {
         let model_id = question.model_id.clone();
         match self {
             Self::Anthropic { outbound, key } => {
                 let request = anthropic(outbound.request_patiently(Method::POST, format!("{ANTHROPIC_URL}/messages")), key);
-                let response = request.json(&anthropic_body(question, true)).send().await.map_err(failed)?;
+                let request = with_body(request, &anthropic_body(&question, true), question);
+                let response = request.send().await.map_err(failed)?;
                 let response = accepted(response, AppError::AiCompletionFailed).await?;
                 Ok(stream::from_anthropic(response, model_id))
             }
@@ -176,7 +237,8 @@ impl Client {
                 let request = outbound
                     .request_patiently(Method::POST, format!("{OLLAMA_URL}/chat"))
                     .bearer_auth(key);
-                let response = request.json(&ollama_body(question, true)).send().await.map_err(failed)?;
+                let request = with_body(request, &ollama_body(&question, true), question);
+                let response = request.send().await.map_err(failed)?;
                 let response = accepted(response, AppError::AiCompletionFailed).await?;
                 Ok(stream::from_ollama(response, model_id))
             }
@@ -232,10 +294,9 @@ fn anthropic_body(question: &Question, is_streamed: bool) -> Value {
         if message.images.is_empty() {
             return json!(message.content);
         }
-        let images = message
-            .images
-            .iter()
-            .map(|image| json!({ "type": "image", "source": { "type": "base64", "media_type": image.mime_type, "data": image.base64 } }));
+        let images = message.images.iter().map(
+            |image| json!({ "type": "image", "source": { "type": "base64", "media_type": image.mime_type, "data": image.placeholder } }),
+        );
         images.chain([json!({ "type": "text", "text": message.content })]).collect()
     };
     let messages: Vec<_> = question
@@ -320,7 +381,7 @@ fn ollama_body(question: &Question, is_streamed: bool) -> Value {
     let messages = question.messages.iter().map(|message| {
         let mut body = json!({ "role": message.role, "content": message.content });
         if !message.images.is_empty() {
-            body["images"] = message.images.iter().map(|image| json!(image.base64)).collect();
+            body["images"] = message.images.iter().map(|image| json!(image.placeholder)).collect();
         }
         body
     });
@@ -355,7 +416,17 @@ async fn ollama_models(outbound: &Outbound, key: &str) -> Result<Vec<ModelInfo>>
 
 #[cfg(test)]
 mod tests {
+    use futures_util::TryStreamExt;
+
     use super::*;
+
+    fn image(placeholder: &str, content: Vec<u8>) -> Image {
+        Image {
+            mime_type: "image/png".to_owned(),
+            placeholder: placeholder.to_owned(),
+            content: axum::http::Response::new(content).into(),
+        }
+    }
 
     fn question() -> Question {
         Question {
@@ -364,10 +435,7 @@ mod tests {
             messages: vec![ChatMessage {
                 role: Role::User,
                 content: "text".to_owned(),
-                images: vec![Image {
-                    mime_type: "image/png".to_owned(),
-                    base64: "AAAA".to_owned(),
-                }],
+                images: vec![image("AAAA", Vec::new())],
             }],
             max_tokens: None,
             temperature: Some(1.5),
@@ -406,6 +474,42 @@ mod tests {
                 ],
             })
         );
+    }
+
+    /// The storage and the provider cut what they send wherever they like.
+    #[tokio::test]
+    async fn encodes_images_while_they_are_sent() {
+        let contents = [vec![1; 1], vec![2; 65_537], vec![3; 6], Vec::new()];
+        let mut question = question();
+        question.messages[0].images = contents
+            .iter()
+            .enumerate()
+            .map(|(number, content)| {
+                let pieces: Vec<_> = content.chunks(1000).map(|piece| Ok::<_, StorageError>(piece.to_vec())).collect();
+                let body = Body::wrap_stream(futures_util::stream::iter(pieces));
+                Image {
+                    content: axum::http::Response::new(body).into(),
+                    ..image(&format!("image-{number}"), Vec::new())
+                }
+            })
+            .collect();
+        let mut expected = anthropic_body(&question, false);
+        for (number, content) in contents.iter().enumerate() {
+            expected["messages"][0]["content"][number]["source"]["data"] = json!(BASE64_STANDARD.encode(content));
+        }
+        let text = anthropic_body(&question, false).to_string();
+        let written: Vec<Bytes> = fill_in(text, question.messages.remove(0).images).try_collect().await.unwrap();
+        assert_eq!(String::from_utf8(written.concat()).unwrap(), expected.to_string());
+    }
+
+    #[test]
+    fn knows_how_long_a_body_becomes() {
+        for size in 0..7 {
+            let body = r#"{"data":"placeholder"}"#;
+            let content = vec![b'a'; size];
+            let filled = body.replace("placeholder", &BASE64_STANDARD.encode(&content));
+            assert_eq!(length_with(body, &[image("placeholder", content)]), Some(filled.len() as u64));
+        }
     }
 
     #[test]

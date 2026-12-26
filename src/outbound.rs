@@ -2,7 +2,7 @@ use std::{error::Error, iter, sync::Arc, time::Duration};
 
 use axum::body::Bytes;
 use futures_util::TryStreamExt;
-use reqwest::{Client, IntoUrl, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
+use reqwest::{Client, ClientBuilder, IntoUrl, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
 use url::Url;
 
 use crate::public_host::PublicResolver;
@@ -12,6 +12,11 @@ const LOCAL_HOST: &str = "127.0.0.1";
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// How long another server may stay silent in the middle of an answer that takes long.
 const SILENCE: Duration = Duration::from_mins(5);
+/// How much of such an answer may arrive before somebody reads it.
+const UNREAD_ANSWER: u32 = 256 * 1024;
+/// The same for all answers of one server, because they share a connection. Those that nobody reads yet must leave some of it to the
+/// others, which would never arrive otherwise.
+const UNREAD_ANSWERS: u32 = 64 * UNREAD_ANSWER;
 
 /// The client for every request to an external service.
 #[derive(Clone)]
@@ -29,11 +34,7 @@ impl Outbound {
     pub fn new(stand_in: Option<Url>) -> Self {
         Self {
             client: Client::new(),
-            patient: Client::builder()
-                .connect_timeout(TIMEOUT)
-                .read_timeout(SILENCE)
-                .build()
-                .expect("the settings are valid"),
+            patient: patient().build().expect("the settings are valid"),
             guarded: Client::builder()
                 .dns_resolver(Arc::new(PublicResolver))
                 .redirect(Policy::none())
@@ -88,6 +89,14 @@ impl Outbound {
     }
 }
 
+fn patient() -> ClientBuilder {
+    Client::builder()
+        .connect_timeout(TIMEOUT)
+        .read_timeout(SILENCE)
+        .http2_initial_stream_window_size(UNREAD_ANSWER)
+        .http2_initial_connection_window_size(UNREAD_ANSWERS)
+}
+
 /// Moves the original host into the path: `https://a.test/b?c` becomes `{stand_in}/a.test/b?c`.
 fn redirect(stand_in: &Url, url: &Url) -> Url {
     let mut redirected = stand_in.clone();
@@ -124,7 +133,12 @@ pub async fn read(response: Response, max_bytes: usize) -> Option<Bytes> {
 mod tests {
     use std::time::Duration;
 
-    use tokio::{io::AsyncWriteExt, net::TcpListener, time::timeout};
+    use axum::{Router, http::Version};
+    use tokio::{
+        io::AsyncWriteExt,
+        net::TcpListener,
+        time::{sleep, timeout},
+    };
 
     use super::*;
 
@@ -181,6 +195,26 @@ mod tests {
             assert!(description.contains(reason), "{description}");
             assert!(!description.contains("secret") && !description.contains("path"), "{description}");
         }
+    }
+
+    /// Answers of the same server share a connection.
+    #[tokio::test]
+    async fn answers_that_wait_do_not_hold_up_the_others() {
+        const SIZE: usize = 8 * 1024 * 1024;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(axum::serve(listener, Router::new().fallback(async || vec![b'a'; SIZE])).into_future());
+        let client = patient().http2_prior_knowledge().build().unwrap();
+        let mut answers = Vec::new();
+        for _ in 0..8 {
+            answers.push(client.get(&address).send().await.unwrap());
+        }
+        assert_eq!(answers[0].version(), Version::HTTP_2);
+        // The server sends as much of all of them as it may.
+        sleep(Duration::from_millis(300)).await;
+        let last = answers.pop().unwrap();
+        let content = timeout(Duration::from_secs(10), last.bytes()).await;
+        assert_eq!(content.expect("nobody has to read the others first").unwrap().len(), SIZE);
     }
 
     #[test]
