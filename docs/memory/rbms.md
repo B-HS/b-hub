@@ -303,7 +303,7 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 | S11b | `src/rbms/ai/play/` | `report`, `coach`, `compare`, `judge_habit`, `gauge_advice` |
 | S12 | `src/rbms/training.rs` | 훈련 계획 |
 
-상대의 폴더는 쓰지 않는다. 함께 쓰는 것은 `table_progress.rs`(S11a)와 `weakness_profile.rs`(S11b) 둘이다. 함수의 모양은 정해져 있고 쓰기 전까지 503 을 준다. 모양을 바꿔야 하면 상대 묶음도 고쳐야 한다.
+상대의 폴더는 쓰지 않는다. 함께 쓰는 것은 `table_progress.rs`(S11a)와 `weakness_profile.rs`(S11b) 둘이다. 둘 다 만들었고 쓰는 법은 14절에 있다. 모양을 바꿔야 하면 상대 묶음도 고쳐야 한다.
 
 ```rust
 /// 답의 형식과 그것을 담는 타입. 칸의 이름과 순서가 같아야 한다.
@@ -414,12 +414,13 @@ let ai = self.ai.interpret(&feature, subject, &digest, move |output| refine(outp
 | --- | --- | --- |
 | 추적의 본문 | 8 MiB(가장 큰 것 네 개) | 분석까지 끝났을 때 |
 | 패턴의 본문 | 8 MiB | 저장이 끝났을 때 |
-| 분석한 판의 목록 | 3개 | `AnalyzedPlays` 를 놓았을 때 |
+| 분석한 판의 목록 | 3개, 한 계정에서 하나 | `AnalyzedPlays` 를 놓았을 때 |
 
 - 추적의 본문은 `receive_trace` 로 받는다. 한 계정에서 한 번에 하나씩 도착하고, 다음 것은 앞의 것이 다 올 때까지 3초를 기다린 뒤 503 을 받는다. 게임은 추적을 하나씩 보낸다.
 - 추적의 분석은 `Lane::Large` 라서 하나씩 돈다. 열은 정해진 길이를 넘는 순간 읽기를 멈춘다.
 - 친 게이지의 표본이 20,000개(약 2시간 45분)를 넘거나 요약의 글자가 1 MiB 를 넘으면 분석이 실패한 것으로 본다. 노트 64,000개인 판의 요약도 100 KB 를 넘지 않는다. 지어낸 추적 하나가 분석에 수백 MiB, 요약에 10 MiB 를 쓸 수 있고, 약점 프로필은 요약을 300개까지 함께 읽는다.
-- 목록 하나는 요약의 글자를 24 MiB 까지 읽고 나머지는 `stale` 로 센다.
+- 목록 하나는 요약의 글자를 24 MiB 까지 읽는다. 요약은 10개씩 읽고, 넘으면 더 읽지 않고 나머지를 `oversized` 로 센다. `stale` 은 옛 버전이라 빠진 판이다. 다음에 읽으면 줄어든다.
+- 목록의 자리는 `room.plays(account_id)` 로 얻는다. 같은 계정의 다음 목록은 앞의 것을 놓을 때까지 3초를 기다린 뒤 503 을 받는다. **한 계정의 목록 둘을 함께 들지 않는다.**
 
 ### 다음 묶음이 읽는 함수
 
@@ -481,3 +482,33 @@ let ai = self.ai.interpret(&feature, subject, &digest, move |output| refine(outp
 - `/fe/activity/recent` 는 `STRAIGHT_JOIN` 으로 판부터 읽는다. 판이 많아지면 MySQL 이 계정부터 읽어 모든 판을 정렬하기 때문이다. 60만 판에서 2.2초가 0.4밀리초로 줄었다. 색인은 이미 있는 `rbms_score_recent_idx` 를 쓴다.
 
 원본과 견주는 항목은 `cases/browse.ts`, 자료는 `browse-seed.sql`(원본)과 `browse-hub-seed.sql` 이다. 사람은 play 의 시드, 코스는 course 의 시드에 있어 그 뒤에 넣는다. 골든의 정의는 `browse-golden.ts` 다(`play-days`, `dashboard-grades`, `dashboard-table`).
+
+## 14. AI 기능이 함께 쓰는 계산
+
+| 함수(`Rbms`) | 주는 것 |
+| --- | --- |
+| `level_summary(account_id)` | 내장 난이도표의 레벨마다 곡, 친 곡, 클리어, 하드 이상의 수와 다음에 도전할 레벨의 자리 |
+| `chart_tags(md5s)` | 패턴이 있는 곡의 태그마다의 비율과 옛 버전인지. 없는 곡은 빠진다 |
+| `level_label(md5)` | `★12` 같은 이름. 표에 없으면 `None` 이고 대문자 해시는 찾지 못한다 |
+| `weakness_profile(account_id)` | 최근 90일의 약점 프로필과 그 지문, 계산한 시각 |
+| `measure_weaknesses(account_id, since, keys)` | 그 시각 뒤의 판만으로 잰 값. 판이 모자란 키는 `None` 이고 저장하지 않는다 |
+| `profile_digest(&profile)` | 공급자에게 보낼 프로필의 요약. `Rbms` 의 함수가 아니라 `ai::weakness_profile` 의 함수다 |
+
+- 표에 두 번 나온 곡은 처음 나온 레벨에서 한 번만 센다. 다음에 도전할 레벨은 클리어가 절반 이상인 가장 높은 레벨의 다음이다. 그 아래에 치지 않은 레벨이 있어도 내려가지 않는다.
+- 곡의 밀도, 태그의 짝, BPM 은 `chart_tags` 에 없다. 필요하면 `chart_features` 를 한 번 부르고 거기서 `tag_shares()` 도 읽는다. 둘을 함께 부르면 같은 행을 두 번 읽는다.
+- 프로필은 `rbms_play_profile` 에 사람마다 하나 둔다. 지문은 버전 셋, 창이 시작하는 UTC 날짜, 분석한 판의 수와 마지막 시각 둘, 훈련곡의 수로 만든다. 원본의 지문과 같아서 원본이 저장한 프로필도 그대로 읽는다. 하나라도 바뀌면 다시 계산한다.
+- 옛 버전이라 빠진 판(`AnalyzedPlays` 의 `stale`)이 있으면 저장하지 않는다. 다음에 읽을 때 이어서 분석한다. 요약이 커서 빠진 판(`oversized`)은 다시 읽어도 같으므로 저장한다. 화면의 `window.stale` 은 둘을 더한 수다.
+- 지문은 판을 읽기 전에 만든다. 계산하는 동안 들어온 판은 다음에 읽을 때 센다. 읽으면서 다시 분석한 판이 있을 때만 읽은 뒤에 다시 만든다.
+- 프로필을 화면에 줄 때는 `analysis::to_json` 으로 쓴다. 그냥 쓰면 `12` 가 `12.0` 이 된다.
+- 최신 판 300개까지 읽는다. 저장된 프로필이 없을 때만 `room.plays(account_id)` 의 자리를 얻고, 저장한 뒤에 놓는다. 같은 계정이 함께 부르면 하나만 계산하고 나머지는 저장된 것을 읽는다. **다른 판의 목록을 든 채로 부르지 않는다.** 먼저 놓거나 프로필을 먼저 읽는다.
+
+계산하는 동안 프로세스의 메모리다. macOS 의 디버그 빌드에서 300판을 넣고 `ps` 의 RSS 로 쟀다. 처음 값에는 시험용 서버가 들어 있다.
+
+| 한 판 | 요약의 글자 | 한 계정 | 세 계정이 함께 |
+| --- | ---: | ---: | ---: |
+| 노트 2,000개 | 40 KB | 85 → 114 MiB | 86 → 167 MiB |
+| 노트 10,000개 | 73 KB | 97 → 146 MiB | 97 → 203 MiB |
+
+칸마다 프로세스를 새로 띄웠다. 저장된 프로필을 읽을 때는 판을 읽지 않는다.
+
+골든의 정의는 `tools/compare/src/apps/rbms/ai-shared-golden.ts`, 시험은 `src/rbms/ai/shared_tests.rs` 다. 계산하는 동안 들어온 판의 시험은 다른 시험의 자리를 막아서 따로 돌린다: `cargo test --lib -- --ignored --exact rbms::ai::shared_tests::counts_a_play_that_came_while_the_profile_was_made`. 프로필은 `src/rbms/analysis/golden` 의 판을 DB 에 넣고 읽어 원본의 결과와 견준다.
