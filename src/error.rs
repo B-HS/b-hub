@@ -27,6 +27,8 @@ const DEADLOCK: u16 = 1213;
 pub const LOCK_WAIT_TIMEOUT: u16 = 1205;
 /// How often a transaction is tried in total.
 const MAX_ATTEMPTS: usize = 5;
+/// When somebody may ask again who found no room for a stored file.
+const STORAGE_PAUSE: Duration = Duration::from_secs(3);
 /// How often a transaction may wait in vain. Each time takes seconds, during which it keeps a connection.
 const MAX_LOCK_WAITS: usize = 2;
 
@@ -637,14 +639,16 @@ macro_rules! internal {
     };
 }
 
-internal!(
-    AuthError,
-    StorageError,
-    mongodb::error::Error,
-    serde_json::Error,
-    sqlx::Error,
-    std::io::Error
-);
+impl From<StorageError> for AppError {
+    fn from(error: StorageError) -> Self {
+        match error {
+            StorageError::NoRoom => Self::ServiceUnavailable(STORAGE_PAUSE),
+            error => Self::InternalError(error.into()),
+        }
+    }
+}
+
+internal!(AuthError, mongodb::error::Error, serde_json::Error, sqlx::Error, std::io::Error);
 
 #[cfg(test)]
 mod tests {

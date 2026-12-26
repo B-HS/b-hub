@@ -1,3 +1,4 @@
+mod body_room;
 mod cors;
 mod isolate;
 mod log_capture;
@@ -6,6 +7,7 @@ mod private_cache;
 mod request_log;
 mod security_headers;
 
+pub use body_room::{BodyRoom, hold_body};
 pub use cors::cors;
 pub use isolate::{App, Unrecorded, catch_panics, isolate};
 pub use log_capture::log_capture;

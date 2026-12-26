@@ -200,6 +200,7 @@ pub fn required<T: FromStr>(name: &'static str) -> Result<T, ConfigError> {
 mod tests {
     const EXAMPLE: &str = include_str!("../.env.example");
     const TEST_SERVER: &str = include_str!("../deploy/compose.yml");
+    const IMAGE: &str = include_str!("../Dockerfile");
     /// What the test server may set for itself. Nothing here may change or sign anything that production uses.
     const SHARED: [&str; 31] = [
         "AI_ENCRYPTION_KEY",
@@ -234,6 +235,19 @@ mod tests {
         "TRIP_R2_PUBLIC_BASE_URL",
         "TRUSTED_ORIGINS",
     ];
+
+    /// The allocator reads these when the server starts, so nothing in the server can set them.
+    #[test]
+    fn the_image_makes_the_allocator_give_memory_back() {
+        let settings: Vec<_> = IMAGE
+            .lines()
+            .filter_map(|line| line.strip_prefix("ENV "))
+            .flat_map(str::split_whitespace)
+            .collect();
+        for name in ["MALLOC_ARENA_MAX=", "MALLOC_MMAP_THRESHOLD_=", "MALLOC_TRIM_THRESHOLD_="] {
+            assert!(settings.iter().any(|setting| setting.starts_with(name)), "{name}");
+        }
+    }
 
     #[test]
     fn the_test_server_decides_about_every_setting() {
