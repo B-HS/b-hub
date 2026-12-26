@@ -5,8 +5,8 @@ mod ai;
 #[allow(dead_code, reason = "the routes that use these are not written yet")]
 mod analysis;
 mod browse;
-mod build;
-mod chart;
+pub mod build;
+pub mod chart;
 mod config;
 mod course;
 mod dan;
@@ -19,11 +19,12 @@ mod number;
 mod origin;
 mod player;
 mod rating;
-mod replay;
+pub mod replay;
 mod response;
-mod rival;
-mod score;
-mod setting;
+pub mod rival;
+pub mod room;
+pub mod score;
+pub mod setting;
 mod site;
 #[allow(dead_code, unused_imports, reason = "the routes that use this are not written yet")]
 mod synthesis;
@@ -38,6 +39,7 @@ use std::sync::Arc;
 
 use limits::Limits;
 use rating::Ratings;
+use room::Room;
 use serde::Serialize;
 use table::Tables;
 
@@ -65,6 +67,7 @@ pub struct Rbms {
     services: Services,
     pub config: Arc<RbmsConfig>,
     pub limits: Arc<Limits>,
+    pub room: Arc<Room>,
     pub accounts: Accounts,
     /// Or why nobody gets tickets into the match server.
     pub tickets: Arc<Result<TicketSigner, Unavailable>>,
@@ -120,6 +123,7 @@ impl Rbms {
             services,
             config: Arc::new(config),
             limits,
+            room: Arc::default(),
             tables: Tables::default(),
             ratings: Ratings::default(),
         }
