@@ -92,6 +92,8 @@ pub mod body {
     pub const FOLDER: usize = 512 * KIB;
     pub const DAN_DISPLAY: usize = KIB;
     pub const AI: usize = 4 * KIB;
+    pub const AI_RECORD_QUERY: usize = 8 * KIB;
+    pub const AI_PRACTICE_FOLDER: usize = 32 * KIB;
     pub const TRAINING: usize = KIB;
     pub const CHART_PATTERN: usize = 4 * MIB;
     pub const CHART_PATTERN_RECOMPUTE: usize = KIB;

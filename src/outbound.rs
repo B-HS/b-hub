@@ -74,6 +74,11 @@ impl Outbound {
         request.timeout(TIMEOUT)
     }
 
+    /// Asks for something with a credential that must not get to another server, wherever the one that is asked would send it.
+    pub fn request_guarded(&self, method: Method, url: impl IntoUrl) -> RequestBuilder {
+        self.request_with(&self.guarded, method, url).timeout(TIMEOUT)
+    }
+
     pub fn get(&self, url: impl IntoUrl) -> RequestBuilder {
         self.request(Method::GET, url)
     }

@@ -1,7 +1,7 @@
 //! The server of the rhythm game and of its pages. `docs/memory/rbms.md` tells which file is whose.
 
 mod account;
-mod ai;
+pub mod ai;
 #[allow(dead_code, reason = "the routes that use these are not written yet")]
 mod analysis;
 mod browse;
@@ -36,6 +36,7 @@ mod training;
 
 use std::sync::Arc;
 
+use ai::Ai;
 use limits::Limits;
 use rating::Ratings;
 use serde::Serialize;
@@ -66,6 +67,7 @@ pub struct Rbms {
     pub config: Arc<RbmsConfig>,
     pub limits: Arc<Limits>,
     pub accounts: Accounts,
+    pub ai: Ai,
     /// Or why nobody gets tickets into the match server.
     pub tickets: Arc<Result<TicketSigner, Unavailable>>,
     #[allow(dead_code, reason = "bundle S3 keeps the tables here")]
@@ -116,6 +118,7 @@ impl Rbms {
         }
         Self {
             accounts: Accounts::new(services.database.clone(), limits.clone()),
+            ai: Ai::new(&services, &config),
             tickets: Arc::new(tickets),
             services,
             config: Arc::new(config),
