@@ -57,7 +57,7 @@ pub use content::EditedDay;
 pub use day::SavedDay;
 pub use detail::TripDetail;
 pub use developer_api::{
-    Action, ApiToken, Authorized, Conditions, DOCUMENT, IssuedToken, Mutation, NewToken, Rate, Scope, etag, fingerprint,
+    Action, ApiToken, Authorized, Conditions, DOCUMENT, IssuedToken, Mutation, NewToken, Rate, Scope, etag, fingerprint, count_expired_keys, remove_expired_keys,
 };
 pub use error::{Result, TripError, answer};
 pub use explore::{Among, CardPage, Sort};

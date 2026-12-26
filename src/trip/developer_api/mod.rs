@@ -9,7 +9,7 @@ mod token;
 
 pub use mutation::{Action, Conditions, Mutation, Outcome, etag};
 pub use rate::Rate;
-pub use replay::fingerprint;
+pub use replay::{count_expired_keys, fingerprint, remove_expired_keys};
 pub use token::{ApiToken, Authorized, IssuedToken, NewToken, Scope};
 
 /// The description of the addresses, exactly as the site has always served it.
