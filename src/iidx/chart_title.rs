@@ -7,6 +7,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::javascript::text::{WHITESPACE, is_whitespace, trim};
 
 const ID_HASH_BYTES: usize = 16;
+const ID_PREFIX: &str = "chart-";
 const TILDES: [char; 3] = ['〜', '～', '∼'];
 /// The second sheet writes this title without the last quotation mark.
 const ALIAS: (&str, &str) = (r#"Life Is A Game ft.DD"ナカタ"Metal""#, r#"Life Is A Game ft.DD"ナカタ"Metal"#);
@@ -26,12 +27,18 @@ pub fn chart_id(title: &str, difficulty: &str) -> String {
         key => key,
     };
     let hash = Sha256::digest(format!("{key}\0{difficulty}"));
-    format!("chart-{}", hex::encode(&hash[..ID_HASH_BYTES]))
+    format!("{ID_PREFIX}{}", hex::encode(&hash[..ID_HASH_BYTES]))
+}
+
+/// Whether something looks like the id of a chart. There may still be none with it.
+pub fn is_chart_id(id: &str) -> bool {
+    let is_digit = |digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f');
+    id.strip_prefix(ID_PREFIX)
+        .is_some_and(|hash| hash.len() == 2 * ID_HASH_BYTES && hash.bytes().all(is_digit))
 }
 
 /// What titles have in common that the game and the table write differently. Decorations, spaces and the marks of Latin letters do not
 /// count, but the voiced marks of kana do.
-#[allow(dead_code, reason = "the import of records is not written yet")]
 pub fn match_key(title: &str, difficulty: &str) -> String {
     let key = match comparable(title) {
         key if key == MATCH_ALIAS.0 => MATCH_ALIAS.1.to_owned(),

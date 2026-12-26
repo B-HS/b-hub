@@ -1,0 +1,30 @@
+{
+    "origin": {"revision":"df64040","file":"src/shared/lib/pagination.ts"},
+    "cases": [
+        {"input":"","output":1},
+        {"input":"other=2","output":1},
+        {"input":"page=","output":null},
+        {"input":"page=1","output":1},
+        {"input":"page=2","output":2},
+        {"input":"page=0","output":null},
+        {"input":"page=-1","output":null},
+        {"input":"page=+1","output":null},
+        {"input":"page=%2B1","output":null},
+        {"input":"page=041","output":null},
+        {"input":"page=1.0","output":null},
+        {"input":"page=1e3","output":null},
+        {"input":"page=a","output":null},
+        {"input":"page= 1","output":null},
+        {"input":"page=1 ","output":null},
+        {"input":"page=１","output":null},
+        {"input":"page=9007199254740991","output":9007199254740991},
+        {"input":"page=9007199254740992","output":null},
+        {"input":"page=99999999999999999999","output":null},
+        {"input":"page","output":null},
+        {"input":"page=2&page=0","output":2},
+        {"input":"page=0&page=2","output":null},
+        {"input":"Page=0","output":1},
+        {"input":"page[]=3","output":1},
+        {"input":"p%61ge=3","output":3}
+    ]
+}

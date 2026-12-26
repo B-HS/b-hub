@@ -22,6 +22,7 @@ services:
             R2_END_POINT: ''
             UPLOAD_SERVER_URL: ''
             UPSTREAM_ORIGIN: ''
+            IIDX_R2_URL: ''
             FONT_DIRECTORY: /home/nonroot/fonts
         volumes:
             # The folder exists in the image, so that the volume belongs to the user that runs the hub.
