@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use url::form_urlencoded;
 
 use super::{
-    Account, Rbms, bearer_token,
+    Account, Rbms, address, bearer_token,
     error::{Code, RbmsError, Result},
 };
 use crate::{
@@ -39,23 +39,20 @@ pub struct SiteAccount(pub Account);
 pub struct Player(pub Account);
 
 /// An administrator of the hub who is signed in to the pages.
-#[allow(dead_code, reason = "the routes for administrators are not written yet")]
+#[allow(dead_code, reason = "only some routes have to know who it is")]
 pub struct AdminSession(pub User);
 
 /// An administrator of the hub whose script sent a token of the hub. The tokens of the game never expire and lie in a file, so they
 /// do not count here.
-#[allow(dead_code, reason = "the routes for administrators are not written yet")]
 pub struct AdminToken(pub User);
 
 /// Somebody who is signed in to the pages through the hub, even without a game account.
 pub struct HubSession(pub Visitor);
 
 /// A JSON body that was read and passed its rules.
-#[allow(dead_code, reason = "the routes that use this are not written yet")]
 pub struct RbmsJson<T>(pub T);
 
 /// Query parameters that were read and passed their rules. The last one of several with the same name counts.
-#[allow(dead_code, reason = "the routes that use this are not written yet")]
 pub struct RbmsQuery<T>(pub T);
 
 /// The parameters in the path. What cannot be read does not exist.
@@ -71,7 +68,6 @@ impl Rbms {
     }
 
     /// The game account of an administrator, which is what the tables remember about who changed something.
-    #[allow(dead_code, reason = "the routes for administrators are not written yet")]
     pub async fn account_of_admin(&self, admin: &User) -> Result<Option<Account>> {
         Ok(self.accounts.of_user(&admin.id).await?)
     }
@@ -88,13 +84,22 @@ impl HubSession {
     }
 }
 
-#[allow(dead_code, reason = "the routes for administrators are not written yet")]
 fn require_admin(user: User) -> Result<User> {
     if allows(user.role.as_deref(), Resource::Rbms, Action::Write) {
         Ok(user)
     } else {
         Err(Code::Forbidden.into())
     }
+}
+
+/// Finds who is signed in to the pages. Without a cookie that is nobody, wherever the request came from, and a game that has lost its
+/// token is told so.
+async fn signed_in(parts: &mut Parts, state: &AppState) -> Result<SignedInAccount<Rbms>, Response> {
+    let address = address(state).map_err(IntoResponse::into_response)?;
+    if address.session_cookie().read(&parts.headers).is_none() {
+        return Err(RbmsError::from(Code::Unauthorized).into_response());
+    }
+    <SignedInAccount<Rbms> as FromRequestParts<AppState>>::from_request_parts(parts, state).await
 }
 
 impl FromRequestParts<AppState> for GameToken {
@@ -110,7 +115,7 @@ impl FromRequestParts<AppState> for SiteAccount {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        let found = <SignedInAccount<Rbms> as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
+        let found = signed_in(parts, state).await?;
         let account = found
             .account
             .ok_or_else(|| RbmsError::from(Code::GameAccountRequired).into_response())?;
@@ -135,7 +140,7 @@ impl FromRequestParts<AppState> for HubSession {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        let found = <SignedInAccount<Rbms> as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
+        let found = signed_in(parts, state).await?;
         let visitor = found.signed_in.into_visitor();
         visitor.map(Self).ok_or_else(|| RbmsError::from(Code::Forbidden).into_response())
     }
@@ -192,21 +197,24 @@ impl<T: DeserializeOwned + Send> FromRequestParts<AppState> for RbmsPath<T> {
 /// Reads a body up to the limit of its route. Handlers that count requests do that before, so that nobody can send as many bodies as
 /// they like.
 pub async fn read_json<T: DeserializeOwned + Validate<Context = ()>>(request: Request) -> Result<T> {
-    let body = request.extract::<Bytes, _>().await.map_err(|rejection| {
+    parse(&read_body(request).await?)
+}
+
+/// Reads a body like [`read_json`], for those that are so large that they have to be parsed in the background.
+pub async fn read_body(request: Request) -> Result<Bytes> {
+    request.extract::<Bytes, _>().await.map_err(|rejection| {
         if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            RbmsError::from(Code::IrPayloadTooLarge)
+            Code::IrPayloadTooLarge.into()
         } else {
             RbmsError::invalid("body", "the body could not be received")
         }
-    })?;
-    parse(&body)
+    })
 }
 
 pub fn parse<T: DeserializeOwned + Validate<Context = ()>>(body: &[u8]) -> Result<T> {
     Ok(parse_json(body.strip_prefix(BYTE_ORDER_MARK).unwrap_or(body))?)
 }
 
-#[allow(dead_code, reason = "the routes that use this are not written yet")]
 fn last_of_each(query: &str) -> Result<Uri> {
     let mut last: Vec<(String, String)> = Vec::new();
     for (name, value) in form_urlencoded::parse(query.as_bytes()).into_owned() {
