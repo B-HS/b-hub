@@ -14,6 +14,7 @@ export const ACTOR_SESSION_TOKEN = {
 } as const
 
 export type Actor = keyof typeof ACTOR_SESSION_TOKEN
+export const isActor = (name: string): name is Actor => name in ACTOR_SESSION_TOKEN
 
 export const createSignedCookieValue = (value: string, secret = AUTH_SECRET) => {
     const signature = new Bun.CryptoHasher('sha256', secret).update(value).digest('base64')

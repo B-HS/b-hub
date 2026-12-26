@@ -1,5 +1,15 @@
 import { describe, expect, test } from 'bun:test'
-import { compareResponses, compareTables, findChangedRows, isKeptPrivate, isOwnOrigin, isPersonal } from './diff'
+import {
+    compareActionResponses,
+    compareNumberForms,
+    compareResponses,
+    compareTables,
+    findChangedRows,
+    isHubHeader,
+    isKeptPrivate,
+    isOwnOrigin,
+    isPersonal,
+} from './diff'
 import { normalizeText } from './normalize'
 import type { CapturedResponse } from './types'
 
@@ -114,4 +124,62 @@ test('요청 하나가 바꾼 행만 비교한다', () => {
     const changes = findChangedRows(before, new Map([['tags', ['2', '3']]]))
     expect(changes.get('tags')).toEqual(['삭제 1', '추가 3'])
     expect(compareTables(changes, findChangedRows(before, before)).map(({ field }) => field)).toEqual(['table tags'])
+})
+
+describe('Server Action 과 주소의 비교', () => {
+    const findDifferent = (origin: Partial<CapturedResponse>, rust: Partial<CapturedResponse>) =>
+        compareActionResponses(createResponse(origin), createResponse(rust)).map(({ field }) => field)
+    const refused = '{"success":false,"error":{"code":"NOT_FOUND","message":"없음","status":404}}'
+
+    test('성공은 상태의 숫자를 보지 않고 값을 본다', () => {
+        expect(findDifferent({ body: '{"success":true,"data":{"id":1}}' }, { status: 201, body: '{"success":true,"data":{"id":1}}' })).toEqual([])
+        expect(findDifferent({ body: '{"success":true,"data":{"id":1}}' }, { body: '{"success":true,"data":{"id":2}}' })).toEqual(['body.data.id'])
+    })
+
+    test('실패는 답에 든 상태와 코드를 본다', () => {
+        expect(findDifferent({ body: refused }, { status: 404, body: refused })).toEqual([])
+        expect(findDifferent({ body: refused }, { status: 403, body: refused })).toEqual(['status'])
+        expect(findDifferent({ body: refused }, { status: 404, body: refused.replace('NOT_FOUND', 'OTHER') })).toEqual(['error.code'])
+        expect(findDifferent({ body: refused }, {})).toEqual(['status'])
+        expect(findDifferent({}, { status: 500, body: refused })).toEqual(['status'])
+    })
+
+    test('로그인 화면으로 보내는 것은 401 과 같다', () => {
+        const unauthorized = { status: 401, body: '{"success":false,"error":{"code":"UNAUTHORIZED","message":"로그인"}}' }
+        expect(findDifferent({ status: 307, body: '' }, unauthorized)).toEqual([])
+    })
+})
+
+test('정수에 붙은 소수점을 찾는다', () => {
+    const find = (origin: string, rust: string) => compareNumberForms(origin, rust).map(({ field }) => field)
+    expect(find('{"a":[1,2.5]}', '{"a":[1.0,2.5]}')).toEqual(['body.a[0] 숫자 모양'])
+    expect(find('{"a":1,"b":"1.0"}', '{"a":1,"b":"1.0"}')).toEqual([])
+    expect(find('글', '글')).toEqual([])
+})
+
+describe('hub 가 모든 앱에 붙이는 머리글', () => {
+    const findUnintended = (rust: [string, string][]) => {
+        const origin = createResponse({
+            headers: [
+                ['content-type', 'application/json'],
+                ['x-frame-options', 'SAMEORIGIN'],
+            ],
+        })
+        const answer = createResponse({ headers: [['content-type', 'application/json'], ...rust] })
+        return compareResponses(origin, answer).flatMap((difference) => (isHubHeader(difference) ? [] : [difference.field]))
+    }
+
+    test('정해진 값이면 차이가 아니다', () => {
+        expect(
+            findUnintended([
+                ['x-frame-options', 'DENY'],
+                ['x-content-type-options', 'nosniff'],
+                ['strict-transport-security', 'max-age=31536000; includeSubDomains'],
+            ]),
+        ).toEqual([])
+    })
+
+    test('다른 값이거나 빠졌으면 차이다', () => {
+        expect(findUnintended([['strict-transport-security', 'max-age=1']])).toEqual(['header strict-transport-security', 'header x-frame-options'])
+    })
 })
