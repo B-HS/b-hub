@@ -334,6 +334,15 @@ impl Ai {
     async fn store_exchange(&self, exchange: &Exchange, answer: &Answer) -> Result<u64> {
         let now = Timestamp::now();
         let mut transaction = self.database.begin().await?;
+        // Rows of messages lock their session as well. If two answers did that first, neither could change it anymore.
+        sqlx::query!(
+            "UPDATE ai_sessions SET last_message_at = ?, updated_at = ? WHERE id = ?",
+            now,
+            now,
+            exchange.session_id
+        )
+        .execute(&mut *transaction)
+        .await?;
         let inserted = sqlx::query!(
             "
             INSERT INTO ai_messages (session_id, role, content, model_id, input_tokens, output_tokens, duration_ms)
@@ -360,14 +369,6 @@ impl Ai {
             }
             query.push(")").build().execute(&mut *transaction).await?;
         }
-        sqlx::query!(
-            "UPDATE ai_sessions SET last_message_at = ?, updated_at = ? WHERE id = ?",
-            now,
-            now,
-            exchange.session_id
-        )
-        .execute(&mut *transaction)
-        .await?;
         transaction.commit().await?;
         Ok(message_id + 1)
     }
