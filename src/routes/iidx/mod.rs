@@ -38,8 +38,32 @@ pub const JOBS: [Job; 1] = [Job {
     domain: Domain::Iidx,
     name: "sync-catalog",
     overdue_after: DAILY,
-    run: |state| async move { to_result(state.apps.iidx.sync_catalog_daily().await.map_err(|error| AppError::InternalError(error.into()))?) }.boxed(),
-    preview: |state| async move { to_result(state.apps.iidx.preview_catalog_daily().await.map_err(|error| AppError::InternalError(error.into()))?) }.boxed(),
+    run: |state| {
+        async move {
+            to_result(
+                state
+                    .apps
+                    .iidx
+                    .sync_catalog_daily()
+                    .await
+                    .map_err(|error| AppError::InternalError(error.into()))?,
+            )
+        }
+        .boxed()
+    },
+    preview: |state| {
+        async move {
+            to_result(
+                state
+                    .apps
+                    .iidx
+                    .preview_catalog_daily()
+                    .await
+                    .map_err(|error| AppError::InternalError(error.into()))?,
+            )
+        }
+        .boxed()
+    },
 }];
 
 /// As much as the original reads where nothing else is said. Routes that need more have a limit of their own.
