@@ -30,6 +30,7 @@ use blocked::BlockedVersion;
 use copy::CopyVersion;
 use published::{REMOTE_TABLES, RemoteTable};
 
+pub use copy::decompress;
 #[allow(unused_imports, reason = "the scheduled job that starts this is not connected yet")]
 pub use refresh::{CoursePlan, CourseSync, Outcome, Reason, RefreshOptions, TableCourses, TableRefreshReport};
 pub use registered::TableInput;

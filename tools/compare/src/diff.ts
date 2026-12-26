@@ -121,7 +121,8 @@ const canonicalizeXml = (xml: string) => {
 }
 
 const EVENT_BEGINNING = 'event:'
-const VOLATILE_FIELD_PATTERN = /\.durationMs$/
+/** How long something took, and how small it became, which depends on random ids and on what compresses it. */
+const VOLATILE_FIELD_PATTERN = /\.(?:durationMs|stored_bytes)$/
 
 const parseEvents = (body: string) =>
     body

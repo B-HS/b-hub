@@ -44,7 +44,7 @@ fn query<T: DeserializeOwned + Validate<Context = ()> + Send>(parameters: &Value
 }
 
 /// Replaces one place of a body, or removes it if there is no value.
-fn change(body: &mut Value, path: &[Value], value: Option<&Value>) {
+pub fn change(body: &mut Value, path: &[Value], value: Option<&Value>) {
     let [place, rest @ ..] = path else {
         *body = value.unwrap().clone();
         return;

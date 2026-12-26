@@ -53,6 +53,8 @@ export type OriginAppDefinition = Omit<CompareApp, 'name' | 'prepare' | 'reset' 
             environment?: Record<string, string>
             /** A file with SQL for the same sample data in the tables of the new hub. */
             seed?: string
+            /** Changes rows whose bytes may differ although they say the same. */
+            convert?: (table: string, row: Row) => Row
         }
     }
 
@@ -200,7 +202,7 @@ export const createOriginApp = (definition: OriginAppDefinition): CompareApp => 
             implementation === 'origin'
                 ? createOriginReader(side)
                 : createConvertedReader(createDatabaseReaderAt(MYSQL_PORT, SIDE_CONFIG[side].database), (table, row) =>
-                      table.startsWith(prefix) || table === REQUEST_LOG_TABLE ? { table, row } : null,
+                      table.startsWith(prefix) || table === REQUEST_LOG_TABLE ? { table, row: hub.convert?.(table, row) ?? row } : null,
                   ),
     }
 }
