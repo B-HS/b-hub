@@ -1,0 +1,17 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/service/domain/ai/feature-runner.service.ts"},
+    "cases": [
+        {"input":{"digest":"{\"9\":1e+21,\"10\":true,\"b\":1,\"a\":[{\"z\":2.5,\"y\":null},\"é\\\"\\\\\\n\"],\"ａ\":0.1,\"😀\":1e-7}","target":{"provider":"anthropic","model":"claude-test"},"effort":"low"},"output":"ffeef6ae8b3ac6f5c5bbe14b054bb4614724979bd61f1d1d1ccf43a922da4387"},
+        {"input":{"digest":"{\"9\":1e+21,\"10\":true,\"b\":1,\"a\":[{\"z\":2.5,\"y\":null},\"é\\\"\\\\\\n\"],\"ａ\":0.1,\"😀\":1e-7}","target":{"provider":"anthropic","model":"claude-test"},"effort":null},"output":"22cabd4618c6d9fcecc27e4baaf61db9eed74d313956951e86cc7ff7ace5a589"},
+        {"input":{"digest":"{\"9\":1e+21,\"10\":true,\"b\":1,\"a\":[{\"z\":2.5,\"y\":null},\"é\\\"\\\\\\n\"],\"ａ\":0.1,\"😀\":1e-7}","target":{"provider":"openai","model":"gpt-test"},"effort":"low"},"output":"e4d6af56c3b2816a9ddd94a75ae1db52180be3923b277e8f01d8995d4b9feec2"},
+        {"input":{"digest":"{\"9\":1e+21,\"10\":true,\"b\":1,\"a\":[{\"z\":2.5,\"y\":null},\"é\\\"\\\\\\n\"],\"ａ\":0.1,\"😀\":1e-7}","target":{"provider":"openai","model":"gpt-test"},"effort":null},"output":"828c25b950bb759dd9d9a3bee67d54ffb3fc716646e1cbdd340745f3ec8cf613"},
+        {"input":{"digest":"[1.5,100,-0.25,123456789.125]","target":{"provider":"anthropic","model":"claude-test"},"effort":"low"},"output":"b2f6251dcfc690178ef5ae19965d8c99451bd6b0946ff927c9d0ae0c4df636ca"},
+        {"input":{"digest":"[1.5,100,-0.25,123456789.125]","target":{"provider":"anthropic","model":"claude-test"},"effort":null},"output":"34fec59e30b28dcb20382343121c5b007953b32d20d0ff71aad5fce7beda3897"},
+        {"input":{"digest":"[1.5,100,-0.25,123456789.125]","target":{"provider":"openai","model":"gpt-test"},"effort":"low"},"output":"9e9977a537ffc0f220a2c08943c23ab1ff6b5a111e3cfbdfe8d0a9f325240fa1"},
+        {"input":{"digest":"[1.5,100,-0.25,123456789.125]","target":{"provider":"openai","model":"gpt-test"},"effort":null},"output":"1f31e6223b0d6585e7ac2afc5559f8812dee7de974b0f3fd433eb15164eb6f32"},
+        {"input":{"digest":"{}","target":{"provider":"anthropic","model":"claude-test"},"effort":"low"},"output":"0973b06a075b57ceb427ebaef609adc99197eab63c46f2148e2feaca53f9c58c"},
+        {"input":{"digest":"{}","target":{"provider":"anthropic","model":"claude-test"},"effort":null},"output":"6d9d4aba3c6e318f7e20e104dae94f604b6ef88401ee3b08208861b3350783dc"},
+        {"input":{"digest":"{}","target":{"provider":"openai","model":"gpt-test"},"effort":"low"},"output":"4959f382684e48c7744486b9412d994844a3c5696d2775c635dd9a11df2dac92"},
+        {"input":{"digest":"{}","target":{"provider":"openai","model":"gpt-test"},"effort":null},"output":"cc0303db0ed8dfec0275f4ff6817395460fa4d69dca6a4bd4e34fc587fc0a6f0"}
+    ]
+}

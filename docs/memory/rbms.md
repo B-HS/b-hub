@@ -29,13 +29,15 @@
 | S3 난이도표, 레이팅 | `table`, `rating` | `table` |
 | S4 코스, 단위 | `course`, `dan` | `course` |
 | S5, S6 순수 계산 | `analysis/`, `synthesis/` | 없음 |
-| S7, S11 AI | `ai/` | `ai`, `ai_record`, `ai_play` |
+| S7 AI 공통 | `ai/` 의 나머지 | `ai` |
+| S11a 기록으로 만드는 AI 기능 | `ai/record/`, `ai/table_progress` | `ai_record` |
+| S11b 판으로 만드는 AI 기능 | `ai/play/`, `ai/weakness_profile` | `ai_play` |
 | S8 폴더 | `folder` | `folder` |
 | S9 추적, 곡 패턴 | `trace` | `trace` |
 | S10 공개 조회, 대시보드 | `browse`, `dashboard` | `browse`, `dashboard` |
 | S12 훈련곡 | `training` | `training` |
 
-뼈대와 S1 은 만들었다. 나머지는 자리만 있다.
+뼈대, S1, S5, S6, S7 은 만들었다. 나머지는 자리만 있다.
 
 - 경로는 전체를 글자로 적는다. 비교 도구가 글자로 읽는다. 같은 자리의 매개변수는 이름이 같아야 서버가 시작한다: `{hash}`, `{playerId}`, `{courseHash}`, `{tableId}`, `{folderId}`, `{scoreId}`, `{id}`.
 - 표의 이름에서 게임 계정의 id 는 `account_id` 이고 `user_id` 는 hub 사용자의 id 다. 섞으면 외래 키가 없는 표는 조용히 틀린다.
@@ -52,6 +54,9 @@
 | `Rbms::find_chart`, `is_blocked`, `ChartHashes::of` | S2 | S3, S9, S12 |
 | `Rbms::create_folder`, `add_to_folder` | S8 | S11, S12 |
 | `Rbms::profile`, `PlayerProfile::new` | S1 | S2 |
+| `rbms.ai.interpret`, `last_interpretation`, `credentials` | S7 | S11, S12 |
+| `Rbms::level_summary`, `chart_tags`, `level_label` | S11a | S11b, S12 |
+| `Rbms::weakness_profile`, `measure_weaknesses`, `profile_digest` | S11b | S11a, S12 |
 
 `Tables` 와 `Ratings` 는 메모리에 두는 사본의 자리다. `Rbms` 의 필드로 이미 있다. 코스와 난이도표의 파일은 `assets/rbms` 에 있고 `table.rs` 와 `course.rs` 의 상수로 읽는다.
 
@@ -102,10 +107,10 @@
 
 ```bash
 /hub rbms-account link <게임 아이디> <hub 사용자 id>   # 아무에게도 연결되지 않은 계정을 잇는다. 비밀번호를 비우고 웹의 비밀번호 로그인을 끊는다. 게임의 토큰은 둔다
-/hub rbms-account move <게임 아이디> <hub 사용자 id>   # 남에게 연결된 것을 옮긴다. 비밀번호를 비우고 모든 로그인을 끊는다
+/hub rbms-account move <게임 아이디> <hub 사용자 id>   # 남에게 연결된 것을 옮긴다. 비밀번호와 AI 키를 지우고 모든 로그인을 끊는다
 ```
 
-둘 다 새 비밀번호는 이어진 사용자가 웹에서 정한다. `/hub revoke-access` 는 이은 게임 계정의 비밀번호, 웹 로그인, 토큰도 함께 끝낸다. hub 사용자를 지우면 게임 계정은 남고 웹의 비밀번호 로그인만 끝난다.
+둘 다 새 비밀번호는 이어진 사용자가 웹에서 정한다. `move` 뒤에는 AI 키도 새 사용자가 자기 것을 등록한다. 옮기는 동안 확인 중이던 키는 저장하지 않고 401 을 준다. `/hub revoke-access` 는 이은 게임 계정의 비밀번호, 웹 로그인, 토큰도 함께 끝낸다. hub 사용자를 지우면 게임 계정은 남고 웹의 비밀번호 로그인만 끝난다.
 
 ## 5. 원본과 일부러 다르게 한 것
 
@@ -118,8 +123,79 @@
 | 로그인과 가입이 `application/json` 만 받는다 | 게임은 늘 이 형식으로 보낸다 |
 | 웹 세션이 30일 대신 7일이고 쓰는 동안 늘어난다 | 다른 사이트와 같게 한다 |
 | 토큰 없는 큰 본문은 413 대신 401 | 게임에서는 생기지 않는다 |
+| 공급자의 답에 짝이 없는 서로게이트(반쪽만 있는 이모지)가 있으면 U+FFFD 로 바꿔 읽는다 | 원본은 깨진 글자를 그대로 둔다. UTF-8 로는 담을 수 없다. 나머지 답과 토큰 수는 그대로 쓴다 |
 
-## 6. 시험
+## 6. AI
+
+플레이어가 자기 키를 등록해 쓴다. 공급자는 Anthropic, OpenAI, Ollama 이고 hub 의 `src/ai` 와는 관계가 없다. 요청 본문은 원본과 글자까지 같다.
+
+### 6.1 공통으로 되어 있는 것
+
+| 파일(`src/rbms/ai`) | 하는 일 |
+| --- | --- |
+| `provider/` | 공급자 셋의 요청과 답. 실패를 열 가지로 나눈다. 키를 확인하고 모델을 부르는 일은 15초, 답은 240초까지 기다린다. 다시 시도하지 않고, 다른 주소로 보내는 답은 따라가지 않는다 |
+| `shape.rs` | 답의 형식. 공급자에게 보내는 JSON Schema 를 만들고, 받은 답을 같은 것으로 검사한다 |
+| `secret_box.rs` | 키의 암호화. 원본과 서로 읽을 수 있다. 게임 계정의 id 와 공급자에 묶여 있어 id 를 바꾸면 풀리지 않는다 |
+| `credential.rs`, `setting.rs`, `usage.rs` | 키, 한도와 설정, 하루 횟수와 토큰, 진행 중인 자리. 날짜는 UTC 다 |
+| `feature.rs` | 실행기. 저장된 답을 찾고, 부르고, 저장한다 |
+| `prompt.rs` | 지시문의 공통 문장, 답의 글자 다듬기, 화면의 언어 |
+
+- 답을 부르는 순서: 키와 모델을 고른다 → 같은 입력의 저장된 답이 있으면 그것을 준다 → 월 토큰, 동시에 도는 수, 하루 횟수 순으로 한도를 본다 → 부른다 → 토큰을 세고 자리를 돌려준다 → 검사하고 저장한다. 실패는 저장하지 않는다.
+- 부르기 시작한 답은 사람이 떠나도 끝까지 받아 저장한다. 키의 등록과 확인, 모델 목록도 같다. 서버가 끝나면 끊기고, 그때 잡은 자리는 5분 뒤에 풀린다.
+- 입력의 해시는 원본과 같다. 원본이 저장한 답도 지금 결과로 보인다. digest 의 칸 이름과 값이 원본과 같아야 한다. 칸의 순서는 해시에 들지 않지만 공급자에게 보내는 글자에는 들어간다.
+- 키를 감싸는 서버의 키를 바꾸려면 `RBMS_AI_CREDENTIAL_KEKS` 에 새 버전을 더하고 `RBMS_AI_CREDENTIAL_KEK_CURRENT` 를 바꾼다. 저장된 키는 다음에 쓸 때 새 것으로 다시 감싼다. `kek_version` 이 옛 버전인 행이 없어진 뒤에 옛 버전을 뺀다.
+
+### 6.2 기능을 만드는 방법
+
+기능 하나가 파일 하나다. 폴더의 `mod.rs` 에 모듈을 적고 계산은 `impl Rbms` 의 함수로 둔다.
+
+| 묶음 | 폴더 | 기능 |
+| --- | --- | --- |
+| S11a | `src/rbms/ai/record/` | `recommend`, `practice_folder`, `goal`, `weekly`, `record_query` |
+| S11b | `src/rbms/ai/play/` | `report`, `coach`, `compare`, `judge_habit`, `gauge_advice` |
+| S12 | `src/rbms/training.rs` | 훈련 계획 |
+
+상대의 폴더는 쓰지 않는다. 함께 쓰는 것은 `table_progress.rs`(S11a)와 `weakness_profile.rs`(S11b) 둘이다. 함수의 모양은 정해져 있고 쓰기 전까지 503 을 준다. 모양을 바꿔야 하면 상대 묶음도 고쳐야 한다.
+
+```rust
+/// 답의 형식과 그것을 담는 타입. 칸의 이름과 순서가 같아야 한다.
+#[derive(Serialize, Deserialize)]
+struct Recommendation {
+    summary: String,
+    picks: Vec<Pick>,
+}
+
+impl Output for Recommendation {
+    const SHAPE: Shape = Shape::Object(&[("summary", Shape::Text), ("picks", Shape::List(&PICK))]);
+}
+
+fn feature(language: Language) -> Feature {
+    Feature {
+        name: "recommend",
+        analysis_version: 1,
+        prompt_version: 3,
+        system: prompt(language),
+        schema_name: "chart_recommendations",
+        max_output_tokens: 8000,
+        effort: Some(Effort::Low),
+    }
+}
+
+let subject = Subject { account_id: &account.id, key: &subject_key };
+// GET: 저장된 마지막 답. 공급자를 부르지 않는다. 입력이 달라졌으면 is_current 가 false 다.
+let ai: Option<Interpretation<Recommendation>> = self.ai.last_interpretation(&feature, subject, &digest).await?;
+// POST: 같은 입력의 답이 없을 때만 부른다. 마지막 인자는 답을 거른다. None 이면 502 AI_OUTPUT_INVALID 이고 저장하지 않는다.
+let ai = self.ai.interpret(&feature, subject, &digest, move |output| refine(output, &keys)).await?;
+```
+
+- 해석할 기록이 모자라면 부르기 전에 `Err(not_enough_data("traced_plays"))` 를 돌려준다. 모자란 것의 이름은 로그에만 남는다.
+- `digest` 는 `serde_json::Value` 다. 구조체를 `to_value` 로 바꾸면 칸의 순서가 남는다. 원본에서 `undefined` 인 칸은 빼고 `null` 인 칸은 넣는다.
+- `Shape` 에는 원본의 기능이 쓰는 것만 있다. `Line(n)` 은 zod 의 `trim().max(n)`, `Filled(item, n)` 은 `min(1).max(n)` 이다. 비어도 되는 칸은 없다. 세 공급자가 함께 받는 형식이 아니기 때문이다.
+- 언어는 핸들러에서 추출기 `Language` 로 받는다. 쿠키 `NEXT_LOCALE`, `Accept-Language`, 한국어 순서다. 언어를 주소로 나눈 화면은 요청에 `Accept-Language` 를 직접 적어야 한다.
+- 한도는 답을 읽을 때 `Limit::AiFeature`, 부를 때 `Limit::AiFeatureRun` 이고 열쇠는 계정의 id 와 기능의 이름이다. 목표와 폴더를 저장하는 주소는 원본대로 `AiSettingWrite` 와 `FolderWrite` 를 쓴다. 본문의 상한은 `limits::body` 의 `AI`, `AI_RECORD_QUERY`, `AI_PRACTICE_FOLDER` 다.
+- 시험은 `ai::testing::AiServer` 로 한다. `register` 로 키를 넣고 `stand_in.reply_with` 로 공급자의 답을 정한다. 기능마다 `assert_original::<Recommendation>(&feature(language), language)` 로 지시문, 형식, 버전, 해시를 원본과 견준다. 11개 기능의 세 언어가 모두 `tools/compare/golden/rbms/ai-feature.json` 에 있다.
+
+## 7. 시험
 
 `rbms::testing::GameServer` 가 앱을 켠 서버와 계정 셋(`src/rbms/seed.sql`)을 준비한다.
 
@@ -131,4 +207,4 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 
 `hub-owner`, `hub-owner-stale`(로그인한 지 이틀), `hub-admin`, `hub-other`(게임 계정이 없다)는 hub 로 로그인한 세션의 쿠키이고, 같은 글자가 hub 의 API 토큰이기도 하다. 게임 비밀번호로 만든 세션은 `server.sign_in("rbms-user-owner")` 로 얻는다.
 
-원본의 함수에서 뽑은 결과는 `tools/compare/golden/rbms` 에 있다. 정의는 `tools/compare/src/apps/rbms/account-golden.ts` 이고 `tools/compare` 에서 `bun run golden rbms` 로 다시 뽑는다.
+원본의 함수에서 뽑은 결과는 `tools/compare/golden/rbms` 에 있다. 정의는 `tools/compare/src/apps/rbms` 의 `account-golden.ts` 와 `ai-golden.ts` 이고 `tools/compare` 에서 `bun run golden rbms` 로 다시 뽑는다.

@@ -1,0 +1,10 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/service/domain/ai/ai-digest.ts"},
+    "cases": [
+        {"input":{"key":"a","list":[{"key":"b"},{"key":1,"inner":{"key":"c","key2":"d"}},[{"key":"e"}],"f"]},"output":["a","b","c","e"]},
+        {"input":[],"output":[]},
+        {"input":"key","output":[]},
+        {"input":null,"output":[]},
+        {"input":{"key":""},"output":[""]}
+    ]
+}
