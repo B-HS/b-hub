@@ -99,7 +99,7 @@ impl TestServer {
 
         let mut config = config(database_url.to_string());
         change(&mut config);
-        let state = AppState::new(config).await.unwrap();
+        let state = Box::pin(AppState::new(config)).await.unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());

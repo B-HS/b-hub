@@ -1,0 +1,27 @@
+{
+    "origin": {"revision":"df64040","file":"src/entities/iidx-rank/board/board.dto.ts"},
+    "cases": [
+        {"input":"3f2b8c1e-5a47-4d9e-9b3a-1c2d3e4f5a6b","output":true},
+        {"input":"3F2B8C1E-5A47-4D9E-9B3A-1C2D3E4F5A6B","output":true},
+        {"input":"00000000-0000-0000-0000-000000000000","output":true},
+        {"input":"ffffffff-ffff-ffff-ffff-ffffffffffff","output":true},
+        {"input":"FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF","output":false},
+        {"input":"3f2b8c1e-5a47-0d9e-9b3a-1c2d3e4f5a6b","output":false},
+        {"input":"3f2b8c1e-5a47-1d9e-9b3a-1c2d3e4f5a6b","output":true},
+        {"input":"3f2b8c1e-5a47-8d9e-9b3a-1c2d3e4f5a6b","output":true},
+        {"input":"3f2b8c1e-5a47-9d9e-9b3a-1c2d3e4f5a6b","output":false},
+        {"input":"3f2b8c1e-5a47-4d9e-8b3a-1c2d3e4f5a6b","output":true},
+        {"input":"3f2b8c1e-5a47-4d9e-bb3a-1c2d3e4f5a6b","output":true},
+        {"input":"3f2b8c1e-5a47-4d9e-Bb3a-1c2d3e4f5a6b","output":true},
+        {"input":"3f2b8c1e-5a47-4d9e-cb3a-1c2d3e4f5a6b","output":false},
+        {"input":"3f2b8c1e-5a47-4d9e-7b3a-1c2d3e4f5a6b","output":false},
+        {"input":"3f2b8c1e5a474d9e9b3a1c2d3e4f5a6b","output":false},
+        {"input":"3f2b8c1e-5a47-4d9e-9b3a-1c2d3e4f5a6b\n","output":false},
+        {"input":" 3f2b8c1e-5a47-4d9e-9b3a-1c2d3e4f5a6b","output":false},
+        {"input":"{3f2b8c1e-5a47-4d9e-9b3a-1c2d3e4f5a6b}","output":false},
+        {"input":"not-a-uuid","output":false},
+        {"input":"../x","output":false},
+        {"input":"1","output":false},
+        {"input":"","output":false}
+    ]
+}

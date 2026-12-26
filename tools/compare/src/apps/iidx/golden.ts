@@ -1,4 +1,6 @@
 import { CATALOG_GOLDEN } from './golden-catalog'
+import { COMMUNITY_GOLDEN } from './golden-community'
+import { IMPORT_GOLDEN } from './golden-import'
 import { defineGolden } from '../../golden/types'
 
 const TITLE_FILE = 'src/entities/iidx-rank/catalog/chart-title.ts'
@@ -37,4 +39,6 @@ export const IIDX_GOLDEN = [
         call: ({ chartMatchKey }, title) => chartMatchKey?.(title, 'A'),
     }),
     ...CATALOG_GOLDEN,
+    ...IMPORT_GOLDEN,
+    ...COMMUNITY_GOLDEN,
 ]
