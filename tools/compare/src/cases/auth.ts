@@ -139,6 +139,7 @@ const withSignedIn = (key: string, { name, normalize }: CompareCase, createReque
         },
     }
 }
+const NOT_LINKED = { status: 302, reason: '로그인 수단은 로그인한 사용자가 직접 더한다' }
 const UNSUPPORTED = { status: 404, reason: '설정에서 꺼 둔 비밀번호·이메일 기능' }
 
 const flow = (key: string, provider = 'github', extra: Record<string, unknown> = {}) => [
@@ -162,7 +163,6 @@ export const authSuite: CompareSuite = {
         { ...post('POST 세션 조회', '/get-session', {}, { actor: 'admin' }), intended: { status: 405, reason: '지원하지 않는 메서드' } },
         ...flow('admin'),
         ...flow('new', 'github', { newUserCallbackURL: `${BLOG}/welcome` }),
-        ...flow('link'),
         ...flow('unverified'),
         ...flow('localunverified'),
         ...flow('noemail'),
@@ -185,11 +185,6 @@ export const authSuite: CompareSuite = {
             method: 'POST',
             path: '/api/auth/unlink-account',
             json: { accountId: 'compare-account-google' },
-        })),
-        withSignedIn('fresh', post('하나 남은 계정 연결 해제', '', {}), () => ({
-            method: 'POST',
-            path: '/api/auth/unlink-account',
-            json: { accountId: 'compare-account-github' },
         })),
         { ...callback('admin', 'github', 'code=admin'), name: '이미 쓴 상태로 콜백' },
         signIn('cookie', { provider: 'github', callbackURL: '/admin' }),
@@ -233,11 +228,21 @@ export const authSuite: CompareSuite = {
         get('세션 목록', '/list-sessions', { actor: 'user' }),
         post('세션 하나 끊기', '/revoke-session', { token: 'compare-session-token-stale-0001' }, { actor: 'user' }),
         post('다른 세션 끊기', '/revoke-other-sessions', {}, { actor: 'user' }),
+        // This comes after the requests that show or end sessions, so that both servers have the same ones until then.
+        ...flow('link').map((compareCase) => (compareCase.name === '콜백 link' ? { ...compareCase, intended: NOT_LINKED } : compareCase)),
         get('Google 액세스 토큰', '/account-info', { actor: 'admin' }),
         post('액세스 토큰', '/get-access-token', { providerId: 'google' }, { actor: 'admin' }),
         post('토큰 갱신', '/refresh-token', { providerId: 'google' }, { actor: 'admin' }),
         post('계정 연결 시작', '/link-social', { provider: 'google', callbackURL: BLOG }, { actor: 'user' }),
         post('오래된 세션으로 연결 해제', '/unlink-account', { accountId: 'compare-account-google' }, { actor: 'admin' }),
+        {
+            ...withSignedIn('fresh', post('하나 남은 로그인 수단 연결 해제', '', {}), () => ({
+                method: 'POST',
+                path: '/api/auth/unlink-account',
+                json: { accountId: 'compare-account-github' },
+            })),
+            intended: { status: 400, reason: '마지막 로그인 수단은 끊지 못한다' },
+        },
         ...[
             post('이메일 로그인', '/sign-in/email', { email: 'a@example.test', password: 'password' }),
             post('이메일 가입', '/sign-up/email', { email: 'a@example.test', password: 'password', name: 'a' }),

@@ -26,7 +26,7 @@ use super::{
     tokens,
     user::UserChanges,
 };
-use crate::{access, extract::may_read_json, time::Timestamp, uri};
+use crate::{access, extract::may_read_json, rate_limit::client_key, time::Timestamp, uri};
 
 const ADMIN_PREFIX: &str = "/admin/";
 const NOT_JSON: Refusal = Refusal::new(
@@ -61,9 +61,9 @@ pub fn router<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
 
 /// Limits request rates and refuses requests that foreign sites make with the cookies of a user.
 async fn protect(State(auth): State<Auth>, request: Request, next: Next) -> Result<Response, AuthError> {
-    let client = client_ip(request.headers()).unwrap_or_default();
+    let client = client_key(client_ip(request.headers()).unwrap_or_default());
     let path = request.uri().path();
-    auth.limiter.check(client, path)?;
+    auth.limiter.check(&client, path)?;
     let is_writing = !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     if is_writing {
         auth.config.check_origin(request.headers())?;

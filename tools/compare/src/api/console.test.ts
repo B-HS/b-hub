@@ -29,8 +29,15 @@ const UPSTREAM: UpstreamFixture[] = [
 ]
 
 const CONNECTIONS = [
-    ['메일', '/api/mail/accounts/connect/google', MAIL_PAGE, 'MAIL_OAUTH_EXCHANGE_FAILED', 'MAIL_OAUTH_STATE_INVALID'],
-    ['Spotify', '/api/spotify/accounts/connect', SPOTIFY_PAGE, 'SPOTIFY_OAUTH_EXCHANGE_FAILED', 'SPOTIFY_OAUTH_STATE_INVALID'],
+    ['메일', '/api/mail/accounts/connect/google', MAIL_PAGE, 'MAIL_OAUTH_EXCHANGE_FAILED', 'MAIL_OAUTH_STATE_INVALID', 'MAIL_OAUTH_ACCOUNT_TAKEN'],
+    [
+        'Spotify',
+        '/api/spotify/accounts/connect',
+        SPOTIFY_PAGE,
+        'SPOTIFY_OAUTH_EXCHANGE_FAILED',
+        'SPOTIFY_OAUTH_STATE_INVALID',
+        'SPOTIFY_OAUTH_ACCOUNT_TAKEN',
+    ],
 ] as const
 
 const findSession = ({ cookies }: ApiResponse) => cookies.find((cookie) => cookie.includes('better-auth.session_token='))?.split(';')[0]
@@ -42,8 +49,8 @@ const createVisits = (getHub: () => Hub) => {
         return { status: response.status, location: response.headers.get('location'), json: response.json }
     }
     /** Starts to connect an account and returns the state that the provider would send back. */
-    const startConnecting = async (path: string, redirect?: string) => {
-        const { status, location } = await open(`${path}${redirect ? `?redirect=${encodeURIComponent(redirect)}` : ''}`, 'user')
+    const startConnecting = async (path: string, redirect?: string, actor: Actor = 'user') => {
+        const { status, location } = await open(`${path}${redirect ? `?redirect=${encodeURIComponent(redirect)}` : ''}`, actor)
         expect(status).toBe(302)
         return encodeURIComponent(new URL(location ?? '').searchParams.get('state') ?? '')
     }
@@ -173,7 +180,7 @@ describe('CONSOLE_URL 이 있을 때', () => {
         expect(cancelled.headers.get('location')).toBe(`${encodeURI(callbackURL)}&error=access_denied`)
     })
 
-    describe.each(CONNECTIONS)('%s 연결', (_, path, page, exchangeFailed, invalidState) => {
+    describe.each(CONNECTIONS)('%s 연결', (_, path, page, exchangeFailed, invalidState, accountTaken) => {
         test('성공하면 관리 화면으로 가고 주소에 개인정보가 없다', async () => {
             const value = await startConnecting(path)
             const connected = await open(`${path}/callback?code=good&state=${value}`, 'user')
@@ -198,6 +205,15 @@ describe('CONSOLE_URL 이 있을 때', () => {
             expect((await open(`${path}/callback?code=good&state=${value}`, 'other')).location).toBe(`${page}?error=${invalidState}`)
             expect(await getHub().readTables()).toEqual(before)
             expect(getHub().takeUpstreamRequests()).toEqual([])
+        })
+
+        test('이미 다른 사람이 연결한 계정은 연결하지 않는다', async () => {
+            const connect = async (actor: Actor) =>
+                (await open(`${path}/callback?code=good&state=${await startConnecting(path, undefined, actor)}`, actor)).location
+            expect(await connect('user')).toBe(`${page}?success=true`)
+            const before = await getHub().readTables()
+            expect(await connect('other')).toBe(`${page}?error=${accountTaken}`)
+            expect(await getHub().readTables()).toEqual(before)
         })
 
         test('로그인 화면에는 관리 화면의 주소만 알려 준다', async () => {

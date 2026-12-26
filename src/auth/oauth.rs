@@ -12,7 +12,11 @@ use super::{
     provider::{AuthorizationRequest, Profile, Tokens},
     random,
 };
-use crate::{access::Role, time::Timestamp};
+use crate::{
+    access::Role,
+    error::{is_duplicate, retry_locked},
+    time::Timestamp,
+};
 
 const STATE_COOKIE: &str = "state";
 const STATE_COOKIE_LIFETIME: Duration = Duration::from_mins(5);
@@ -262,33 +266,44 @@ impl Auth {
         let Some(email) = &profile.email else {
             return Ok(Err("email_not_found".into()));
         };
-
-        if let Some(owner) = self.find_owner(provider, &profile.account_id).await? {
-            self.update_tokens(&owner.account_id, tokens).await?;
-            if profile.is_email_verified && !owner.is_email_verified && owner.email == *email {
-                self.mark_email_verified(&owner.user_id).await?;
-            }
-            return Ok(Ok((owner.user_id, false)));
+        if let Some(id) = self.update_owner(email, provider, profile, tokens).await? {
+            return Ok(Ok((id, false)));
         }
 
-        let existing = sqlx::query!(
-            r#"SELECT id, email_verified AS "email_verified: bool" FROM user WHERE email = ?"#,
-            email
-        )
-        .fetch_optional(&self.pool)
-        .await?;
-        if let Some(user) = existing {
-            // Whoever controls an unverified address could otherwise take over the user who really owns it.
-            if !profile.is_email_verified || !user.email_verified {
-                return Ok(Err("account_not_linked".into()));
+        let is_taken = sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM user WHERE email = ?) AS "is_taken!: bool""#, email)
+            .fetch_one(&self.pool)
+            .await?;
+        if !is_taken {
+            match retry_locked(|| self.create_user(email, provider, profile, tokens)).await {
+                Ok(id) => return Ok(Ok((id, true))),
+                Err(error) if is_duplicate(&error) => {}
+                Err(error) => return Err(error.into()),
             }
-            insert_account(&self.pool, &user.id, provider, &profile.account_id, tokens).await?;
-            return Ok(Ok((user.id, false)));
         }
-        Ok(Ok((self.create_user(email, provider, profile, tokens).await?, true)))
+        // Another request may have created the user in the meantime.
+        let owner = self.update_owner(email, provider, profile, tokens).await?;
+        Ok(owner.map(|id| (id, false)).ok_or_else(|| "account_not_linked".into()))
     }
 
-    async fn create_user(&self, email: &str, provider: ProviderId, profile: &Profile, tokens: &Tokens) -> Result<String, AuthError> {
+    /// Finds the user an identity belongs to and stores what the provider said about them.
+    async fn update_owner(
+        &self,
+        email: &str,
+        provider: ProviderId,
+        profile: &Profile,
+        tokens: &Tokens,
+    ) -> Result<Option<String>, AuthError> {
+        let Some(owner) = self.find_owner(provider, &profile.account_id).await? else {
+            return Ok(None);
+        };
+        self.update_tokens(&owner.account_id, tokens).await?;
+        if profile.is_email_verified && !owner.is_email_verified && owner.email == email {
+            self.mark_email_verified(&owner.user_id).await?;
+        }
+        Ok(Some(owner.user_id))
+    }
+
+    async fn create_user(&self, email: &str, provider: ProviderId, profile: &Profile, tokens: &Tokens) -> sqlx::Result<String> {
         let id = random::id();
         let mut transaction = self.pool.begin().await?;
         sqlx::query!(
@@ -320,20 +335,33 @@ impl Auth {
         if profile.email.as_deref() != Some(link.email.to_lowercase().as_str()) {
             return Ok(Err("email_doesn't_match".into()));
         }
-        match self.find_owner(provider, &profile.account_id).await? {
-            Some(owner) if owner.user_id != link.user_id => return Ok(Err("account_already_linked_to_different_user".into())),
-            Some(owner) => self.update_tokens(&owner.account_id, tokens).await?,
-            None => insert_account(&self.pool, &link.user_id, provider, &profile.account_id, tokens).await?,
+        let mut owner = self.find_owner(provider, &profile.account_id).await?;
+        if owner.is_none() {
+            match insert_account(&self.pool, &link.user_id, provider, &profile.account_id, tokens).await {
+                Ok(()) => return Ok(Ok(())),
+                // Another request has just linked the account.
+                Err(error) if is_duplicate(&error) => owner = self.find_owner(provider, &profile.account_id).await?,
+                Err(error) => return Err(error.into()),
+            }
         }
-        Ok(Ok(()))
+        match owner {
+            Some(owner) if owner.user_id == link.user_id => {
+                self.update_tokens(&owner.account_id, tokens).await?;
+                Ok(Ok(()))
+            }
+            Some(_) => Ok(Err("account_already_linked_to_different_user".into())),
+            None => Ok(Err("unable_to_link_account".into())),
+        }
     }
 
+    /// The first user to have linked an account owns it.
     async fn find_owner(&self, provider: ProviderId, account_id: &str) -> Result<Option<Owner>, AuthError> {
         Ok(sqlx::query_as!(
             Owner,
             r#"SELECT account.id AS account_id, user.id AS user_id, user.email, user.email_verified AS "is_email_verified: bool"
                FROM account JOIN user ON user.id = account.user_id
-               WHERE account.account_id = ? AND account.provider_id = ?"#,
+               WHERE account.account_id = ? AND account.provider_id = ?
+               ORDER BY account.created_at, account.id LIMIT 1"#,
             account_id,
             provider.as_str()
         )
@@ -413,7 +441,7 @@ async fn insert_account<'e>(
     provider: ProviderId,
     account_id: &str,
     tokens: &Tokens,
-) -> Result<(), AuthError> {
+) -> sqlx::Result<()> {
     let now = Timestamp::now();
     sqlx::query!(
         "INSERT INTO account (id, account_id, provider_id, user_id, access_token, refresh_token, id_token, access_token_expires_at,

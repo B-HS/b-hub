@@ -23,7 +23,7 @@ use crate::{
     },
     error::Result,
     extract::{CurrentUser, ForwardedFor, Id, Permitted, ValidJson, ValidParts, ValidQuery},
-    rate_limit::RateLimits,
+    rate_limit::{RateLimits, client_key},
     response::{Page, Success},
 };
 
@@ -111,7 +111,9 @@ pub async fn limit_searches(
     if filter.keyword().is_none() || is_admin {
         return next.run(request).await;
     }
-    let usage = limits.blog_search.count(&format!("{}:{}", client.address(), path.as_str()));
+    let usage = limits
+        .blog_search
+        .count(&format!("{}:{}", client_key(client.address()), path.as_str()));
     usage.enforce(request, next).await
 }
 
