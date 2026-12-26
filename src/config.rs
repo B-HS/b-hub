@@ -195,3 +195,56 @@ pub fn optional<T: FromStr>(name: &'static str) -> Result<Option<T>, ConfigError
 pub fn required<T: FromStr>(name: &'static str) -> Result<T, ConfigError> {
     optional(name)?.ok_or(ConfigError::Missing(name))
 }
+
+#[cfg(test)]
+mod tests {
+    const EXAMPLE: &str = include_str!("../.env.example");
+    const TEST_SERVER: &str = include_str!("../deploy/compose.yml");
+    /// What the test server may set for itself. Nothing here may change or sign anything that production uses.
+    const SHARED: [&str; 28] = [
+        "AI_ENCRYPTION_KEY",
+        "BETTER_AUTH_SECRET",
+        "CALDAV_PUBLIC_URL",
+        "CONSOLE_URL",
+        "DATABASE_URL",
+        "GDRIVE_ROOT_FOLDER_ID",
+        "GITHUB_CLIENT_ID",
+        "GITHUB_CLIENT_SECRET",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+        "HUB_DOMAINS_OFF",
+        "IIDX_PUBLIC_URL",
+        "KMA_API_KEY",
+        "LAZY_PUBLIC_URL",
+        "MAIL_ENCRYPTION_KEY",
+        "MAX_UPLOAD_SIZE_BYTES",
+        "R2_BUCKET",
+        "R2_CUSTOM_DOMAIN",
+        "RBMS_PUBLIC_URL",
+        "RBMS_REQUIRE_BUILD_HASH",
+        "RBMS_RULES_VERSION",
+        "RBMS_SERVER_VERSION",
+        "SENTRY_DSN",
+        "SPOTIFY_CLIENT_ID",
+        "SPOTIFY_CLIENT_SECRET",
+        "TRENDER_WEBHOOK_SECRET",
+        "TRIP_PUBLIC_URL",
+        "TRUSTED_ORIGINS",
+    ];
+
+    #[test]
+    fn the_test_server_decides_about_every_setting() {
+        let names = EXAMPLE
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_once('='));
+        let undecided: Vec<_> = names
+            .map(|(name, _)| name)
+            .filter(|name| !SHARED.contains(name) && !TEST_SERVER.contains(&format!("\n            {name}: ")))
+            .collect();
+        assert!(
+            undecided.is_empty(),
+            "set these in deploy/compose.yml, or share them if they cannot harm production: {undecided:?}"
+        );
+    }
+}

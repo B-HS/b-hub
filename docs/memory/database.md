@@ -52,7 +52,7 @@
 
 ### 로컬과 CI
 
-`compose.yml` 의 MySQL 은 처음 뜰 때 `database/migrations` 의 파일을 이름 순서로 실행해 `hub_schema` 를 만든다. `sqlx::query!` 를 컴파일할 때 이 DB 와 대조한다. 파일을 더했으면 다시 만든다.
+`compose.yml` 의 MySQL 은 운영과 같은 `innodb-native-foreign-keys = ON` 과 UTC 로 돈다. 앞의 것이 없으면 MySQL 9.7.4 가 두 길로 닿는 `ON DELETE CASCADE` 에서 행을 일부 남긴다. 다른 방법으로 MySQL 을 띄워 시험할 때도 두 값을 준다. 처음 뜰 때 `database/migrations` 의 파일을 이름 순서로 실행해 `hub_schema` 를 만든다. `sqlx::query!` 를 컴파일할 때 이 DB 와 대조한다. 파일을 더했으면 다시 만든다.
 
 ```bash
 docker compose up -d --wait --force-recreate mysql

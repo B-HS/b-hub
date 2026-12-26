@@ -2,7 +2,9 @@ name: hub-compare
 
 services:
     mysql:
-        image: mysql:9.7.4
+        image: mysql:9.7.4@sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
+        # As in production. Without the first, 9.7.4 leaves some rows behind when a deletion reaches them in two ways (ON DELETE CASCADE).
+        command: ['--innodb-native-foreign-keys=ON', '--default-time-zone=+00:00']
         environment:
             MYSQL_ROOT_PASSWORD: compare
             MYSQL_DATABASE: hub_schema

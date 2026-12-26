@@ -39,10 +39,10 @@ hub_mysql() { docker exec -i -e MYSQL_PWD mysql mysql -uroot --default-character
 연결 도구는 새 변수를 쓰지 않는다. 실행 중인 컨테이너의 `DATABASE_URL` 을 읽는다.
 
 - 값은 `openssl rand -hex 32` 로 만든다. 다른 비밀과 함께 쓰지 않고, 시험 서버와 운영 서버에 서로 다른 값을 넣는다. 같으면 한쪽에 보낸 요청이 다른 쪽에서도 통한다.
-- 배포할 때 옮기는 `HUB_ENV` 는 운영용 값이다. 여기에 이 이름을 넣기 전에 시험 서버의 `database.env` 에 `TRENDER_WEBHOOK_SECRET=` 줄을 빈 값으로 더한다. 나중에 읽는 파일이 이기므로 시험 서버는 운영의 비밀을 쓰지 않는다. 빈 값은 설정하지 않은 것과 같다.
+- 시험 서버의 `database.env` 에는 `TRENDER_WEBHOOK_SECRET=` 줄이 빈 값으로 있어야 한다. `deploy/prepare-test.sh` 가 적는다. 전에 만든 파일에는 없으므로 더한다. `.env` 보다 나중에 읽는 파일이라 이 값이 이긴다. 빈 값은 설정하지 않은 것과 같다.
 - 시험 서버에서 수신을 시험할 때만 `database.env` 의 이 줄에 시험용 값을 넣고, 끝나면 다시 비운다. 바꾼 뒤에는 hub 폴더에서 `docker compose up -d` 를 실행해야 반영된다.
 - `deploy/compose.yml` 의 `environment` 에는 빈 값으로도 적지 않는다. `database.env` 보다 우선한다.
-- `deploy/prepare-test.sh` 는 `database.env` 를 새로 만든다. 다시 실행했으면 이 줄을 다시 적는다.
+- `deploy/prepare-test.sh` 는 `database.env` 를 새로 만들고 이 줄을 비운다. 시험용 값을 넣어 두었으면 다시 넣는다.
 - 비밀을 바꿀 때는 수집기를 멈추고 양쪽을 함께 바꾼 뒤 다시 켠다.
 
 ## 4. 데이터 이전
@@ -541,6 +541,8 @@ curl -sS "$hub/api/trender/ingest/check" -H 'Content-Type: application/json' \
 ```bash
 docker exec -it hub /hub trender-link
 ```
+
+`hub` 는 시험 서버의 컨테이너 이름이다. 운영에서는 서버에 둔 명령으로 실행한다.
 
 `-it` 를 빼면 목록만 보이고 끝난다. 첫 줄의 DB 이름이 의도한 DB 인지 먼저 본다.
 
