@@ -1,9 +1,6 @@
 //! Estimates how much work a picture is before it is drawn. An address or an icon of a few hundred bytes can ask for one
 //! that takes minutes or gigabytes, and nothing stops the painter once it has started.
 
-use std::io::Cursor;
-
-use image::ImageReader;
 use takumi::{
     prelude::{Affine, BlurType, Error, Filter, Fonts, ImageSource, MapDirection, Node, NodeKind, SizingContext},
     unstable::base::{
@@ -15,7 +12,10 @@ use takumi::{
     },
 };
 
-use crate::painter::{self, Turn};
+use crate::{
+    painter::{self, Turn},
+    picture,
+};
 
 /// What the library allows for one of its buffers.
 const MAX_BUFFER: f32 = 67_108_864.0;
@@ -249,6 +249,10 @@ fn drawing(ops: &[SvgOp], transform: Affine, canvas: f32) -> Effort {
         memory: 0.0,
     }];
     for op in ops {
+        // The rest cannot make it bearable again, and a file may use a large picture thousands of times.
+        if !effort.is_bearable() {
+            break;
+        }
         effort.time += 4000.0;
         let Some(&Layer { transform, pixels, .. }) = layers.last() else {
             break;
@@ -365,10 +369,7 @@ fn svg_filtered(filters: &SvgFilters, transform: Affine, pixels: f32) -> Effort 
 fn pixels_of(image: &SvgImageData) -> f32 {
     let size = match image {
         SvgImageData::Bitmap(bitmap) => Some((bitmap.width(), bitmap.height())),
-        SvgImageData::Encoded(file) => {
-            let reader = ImageReader::new(Cursor::new(file.as_slice())).with_guessed_format().ok();
-            reader.and_then(|reader| reader.into_dimensions().ok())
-        }
+        SvgImageData::Encoded(file) => picture::size(file),
     };
     size.map_or(MAX_BUFFER, |(width, height)| width as f32 * height as f32)
 }
@@ -487,6 +488,17 @@ mod tests {
             let icon = icon::tests::encoded(ImageFormat::Png, side, side);
             assert_eq!(turn(icon::node(&icon, 32)), Some(expected), "{side}");
         }
+    }
+
+    #[test]
+    fn stops_when_it_is_too_much() {
+        let png = BASE64_STANDARD.encode(icon::tests::encoded(ImageFormat::Png, 1_000, 1_000));
+        let picture = format!(r#"<image id="a" width="9" height="9" href="data:image/png;base64,{png}"/>"#);
+        let file = svg::tests::svg(&(picture + &r##"<use href="#a"/>"##.repeat(1_000)));
+        let (fonts, _) = painter::local_font(painter::LATIN, 400).unwrap();
+        let effort = Effort::of(icon::node(file.as_bytes(), 64), 64, 64, 1, &fonts).unwrap();
+        assert!(!effort.is_bearable());
+        assert!(effort.time < 2.0 * Effort::MAX.time, "{effort:?}");
     }
 
     #[test]
