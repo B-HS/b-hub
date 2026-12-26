@@ -16,12 +16,26 @@ pub struct TripError {
 
 impl TripError {
     /// Refuses with the usual code and a sentence of its own.
-    fn new(cause: AppError, message: &'static str) -> Self {
+    pub fn new(cause: AppError, message: &'static str) -> Self {
         let code = usual_wording(&cause).map_or("INTERNAL_ERROR", |(code, _)| code);
         Self {
             cause,
             wording: Some((code, message)),
         }
+    }
+
+    /// Refuses with a code of its own.
+    pub fn worded(cause: AppError, code: &'static str, message: &'static str) -> Self {
+        Self {
+            cause,
+            wording: Some((code, message)),
+        }
+    }
+
+    /// The code that the answer has.
+    pub fn code(&self) -> &'static str {
+        let wording = self.wording.or_else(|| usual_wording(&self.cause));
+        wording.map_or_else(|| self.cause.code(), |(code, _)| code)
     }
 
     pub fn not_found(message: &'static str) -> Self {
@@ -98,6 +112,8 @@ fn usual_wording(error: &AppError) -> Option<(&'static str, &'static str)> {
         AppError::NotFound => ("NOT_FOUND", "error.notFound"),
         AppError::MethodNotAllowed => ("METHOD_NOT_ALLOWED", "error.notFound"),
         AppError::ValidationError(Invalid { .. }) => ("VALIDATION_ERROR", "error.invalidInput"),
+        AppError::PreconditionFailed => ("PRECONDITION_FAILED", "error.staleResource"),
+        AppError::PreconditionRequired => ("PRECONDITION_REQUIRED", "error.ifMatchRequired"),
         AppError::PayloadTooLarge => ("PAYLOAD_TOO_LARGE", "error.requestTooLarge"),
         AppError::RateLimitExceeded => ("RATE_LIMITED", "error.rateLimited"),
         AppError::ServiceNotConfigured => ("SERVICE_NOT_CONFIGURED", "error.internal"),
@@ -151,6 +167,11 @@ mod tests {
             (AppError::NotFound, (404, "NOT_FOUND", "error.notFound")),
             (AppError::MethodNotAllowed, (405, "METHOD_NOT_ALLOWED", "error.notFound")),
             (AppError::invalid("on purpose"), (400, "VALIDATION_ERROR", "error.invalidInput")),
+            (AppError::PreconditionFailed, (412, "PRECONDITION_FAILED", "error.staleResource")),
+            (
+                AppError::PreconditionRequired,
+                (428, "PRECONDITION_REQUIRED", "error.ifMatchRequired"),
+            ),
             (AppError::PayloadTooLarge, (413, "PAYLOAD_TOO_LARGE", "error.requestTooLarge")),
             (AppError::RateLimitExceeded, (429, "RATE_LIMITED", "error.rateLimited")),
             (AppError::ServiceNotConfigured, (503, "SERVICE_NOT_CONFIGURED", "error.internal")),

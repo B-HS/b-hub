@@ -20,8 +20,13 @@ impl Actor {
     }
 
     pub fn identify(extensions: &Extensions, user: &User) {
+        Self::identify_by_id(extensions, &user.id);
+    }
+
+    /// Like [`Self::identify`] where nothing else about the user is known.
+    pub fn identify_by_id(extensions: &Extensions, user_id: &str) {
         if let Some(Self(id)) = extensions.get() {
-            id.get_or_init(|| user.id.clone());
+            id.get_or_init(|| user_id.to_owned());
         }
     }
 }

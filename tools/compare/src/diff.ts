@@ -33,6 +33,8 @@ const OK_STATUS = 200
 const MAX_REPORTED_LENGTH = 300
 const MAX_MARKUP_DIFFERENCES = 6
 const VALIDATION_ERROR = 'VALIDATION_ERROR'
+/** The name of a sentence that the pages translate, as opposed to a sentence of the library that checks the input. */
+const SENTENCE_NAME_PATTERN = /^(?:error|validation)(?:\.\w+)+$/
 export const MISSING = '(없음)'
 const MARKUP_BEGINNINGS = ['<?xml', '<svg', '<!DOCTYPE']
 
@@ -82,9 +84,11 @@ const readError = ({ body }: CapturedResponse) => {
     const parsed = parseJson(body)
     if (!isRecord(parsed)) return undefined
     const { code, message } = isRecord(parsed.error) ? parsed.error : parsed
-    if (typeof code !== 'string') return undefined
-    return code === VALIDATION_ERROR ? { code } : { code, message }
+    return typeof code === 'string' ? { code, message } : undefined
 }
+
+const isSentenceOfLibrary = ({ code, message }: { code: string; message: unknown }) =>
+    code === VALIDATION_ERROR && !(typeof message === 'string' && SENTENCE_NAME_PATTERN.test(message))
 
 const compareMarkup = (origin: CapturedResponse, rust: CapturedResponse, normalizers: Normalizer[]) => {
     const isStyleIgnored = hasGeneratedStyle(origin.body)
@@ -98,7 +102,9 @@ const compareFailureBodies = (origin: CapturedResponse, rust: CapturedResponse, 
     const originError = readError(origin)
     const rustError = readError(rust)
     if (rustError === undefined) return [createDifference('오류 봉투', originError, rust.body)]
-    return originError === undefined ? [] : compareValues('error', originError, rustError, normalizers)
+    if (originError === undefined) return []
+    if (isSentenceOfLibrary(originError)) return compareValues('error.code', originError.code, rustError.code, normalizers)
+    return compareValues('error', originError, rustError, normalizers)
 }
 
 const RESPONSE_PATTERN = /<D:response>.*?<\/D:response>/gs

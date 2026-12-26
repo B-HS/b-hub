@@ -66,13 +66,24 @@ struct OfTrip<T> {
     row: T,
 }
 
-impl Trip {
-    /// Lists the trips that a user owns or was invited to, from the latest.
-    pub async fn summaries(&self, user_id: &str) -> Result<Vec<Summary>> {
-        let mut snapshot = self.snapshot().await?;
-        let rows = query_as!(
-            SummaryRow,
-            r#"SELECT trip.id AS "id!", trip.title AS "title!", trip.eyebrow, trip.destination AS "destination!", trip.departure_airport_code,
+/// Which trips of a user a list has.
+#[derive(Clone, Copy)]
+pub enum Range {
+    /// Those that the user owns or was invited to.
+    All,
+    /// Some of those that the user owns.
+    Owned { limit: u64, offset: u64 },
+}
+
+/// Lists trips of a user from the latest.
+pub async fn find_summaries(connection: &mut MySqlConnection, user_id: &str, range: Range) -> sqlx::Result<Vec<Summary>> {
+    let (is_member_enough, limit, offset) = match range {
+        Range::All => (true, u64::MAX, 0),
+        Range::Owned { limit, offset } => (false, limit, offset),
+    };
+    let rows = query_as!(
+        SummaryRow,
+        r#"SELECT trip.id AS "id!", trip.title AS "title!", trip.eyebrow, trip.destination AS "destination!", trip.departure_airport_code,
                     trip.start_date AS "start_date!", trip.end_date AS "end_date!",
                     trip.nights AS custom_nights, trip.days AS custom_days, trip.period_note,
                     IF(trip.owner_id = ?, 'owner', member.role) AS "role!: Role",
@@ -85,22 +96,32 @@ impl Trip {
                             WHERE favorite.trip_id = trip.id AND favorite.user_id = ?) AS "is_favorite!: bool"
              FROM trip_trip AS trip
              LEFT JOIN trip_member AS member ON member.trip_id = trip.id AND member.user_id = ?
-             WHERE trip.owner_id = ? OR member.user_id IS NOT NULL
-             ORDER BY trip.start_date DESC, trip.created_at DESC, trip.id"#,
-            user_id,
-            user_id,
-            user_id,
-            user_id
-        )
-        .fetch_all(&mut *snapshot)
-        .await?;
-        let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
-        let mut routes = find_routes(&mut snapshot, &ids).await?;
-        let summaries = rows.into_iter().map(|row| Summary {
-            route: routes.remove(&comparable(&row.id)).unwrap_or_default(),
-            row,
-        });
-        Ok(summaries.collect())
+             WHERE trip.owner_id = ? OR (? AND member.user_id IS NOT NULL)
+             ORDER BY trip.start_date DESC, trip.created_at DESC, trip.id LIMIT ? OFFSET ?"#,
+        user_id,
+        user_id,
+        user_id,
+        user_id,
+        is_member_enough,
+        limit,
+        offset
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
+    let mut routes = find_routes(connection, &ids).await?;
+    let summaries = rows.into_iter().map(|row| Summary {
+        route: routes.remove(&comparable(&row.id)).unwrap_or_default(),
+        row,
+    });
+    Ok(summaries.collect())
+}
+
+impl Trip {
+    /// Lists the trips that a user owns or was invited to, from the latest.
+    pub async fn summaries(&self, user_id: &str) -> Result<Vec<Summary>> {
+        let mut snapshot = self.snapshot().await?;
+        Ok(find_summaries(&mut snapshot, user_id, Range::All).await?)
     }
 
     /// Lists the favorites of a user in their order. Trips that the user does not belong to anymore are left out.
