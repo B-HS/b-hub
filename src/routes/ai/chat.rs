@@ -101,7 +101,7 @@ mod tests {
         },
     };
     use base64::{Engine, prelude::BASE64_STANDARD};
-    use futures_util::{TryStreamExt, stream};
+    use futures_util::{TryStreamExt, future::join_all, stream};
     use serde_json::{Value, json};
     use tokio::{net::TcpListener, sync::Notify, time::timeout};
 
@@ -222,6 +222,17 @@ mod tests {
             { "type": "text", "text": "question" }
         ]);
         assert_eq!(messages.last().unwrap()["content"], expected);
+        server.stop().await;
+    }
+
+    /// Every one of them adds rows to the same conversation and changes when it was used last.
+    #[tokio::test]
+    async fn keeps_all_answers_that_come_at_once() {
+        const MESSAGES: usize = 8;
+        let (server, _) = start("ai_answers_at_once").await;
+        let answers = join_all((0..MESSAGES).map(|_| ask(&server, &[]))).await;
+        let statuses: Vec<_> = answers.iter().map(|answer| answer.status.as_u16()).collect();
+        assert_eq!(statuses, [200; MESSAGES]);
         server.stop().await;
     }
 
