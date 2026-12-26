@@ -152,7 +152,6 @@ impl Luck {
     }
 
     /// Fetches missing results before anybody asks for them, as many as a visit to the first page would.
-    #[allow(dead_code, reason = "the scheduled jobs that call this are not part of this server yet")]
     pub async fn fill(&self) -> Result<MissingDraws> {
         self.latest_draws(RECENT_DRAWS).await?;
         self.missing().await

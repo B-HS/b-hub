@@ -4,9 +4,13 @@ import { RBMS_ORIGIN } from '../../origins'
 import { createSignedCookieValue } from '../../session'
 import { createOriginApp } from '../create-app'
 import { BETTER_AUTH_VALUES, SESSION_VALUES, UUID_PATTERN, createClientHeaders } from '../requests'
+import { RBMS_AI_RECORD_TABLES } from './ai-record-tables'
 import { RBMS_AI_TABLES } from './ai-tables'
 import { accountSuite } from './cases/account'
 import { aiSuite } from './cases/ai'
+import { RBMS_AI_PLAY_SUITES } from './cases/ai-play'
+import { RBMS_AI_PLAY_RICH_SUITES } from './cases/ai-play-rich'
+import { RBMS_AI_RECORD_SUITES, RBMS_AI_SECRET_VALUES } from './cases/ai-record'
 import { RBMS_BROWSE_SUITES } from './cases/browse'
 import { RBMS_COURSE_SUITES } from './cases/courses'
 import { RBMS_FOLDER_SUITES } from './cases/folders'
@@ -14,11 +18,14 @@ import { RBMS_PLAY_SUITES } from './cases/play'
 import { CRON_SECRET, RBMS_REFRESH_SUITES } from './cases/refresh'
 import { tableSuite } from './cases/table'
 import { RBMS_TRACE_SUITES } from './cases/trace'
+import { RBMS_TRAINING_SUITES } from './cases/training'
 import { RBMS_COURSE_TABLES } from './course-tables'
 import { RBMS_FOLDER_TABLES } from './folder-tables'
 import { RBMS_IDENTIFIERS } from './identifiers'
 import { RBMS_PLAY_TABLES } from './play-tables'
 import { RBMS_TRACE_TABLES, readHubTrace } from './trace-tables'
+import { RBMS_TRAINING_SEEDS } from './training-seeds'
+import { RBMS_TRAINING_TABLES } from './training-tables'
 
 const SECRET = 'compare-only-rbms-secret-91e3d5a7b2c04f86'
 const PUBLIC_URL = 'https://rbms.example.test'
@@ -34,8 +41,6 @@ const SCRIPT_TOKENS = { origin: 'rbms_compare-token-of-the-admin', rust: 'hub-ad
 
 /** A made-up key that wraps the keys for AI services. */
 const AI_KEKS = JSON.stringify({ v1: Buffer.alloc(32, 1).toString('base64') })
-/** What is encrypted differs every time. */
-const AI_SECRETS = { pattern: /(?<="(?:ciphertext|iv|auth_tag|wrapped_dek|dek_iv|dek_tag)":")[^"]+/g, label: 'secret' }
 
 /** The sessions of the original, which nothing in the new hub corresponds to. */
 const ORIGIN_SESSIONS = { pattern: /(?<=__Secure-better-auth\.session_token=)[^;\s"]+/g, label: 'session' }
@@ -88,7 +93,15 @@ export const rbmsApp = createOriginApp({
             ? { cookie: `__Secure-better-auth.session_token=${createSignedCookieValue(token, SECRET)}` }
             : { cookie: `__Host-rbms.session=hub-${visitor}`, origin: PUBLIC_URL }
     },
-    tables: { ...RBMS_PLAY_TABLES, ...RBMS_COURSE_TABLES, ...RBMS_FOLDER_TABLES, ...RBMS_TRACE_TABLES, ...RBMS_AI_TABLES },
+    tables: {
+        ...RBMS_PLAY_TABLES,
+        ...RBMS_COURSE_TABLES,
+        ...RBMS_FOLDER_TABLES,
+        ...RBMS_TRACE_TABLES,
+        ...RBMS_AI_RECORD_TABLES,
+        ...RBMS_AI_TABLES,
+        ...RBMS_TRAINING_TABLES,
+    },
     hub: {
         environment: {
             RBMS_PUBLIC_URL: PUBLIC_URL,
@@ -101,7 +114,7 @@ export const rbmsApp = createOriginApp({
         convert: readHubTrace,
     },
     createHeaders: createClientHeaders,
-    normalize: [REQUEST_NUMBER, ORIGIN_SESSIONS, ...SESSION_VALUES, COMPRESSING_SYSTEM, ...BETTER_AUTH_VALUES, AI_SECRETS],
+    normalize: [REQUEST_NUMBER, ORIGIN_SESSIONS, ...SESSION_VALUES, COMPRESSING_SYSTEM, ...BETTER_AUTH_VALUES, RBMS_AI_SECRET_VALUES],
     identifiers: RBMS_IDENTIFIERS,
     areNumberFormsCompared: true,
     suites: [
@@ -114,5 +127,9 @@ export const rbmsApp = createOriginApp({
         ...RBMS_BROWSE_SUITES.map((suite) => ({ ...suite, seeds: createSeeds(['play-', 'course-', 'browse-']) })),
         ...RBMS_REFRESH_SUITES.map((suite) => ({ ...suite, seeds: COURSE_SEEDS })),
         { ...aiSuite, seeds: createSeeds(['', 'ai-']) },
+        ...RBMS_AI_RECORD_SUITES.map((suite) => ({ ...suite, seeds: createSeeds(['play-', 'ai-record-']) })),
+        ...RBMS_AI_PLAY_SUITES.map((suite) => ({ ...suite, seeds: createSeeds(['play-', 'ai-', 'ai-play-']) })),
+        ...RBMS_AI_PLAY_RICH_SUITES,
+        ...RBMS_TRAINING_SUITES.map((suite) => ({ ...suite, seeds: RBMS_TRAINING_SEEDS })),
     ],
 })

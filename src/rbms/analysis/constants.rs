@@ -65,7 +65,6 @@ pub const GAUGE_DROP_LOOKBACK_MS: i64 = 1000;
 /// The share of the time a note is on the lane that skins call green.
 pub const GREEN_DISPLAY_FACTOR: f64 = 0.6;
 
-pub const REPORT_RECENT_PLAYS: i64 = 100;
 pub const MIN_TAG_NOTES: i64 = 300;
 pub const MIN_TAG_PLAYS: i64 = 5;
 pub const MIN_TIMING_PLAYS: i64 = 10;

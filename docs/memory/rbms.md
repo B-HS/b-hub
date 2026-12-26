@@ -44,7 +44,7 @@
 
 ### 묶음이 서로 부르는 함수
 
-모양을 먼저 정했다. 아직 쓰지 않은 것은 503(`RbmsError::unwritten`)을 돌려준다. 단위만은 빈 값을 돌려준다. 기록이 없는 사람의 답과 같아서 `/auth/me` 를 먼저 시험할 수 있다. **S4 를 끝내기 전에 앱을 켜면 모두의 단위가 비어 보인다.**
+모양을 먼저 정하고 묶음마다 나눠 만들었다. 지금은 모두 있다.
 
 | 함수 | 만드는 묶음 | 쓰는 묶음 |
 | --- | --- | --- |
@@ -302,7 +302,7 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 | --- | --- | --- |
 | S11a | `src/rbms/ai/record/` | `recommend`, `practice_folder`, `goal`, `weekly`, `record_query` |
 | S11b | `src/rbms/ai/play/` | `report`, `coach`, `compare`, `judge_habit`, `gauge_advice` |
-| S12 | `src/rbms/training.rs` | 훈련 계획 |
+| S12 | `src/rbms/training/` | 훈련 계획 |
 
 상대의 폴더는 쓰지 않는다. 함께 쓰는 것은 `table_progress.rs`(S11a)와 `weakness_profile.rs`(S11b) 둘이다. 둘 다 만들었고 쓰는 법은 14절에 있다. 모양을 바꿔야 하면 상대 묶음도 고쳐야 한다.
 

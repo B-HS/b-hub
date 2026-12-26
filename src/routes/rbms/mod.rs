@@ -32,7 +32,7 @@ use crate::{
 };
 
 /// Whether every address is there. Until then the application cannot be switched on, because clients take a missing one for an answer.
-pub const IS_COMPLETE: bool = false;
+pub const IS_COMPLETE: bool = true;
 
 /// Work that is started at certain times.
 pub const JOBS: [Job; 1] = [Job {

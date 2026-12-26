@@ -24,10 +24,10 @@ use url::Url;
 use super::{callback, show_session, sign_out, start};
 use crate::{
     AppState,
-    access::{Resource, action, resource},
+    access::{Action, Resource, allows},
     auth::{ProviderCredentials, tests::start_provider},
     error::{AppError, Result},
-    extract::{PermittedToken, SiteAccount, SiteVisitor},
+    extract::{SiteAccount, SiteVisitor, bearer_token},
     middleware::{log_capture, request_log},
     revoke_access,
     site::{AccountApp, Refusal, Site, SiteApp},
@@ -170,8 +170,14 @@ async fn who<A: SiteApp>(SiteVisitor(visitor, _): SiteVisitor<A>) -> String {
     json!(visitor.user.id).to_string()
 }
 
-async fn manage(_: PermittedToken<resource::Rbms, action::Write>) -> &'static str {
-    "true"
+async fn manage(State(state): State<AppState>, headers: HeaderMap) -> Result<&'static str> {
+    let token = bearer_token(&headers).ok_or(AppError::Unauthorized)?;
+    let user = state.api_tokens.authenticate(token).await?.ok_or(AppError::Unauthorized)?;
+    if allows(user.role.as_deref(), Resource::Rbms, Action::Write) {
+        Ok("true")
+    } else {
+        Err(AppError::Forbidden)
+    }
 }
 
 fn sites(state: AppState) -> Router {

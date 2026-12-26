@@ -26,10 +26,9 @@ use crate::{
             clean_line, fits_line, hash_input, not_enough_data,
         },
         analysis::{pattern_tags::PatternTag, weakness_key::WeaknessKey, weakness_profile::ProfileItem},
-        course::play::by_name,
         error::{Code, RbmsError, Result},
         folder::{MAX_FOLDERS, NewFolderItem, input::FolderContent},
-        score::value::deserialize_objects,
+        score::value::{deserialize_name, deserialize_objects},
         table::Table,
     },
     time::Timestamp,
@@ -64,7 +63,7 @@ pub enum SourceKind {
 #[derive(Clone, Debug, Deserialize, Validate)]
 #[cfg_attr(test, derive(Serialize))]
 pub struct PracticeSource {
-    #[serde(deserialize_with = "by_name")]
+    #[serde(deserialize_with = "deserialize_name")]
     #[garde(skip)]
     source: SourceKind,
     #[serde(default, deserialize_with = "present")]
@@ -548,26 +547,29 @@ impl Rbms {
                 item_count: change.item_count,
             })
         };
-        if let Some((id, name)) = self.linked_folder(account_id, preview_hash).await? {
+        if let Some((id, name)) = self.linked_practice_folder(account_id, preview_hash).await? {
             return fill(id, name, FolderOutcome::Updated).await;
         }
         let (created, name) = match self.create_dated_folder(account_id, name, description).await {
             Ok(created) => created,
             // Another request may have made the folder in the meantime, and taken the last place.
             Err(error) if matches!(error.code(), Code::IrFolderLimitExceeded | Code::IrFolderNameTaken) => {
-                let (id, name) = self.linked_folder(account_id, preview_hash).await?.ok_or(error)?;
+                let (id, name) = self.linked_practice_folder(account_id, preview_hash).await?.ok_or(error)?;
                 return fill(id, name, FolderOutcome::Updated).await;
             }
             Err(error) => return Err(error),
         };
-        if self.link_folder(account_id, preview_hash, &created).await? {
+        if self.link_practice_folder(account_id, preview_hash, &created).await? {
             return fill(created, name, FolderOutcome::Created).await;
         }
         if let Err(error) = self.remove_folder(account_id, &created).await {
             let code: &str = error.code().into();
             tracing::warn!(code, "an empty folder stays, because another request made the same one");
         }
-        let (id, name) = self.linked_folder(account_id, preview_hash).await?.ok_or(Code::IrFolderNotFound)?;
+        let (id, name) = self
+            .linked_practice_folder(account_id, preview_hash)
+            .await?
+            .ok_or(Code::IrFolderNotFound)?;
         fill(id, name, FolderOutcome::Updated).await
     }
 
@@ -583,7 +585,7 @@ impl Rbms {
     }
 
     /// The id and the name of the folder that was made for a preview.
-    async fn linked_folder(&self, account_id: &str, preview_hash: &str) -> Result<Option<(String, String)>> {
+    async fn linked_practice_folder(&self, account_id: &str, preview_hash: &str) -> Result<Option<(String, String)>> {
         let folder = sqlx::query!(
             "SELECT folder.id, folder.name FROM rbms_ai_practice_folder link JOIN rbms_user_folder folder ON folder.id = link.folder_id
              WHERE link.account_id = ? AND link.preview_hash = ? AND folder.account_id = ?",
@@ -596,7 +598,7 @@ impl Rbms {
     }
 
     /// Remembers the folder of a preview, unless there is one already.
-    async fn link_folder(&self, account_id: &str, preview_hash: &str, folder_id: &str) -> Result<bool> {
+    async fn link_practice_folder(&self, account_id: &str, preview_hash: &str, folder_id: &str) -> Result<bool> {
         let linked = retry_locked(async || {
             sqlx::query!(
                 "INSERT INTO rbms_ai_practice_folder (account_id, preview_hash, folder_id, created_at) VALUES (?, ?, ?, ?)",

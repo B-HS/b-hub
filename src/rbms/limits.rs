@@ -20,7 +20,6 @@ const TOO_MANY_WRONG_PASSWORDS: &str = "account_attempts";
 
 /// What is counted together. Several endpoints can share one of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter)]
-#[allow(dead_code, reason = "the routes that are limited by some of these are not written yet")]
 pub enum Limit {
     // For each address.
     /// Signing in from the game and from the pages, and linking a game account.
@@ -76,7 +75,6 @@ pub enum Limit {
 }
 
 /// The largest bodies in bytes, for `DefaultBodyLimit`.
-#[allow(dead_code, reason = "the routes that accept some of these are not written yet")]
 pub mod body {
     const KIB: usize = 1024;
     const MIB: usize = 1024 * KIB;

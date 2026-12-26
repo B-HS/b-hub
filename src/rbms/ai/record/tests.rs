@@ -37,8 +37,8 @@ use crate::{
 /// The moment at which the original worked these out.
 const NOW: i64 = 1_793_804_400_000;
 const DAY_MS: i64 = 86_400_000;
-const PROFILES: &str = include_str!("../../analysis/golden/analysis-weakness-profile.json");
-const SUMMARIES: &str = include_str!("../../analysis/golden/analysis-trace-summary.json");
+const PROFILES: &str = include_str!("../../../../tools/compare/golden/rbms/analysis-weakness-profile.json");
+const SUMMARIES: &str = include_str!("../../../../tools/compare/golden/rbms/analysis-trace-summary.json");
 
 /// What the original knew about a player.
 struct World {

@@ -20,13 +20,10 @@ mod fingerprint;
 #[cfg(test)]
 mod golden;
 mod google;
-#[allow(dead_code, reason = "the applications that need this are not written yet")]
 mod heavy;
 mod iidx;
-#[allow(dead_code, reason = "the applications that need this are not written yet")]
 mod image_header;
 mod image_type;
-#[allow(dead_code, reason = "the applications that need this are not written yet")]
 mod javascript;
 mod jobs;
 mod lazy;
@@ -51,14 +48,11 @@ mod rbms;
 mod response;
 mod resume;
 mod revoke_access;
-#[allow(dead_code, reason = "the applications that need this are not written yet")]
 mod rich_text;
 mod routes;
 mod services;
 mod signed_state;
-#[allow(dead_code, reason = "the applications that need this are not written yet")]
 mod site;
-#[allow(dead_code, reason = "the applications that need this are not written yet")]
 mod site_session;
 mod spotify;
 mod state;

@@ -74,7 +74,7 @@ luck 은 공개 주소가 단일 앱에 남는다. 그래서 hub 가 주는 자�
 
 ## 다른 작업과 동시에 돌리기
 
-포트와 컨테이너를 따로 쓴다. `COMPARE_SERVER_SLOT` 은 0~9 이고 서버의 포트를 1000씩 옮긴다. 프로젝트 이름이 겹치면 남의 컨테이너가 지워지므로 작업마다 다르게 짓는다.
+포트와 컨테이너를 따로 쓴다. `COMPARE_SERVER_SLOT` 은 0~9 이고 서버의 포트를 1000씩 옮긴다. 프로젝트 이름이 겹치면 남의 컨테이너가 지워지므로 작업마다 다르게 짓는다. DB 를 지우고 만드는 명령은 프로젝트 이름으로, 읽는 접속은 포트로 간다. 그래서 `COMPARE_MYSQL_PORT` 만 바꾸고 이름을 적지 않으면 도구가 멈춘다.
 
 ```sh
 export COMPOSE_FILE=compose.yml:tools/compare/compose.ports.yml COMPOSE_PROJECT_NAME=<작업마다 다른 이름>
@@ -96,4 +96,3 @@ docker compose up -d --wait
 
 - `foreign` 은 관리자의 것을 일반 사용자가 요청하는 시험이다. 주소에 남의 것을 적을 수 없으면 `none` 이다.
 - 경로에 적힌 본인만 쓰는 주소는 `access` 를 빈 목록으로 적는다.
-- `src/routes/rbms/mod.rs` 의 `IS_COMPLETE` 가 `false` 인 동안 rbms 의 답은 모두 503 이고 위의 두 명령은 rbms 에서 실패한다. `true` 로 빌드한 실행 파일을 `CARGO_TARGET_DIR` 로 가리켜 돌린다.

@@ -30,7 +30,7 @@ const EXTRAS: Record<number, unknown> = {
 
 /** What the original made of runs. The first 14 of them have everything that can be measured. */
 const RUNS = (
-    (await Bun.file(resolve(import.meta.dir, '../../../../../src/rbms/analysis/golden/analysis-trace-summary.json')).json()) as {
+    (await Bun.file(resolve(import.meta.dir, '../../../golden/rbms/analysis-trace-summary.json')).json()) as {
         cases: { input: { trace: RichTrace }; output: Summary }[]
     }
 ).cases

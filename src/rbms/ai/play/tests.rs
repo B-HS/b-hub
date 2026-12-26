@@ -16,8 +16,8 @@ use crate::{
     },
 };
 
-const PROFILES: &str = include_str!("../../analysis/golden/analysis-weakness-profile.json");
-const SUMMARIES: &str = include_str!("../../analysis/golden/analysis-trace-summary.json");
+const PROFILES: &str = include_str!("../../../../tools/compare/golden/rbms/analysis-weakness-profile.json");
+const SUMMARIES: &str = include_str!("../../../../tools/compare/golden/rbms/analysis-trace-summary.json");
 
 macro_rules! golden {
     ($name:literal) => {

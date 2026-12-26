@@ -1,5 +1,6 @@
 import type { SQL } from 'bun'
 import ticket from '../../../../contract/rbms/match/ticket.json'
+import basicChart from '../../../../src/rbms/synthesis/contract/basic-160.spec.json'
 import { SECRET as LAZY_SECRET, createToken } from '../apps/lazy/visitors'
 import { createSessionCookie } from '../session'
 import type { AppVisitors } from './types'
@@ -62,6 +63,11 @@ const rbmsAccountOf = (member: Member) => `rbms-${member}`
 const RATED_CHART = '0077fe17f69a9db8922c16ac00df960f'
 /** The folder of the administrator with that chart in it. */
 export const RBMS_FOLDER = { id: `uf_${'a'.repeat(30)}`, md5: RATED_CHART }
+/** What the administrator wants to reach, and a chart that was made for them. */
+export const RBMS_GOAL_ID = `aig_${'a'.repeat(30)}`
+export const RBMS_TRAINING_ID = `tc_${'a'.repeat(32)}`
+const TRAINING_REQUEST = { description: '관리자 지시', advice: '' }
+const TRAINING_PROFILE = { profile_version: 1, fingerprint: 'f'.repeat(64), computed_at: 1, targets: {} }
 const RBMS_BELONGINGS = [
     ...PEOPLE.map(
         (member) => `
@@ -95,6 +101,13 @@ const RBMS_BELONGINGS = [
     "INSERT IGNORE INTO rbms_course (course_hash, name) VALUES ('course', '관리자 지시')",
     `INSERT IGNORE INTO rbms_course_score (id, account_id, course_hash, clear, ex_score, max_ex_score, played_at)
      VALUES ('cs_admin', 'rbms-admin', 'course', 5, 1500, 2000, 1)`,
+    `INSERT IGNORE INTO rbms_ai_goal (id, account_id, kind, params, created_at)
+     VALUES ('${RBMS_GOAL_ID}', 'rbms-admin', 'clear_all_level', '{"table":"insane1","level":"24"}', 1)`,
+    `INSERT IGNORE INTO rbms_training_chart (id, account_id, md5, sha256, title, play_level, bpm, note_count, length_ms, generator_version, spec, request, profile_snapshot, bms, provider, model, created_at)
+     VALUES ('${RBMS_TRAINING_ID}', 'rbms-admin', REPEAT('a', 32), REPEAT('a', 64), '관리자 지시', 12, 160, 300, 58000, 3, '${JSON.stringify(basicChart.spec)}', '${JSON.stringify(TRAINING_REQUEST)}', '${JSON.stringify(TRAINING_PROFILE)}', '', 'openai', 'made-up', 1)`,
+    // A run that cannot be taken apart, which the profile of the player counts.
+    `INSERT IGNORE INTO rbms_play_trace (id, score_id, account_id, chart_sha256, played_at, format_version, data, created_at)
+     VALUES ('tr_admin', 'sc_admin-now', 'rbms-admin', REPEAT('ab', 32), UNIX_TIMESTAMP() * 1000, 1, '', 1)`,
     "INSERT IGNORE INTO rbms_play_share_setting (account_id, rival_segments, updated_at) VALUES ('rbms-admin', TRUE, 1)",
     "INSERT IGNORE INTO rbms_rival (account_id, rival_account_id) VALUES ('rbms-admin', 'rbms-editor')",
     "INSERT IGNORE INTO rbms_replay (id, account_id, chart_sha256, score_id, event_count, data) VALUES ('rp_admin', 'rbms-admin', REPEAT('ab', 32), 'sc_admin', 1, '')",

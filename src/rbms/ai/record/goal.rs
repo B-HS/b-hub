@@ -34,12 +34,11 @@ use crate::{
             weakness_profile::WeaknessProfile,
         },
         browse::FIRST_CLEAR,
-        course::play::by_name,
         error::{Code, RbmsError, Result},
         extract::parse,
         new_id,
         rating::lamp_name,
-        score::play::Lamp,
+        score::{play::Lamp, value::deserialize_name},
         table::Table,
     },
     time::Timestamp,
@@ -75,7 +74,7 @@ pub enum GoalKind {
 /// The kind alone, which tells what the other fields are.
 #[derive(Deserialize, Validate)]
 struct KindOfGoal {
-    #[serde(deserialize_with = "by_name")]
+    #[serde(deserialize_with = "deserialize_name")]
     #[garde(skip)]
     kind: GoalKind,
 }

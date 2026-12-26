@@ -86,7 +86,6 @@ use picture::PictureStorage;
 
 #[derive(Clone)]
 pub struct Trip {
-    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
     /// Missing when nobody can upload anything.
     pictures: Option<Arc<PictureStorage>>,

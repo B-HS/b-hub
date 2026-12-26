@@ -5,7 +5,7 @@ use axum::{
     http::request::Parts,
 };
 
-use super::{Actor, bearer_token};
+use super::Actor;
 use crate::{
     AppState,
     access::{self, Action, Resource, Stands},
@@ -24,11 +24,6 @@ pub struct CurrentSession(pub SessionWithUser);
 
 /// Proof that the request was made by somebody who may do something, as in `Permitted<resource::Post, action::Write>`.
 pub struct Permitted<R, A>(PhantomData<(R, A)>);
-
-/// Proof that the request was made with an API token of somebody who may do something. Programs use this instead of [`Permitted`].
-/// The cookies of the request do not count, nor do the tokens that an application gives to its own clients.
-#[allow(dead_code, reason = "the applications that need this are not written yet")]
-pub struct PermittedToken<R, A>(PhantomData<(R, A)>);
 
 /// Marks requests from pages that may not see what a role adds to an answer. Whoever sent them only counts as a user.
 #[derive(Clone, Copy)]
@@ -85,21 +80,6 @@ impl<R: Stands<Resource>, A: Stands<Action>> FromRequestParts<AppState> for Perm
         const { assert!(R::FOR.has(A::FOR), "nobody can do this to the resource") };
         let user = <CurrentUser as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
         if !user.can(R::FOR, A::FOR) {
-            return Err(AppError::Forbidden);
-        }
-        Ok(Self(PhantomData))
-    }
-}
-
-impl<R: Stands<Resource>, A: Stands<Action>> FromRequestParts<AppState> for PermittedToken<R, A> {
-    type Rejection = AppError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
-        const { assert!(R::FOR.has(A::FOR), "nobody can do this to the resource") };
-        let token = bearer_token(&parts.headers).ok_or(AppError::Unauthorized)?;
-        let user = state.api_tokens.authenticate(token).await?.ok_or(AppError::Unauthorized)?;
-        Actor::identify(&parts.extensions, &user);
-        if !access::allows(user.role.as_deref(), R::FOR, A::FOR) {
             return Err(AppError::Forbidden);
         }
         Ok(Self(PhantomData))

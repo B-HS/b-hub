@@ -3,10 +3,8 @@
 //! Nothing here depends on what a feature is about. Those that read scores are in `record`, and those that read single plays in `play`.
 
 mod credential;
-#[allow(dead_code, reason = "the features are not written yet")]
 mod feature;
 mod play;
-#[allow(dead_code, reason = "the features are not written yet")]
 mod prompt;
 mod provider;
 pub mod record;
@@ -15,12 +13,10 @@ mod setting;
 mod shape;
 #[cfg(test)]
 mod shared_tests;
-#[allow(dead_code, reason = "the features are not written yet")]
 mod table_progress;
 #[cfg(test)]
 pub mod testing;
 mod usage;
-#[allow(dead_code, reason = "the features are not written yet")]
 mod weakness_profile;
 
 use std::sync::Arc;
@@ -31,19 +27,14 @@ use super::RbmsConfig;
 use crate::{background::Background, outbound::Outbound, services::Services};
 
 pub use credential::{Credential, forget_all, not_found as no_credential};
-#[allow(unused_imports, reason = "the features are not written yet")]
 pub use feature::{Effort, Feature, Interpretation, Output, Subject, hash_input, not_enough_data};
 pub use play::{CompareQuery, Shown};
-#[allow(unused_imports, reason = "the features are not written yet")]
 pub use prompt::{ASSIST_GRADE_RULE, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Language, clean_line, cut_text, digest_keys, fits_line};
 pub use provider::{Model, Provider};
 pub use setting::{OperatorLimits, UserSetting};
-#[allow(unused_imports, reason = "the features are not written yet")]
 pub use shape::Shape;
-#[allow(unused_imports, reason = "the features are not written yet")]
 pub use table_progress::{ChartTags, LevelProgress, LevelSummary};
 pub use usage::Summary;
-#[allow(unused_imports, reason = "the features are not written yet")]
 pub use weakness_profile::{CurrentProfile, profile_digest};
 
 use secret_box::{NoKeys, SecretBox};

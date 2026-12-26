@@ -35,8 +35,9 @@ pub use command::copy_large_changes;
 pub use copy::decompress;
 pub use refresh::{RefreshOptions, TableRefreshReport};
 pub use registered::TableInput;
-#[allow(unused_imports, reason = "the routes of other bundles name these")]
-pub use view::{TableDetail, TableRecord, TableRecords, TableSummary};
+#[cfg(test)]
+pub use view::TableRecord;
+pub use view::{TableRecords, TableSummary};
 
 /// The table that comes with the server, as its maker publishes it. The answer to `data.json` has the same entries in the same order.
 const INSANE1_HEADER: &str = include_str!("../../../assets/rbms/tables/insane1/header.json");
@@ -174,14 +175,12 @@ impl Rbms {
     }
 
     /// The table that comes with the server. It needs no database, and the AI only looks at this one.
-    #[allow(dead_code, reason = "bundle S11 uses this")]
     #[allow(clippy::unnecessary_wraps, clippy::unused_self, reason = "other bundles call it like this")]
     pub fn bundled_table(&self) -> Result<Arc<Table>> {
         Ok(INSANE1.clone())
     }
 
     /// The title and the artist of a chart by its MD5, from the tables that come with the server.
-    #[allow(dead_code, reason = "bundle S2 uses this")]
     #[allow(clippy::unused_self, reason = "other bundles call it like this")]
     pub fn table_text(&self, md5: &str) -> Option<ChartText<'_>> {
         INSANE1_CHARTS.get(md5).copied()

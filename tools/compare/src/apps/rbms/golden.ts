@@ -1,6 +1,8 @@
 import { defineGolden } from '../../golden/types'
 import { RBMS_ACCOUNT_GOLDEN } from './account-golden'
 import { RBMS_AI_GOLDEN } from './ai-golden'
+import { RBMS_AI_PLAY_GOLDEN } from './ai-play-golden'
+import { RBMS_AI_RECORD_GOLDEN } from './ai-record-golden'
 import { RBMS_AI_SHARED_GOLDEN } from './ai-shared-golden'
 import { RBMS_ANALYSIS_GOLDEN } from './analysis-golden'
 import { RBMS_BROWSE_GOLDEN } from './browse-golden'
@@ -12,6 +14,7 @@ import { RBMS_RATING_GOLDEN } from './rating-golden'
 import { RBMS_TABLE_GOLDEN } from './table-golden'
 import { RBMS_TRACE_GOLDEN } from './trace-golden'
 import { RBMS_TRAINING_GOLDEN } from './training-golden'
+import { RBMS_TRAINING_PLAN_GOLDEN } from './training-plan-golden'
 
 const TOTAL_NOTES = 1000
 /** From nothing to the highest score, with steps that fall on both sides of every grade. */
@@ -44,7 +47,10 @@ export const RBMS_GOLDEN = [
     ...RBMS_COURSE_GOLDEN,
     ...RBMS_AI_GOLDEN,
     ...RBMS_AI_SHARED_GOLDEN,
+    ...RBMS_AI_RECORD_GOLDEN,
+    ...RBMS_AI_PLAY_GOLDEN,
     ...RBMS_TRAINING_GOLDEN,
+    ...RBMS_TRAINING_PLAN_GOLDEN,
     ...RBMS_ANALYSIS_GOLDEN,
     ...RBMS_FOLDER_GOLDEN,
     ...RBMS_TRACE_GOLDEN,

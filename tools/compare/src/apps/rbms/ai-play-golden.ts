@@ -9,7 +9,7 @@ type Play = { run: number; score?: Row; changes?: Change[] }
 
 const AI = 'src/server/service/domain/ai'
 /** What the original made of runs, which the tests of the analysis repeat. */
-const ANALYSIS_DIR = resolve(import.meta.dir, '../../../../../src/rbms/analysis/golden')
+const ANALYSIS_DIR = resolve(import.meta.dir, '../../../golden/rbms')
 const [MD5, OTHER_MD5, THIRD_MD5] = ['a', 'b', 'c'].map((digit) => digit.repeat(32)) as [string, string, string]
 const NOW = Date.UTC(2026, 10, 4, 15)
 const DAY_MS = 86_400_000
