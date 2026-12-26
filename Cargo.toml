@@ -27,10 +27,14 @@ axum = { version = "0.8.9", features = ["macros", "multipart"] }
 base64 = "0.23.1"
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde", "std"] }
 chrono-tz = "0.10.4"
+# Reads the pictures inside of an SVG the way the painter does.
+data-url = "0.3.2"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 garde = { version = "0.23.0", features = ["derive", "email"] }
 getrandom = "0.4.4"
+# Tells how large the first frame is, which the painter opens as a whole.
+gif = "0.14.2"
 hex = "0.4.3"
 hmac = "0.13.0"
 icu_collator = "2.4.1"

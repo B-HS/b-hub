@@ -8,9 +8,13 @@ use std::{
     sync::LazyLock,
 };
 
+use base64::prelude::*;
+use data_url::DataUrl;
 use maud::html;
 use regex::{Captures, Regex};
 use roxmltree::{Document, NS_XML_URI, Node, NodeId, ParsingOptions};
+
+use crate::picture;
 
 const NAMESPACE: &str = "http://www.w3.org/2000/svg";
 const XLINK: &str = "http://www.w3.org/1999/xlink";
@@ -108,8 +112,10 @@ fn write(element: Node, depth: usize, file: &mut String) -> Option<()> {
             Some(NS_XML_URI) => "xml:",
             Some(_) => continue,
         };
-        let (name, value) = (attribute.name().to_ascii_lowercase(), attribute.value());
-        write!(file, r#" {prefix}{name}="{}""#, escaped(&value.replace(['\t', '\n', '\r'], " "))).ok()?;
+        let name = attribute.name().to_ascii_lowercase();
+        let value = attribute.value().replace(['\t', '\n', '\r'], " ");
+        let value = if name == "href" { without_extras(value)? } else { value };
+        write!(file, r#" {prefix}{name}="{}""#, escaped(&value)).ok()?;
     }
     file.push('>');
     if !NOT_DRAWN.contains(&name.as_str()) {
@@ -123,6 +129,22 @@ fn write(element: Node, depth: usize, file: &mut String) -> Option<()> {
         }
     }
     write!(file, "</{name}>").ok()
+}
+
+/// Writes a picture that is part of an address again, with only what is drawn of it. Refuses other files, because an SVG
+/// would need all of these checks again.
+fn without_extras(address: String) -> Option<String> {
+    let Ok(data) = DataUrl::process(&address) else {
+        return Some(address);
+    };
+    let (kind, format) = (&data.mime_type().type_, &data.mime_type().subtype);
+    if kind != "image" || format.contains("svg") {
+        return None;
+    }
+    // Nothing is drawn for a file that is damaged.
+    let file = data.decode_to_vec().ok().and_then(|(file, _)| picture::without_extras(file.into()));
+    let file = BASE64_STANDARD.encode(file.unwrap_or_default());
+    Some(format!("data:{kind}/{format};base64,{file}"))
 }
 
 fn is_modest(svg: &str) -> bool {
@@ -487,6 +509,7 @@ pub mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::badge::icon;
 
     pub fn svg(inside: &str) -> String {
         format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">{inside}</svg>"#)
@@ -561,6 +584,35 @@ pub mod tests {
         }
         assert!(readable("<html><svg/></html>").is_none());
         assert!(readable(r#"<svg xmlns="https://i.test"/>"#).is_none());
+    }
+
+    #[test]
+    fn writes_only_what_is_drawn_of_a_picture() {
+        let inside = |kind: &str, file: &[u8]| {
+            let file = BASE64_STANDARD.encode(file);
+            let picture = |name: &str| format!(r#"<image {name}="{kind};base64,{file}"/>"#);
+            readable(&svg(
+                &(picture("href") + &picture("xlink:href").replace("<image", &format!(r#"<image xmlns:xlink="{XLINK}""#)))
+            ))
+        };
+        let png = icon::tests::encoded(image::ImageFormat::Png, 9, 9);
+        let expected = inside("data:image/png", &png);
+        assert_eq!(expected.as_ref().unwrap().matches(&BASE64_STANDARD.encode(&png)).count(), 2);
+        assert_eq!(inside("data:image/png", &picture::tests::with_extras(&png)), expected);
+        assert_eq!(inside(" DATA:IMAGE/png", &picture::tests::with_extras(&png)), expected);
+        let nothing = inside("data:image/gif", b"");
+        assert!(nothing.is_some());
+        assert_eq!(inside("data:image/gif", &picture::tests::with_large_frame(2_000, 1_000)), nothing);
+        for kind in [
+            "DATA:image/svg+xml",
+            "data:image/",
+            "data:image/ ",
+            "data:image",
+            "Data:text/plain",
+            "data:",
+        ] {
+            assert_eq!(inside(kind, b"<svg/>"), None, "{kind}");
+        }
     }
 
     #[test]
