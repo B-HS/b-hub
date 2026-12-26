@@ -38,6 +38,7 @@ include_dir = "0.7.4"
 lettre = { version = "0.11.26", default-features = false, features = ["aws-lc-rs", "builder", "smtp-transport", "tokio1-rustls", "webpki-roots"] }
 mail-parser = { version = "1.0.6", features = ["full_encoding"] }
 maud = { version = "0.28.0", features = ["axum"] }
+md-5 = "0.11.0"
 mongodb = "3.11.0"
 moka = { version = "0.12.16", features = ["future", "sync"] }
 percent-encoding = "2.3.2"

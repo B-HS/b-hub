@@ -1633,6 +1633,7 @@ dependencies = [
  "lettre",
  "mail-parser",
  "maud",
+ "md-5",
  "moka",
  "mongodb",
  "percent-encoding",

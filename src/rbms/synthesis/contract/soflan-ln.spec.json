@@ -1,0 +1,123 @@
+{
+    "id": "tc_11111111111111111111111111111111",
+    "spec": {
+        "generator_version": 2,
+        "seed": 422499019,
+        "base_bpm": 152,
+        "title": "R-BMS Training · 2026-11-04 · BUILD",
+        "subtitle": "[11111111]",
+        "play_level": 12,
+        "bounds": {
+            "limit_nps": 7,
+            "p90_min": 6.3,
+            "p90_max": 7,
+            "level": 1,
+            "p90_target": 7,
+            "shape": "rising",
+            "mean_nps": 5.65,
+            "noise_seed": 2630162592
+        },
+        "sections": [
+            {
+                "index": 0,
+                "focus_key": "warmup",
+                "kind": "stream",
+                "lane_hint": "all",
+                "chord_size": 1,
+                "scratch_ratio": 0,
+                "ln_ratio": 0,
+                "bpm": 152,
+                "target_nps": 3.96,
+                "measure_from": 1,
+                "measure_count": 3,
+                "from_us": 1578944,
+                "to_us": 6315781,
+                "grid": 16,
+                "actual_nps": 3.8,
+                "actual_rps": 3.8,
+                "notes": 18,
+                "intent": "Warm up."
+            },
+            {
+                "index": 1,
+                "focus_key": "tag:ln_hold_hit",
+                "kind": "ln_hold",
+                "lane_hint": "all",
+                "chord_size": 1,
+                "scratch_ratio": 0,
+                "ln_ratio": 0,
+                "bpm": 228,
+                "target_nps": 4.31,
+                "measure_from": 4,
+                "measure_count": 13,
+                "from_us": 6315781,
+                "to_us": 19999953,
+                "grid": 4,
+                "actual_nps": 4.24,
+                "actual_rps": 3.14,
+                "notes": 58,
+                "intent": "Hold with one hand, hit with the other."
+            },
+            {
+                "index": 2,
+                "focus_key": "tag:ln_release_then_hit",
+                "kind": "ln_release",
+                "lane_hint": "all",
+                "chord_size": 1,
+                "scratch_ratio": 0,
+                "ln_ratio": 0,
+                "bpm": 152,
+                "target_nps": 5.72,
+                "measure_from": 17,
+                "measure_count": 16,
+                "from_us": 19999953,
+                "to_us": 45263057,
+                "grid": 8,
+                "actual_nps": 5.62,
+                "actual_rps": 5.62,
+                "notes": 142,
+                "intent": "Release, then hit."
+            },
+            {
+                "index": 3,
+                "focus_key": "tag:soflan",
+                "kind": "stream",
+                "lane_hint": "all",
+                "chord_size": 1,
+                "scratch_ratio": 0.2,
+                "ln_ratio": 0.3,
+                "bpm": 228,
+                "target_nps": 7.06,
+                "measure_from": 33,
+                "measure_count": 13,
+                "from_us": 45263057,
+                "to_us": 58947223,
+                "grid": 16,
+                "actual_nps": 7.38,
+                "actual_rps": 5.85,
+                "notes": 101,
+                "intent": "Faster section."
+            }
+        ],
+        "corrections": [
+            {
+                "section": null,
+                "field": "base_bpm",
+                "from": 150,
+                "to": 152
+            },
+            {
+                "section": 1,
+                "field": "measures",
+                "from": 14,
+                "to": 13
+            },
+            {
+                "section": 3,
+                "field": "measures",
+                "from": 14,
+                "to": 13
+            }
+        ]
+    }
+}
