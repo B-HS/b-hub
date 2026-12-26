@@ -4,8 +4,8 @@ name: Deploy
 
 on:
     push:
+        # Without a filter for paths: GitHub finds no changed files in a new branch, and would not start.
         branches: [prod]
-        paths-ignore: ['docs/**']
     workflow_dispatch:
 
 permissions:
