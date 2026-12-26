@@ -46,7 +46,9 @@ pub struct Config {
     pub ai_encryption_key: Option<String>,
     /// Encrypts the passwords of mail accounts.
     pub mail_encryption_key: Option<String>,
-    /// Shared with the upload server and the scheduler.
+    /// Shared with whatever starts the scheduled jobs. Without one, the secret of the upload server counts.
+    pub cron_secret: Option<String>,
+    /// Shared with the upload server.
     pub upload_server_secret: Option<String>,
     pub upload_server_url: String,
     /// The largest file that the upload server accepts.
@@ -117,6 +119,7 @@ impl Config {
             ai_encryption_key: optional("AI_ENCRYPTION_KEY")?,
             mail_encryption_key: optional("MAIL_ENCRYPTION_KEY")?,
             spotify: provider("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", &[])?,
+            cron_secret: optional("CRON_SECRET")?,
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
             upload_server_url: optional("UPLOAD_SERVER_URL")?.unwrap_or_default(),
             max_upload_bytes: optional("MAX_UPLOAD_SIZE_BYTES")?.unwrap_or(DEFAULT_MAX_UPLOAD_BYTES),

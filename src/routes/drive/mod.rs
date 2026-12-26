@@ -12,6 +12,8 @@ use axum::{
 
 use crate::AppState;
 
+pub use lifecycle::JOBS;
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/assets", get(assets::list).post(uploads::upload))

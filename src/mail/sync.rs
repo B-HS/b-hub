@@ -13,7 +13,7 @@ use super::{
     text,
 };
 use crate::{
-    error::{AppError, Result},
+    error::{AppError, Result, retry_locked},
     time::Timestamp,
 };
 
@@ -27,6 +27,8 @@ const MAX_FILENAME_CHARS: usize = 255;
 const MAX_MIME_TYPE_CHARS: usize = 100;
 const MAX_CONTENT_ID_CHARS: usize = 255;
 const MAX_ERROR_CHARS: usize = 2000;
+/// Everybody else who needs the account waits until these are stored.
+const STORED_AT_ONCE: usize = 50;
 /// The state of a session that waits for the next request.
 const PAUSED: &str = "paused";
 /// Databases refuse statements that are too large.
@@ -420,34 +422,38 @@ impl Mail {
 
     async fn lock(&self, account_id: i32) -> sqlx::Result<bool> {
         let now = Timestamp::now();
-        let locked = sqlx::query!(
-            "
-            UPDATE mail_accounts
-            SET last_sync_status = 'running', last_sync_at = ?, updated_at = ?
-            WHERE id = ? AND (last_sync_status IS NULL OR last_sync_status <> 'running' OR last_sync_at IS NULL OR last_sync_at < ?)
-            ",
-            now,
-            now,
-            account_id,
-            now - chrono::TimeDelta::minutes(LOCK_LIFETIME_MINUTES)
-        )
-        .execute(&self.database)
-        .await?;
-        Ok(locked.rows_affected() > 0)
+        let lock = || {
+            sqlx::query!(
+                "
+                UPDATE mail_accounts
+                SET last_sync_status = 'running', last_sync_at = ?, updated_at = ?
+                WHERE id = ? AND (last_sync_status IS NULL OR last_sync_status <> 'running' OR last_sync_at IS NULL OR last_sync_at < ?)
+                ",
+                now,
+                now,
+                account_id,
+                now - chrono::TimeDelta::minutes(LOCK_LIFETIME_MINUTES)
+            )
+            .execute(&self.database)
+        };
+        Ok(retry_locked(lock).await?.rows_affected() > 0)
     }
 
+    /// Others keep the account from being changed while they store its messages. An account that stays locked is not synchronized for
+    /// minutes, so this tries again.
     async fn unlock(&self, account_id: i32, status: &str) -> sqlx::Result<()> {
         let now = Timestamp::now();
-        sqlx::query!(
-            "UPDATE mail_accounts SET last_sync_status = ?, last_sync_at = ?, updated_at = ? WHERE id = ?",
-            status,
-            now,
-            now,
-            account_id
-        )
-        .execute(&self.database)
-        .await?;
-        Ok(())
+        let unlock = || {
+            sqlx::query!(
+                "UPDATE mail_accounts SET last_sync_status = ?, last_sync_at = ?, updated_at = ? WHERE id = ?",
+                status,
+                now,
+                now,
+                account_id
+            )
+            .execute(&self.database)
+        };
+        retry_locked(unlock).await.map(drop)
     }
 
     async fn start_log(&self, request: &SyncRequest) -> sqlx::Result<i32> {
@@ -608,8 +614,18 @@ impl Mail {
         session: &Session,
         batch: super::remote::Batch,
     ) -> Result<HistoricalSync, MailboxError> {
+        // A synchronization of the account waits while messages are stored, but not for long. So all of them but the last are stored apart.
+        let last = batch.messages.len().saturating_sub(1) / STORED_AT_ONCE * STORED_AT_ONCE;
+        let (earlier, last) = batch.messages.split_at(last);
+        let mut synced = 0;
+        for messages in earlier.chunks(STORED_AT_ONCE) {
+            let mut transaction = self.begin_storing(account_id, access).await?;
+            synced += store_messages(&mut transaction, account_id, folder_id, identity(access), messages).await?;
+            recount(&mut transaction, &[folder_id]).await?;
+            transaction.commit().await?;
+        }
         let mut transaction = self.begin_storing(account_id, access).await?;
-        let synced = store_messages(&mut transaction, account_id, folder_id, identity(access), &batch.messages).await?;
+        synced += store_messages(&mut transaction, account_id, folder_id, identity(access), last).await?;
         let synced_so_far = session.synced_count.saturating_add(count(synced));
         let total_estimate = batch.total_estimate.or(session.total_estimate);
         let has_more = batch.cursor.is_some();
@@ -945,8 +961,100 @@ async fn relocate_messages(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use tokio::time::sleep;
+
     use super::*;
-    use crate::mail::remote::MessageState;
+    use crate::{
+        mail::{
+            remote::{Batch, MessageState},
+            server::{Endpoint, MailServer},
+        },
+        testing::TestServer,
+    };
+
+    fn message(uid: u32, text: String) -> RemoteMessage {
+        let state = MessageState {
+            uid,
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            received_at: None,
+        };
+        RemoteMessage {
+            text: Some(text),
+            ..RemoteMessage::parse(b"Subject: a\r\n\r\n", state)
+        }
+    }
+
+    #[tokio::test]
+    async fn unlocks_an_account_that_is_in_use_for_longer_than_a_lock_is_waited_for() {
+        let server = TestServer::start("mail_unlock").await;
+        let mail = &server.state.mail;
+        assert!(mail.lock(2).await.unwrap());
+        let mut other = server.database.begin().await.unwrap();
+        sqlx::query("SELECT id FROM mail_accounts WHERE id = 2 FOR SHARE")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let release = async {
+            sleep(Duration::from_secs(6)).await;
+            other.rollback().await.unwrap();
+        };
+        let (unlocked, ()) = tokio::join!(mail.unlock(2, "success"), release);
+        unlocked.unwrap();
+        assert!(mail.lock(2).await.unwrap());
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn stores_many_older_messages_a_few_at_a_time() {
+        const FOLDER: i32 = 900;
+        let server = TestServer::start("mail_history").await;
+        let folder = "INSERT INTO mail_folders (id, account_id, remote_folder_id, name, type) VALUES (900, 3, 'INBOX', 'INBOX', 'inbox')";
+        sqlx::query(folder).execute(&server.database).await.unwrap();
+        let endpoint = || Endpoint {
+            host: String::new(),
+            port: 0,
+            is_encrypted: false,
+        };
+        let access = Access::Server(MailServer {
+            email: String::new(),
+            username: String::new(),
+            password: String::new(),
+            imap: endpoint(),
+            smtp: endpoint(),
+            stored_credentials: None,
+        });
+        let mail = &server.state.mail;
+        for (uids, synced, synced_so_far, cursor) in [
+            (0..0, 0, 0, Some("0")),
+            (0..50, 50, 50, Some("1")),
+            (50..170, 120, 170, Some("2")),
+            // The last ones are there already, as after a request that broke off.
+            (100..201, 31, 201, None),
+        ] {
+            let session = mail.session(3).await.unwrap();
+            let session = mail.resume_session(3, FOLDER, session).await.unwrap();
+            let batch = Batch {
+                messages: uids.map(|uid| message(uid, String::new())).collect(),
+                cursor: cursor.map(str::to_owned),
+                total_estimate: None,
+            };
+            let stored = mail.store_history(&access, 3, FOLDER, &session, batch).await.unwrap();
+            assert_eq!((stored.synced, stored.synced_so_far), (synced, synced_so_far));
+            assert_eq!(stored.has_more, cursor.is_some());
+        }
+        let counts: (i64, i32) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM mail_messages WHERE folder_id = 900), message_count FROM mail_folders WHERE id = 900",
+        )
+        .fetch_one(&server.database)
+        .await
+        .unwrap();
+        assert_eq!(counts, (201, 201));
+        server.stop().await;
+    }
 
     #[test]
     fn gives_up_on_sessions_after_half_an_hour() {
@@ -982,19 +1090,7 @@ mod tests {
 
     #[test]
     fn splits_large_statements() {
-        let message = |size: usize| {
-            let state = MessageState {
-                uid: 1,
-                is_read: false,
-                is_starred: false,
-                is_draft: false,
-                received_at: None,
-            };
-            RemoteMessage {
-                text: Some("a".repeat(size)),
-                ..RemoteMessage::parse(b"Subject: a\r\n\r\n", state)
-            }
-        };
+        let message = |size: usize| message(1, "a".repeat(size));
         let messages = [message(1), message(MAX_STATEMENT_BYTES), message(1), message(1)];
         let groups = statements(&messages.iter().collect::<Vec<_>>());
         assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 2]);

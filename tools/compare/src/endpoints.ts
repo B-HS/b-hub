@@ -3,8 +3,13 @@ import { BLOG_ENDPOINTS } from './endpoints/blog'
 import { CALENDAR_ENDPOINTS } from './endpoints/calendar'
 import { DRIVE_ENDPOINTS } from './endpoints/drive'
 import { EXTRA_ENDPOINTS } from './endpoints/extra'
+import { IIDX_ENDPOINTS } from './endpoints/iidx'
+import { LAZY_ENDPOINTS } from './endpoints/lazy'
+import { LUCK_ENDPOINTS } from './endpoints/luck'
 import { MAIL_ENDPOINTS } from './endpoints/mail'
+import { RBMS_ENDPOINTS } from './endpoints/rbms'
 import { RESUME_ENDPOINTS } from './endpoints/resume'
+import { TRIP_ENDPOINTS } from './endpoints/trip'
 import type { HubEndpoint } from './endpoints/types'
 import { ROUTES_PATH } from './platform'
 
@@ -22,6 +27,11 @@ export const HUB_ENDPOINTS: HubEndpoint[] = [
     ...EXTRA_ENDPOINTS,
     ...MAIL_ENDPOINTS,
     ...RESUME_ENDPOINTS,
+    ...LUCK_ENDPOINTS,
+    ...LAZY_ENDPOINTS,
+    ...IIDX_ENDPOINTS,
+    ...TRIP_ENDPOINTS,
+    ...RBMS_ENDPOINTS,
 ]
 
 /** Turns the pattern of a route into an address that it answers. */

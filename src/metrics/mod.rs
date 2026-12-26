@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use crate::{background::Background, storage::Storage};
 
-pub use archive::Archived;
 pub use device::Device;
 pub use log::{LogFilter, LogRecord, Point, Report, SeriesQuery};
 pub use token::{MetricsToken, NewMetricsToken, Scope, TokenSummary};

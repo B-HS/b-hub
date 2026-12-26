@@ -9,6 +9,7 @@ mod admin;
 mod config;
 mod cookie;
 mod error;
+mod expired;
 mod limiter;
 mod oauth;
 mod origin;
@@ -25,6 +26,7 @@ use sqlx::MySqlPool;
 
 pub use config::{AuthConfig, ProviderCredentials};
 pub use error::AuthError;
+pub use expired::{count_expired, delete_expired};
 pub use oauth::{SignIn, SignInRequest};
 pub use provider::ProviderId;
 pub use router::router;

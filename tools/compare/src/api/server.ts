@@ -34,6 +34,9 @@ const ADD_SESSIONS = `
         ('compare-session-operator', '${ACTOR_SESSION_TOKEN.operator}', 'compare-user-operator', '2036-01-01', '2026-01-05', '2026-01-05');
 `
 
+/** The applications are off in the beginning. */
+const SWITCH_ON = "UPDATE domain_switch SET mode = 'on';"
+
 export type HubOptions = {
     /** Settings in addition to those that every test has. */
     environment?: Record<string, string>
@@ -56,7 +59,7 @@ export const startHub = async ({ environment = {}, upstream = [] }: HubOptions =
     const baseUrl = `http://127.0.0.1:${PORT}`
     if (await isServing(baseUrl)) throw new Error(`포트를 쓰는 서버가 있습니다. HUB_API_SLOT 을 바꾸세요: ${baseUrl}`)
     await createDatabase(run, MYSQL_PORT, DATABASE)
-    await run(`${ADD_ROLES}${ADD_SESSIONS}`, DATABASE)
+    await run(`${ADD_ROLES}${ADD_SESSIONS}${SWITCH_ON}`, DATABASE)
     await mkdir(CACHE_DIR, { recursive: true })
 
     const services = createUpstreamServerAt(UPSTREAM_PORT, upstream)

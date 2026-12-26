@@ -1,8 +1,8 @@
 use crate::services::Services;
 
 #[derive(Clone)]
-#[allow(dead_code, reason = "the routes that use these are not written yet")]
 pub struct Luck {
+    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
 }
 

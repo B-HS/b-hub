@@ -8,13 +8,17 @@
 
 | 자리 | 내용 |
 | --- | --- |
-| `src/<앱>/mod.rs` | 앱의 구조체. `new` 가 `Services` 와 설정을 받는다. 처음 필드를 쓸 때 `allow(dead_code)` 를 지운다 |
+| `src/<앱>/mod.rs` | 앱의 구조체. `new` 가 `Services` 와 설정을 받는다. 필드를 처음 쓸 때 그 필드 위의 `allow(dead_code)` 를 지운다 |
 | `src/<앱>/config.rs` | 설정. `crate::config` 의 `optional`, `required`, `provider` 로 읽는다. luck 은 설정이 없다 |
 | `src/<앱>/error.rs` | `answer`. hub 가 찾은 실패를 앱의 코드와 문구로 바꾼다. luck 은 hub 의 것을 그대로 쓴다 |
 | `src/routes/<앱>/mod.rs` | 주소. `/api/<앱>` 아래에 붙는다. 없는 주소와 틀린 메서드에 앱의 모양으로 답한다 |
+| `src/routes/<앱>/mod.rs` 의 `IS_COMPLETE` | 주소를 모두 만들었는지. `false` 면 스위치를 켤 수 없다(4절) |
+| `src/routes/<앱>/mod.rs` 의 `JOBS` | 정기 작업. `deploy/crontab` 에 시각도 적는다. 규칙은 `jobs.md` 에 있다 |
 | `database/migrations/..._<앱>_create.sql` | 앱의 표. 규칙은 `database.md` 에 있다 |
+| `tools/compare/src/endpoints/<앱>.ts` | 앱의 주소와 권한, 남의 것을 부르는 요청. 적지 않으면 `bun run api` 가 실패한다(8절) |
 
 - 핸들러는 `State<Rbms>` 처럼 자기 구조체를 받는다. `State<MySqlPool>` 은 hub 의 풀이므로 쓰지 않는다.
+- 핸들러는 `crate::error::Result` 와 hub 의 추출기(`ValidJson`, `ValidQuery`, `Id`)를 그대로 써도 된다. 거기서 나온 `AppError` 는 `isolate` 가 앱의 `answer` 로 바꿔 답한다. 그래서 앱의 코드와 문구로 나가고 `fields` 는 빠진다. 앱에만 있는 실패는 앱의 오류 형식으로 만든다. axum 의 추출기를 바로 쓰면(`Path`, `Json`) 거절이 평문이라 바뀌지 않는다.
 - `Services` 에는 앱의 접속 풀, `Background`, `Outbound`, `Logs` 가 있다. 다른 것이 필요하면 `src/services.rs` 에 더한다. 여러 앱이 함께 고치는 파일이므로 한 사람이 모아서 한다.
 - 설정은 모두 선택으로 둔다. 값이 없으면 그 기능만 503 `SERVICE_NOT_CONFIGURED` 를 준다. 형식이 틀리면 `from_env` 가 오류를 돌려주고, hub 는 이름만 기록한 뒤 그 앱만 503 으로 두고 시작한다. 새 값은 `.env.example` 에도 적고, 시험 서버에서 비워야 하는 값인지 함께 적는다.
 - hub 의 CORS, 출처 확인, 세션 쿠키로 정하는 캐시 규칙은 앱에 적용되지 않는다. 출처 확인은 앱의 라우터가 한다. 앱의 답은 따로 정하지 않으면 모두 `private, no-store` 다.
@@ -23,9 +27,9 @@
 
 ## 2. 의존
 
-앱은 다른 앱과 hub 의 도메인 모듈을 쓰지 않는다. 함께 쓸 것은 공용 모듈로 올리고 `src/domain.rs` 시험의 `SHARED` 에 이름을 더한다. 앱의 SQL 은 `<앱>_` 로 시작하는 표만 읽고 쓰고, 외래 키도 그 안에서만 만든다. hub 의 코드도 앱의 모듈을 쓰지 않는다. 앱을 모으는 곳은 `lib.rs`, `config.rs`, `state.rs`, `routes/mod.rs` 넷이다.
+앱은 다른 앱과 hub 의 도메인 모듈을 쓰지 않는다. 함께 쓸 것은 공용 모듈로 올리고 `src/domain.rs` 시험의 `SHARED` 에 이름을 더한다. 앱의 SQL 은 `<앱>_` 로 시작하는 표만 읽고 쓰고, 외래 키도 그 안에서만 만든다. hub 의 사용자 `user` 만 예외다. 읽고 외래 키로 가리킬 수 있지만 고치지 않는다. hub 의 코드도 앱의 모듈을 쓰지 않는다. 앱을 모으는 곳은 `lib.rs`, `config.rs`, `state.rs`, `routes/mod.rs` 넷이다.
 
-`cargo test domain` 이 파일을 글자로 읽어 확인한다. `FROM`, `JOIN`, `INTO`, `UPDATE`, `TABLE` 바로 뒤의 표와, 다른 앱의 접두사로 시작하는 표 이름을 찾는다. 이름을 조각내 만든 SQL 과 `FROM a, user` 처럼 쉼표 뒤에 온 hub 의 표는 찾지 못한다.
+`cargo test domain` 이 파일을 글자로 읽어 확인한다. `FROM`, `JOIN`, `INTO`, `UPDATE`, `TABLE` 바로 뒤의 표와, 다른 앱의 접두사로 시작하는 표 이름을 찾는다. `user` 는 바꾸는 문장(`INTO`, `UPDATE`, `DELETE`, `TABLE`, `SET user.`)에서만 잡고, 시험 코드는 넘긴다. 이름을 조각내 만든 SQL 과 `FROM a, user` 처럼 쉼표 뒤에 온 hub 의 표는 찾지 못한다.
 
 ## 3. 이름과 기록
 
@@ -57,6 +61,7 @@
 | `off` | 모두 503 |
 
 - 다섯 앱은 처음에 모두 `off` 다. 주소가 덜 만들어진 앱이 404 를 주면 배포된 게임이 기록을 거절된 것으로 저장하기 때문이다.
+- 같은 이유로 `IS_COMPLETE` 가 `false` 인 앱은 DB 의 값과 관계없이 503 이고, 명령으로도 켤 수 없다. 스위치는 DB 에 남으므로 켠 뒤에 주소가 없는 옛 이미지로 되돌려도 404 가 나가지 않는다. 앱의 브랜치에서 주소를 만들기 시작할 때 `true` 로 바꾼다. 주소가 빠진 채로 합칠 때는 `false` 로 되돌린다. `cargo test` 는 이 값을 보지 않는다.
 - 답은 늘 503 이고 앱의 오류 모양과 `Retry-After: 60` 이다. `log_events` 와 Discord 에는 남기지 않는다.
 - 서버는 5초마다 한 번까지만 읽으므로 바꾼 뒤 5초 안에 적용된다. DB 를 읽지 못하면 마지막에 읽은 상태를 쓴다. 시작한 뒤 한 번도 읽지 못했으면 503 이다.
 - DB 가 문제일 때는 환경변수 `HUB_DOMAINS_OFF=rbms,trip` 으로 끈다. DB 의 값보다 우선하고 서버를 다시 시작해야 적용된다.
@@ -89,3 +94,9 @@
 ## 8. 시험
 
 `src/testing.rs` 의 `TestServer` 가 시험마다 DB 와 서버를 따로 띄운다. 앱은 꺼진 채로 시작하므로 `server.switch("rbms", "on")` 을 먼저 부른다. 시험에서는 스위치를 저장해 두지 않고 요청마다 읽는다.
+
+- 앱의 설정을 넣으려면 `TestServer::start_configured(이름, |config| ...)` 로 띄운다.
+- 방식, hub 로그인, 머리글, 본문을 함께 보내려면 `request_with` 를 쓴다. 앱의 로그인은 머리글에 넣고 `Actor::Nobody` 를 준다.
+- `Answer` 의 `bytes` 는 받은 그대로이고 `body` 는 JSON 이다. JSON 이 아니거나 비었으면(204) `body` 가 null 이다.
+
+`tools/compare` 의 `bun run api` 는 다섯 앱을 켜고 시작한다. `src/endpoints/<앱>.ts` 의 항목마다 여섯 역할의 답, 다른 사이트에서 온 쓰기, 남의 것을 부르는 요청을 시험한다. hub 의 쿠키를 쓰지 않거나 자기 사이트의 Origin 만 받는 앱은 항목의 `visitors` 에 사이트의 주소(`origin`), 역할마다의 로그인 머리글(`createHeaders`), 세션을 넣는 함수(`restoreSessions`)를 준다. 쿠키가 아닌 머리글로 로그인하면 다른 사이트의 쓰기는 시험하지 않는다.

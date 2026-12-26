@@ -9,9 +9,10 @@ pub use config::RbmsConfig;
 pub use error::answer;
 
 #[derive(Clone)]
-#[allow(dead_code, reason = "the routes that use these are not written yet")]
 pub struct Rbms {
+    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
+    #[allow(dead_code, reason = "the routes that use this are not written yet")]
     config: Arc<RbmsConfig>,
 }
 
