@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     MAX_FILE_BYTES, Mail,
+    attachment::largest_size,
     mailbox::Access,
     message::Message,
     outgoing::{OutgoingFile, OutgoingMessage},
@@ -15,6 +16,7 @@ use super::{
 use crate::{
     error::{AppError, Result},
     extract::Reason,
+    storage,
 };
 
 #[derive(Deserialize, Validate)]
@@ -226,8 +228,9 @@ impl Mail {
         let shown = original.body_html.as_deref().map_or_default(text::referenced_content_ids);
         let mut files = Vec::with_capacity(original.attachments.len() + uploads.len());
         for attachment in &original.attachments {
-            if total_bytes > MAX_FILE_BYTES {
-                break;
+            // There is no room for more than that at once, so waiting for it would not help.
+            if total_bytes > MAX_FILE_BYTES || total_bytes + largest_size(attachment) > storage::ROOM {
+                return Err(AppError::MailUploadTooLarge);
             }
             let file = self.load_attachment(user_id, &original, attachment).await?;
             total_bytes += file.content.len();

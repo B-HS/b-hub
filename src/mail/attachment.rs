@@ -1,7 +1,7 @@
 use axum::body::Bytes;
 
 use super::{
-    Mail, folder,
+    MAX_FILE_BYTES, Mail, folder,
     mailbox::{Mailbox, MailboxError},
     message::{Attachment, Message},
     remote::{RemoteAttachment, RemoteFile},
@@ -36,6 +36,12 @@ fn find_again<'a>(files: &'a [RemoteAttachment], wanted: &Attachment) -> Option<
             [only] => Some(only),
             _ => None,
         })
+}
+
+/// How much room a file can take. Some mail servers only tell how long it is while it is encoded. Larger ones are not accepted.
+pub(super) fn largest_size(file: &Attachment) -> usize {
+    let size = file.size_bytes.and_then(|size| usize::try_from(size).ok());
+    size.map_or(MAX_FILE_BYTES, |size| size.min(MAX_FILE_BYTES))
 }
 
 async fn fetch(mailbox: &mut Mailbox<'_>, folder_id: &str, message_id: &str, wanted: &Attachment) -> Result<RemoteFile, MailboxError> {
@@ -87,13 +93,15 @@ impl Mail {
         if folder::is_local(&remote_folder_id) {
             return Err(AppError::MailAttachmentNotFound);
         }
+        // Whatever the mail server sends is in memory more than once until it is decoded.
+        let place = self.storage.room_for(largest_size(attachment)).await?;
         let access = self.access(account_id, user_id).await?;
         let failed = |error: MailboxError| AppError::MailAttachmentDownloadFailed(text::without_hosts(&error.to_string()));
         let mut mailbox = access.open().await.map_err(failed)?;
         let file = fetch(&mut mailbox, &remote_folder_id, &message.summary.remote_message_id, attachment).await;
         mailbox.close().await;
         let file = file.map_err(failed)?;
-        let download = download(file.content, file.filename, file.mime_type);
+        let download = download(place.hold(file.content), file.filename, file.mime_type);
         self.keep_copy(message.summary.id, attachment.id, &download);
         Ok(download)
     }

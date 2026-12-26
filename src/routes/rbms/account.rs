@@ -288,6 +288,32 @@ mod tests {
         server.stop().await;
     }
 
+    /// The original server keeps the name for whoever plays without an account. The pages tell from the details that it is the id.
+    #[tokio::test]
+    async fn nobody_can_be_called_guest() {
+        let server = GameServer::start("rbms_reserved_id").await;
+        for (id, client) in [("guest", "203.0.113.1"), ("Guest", "203.0.113.2")] {
+            let body = registration(id, "guest@example.com");
+            for request in [
+                Request::post("/auth/register").json(body.clone()),
+                Request::post("/fe/auth/register").on_page().json(body.clone()),
+                Request::post("/fe/account").session("hub-other").on_page().json(body),
+            ] {
+                let answer = server.send(&request.of_client(client)).await;
+                let expected = json!({
+                    "success": false,
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "요청 형식이 올바르지 않습니다.",
+                        "details": { "field": "id", "reason": "invalid_format" },
+                    },
+                });
+                assert_eq!((answer.status, answer.body), (400, expected), "{id}");
+            }
+        }
+        server.stop().await;
+    }
+
     #[tokio::test]
     async fn accounts_of_the_original_sign_in_with_their_password() {
         let server = GameServer::start("rbms_sign_in").await;
