@@ -1,0 +1,21 @@
+{
+    "origin": {"revision":"df64040","file":"src/entities/iidx-rank/catalog/chart-title.ts"},
+    "cases": [
+        {"input":"Plain Title","output":"PLAINTITLE\u0000A"},
+        {"input":"  spaces　and more  ","output":"SPACESANDMORE\u0000A"},
+        {"input":"ＦＵＬＬ　ＷＩＤＴＨ","output":"FULLWIDTH\u0000A"},
+        {"input":"ﾊﾝｶｸ ﾀﾞｸﾃﾝ","output":"ハンカクダクテン\u0000A"},
+        {"input":"が と が","output":"がとが\u0000A"},
+        {"input":"wave〜～∼~","output":"WAVE~~~~\u0000A"},
+        {"input":"Übertreffen café","output":"UBERTREFFENCAFE\u0000A"},
+        {"input":"café","output":"CAFE\u0000A"},
+        {"input":"☆star★ ♪","output":"STAR\u0000A"},
+        {"input":"Æther ÆTHER ß","output":"ÆTHERÆTHERSS\u0000A"},
+        {"input":"①②③ ㍿","output":"123株式会社\u0000A"},
+        {"input":"火影","output":"焱影\u0000A"},
+        {"input":"焱影","output":"焱影\u0000A"},
+        {"input":"한글 제목","output":"한글제목\u0000A"},
+        {"input":"İstanbul ı","output":"ISTANBULI\u0000A"},
+        {"input":"","output":"\u0000A"}
+    ]
+}
