@@ -20,16 +20,45 @@ defaults:
         shell: bash
 
 jobs:
-    check:
+    look:
+        # A commit that was pushed to another branch before, or together with this one, is checked there. Once is enough.
         if: github.ref == 'refs/heads/prod'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        permissions:
+            actions: read
+        outputs:
+            is-checked-elsewhere: ${{ steps.look.outputs.is-checked-elsewhere }}
+        steps:
+            - id: look
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  QUERY: head_sha=${{ github.sha }}&event=push&per_page=100
+              run: |
+                  # Two branches that are pushed together do not start at the same moment.
+                  for _ in 1 2 3 4; do
+                      count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?$QUERY" --jq '[.workflow_runs[] | select(.path == ".github/workflows/check.yml" and (.conclusion == null or .conclusion == "success"))] | length')
+                      [ "$count" = 0 ] || break
+                      sleep 5
+                  done
+                  echo "is-checked-elsewhere=$([ "$count" = 0 ] && echo false || echo true)" >> "$GITHUB_OUTPUT"
+
+    check:
+        needs: look
+        if: needs.look.outputs.is-checked-elsewhere != 'true'
+        permissions:
+            actions: read
+            contents: read
         uses: ./.github/workflows/check.yml
 
     deploy:
         # Building, signing and sending share one job, because handing the image to another one would make it public.
-        needs: check
+        # It builds while the check is still going on, and only signs and sends what has passed.
+        needs: look
         environment: prod
         permissions:
             contents: read
+            checks: read
             id-token: write
         runs-on: ubuntu-24.04
         timeout-minutes: 45
@@ -40,6 +69,18 @@ jobs:
             - uses: ./.github/actions/image
               with:
                   tag: hub:${{ github.sha }}
+            - name: Wait for the check of this commit
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  while true; do
+                      # The job has another name when this file has called it.
+                      states=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --jq '
+                          .check_runs[] | select(.app.slug == "github-actions" and (.name == "check" or .name == "check / check")) | .conclusion // "waiting"')
+                      grep -qx success <<< "$states" && exit 0
+                      grep -qx waiting <<< "$states" || { echo '::error::The check of this commit did not pass.'; exit 1; }
+                      sleep 10
+                  done
             - name: Sign the image
               # The version that checks the signature on the server.
               run: |

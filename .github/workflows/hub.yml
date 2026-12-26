@@ -17,6 +17,9 @@ defaults:
 
 jobs:
     check:
+        permissions:
+            actions: read
+            contents: read
         uses: ./.github/workflows/check.yml
 
     deploy:

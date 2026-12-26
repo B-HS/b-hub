@@ -10,15 +10,22 @@ runs:
     using: composite
     steps:
         # Building runs the code of every crate. In this container it reaches neither the credentials of the job nor the files
-        # that later steps run, and nothing that it starts outlives it. Nothing comes from a cache that other jobs write to.
+        # that later steps run, and nothing that it starts outlives it. The cache of the dependencies has a name of its own, and only
+        # comes from the same branch or the default one.
+        - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          with:
+              prefix-key: release
+              key: ${{ hashFiles('.github/actions/image/action.yml') }}
+              cache-bin: false
         - shell: bash
           run: |
               docker compose up -d --wait mysql
-              mkdir -p target
+              mkdir -p target "$HOME/.cargo/registry"
               docker run --rm --network "container:$(docker compose ps -q mysql)" --user "$(id -u):$(id -g)" \
                   --cap-drop ALL --security-opt no-new-privileges \
                   --env DATABASE_URL=mysql://root:compare@127.0.0.1:3306/hub_schema \
                   --volume "$PWD:/source:ro" --volume "$PWD/target:/source/target" --workdir /source \
+                  --volume "$HOME/.cargo/registry:/usr/local/cargo/registry" \
                   rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 \
                   cargo build --release --locked
               docker compose down
