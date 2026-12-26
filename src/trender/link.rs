@@ -227,7 +227,8 @@ mod tests {
         link_previous_users(server.database.clone(), answers.as_ref(), &mut output)
             .await
             .unwrap();
-        String::from_utf8(output).unwrap()
+        let database = server.database_url.path().trim_start_matches('/');
+        String::from_utf8(output).unwrap().replace(database, "cargo_test")
     }
 
     async fn marks(server: &TestServer, actor: Actor) -> Value {
@@ -246,7 +247,7 @@ mod tests {
         let before = stored(&server).await;
         let shown = answer(&server, "1\nUSER@example\n1\ny\n\n").await;
         let expected = "\
-DB: cargo_test_link_dialog
+DB: cargo_test
 
 이전 사용자 2명
 1. legacy-sample-a: 기사 북마크 2, 리포트 북마크 2, 읽음 2, 대상 없음 1. 연결 안 됨
@@ -628,10 +629,7 @@ legacy-sample-a 의 기록을 일반 사용자 us***@example.test (compare-) 에
             .execute(&server.database)
             .await
             .unwrap();
-        assert_eq!(
-            answer(&server, "1\n").await,
-            "DB: cargo_test_link_nobody\n\n연결할 이전 사용자가 없습니다.\n"
-        );
+        assert_eq!(answer(&server, "1\n").await, "DB: cargo_test\n\n연결할 이전 사용자가 없습니다.\n");
         server.stop().await;
     }
 }
