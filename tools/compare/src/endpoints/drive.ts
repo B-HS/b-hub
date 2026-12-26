@@ -29,6 +29,8 @@ export const DRIVE_ENDPOINTS: HubEndpoint[] = [
         access: 'login',
         foreign: { path: '/api/drive/items/visibility', json: { assetIds: [6], isPublic: true }, status: 200 },
     },
+    // A ticket in the form proves that a file may be sent. Whoever sends none hears that it is missing.
+    { method: 'POST', path: '/upload', access: 'public' },
     { method: 'GET', path: '/api/drive/lifecycle/clean-uploads', access: 'key' },
     { method: 'POST', path: '/api/drive/lifecycle/clean-uploads', access: 'key' },
     { method: 'GET', path: '/api/drive/admin/assets', access: ['admin'] },

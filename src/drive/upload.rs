@@ -1,10 +1,8 @@
 use base64::{Engine, prelude::BASE64_STANDARD};
 use garde::Validate;
-use image::{ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, QueryBuilder};
-use std::io::Cursor;
 use uuid::Uuid;
 
 use super::{
@@ -17,12 +15,11 @@ use super::{
 };
 use crate::{
     error::{AppError, ExistingFile, Result, is_duplicate},
-    filename, image_type,
+    filename, image_type, picture,
     time::Timestamp,
     token,
 };
 
-const THUMBNAIL_SIZE: u32 = 100;
 const BLOCKED_MIME_TYPES: [&str; 11] = [
     "application/x-msdownload",
     "application/x-executable",
@@ -77,17 +74,27 @@ pub struct StartedUpload {
 }
 
 /// Where the upload server stored a file. An empty list of tiers means that it could not.
-#[derive(Default, Deserialize, Validate)]
+#[derive(Clone, Default, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", default)]
 #[garde(allow_unvalidated)]
 pub struct CompletedUpload {
     pub upload_token: Option<String>,
-    file_hash: Option<String>,
-    storage_tiers: Option<String>,
-    gdrive_file_id: Option<String>,
-    local_path: Option<String>,
-    thumbnail_base64: Option<String>,
-    size_bytes: Option<i64>,
+    pub(super) file_hash: Option<String>,
+    pub(super) storage_tiers: Option<String>,
+    pub(super) gdrive_file_id: Option<String>,
+    pub(super) local_path: Option<String>,
+    pub(super) thumbnail_base64: Option<String>,
+    pub(super) size_bytes: Option<i64>,
+}
+
+impl CompletedUpload {
+    /// An upload of which nothing was stored.
+    pub(super) fn of_nothing(token: &str) -> Self {
+        Self {
+            upload_token: Some(token.to_owned()),
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -113,14 +120,14 @@ pub struct UploadedFile {
 }
 
 /// An upload that has not finished.
-struct PendingUpload {
-    id: i32,
-    token: String,
+pub(super) struct PendingUpload {
+    pub id: i32,
+    pub token: String,
     user_id: String,
-    s3_key: String,
-    mime_type: String,
-    size_bytes: i64,
-    status: UploadStatus,
+    pub s3_key: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub status: UploadStatus,
 }
 
 /// A file with the same content as one that is about to be stored.
@@ -162,18 +169,6 @@ fn check_type(name: &str, mime_type: &str) -> Result<()> {
         return Err(AppError::DriveInvalidMimeType);
     }
     Ok(())
-}
-
-/// Shrinks an image to a small preview. Files that are no readable images have none.
-fn thumbnail(content: &[u8]) -> Option<Vec<u8>> {
-    let image = ImageReader::new(Cursor::new(content)).with_guessed_format().ok()?.decode().ok()?;
-    let mut preview = Cursor::new(Vec::new());
-    image
-        .thumbnail(THUMBNAIL_SIZE, THUMBNAIL_SIZE)
-        .to_rgba8()
-        .write_to(&mut preview, ImageFormat::WebP)
-        .ok()?;
-    Some(preview.into_inner())
 }
 
 /// Creates a key that nobody can guess.
@@ -390,7 +385,9 @@ impl Drive {
 
         let preview = if mime_type.starts_with("image/") {
             let content = content.clone();
-            tokio::task::spawn_blocking(move || thumbnail(&content)).await.unwrap_or_default()
+            tokio::task::spawn_blocking(move || picture::preview(&content).ok())
+                .await
+                .unwrap_or_default()
         } else {
             None
         };
@@ -510,7 +507,7 @@ impl Drive {
         Ok(())
     }
 
-    async fn pending_upload(&self, id: i32, token: &str) -> Result<PendingUpload> {
+    pub(super) async fn pending_upload(&self, id: i32, token: &str) -> Result<PendingUpload> {
         let row = sqlx::query!(
             r#"
             SELECT user_id, s3_key, mime_type, size_bytes, upload_token, upload_status AS "status: UploadStatus"
@@ -599,14 +596,5 @@ mod tests {
         }
         assert!(check_type("보고서.pdf", "application/pdf").is_ok());
         assert!(check_type("a.b.svg", "image/svg+xml").is_ok());
-    }
-
-    #[test]
-    fn shrinks_images() {
-        let mut png = Cursor::new(Vec::new());
-        image::RgbaImage::new(300, 150).write_to(&mut png, ImageFormat::Png).unwrap();
-        let preview = image::load_from_memory(&thumbnail(png.get_ref()).unwrap()).unwrap();
-        assert_eq!((preview.width(), preview.height()), (100, 50));
-        assert_eq!(thumbnail(b"no image"), None);
     }
 }

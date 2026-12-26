@@ -26,7 +26,7 @@ pub use post::{
 };
 pub use site::{EditableSettings, SiteLinkReplacement, SiteLinks, SiteProfileReplacement, SiteSettings, SiteTool, trimmed};
 pub use tool::{Direction, ToolContent, ToolRow};
-pub use upload_token::{UploadToken, UploadTokens, image_key};
+pub use upload_token::{ExpectedImages, UploadToken, UploadTokens, image_key};
 
 const MAX_COVERS: u64 = 20;
 const COVER_LIFETIME: Duration = Duration::from_hours(1);

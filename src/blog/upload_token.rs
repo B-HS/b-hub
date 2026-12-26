@@ -1,9 +1,13 @@
-use std::time::Duration;
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 use sha2::Sha256;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::{
@@ -21,6 +25,35 @@ pub struct UploadToken {
     s3_key: String,
     upload_token: String,
     expires_at: i64,
+}
+
+/// Tells whether an image may be on its way. Whoever sends one proves only at the end of the request that they may, so nothing large
+/// is read while nobody has a token. Tokens from before this server started may still be around, so that counts as the first one.
+pub struct ExpectedImages {
+    last_token_at: Mutex<Instant>,
+}
+
+impl Default for ExpectedImages {
+    fn default() -> Self {
+        Self {
+            last_token_at: Mutex::new(Instant::now()),
+        }
+    }
+}
+
+impl ExpectedImages {
+    fn last_token_at(&self) -> MutexGuard<'_, Instant> {
+        self.last_token_at.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes that somebody got a token.
+    pub fn expect_one(&self) {
+        *self.last_token_at() = Instant::now();
+    }
+
+    pub fn is_expected(&self) -> bool {
+        self.last_token_at().elapsed() <= LIFETIME
+    }
 }
 
 /// Creates and checks the tokens that this server and the upload server agree on.
@@ -93,6 +126,16 @@ mod tests {
                 .is_err()
         );
         assert!(UploadTokens::new(None).is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expects_images_as_long_as_a_token_is_good() {
+        let expected = ExpectedImages::default();
+        assert!(expected.is_expected());
+        tokio::time::advance(LIFETIME + Duration::from_secs(1)).await;
+        assert!(!expected.is_expected());
+        expected.expect_one();
+        assert!(expected.is_expected());
     }
 
     #[test]
