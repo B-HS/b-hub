@@ -16,6 +16,7 @@ mod provider;
 mod random;
 mod router;
 mod session;
+mod sso;
 mod tokens;
 mod user;
 
@@ -24,12 +25,15 @@ use std::sync::Arc;
 use sqlx::MySqlPool;
 
 pub use config::{AuthConfig, ProviderCredentials};
+pub use cookie::HostCookie;
 pub use error::AuthError;
 pub use oauth::{SignIn, SignInRequest};
 pub use origin::is_separate_site;
-pub use provider::ProviderId;
+pub use provider::{ProviderId, merged_scopes};
 pub use router::router;
-pub use session::{Session, SessionWithUser};
+pub use router::set_cookies;
+pub use session::{Lookup, SESSION_LIFETIME, SESSION_LIFETIME_DELTA, SESSION_UPDATE_AGE, Session, SessionWithUser};
+pub use sso::{Departure, HandedOver, Return, STATE_MISMATCH, SsoFailure, redirect, with_error};
 pub use user::User;
 
 use crate::outbound::Outbound;
@@ -52,7 +56,17 @@ impl Auth {
             limiter: Arc::default(),
         }
     }
+
+    /// The same as before, except for what is done before a user is deleted.
+    #[cfg(test)]
+    pub fn with_cleanups(self, user_cleanups: crate::user_cleanup::UserCleanups) -> Self {
+        let config = AuthConfig {
+            user_cleanups,
+            ..AuthConfig::clone(&self.config)
+        };
+        Self::new(config, self.pool, self.outbound)
+    }
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

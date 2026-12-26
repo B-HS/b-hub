@@ -32,12 +32,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         ["trender-link"] => Runtime::new()?.block_on(link_previous_users()),
         ["migrate"] => migrate(MigrationCommand::Apply),
         ["migrate", "--check"] => migrate(MigrationCommand::Check),
+        ["revoke-access", user_id] => revoke_access(user_id),
         ["domain"] => switch(None),
         ["domain", app, mode] => switch(Some((app, mode))),
         ["migrate", "--baseline", version] => migrate(MigrationCommand::Baseline(version.parse()?)),
-        _ => Err("the commands are migrate [--check | --baseline <version>], domain [<app> on|read_only|off] and trender-link; without one, the \
-                   server starts"
-            .into()),
+        _ => Err(
+            "the commands are migrate [--check | --baseline <version>], domain [<app> on|read_only|off], revoke-access <user id> and \
+                   trender-link; without one, the server starts"
+                .into(),
+        ),
     }
 }
 
@@ -51,6 +54,11 @@ fn migrate(command: MigrationCommand) -> Result<(), Box<dyn Error>> {
 fn switch(change: Option<(&str, &str)>) -> Result<(), Box<dyn Error>> {
     let database_url = hub::database_url()?;
     Runtime::new()?.block_on(hub::switch_app(&database_url, change, io::stdout().lock()))
+}
+
+fn revoke_access(user_id: &str) -> Result<(), Box<dyn Error>> {
+    let database_url = hub::database_url()?;
+    Runtime::new()?.block_on(hub::revoke_access(&database_url, user_id, io::stdout().lock()))
 }
 
 async fn link_previous_users() -> Result<(), Box<dyn Error>> {

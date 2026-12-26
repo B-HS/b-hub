@@ -30,11 +30,14 @@ use crate::{
     rbms::Rbms,
     resume::Resumes,
     services::Services,
+    site::Sites,
+    site_session::SiteSessions,
     spotify::Spotify,
     storage::Storage,
     switch::Switches,
     trender::Trender,
     trip::Trip,
+    user_cleanup::UserCleanups,
     weather::{Kma, WeatherKeys},
 };
 
@@ -61,6 +64,9 @@ pub struct AppState {
     pub switches: Switches,
     pub apps: Apps,
     pub auth: Auth,
+    pub sites: Sites,
+    pub site_sessions: SiteSessions,
+    pub user_cleanups: UserCleanups,
     pub logs: Logs,
     pub upload_server: Arc<UploadServer>,
     pub limits: Arc<RateLimits>,
@@ -168,8 +174,10 @@ impl AppState {
             outbound: outbound.clone(),
             logs: logs.clone(),
         };
+        let sites = Sites::new(&config.apps);
         let (apps, misconfigured) = Apps::new(config.apps, &app_databases, services);
         let switches = Switches::new(database.clone(), &config.domains_off, misconfigured);
+        let user_cleanups = UserCleanups::new(vec![Box::new(apps.iidx.clone()), Box::new(apps.trip.clone())]);
         let csrf = Csrf::new(&config.auth_secret);
         let auth_config = AuthConfig {
             base_url: config.base_url,
@@ -180,7 +188,10 @@ impl AppState {
             console: console.clone(),
             github: config.github,
             google: config.google,
+            sites: sites.clone(),
+            user_cleanups: user_cleanups.clone(),
         };
+        let auth = Auth::new(auth_config, database.clone(), outbound.clone());
         let uploads = UploadConfig {
             server_url: &config.upload_server_url,
             max_bytes: config.max_upload_bytes,
@@ -197,7 +208,10 @@ impl AppState {
             weather_keys: WeatherKeys::new(database.clone(), background.clone()),
             api_tokens: ApiTokens::new(database.clone()),
             resumes: Resumes::new(database.clone()),
-            auth: Auth::new(auth_config, database.clone(), outbound.clone()),
+            site_sessions: SiteSessions::new(database.clone(), auth.clone()),
+            auth,
+            sites,
+            user_cleanups,
             logs,
             ai,
             mail,

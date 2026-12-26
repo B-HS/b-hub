@@ -1,6 +1,6 @@
 # 앱을 hub 안에 두는 규칙
 
-작성: 2026-12-26. luck, lazy, iidx, trip, rbms 다섯 앱이 hub 하나에서 돈다. 한 앱의 문제가 다른 앱과 hub 에 번지지 않게 하는 규칙과, 앱을 만들 때 고치는 파일을 적는다. 지금은 다섯 앱 모두 자리만 있고 주소가 없다. 로그인은 정하지 않은 것이 있어 자리를 만들지 않았다.
+작성: 2026-12-26. luck, lazy, iidx, trip, rbms 다섯 앱이 hub 하나에서 돈다. 한 앱의 문제가 다른 앱과 hub 에 번지지 않게 하는 규칙과, 앱을 만들 때 고치는 파일을 적는다. 지금은 다섯 앱 모두 자리만 있고 주소가 없다. 로그인은 9절에 있다.
 
 ## 1. 고치는 파일
 
@@ -70,7 +70,8 @@
 | --- | --- |
 | `Shared` | CPU 수(적어도 2). 한 앱은 그보다 하나 적게 |
 | `Large` | 하나. `Shared` 의 자리도 하나 쓴다 |
-| `Password` | 둘. 한 앱은 하나. 다른 줄과 따로 센다 |
+| `Password` | 둘. 다른 줄과 따로 센다. **게임의 로그인과 가입만 쓴다** |
+| `Page` | 모든 앱을 합쳐 하나. `Password` 의 자리도 하나 쓴다. 웹에서 온 비밀번호는 로그인, 가입, 잇기, 바꾸기 모두 여기서 계산한다. 웹의 요청이 몰려도 게임이 로그인할 자리가 남는다 |
 
 3초 안에 차례가 오지 않으면 `Busy` 이고 `AppError` 로 바꾸면 503 과 `Retry-After: 3` 이다. DB 접속을 잡은 채 부르지 않는다.
 
@@ -89,3 +90,80 @@
 ## 8. 시험
 
 `src/testing.rs` 의 `TestServer` 가 시험마다 DB 와 서버를 따로 띄운다. 앱은 꺼진 채로 시작하므로 `server.switch("rbms", "on")` 을 먼저 부른다. 시험에서는 스위치를 저장해 두지 않고 요청마다 읽는다.
+
+## 9. 로그인
+
+GitHub 와 Google 로그인은 hub 하나로 한다. 앱은 제공자를 따로 두지 않는다. rbms 와 iidx 는 앱의 계정이 있어 그 비밀번호로도 웹에 들어온다. 앱의 프로필과 계정은 앱이 만든다.
+
+| 들어온 길 | `SignedIn` | `site_session` 의 행 | 관리자 |
+| --- | --- | --- | --- |
+| hub 의 GitHub 나 Google | `Hub(Visitor)` | `user_id`, `hub_session_id` | hub 의 역할대로 |
+| 앱의 비밀번호 | `Account(AccountSession)` | `account_id` | 될 수 없다. 이은 hub 사용자가 관리자여도 같다 |
+
+| 사이트 | 방문자를 알아보는 것 | 로그인하는 길 |
+| --- | --- | --- |
+| trip | hub 의 쿠키(`Domain=.gumyo.net`) | `/api/auth/start` → hub 의 `/api/auth/sso/trip` → 돌아갈 화면 |
+| iidx, rbms | `__Host-<앱>.session`. 표는 `site_session` | `/api/auth/start` → hub 의 `/api/auth/sso/<앱>` → `/api/auth/callback` |
+| lazy | 앱이 만드는 JWT | `Auth::depart` 와 `Auth::arrive` 를 자기 주소에서 부른다 |
+
+### 앱이 할 일
+
+1. 자기 구조체에 `SiteApp`(`src/site.rs`)을 구현한다. `welcome` 은 hub 로 들어온 사람에게 먼저 보여 줄 화면이 있으면 그 경로를 돌려준다. 가려던 곳은 콜백이 `next` 로 붙인다(`/connect?next=%2Fimport`). `show` 는 `get-session` 의 `user` 다. `None` 이면 비로그인으로 답한다. 역할은 `SignedIn::role_for` 로 정한다.
+2. 자기 라우터에 핸들러를 더한다. trip 은 `callback` 을 넣지 않는다. hub 의 `/api/auth/*` 를 통째로 넘기지 않는다.
+
+    ```rust
+    .route("/auth/start", get(site_auth::start::<Iidx>))
+    .route("/auth/callback", get(site_auth::callback::<Iidx>))
+    .route("/auth/get-session", get(site_auth::show_session::<Iidx>))
+    .route("/auth/sign-out", post(site_auth::sign_out::<Iidx>))
+    ```
+
+3. 핸들러는 `SiteVisitor<Iidx>` 로 방문자를 받는다. 쓰기 요청이면 Origin 을 먼저 보고, 관리자가 남으로 둘러보는 중이면 거절한다. 거절의 문구는 `SiteApp::refuse` 로 바꾼다.
+4. Origin 이 없는 쓰기를 받아야 하면(trip 의 Server Action) `ALLOWS_MISSING_ORIGIN` 을 켠다. 그 가운데 Origin 이 꼭 있어야 하는 주소(trip 의 올리기)는 `SiteAddress::is_origin_of(headers, false)` 로 한 번 더 본다. 추출기를 쓰지 않는 주소(비밀번호 로그인)도 이 함수로 직접 본다.
+5. 앱의 계정이 있으면 `AccountApp::account_of` 도 구현하고 핸들러는 `SiteAccount<Rbms>` 로 계정을 받는다. hub 로 들어왔으면 `user_id` 로, 비밀번호로 들어왔으면 계정의 id 로 찾는다. **이은 hub 사용자가 정지됐으면 `None` 을 돌려준다.** 앱마다 세션 표를 만들지 않는다. 자기 표를 두면 공용 핸들러가 그 쿠키를 지운다.
+    - `SiteVisitor` 는 비밀번호로 들어온 사람에게 비어 있다. 계정 잇기와 관리자 주소처럼 hub 의 사용자가 필요한 곳에 쓴다.
+    - 비밀번호가 맞으면 `SiteSessions::create_for_account` 가 쿠키를 돌려준다. 그 브라우저에 있던 앞의 로그인은 hub 의 것까지 끝낸다. 부르기 전에 Origin 을 직접 본다.
+    - 비밀번호를 바꾸거나 계정을 지우거나 관리자가 계정을 옮기는 트랜잭션에서 `end_all_of_account` 를 부른다. DB 는 계정이 지워진 것을 모른다. 지금 세션을 남기려면 `SiteAddress::session_hash` 를 넘긴다.
+6. 프로그램이 부르는 관리 주소는 `PermittedToken<resource::Rbms, action::Write>` 로 hub 의 API 토큰을 확인한다. 앱의 토큰은 다른 표에 있어 통하지 않는다.
+7. 사용자를 지우기 전에 할 일이 있으면 `UserCleanup::clean_up`(`src/user_cleanup.rs`)을 채운다. 같은 트랜잭션에서 돌고, 파일을 지우는 일처럼 커밋한 뒤에 할 것은 함수로 돌려준다. 새 앱은 `state.rs` 의 목록에 더한다.
+8. 앱이 토큰을 내주면 `src/revoke_access.rs` 의 목록에 지우는 문장을 더한다. 계정이 있는 앱은 이은 계정의 비밀번호 세션을 끊는 문장과 비밀번호를 비우는 문장도 더한다. 비밀번호 세션의 행에는 `user_id` 가 없으므로 계정과 이어서 지운다.
+
+    ```sql
+    DELETE site_session FROM site_session JOIN iidx_account ON iidx_account.id = site_session.account_id
+    WHERE site_session.site = 'iidx' AND iidx_account.user_id = ?
+    ```
+
+9. 비밀번호는 `src/password.rs` 로 확인한다. 웹에서 온 것은 `heavy::run` 의 `Page` 줄, 게임에서 온 것은 `Password` 줄에서 돌린다. 틀린 것만 세는 한도는 계산하기 전에 `RateLimiter::count` 로 세고 맞으면 `give_back` 으로 돌려준다.
+10. 주소가 다른 앱(lazy)도 `Auth::depart` 에 요청의 머리글을 그대로 넘긴다. 다른 사이트가 연 시작을 거기서 거른다.
+
+### 지키는 것
+
+- **코드.** 32바이트, 60초, 한 번이다. DB 에는 해시만 있다(`verification` 의 `sso:`). 다른 것을 확인하기 전에 먼저 지운다. 시작한 브라우저의 쿠키, 사이트, `challenge` 가 모두 맞아야 통과한다.
+- **코드를 만드는 근거는 `__Host-hub.session` 하나다.** hub 의 호스트에만 있는 쿠키다. 그래서 다른 사이트에서 이미 로그인한 사람도 처음 한 번은 제공자를 거친다.
+- **시작은 사이트의 화면이나 주소창에서만 한다.** `Sec-Fetch-Site` 가 `cross-site` 나 `same-site` 면 첫 화면으로 보낸다. 머리글이 없으면 시작한다.
+- **돌아갈 주소는 `<앱>_PUBLIC_URL` 로만 만든다.** 요청에서는 경로(`next`)만 받고 시작할 때와 돌아올 때 다시 확인한다. 한글과 문장 부호도 받는다. 인코딩한 길이가 1000자를 넘으면 첫 화면으로 간다. `next` 에 든 앞의 `error` 는 뺀다. Host 머리글은 보지 않는다.
+- **제공자에게는 누구인지만 묻는다.** 받은 토큰은 저장하지 않는다. 메일과 드라이브가 쓰는 넓은 권한의 토큰을 덮지 않게 하기 위해서다.
+- **hub 로 들어온 사이트의 세션은 hub 의 세션에 매달린다.** 어디에서 로그아웃하거나 정지되면 그 브라우저의 모든 사이트가 끝난다. 비밀번호로 들어온 세션은 그 사이트에서만 끝난다. 사이트에서 하루에 한 번 늘릴 때 hub 의 세션도 함께 늘린다. `get-session` 만 늘리고 `disableRefresh=true` 면 늘리지 않는다.
+- **브라우저 하나에 hub 의 세션은 하나다.** hub 의 쿠키가 있는 브라우저에서 다시 로그인하면 같은 사용자의 앞 세션에 딸린 사이트가 새 세션으로 옮겨 가고 앞 세션은 끝난다. 사이트로 가며 다른 사용자로 로그인하면 `__Host-hub.session` 의 앞 세션과 딸린 사이트가 끝난다.
+- 관리자가 남으로 둘러보다 trip 이나 hub 에서 로그아웃하면 본인의 세션도 끝난다.
+- `fresh=1` 로 시작하면 로그인돼 있어도 제공자를 다시 거친다. 최근에 로그인했는지는 `Visitor::signed_in_at` 으로 본다.
+- 끝난 세션은 매일의 정리에서 `site_session::delete_expired` 로 지운다. 비밀번호 세션은 따라 지워질 것이 없어 꼭 필요하다.
+- 실패하면 화면의 주소에 `error` 가 붙는다. trip 과 rbms 는 `/login`, iidx 는 시작한 화면이다.
+
+| `error` | 뜻 |
+| --- | --- |
+| `state_mismatch` | 시작한 브라우저가 아니거나 10분이 지났거나 쿠키를 받지 않는다. 제공자에서 돌아오는 주소를 두 번 연 때도 같다. 이미 로그인돼 있으면 iidx 와 rbms 는 첫 화면으로 간다 |
+| `invalid_code` | 이미 썼거나 60초가 지났거나 다른 사이트의 코드다 |
+| `cookies_blocked` | 제공자를 거쳤는데 hub 의 쿠키가 남지 않았다 |
+| `session_ended` | 그사이 로그아웃했거나 정지됐다 |
+| `provider_not_found`, `invalid_request` | 시작한 주소가 틀렸다 |
+| `impersonating` | 관리자가 남으로 둘러보는 세션이다 |
+| `account_not_linked`, `BANNED_USER`, `access_denied` 등 | hub 의 로그인이 준 것 그대로 |
+
+### 계정을 빼앗겼을 때
+
+```bash
+/hub revoke-access <hub 사용자 id>
+```
+
+모든 브라우저의 hub 와 hub 로 들어온 사이트의 로그인, hub 의 API 토큰을 한 번에 끊는다. 앱의 계정과 토큰은 앱이 만들어질 때 목록에 더한다. 로그인 수단은 지우지 않으므로 GitHub 와 Google 의 계정을 먼저 되찾는다.

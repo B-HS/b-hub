@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{ops::Not, time::Duration};
 
 use axum::http::{HeaderMap, HeaderValue};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
@@ -9,17 +9,21 @@ use url::Url;
 
 use super::{
     Auth, AuthConfig, AuthError, ProviderId,
-    provider::{AuthorizationRequest, Profile, Tokens},
+    provider::{AuthorizationRequest, Profile, Tokens, merged_scopes},
     random,
 };
 use crate::{
     access::Role,
     error::{is_duplicate, retry_locked},
+    site::{Site, SiteAddress},
     time::Timestamp,
 };
 
 const STATE_COOKIE: &str = "state";
 const STATE_COOKIE_LIFETIME: Duration = Duration::from_mins(5);
+/// Holds the state of a sign-in that began on the way to a site, and the name of the site.
+const HOST_STATE_COOKIE: &str = "hub.state";
+const HOST_STATE_COOKIE_LIFETIME: Duration = Duration::from_mins(10);
 const STATE_LIFETIME: TimeDelta = TimeDelta::minutes(10);
 const STATE_LENGTH: usize = 32;
 const CODE_VERIFIER_LENGTH: usize = 128;
@@ -62,6 +66,9 @@ struct State {
     new_user_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     link: Option<Link>,
+    /// Whether the user is on the way to a site. Such a sign-in only finds out who the user is.
+    #[serde(rename = "isHandover", default, skip_serializing_if = "Not::not")]
+    is_handover: bool,
     #[serde(rename = "expiresAt")]
     expires_at: i64,
 }
@@ -102,6 +109,7 @@ impl From<&'static str> for Failure {
 }
 
 struct Owner {
+    scope: Option<String>,
     account_id: String,
     user_id: String,
     is_email_verified: bool,
@@ -127,6 +135,23 @@ impl Auth {
             .check_redirect(request.error_callback_url.as_deref(), "errorCallbackURL")?;
         self.config
             .check_redirect(request.new_user_callback_url.as_deref(), "newUserCallbackURL")?;
+        self.visit_provider(request, link, None).await
+    }
+
+    /// Starts signing in on the way to a site. Both addresses are made here, so they need no check.
+    pub async fn begin_handover(&self, site: Site, provider: ProviderId, return_url: &Url, error_url: &Url) -> Result<SignIn, AuthError> {
+        let request = SignInRequest {
+            provider,
+            callback_url: Some(return_url.to_string()),
+            new_user_callback_url: None,
+            error_callback_url: Some(error_url.to_string()),
+            scopes: Vec::new(),
+            login_hint: None,
+        };
+        self.visit_provider(request, None, Some(site)).await
+    }
+
+    async fn visit_provider(&self, request: SignInRequest, link: Option<Link>, site: Option<Site>) -> Result<SignIn, AuthError> {
         let credentials = self.config.credentials(request.provider).ok_or(AuthError::ProviderNotFound)?;
 
         let expires_at = Timestamp::now() + STATE_LIFETIME;
@@ -137,6 +162,7 @@ impl Auth {
             error_url: request.error_callback_url,
             new_user_url: request.new_user_callback_url,
             link,
+            is_handover: site.is_some(),
             expires_at: expires_at.millis(),
         };
         sqlx::query!(
@@ -157,9 +183,16 @@ impl Auth {
                 redirect_uri: &self.redirect_uri(request.provider),
                 extra_scopes: &request.scopes,
                 login_hint: request.login_hint.as_deref(),
+                is_basic: site.is_some(),
             },
         );
-        let cookie = self.config.signed_cookie_header(STATE_COOKIE, &state, Some(STATE_COOKIE_LIFETIME));
+        let cookie = if let Some(site) = site {
+            let value = format!("{state}.{}", site.name());
+            self.config
+                .signed_host_cookie_header(HOST_STATE_COOKIE, &value, HOST_STATE_COOKIE_LIFETIME)
+        } else {
+            self.config.signed_cookie_header(STATE_COOKIE, &state, Some(STATE_COOKIE_LIFETIME))
+        };
         Ok(SignIn { url, cookie })
     }
 
@@ -169,21 +202,43 @@ impl Auth {
         let Some(state) = callback.state.as_deref() else {
             return Ok(Arrival::failed(&default_error_url, &"state_not_found".into(), Vec::new()));
         };
+        let handover = self.config.signed_host_cookie(headers, HOST_STATE_COOKIE);
+        let handover = handover.as_deref().and_then(|value| value.split_once('.'));
         let Some(data) = self.find_state(state).await? else {
-            return Ok(Arrival::failed(&default_error_url, &"state_mismatch".into(), Vec::new()));
+            // Whoever opens this address again still gets to the site, which knows whether they are signed in by now.
+            let site = handover
+                .filter(|(started, _)| *started == state)
+                .and_then(|(_, site)| site.parse().ok());
+            let site_url = site
+                .and_then(|site| self.config.sites.at(site))
+                .map(SiteAddress::handover_failure_page);
+            let error_url = site_url.map_or(default_error_url, |url| url.to_string());
+            return Ok(Arrival::failed(&error_url, &"state_mismatch".into(), Vec::new()));
         };
         let error_url = data.error_url.clone().unwrap_or(default_error_url);
-        if self.config.signed_cookie(headers, STATE_COOKIE).as_deref() != Some(state) {
+        let is_handover = data.is_handover;
+        let started = if is_handover {
+            handover.map(|(started, _)| started.to_owned())
+        } else {
+            self.config.signed_cookie(headers, STATE_COOKIE)
+        };
+        if started.as_deref() != Some(state) {
             return Ok(Arrival::failed(&error_url, &"state_mismatch".into(), Vec::new()));
         }
 
         sqlx::query!("DELETE FROM verification WHERE identifier = ?", state_identifier(state))
             .execute(&self.pool)
             .await?;
-        let mut cookies = vec![self.config.expired_cookie_header(STATE_COOKIE)];
+        // The state no longer counts. The browser keeps the one of a handover for a while, because it names the site.
+        let mut cookies = Vec::new();
+        if !is_handover {
+            cookies.push(self.config.expired_cookie_header(STATE_COOKIE));
+        }
         match self.complete(provider, callback, data, headers).await? {
             Ok((location, session_token)) => {
-                cookies.extend(session_token.map(|token| self.session_cookie(&token)));
+                if let Some(token) = session_token {
+                    cookies.extend(self.hand_over_session(headers, &token, is_handover).await?);
+                }
                 Ok(Arrival { location, cookies })
             }
             Err(failure) => Ok(Arrival::failed(&error_url, &failure, cookies)),
@@ -241,7 +296,9 @@ impl Auth {
                 .await?
                 .map(|()| (state.callback_url, None)));
         }
-        let (user_id, is_new) = match self.resolve_user(provider, &profile, &tokens).await? {
+        // Those of a handover allow less than the ones that the mail and the drive may have stored.
+        let tokens = (!state.is_handover).then_some(&tokens);
+        let (user_id, is_new) = match self.resolve_user(provider, &profile, tokens).await? {
             Ok(resolved) => resolved,
             Err(failure) => return Ok(Err(failure)),
         };
@@ -261,7 +318,7 @@ impl Auth {
         &self,
         provider: ProviderId,
         profile: &Profile,
-        tokens: &Tokens,
+        tokens: Option<&Tokens>,
     ) -> Result<Result<(String, bool), Failure>, AuthError> {
         let Some(email) = &profile.email else {
             return Ok(Err("email_not_found".into()));
@@ -291,19 +348,23 @@ impl Auth {
         email: &str,
         provider: ProviderId,
         profile: &Profile,
-        tokens: &Tokens,
+        tokens: Option<&Tokens>,
     ) -> Result<Option<String>, AuthError> {
         let Some(owner) = self.find_owner(provider, &profile.account_id).await? else {
             return Ok(None);
         };
-        self.update_tokens(&owner.account_id, tokens).await?;
+        if let Some(tokens) = tokens {
+            // The scopes only change when users link the account again. A handover leaves an account without any.
+            let first_scopes = tokens.scope.as_deref().filter(|_| owner.scope.is_none());
+            self.update_tokens(&owner.account_id, tokens, first_scopes).await?;
+        }
         if profile.is_email_verified && !owner.is_email_verified && owner.email == email {
             self.mark_email_verified(&owner.user_id).await?;
         }
         Ok(Some(owner.user_id))
     }
 
-    async fn create_user(&self, email: &str, provider: ProviderId, profile: &Profile, tokens: &Tokens) -> sqlx::Result<String> {
+    async fn create_user(&self, email: &str, provider: ProviderId, profile: &Profile, tokens: Option<&Tokens>) -> sqlx::Result<String> {
         let id = random::id();
         let mut transaction = self.pool.begin().await?;
         sqlx::query!(
@@ -317,6 +378,7 @@ impl Auth {
         )
         .execute(&mut *transaction)
         .await?;
+        let tokens = tokens.unwrap_or(&Tokens::NONE);
         insert_account(&mut *transaction, &id, provider, &profile.account_id, tokens).await?;
         transaction.commit().await?;
         Ok(id)
@@ -346,7 +408,12 @@ impl Auth {
         }
         match owner {
             Some(owner) if owner.user_id == link.user_id => {
-                self.update_tokens(&owner.account_id, tokens).await?;
+                let scopes = merged_scopes(
+                    owner.scope.as_deref().unwrap_or_default(),
+                    tokens.scope.as_deref().unwrap_or_default(),
+                );
+                let scopes = Some(scopes.as_str()).filter(|scopes| !scopes.is_empty());
+                self.update_tokens(&owner.account_id, tokens, scopes).await?;
                 Ok(Ok(()))
             }
             Some(_) => Ok(Err("account_already_linked_to_different_user".into())),
@@ -358,7 +425,7 @@ impl Auth {
     async fn find_owner(&self, provider: ProviderId, account_id: &str) -> Result<Option<Owner>, AuthError> {
         Ok(sqlx::query_as!(
             Owner,
-            r#"SELECT account.id AS account_id, user.id AS user_id, user.email, user.email_verified AS "is_email_verified: bool"
+            r#"SELECT account.scope, account.id AS account_id, user.id AS user_id, user.email, user.email_verified AS "is_email_verified: bool"
                FROM account JOIN user ON user.id = account.user_id
                WHERE account.account_id = ? AND account.provider_id = ?
                ORDER BY account.created_at, account.id LIMIT 1"#,
@@ -369,19 +436,20 @@ impl Auth {
         .await?)
     }
 
-    /// Stores new tokens. Providers do not repeat a refresh token that is still valid, so missing ones are kept.
-    pub async fn update_tokens(&self, account_id: &str, tokens: &Tokens) -> Result<(), AuthError> {
+    /// Stores new tokens. Providers do not repeat a refresh token that is still valid, so missing ones are kept, as are the scopes.
+    pub async fn update_tokens(&self, account_id: &str, tokens: &Tokens, scopes: Option<&str>) -> Result<(), AuthError> {
         sqlx::query!(
             "UPDATE account
              SET access_token = COALESCE(?, access_token), refresh_token = COALESCE(?, refresh_token),
                  id_token = COALESCE(?, id_token), access_token_expires_at = COALESCE(?, access_token_expires_at),
-                 refresh_token_expires_at = COALESCE(?, refresh_token_expires_at), updated_at = ?
+                 refresh_token_expires_at = COALESCE(?, refresh_token_expires_at), scope = COALESCE(?, scope), updated_at = ?
              WHERE id = ?",
             tokens.access_token,
             tokens.refresh_token,
             tokens.id_token,
             tokens.access_token_expires_at,
             tokens.refresh_token_expires_at,
+            scopes,
             Timestamp::now(),
             account_id
         )

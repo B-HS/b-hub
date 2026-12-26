@@ -17,6 +17,8 @@ mod me;
 mod metrics;
 mod rbms;
 mod resume;
+#[allow(dead_code, reason = "the applications that need this are not written yet")]
+mod site_auth;
 mod spotify;
 mod trender;
 mod trip;

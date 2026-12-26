@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
@@ -7,6 +5,7 @@ use uuid::Uuid;
 
 use super::Mail;
 use crate::{
+    auth::merged_scopes,
     error::{AppError, Result, is_duplicate, retry_locked},
     google,
     signed_state::{self, with_parameter},
@@ -85,14 +84,6 @@ async fn accepted<T: DeserializeOwned>(response: reqwest::Response) -> Result<T,
         return Err(ConnectError::Refused(response.text().await.unwrap_or_default()));
     }
     Ok(response.json().await?)
-}
-
-/// Adds scopes to those that were granted before, because Google only names the latest ones.
-fn merged_scopes(granted: &str, added: &str) -> String {
-    let mut seen = BTreeSet::new();
-    let scopes = granted.split([',', ' ']).chain(added.split([',', ' ']));
-    let scopes: Vec<_> = scopes.filter(|scope| !scope.is_empty() && seen.insert(*scope)).collect();
-    scopes.join(",")
 }
 
 impl Mail {
@@ -236,16 +227,5 @@ impl Mail {
         };
         transaction.commit().await?;
         Ok(Some(id))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keeps_scopes_that_were_granted_before() {
-        assert_eq!(merged_scopes("openid,email", "email drive openid"), "openid,email,drive");
-        assert_eq!(merged_scopes("", "a b"), "a,b");
     }
 }

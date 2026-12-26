@@ -118,6 +118,7 @@
 | `GET /api/auth/list-accounts` | 로그인 |
 | `GET /api/auth/list-sessions` | 로그인 |
 | `GET /api/auth/ok` | 공개 |
+| `GET /api/auth/sso/:site` | 공개 |
 | `GET /api/auth/token` | 로그인 |
 | `GET /api/badge/fonts` | 공개 |
 | `GET /api/badge/image` | 공개 |

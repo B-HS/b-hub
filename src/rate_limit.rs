@@ -111,6 +111,17 @@ impl RateLimiter {
     }
 }
 
+impl RateLimiter {
+    /// Takes back what a request was counted for, as for a password that turned out to be right.
+    #[allow(dead_code, reason = "the applications that need this are not written yet")]
+    pub fn give_back(&self, client: &str, usage: Usage) {
+        // By now another window may have begun, which never counted the request.
+        if let Some(window) = self.windows.get(client).filter(|window| window.resets_at == usage.resets_at) {
+            window.requests.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
 impl Usage {
     pub fn is_exceeded(&self) -> bool {
         self.requests > self.limit
@@ -172,6 +183,22 @@ mod tests {
         assert!(!limiter.count("a").is_exceeded());
         assert!(limiter.count("a").is_exceeded());
         assert!(!limiter.count("b").is_exceeded());
+    }
+
+    #[test]
+    fn only_counts_what_is_not_given_back() {
+        let limiter = RateLimiter::new(1, Duration::from_millis(20));
+        for _ in 0..3 {
+            let usage = limiter.count("a");
+            assert!(!usage.is_exceeded());
+            limiter.give_back("a", usage);
+        }
+        let earlier = limiter.count("a");
+        std::thread::sleep(Duration::from_millis(40));
+        limiter.give_back("a", earlier);
+        assert!(!limiter.count("a").is_exceeded());
+        limiter.give_back("a", earlier);
+        assert!(limiter.count("a").is_exceeded());
     }
 
     #[test]

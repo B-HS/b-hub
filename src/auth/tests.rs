@@ -21,7 +21,7 @@ use super::{
     oauth::{Callback, Link},
     session::SESSION_COOKIE,
 };
-use crate::{outbound::Outbound, trender::testing::TestServer};
+use crate::{outbound::Outbound, testing::TestServer};
 
 const DESTINATION: &str = "https://example.test/done";
 const ADMIN_EMAIL: &str = "admin@example.test";
@@ -125,7 +125,7 @@ fn cookies<'a>(set: impl IntoIterator<Item = &'a HeaderValue>) -> HeaderMap {
 }
 
 /// Stands in for GitHub and Google. The code already says who the user is, and so does the token.
-async fn start_provider() -> Url {
+pub async fn start_provider() -> Url {
     async fn answer(uri: Uri, headers: HeaderMap, body: Bytes) -> Json<Value> {
         let read = |code: &str| -> Value { serde_json::from_slice(&hex::decode(code).unwrap()).unwrap() };
         if uri.path().ends_with("token") {
@@ -133,7 +133,7 @@ async fn start_provider() -> Url {
             let user = read(&code);
             let claims = json!({ "sub": user["id"], "name": "Name", "email": user["email"], "email_verified": true });
             let id_token = format!("x.{}.x", BASE64_URL_SAFE_NO_PAD.encode(claims.to_string()));
-            return Json(json!({ "access_token": code, "id_token": id_token }));
+            return Json(json!({ "access_token": code, "id_token": id_token, "scope": user["scope"] }));
         }
         let user = read(headers[header::AUTHORIZATION].to_str().unwrap().strip_prefix("Bearer ").unwrap());
         if uri.path().ends_with("emails") {

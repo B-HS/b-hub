@@ -10,6 +10,9 @@ const WINDOW: Duration = Duration::from_secs(10);
 const MAX_REQUESTS: u32 = 100;
 const MAX_SIGN_INS: u32 = 3;
 const SIGN_IN_PREFIX: &str = "/sign-in";
+/// Each of these requests stores something. Those for all sites count together.
+const MAX_HANDOVERS: u32 = 10;
+const HANDOVER_PREFIX: &str = "/sso";
 
 /// Limits how often a client may call each endpoint.
 #[derive(Default)]
@@ -26,10 +29,12 @@ impl Limiter {
     }
 
     fn check_at(&self, client: &str, path: &str, now: Instant) -> Result<(), AuthError> {
-        let limit = if path.starts_with(SIGN_IN_PREFIX) {
-            MAX_SIGN_INS
+        let (path, limit) = if path.starts_with(SIGN_IN_PREFIX) {
+            (path, MAX_SIGN_INS)
+        } else if path.starts_with(HANDOVER_PREFIX) {
+            (HANDOVER_PREFIX, MAX_HANDOVERS)
         } else {
-            MAX_REQUESTS
+            (path, MAX_REQUESTS)
         };
         let mut clients = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         clients.retain(|_, usage| now.duration_since(usage.started_at) < WINDOW);
@@ -66,5 +71,16 @@ mod tests {
         assert!(limiter.check_at("b", "/sign-in/social", now).is_ok());
         assert!(limiter.check_at("a", "/get-session", now).is_ok());
         assert!(limiter.check_at("a", "/sign-in/social", now + WINDOW).is_ok());
+    }
+
+    #[test]
+    fn counts_the_sites_together() {
+        let limiter = Limiter::default();
+        let now = Instant::now();
+        for site in ["/sso/iidx", "/sso/rbms"].into_iter().cycle().take(MAX_HANDOVERS as usize) {
+            assert!(limiter.check_at("a", site, now).is_ok());
+        }
+        assert!(limiter.check_at("a", "/sso/trip", now).is_err());
+        assert!(limiter.check_at("b", "/sso/trip", now).is_ok());
     }
 }

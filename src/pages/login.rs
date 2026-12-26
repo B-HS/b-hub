@@ -122,7 +122,7 @@ async fn sign_in(
 
 async fn sign_out(Extension(site): Extension<Site>, State(auth): State<Auth>, headers: HeaderMap) -> Result<Response> {
     let cookies = auth.sign_out(&headers).await.map_err(AppError::from)?;
-    let cookies = AppendHeaders(cookies.map(|cookie| (SET_COOKIE, cookie)));
+    let cookies = AppendHeaders(cookies.into_iter().map(|cookie| (SET_COOKIE, cookie)));
     Ok((StatusCode::FOUND, [(LOCATION, login_page(site))], cookies).into_response())
 }
 

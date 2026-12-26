@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use chrono::TimeDelta;
 use reqwest::header::ACCEPT;
@@ -31,6 +33,18 @@ pub struct Tokens {
     pub scope: Option<String>,
 }
 
+impl Tokens {
+    /// For users who only showed who they are.
+    pub const NONE: Self = Self {
+        access_token: None,
+        refresh_token: None,
+        id_token: None,
+        access_token_expires_at: None,
+        refresh_token_expires_at: None,
+        scope: None,
+    };
+}
+
 /// Who a provider says the user is.
 #[derive(Debug, PartialEq)]
 pub struct Profile {
@@ -48,6 +62,8 @@ pub struct AuthorizationRequest<'a> {
     pub redirect_uri: &'a Url,
     pub extra_scopes: &'a [String],
     pub login_hint: Option<&'a str>,
+    /// Whether the user only signs in. The provider then does not ask for more, nor for access while the user is away.
+    pub is_basic: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -123,12 +139,9 @@ impl ProviderId {
             Self::Github => ("https://github.com/login/oauth/authorize", &GITHUB_SCOPES),
             Self::Google => ("https://accounts.google.com/o/oauth2/v2/auth", &GOOGLE_SCOPES),
         };
-        let scopes: Vec<_> = scopes
-            .iter()
-            .copied()
-            .chain(credentials.scopes.iter().map(String::as_str))
-            .chain(request.extra_scopes.iter().map(String::as_str))
-            .collect();
+        let more = credentials.scopes.iter().chain(request.extra_scopes).filter(|_| !request.is_basic);
+        let scopes: Vec<_> = scopes.iter().copied().chain(more.map(String::as_str)).collect();
+        let needs_consent = self == Self::Google && !request.is_basic;
 
         let mut url = Url::parse(endpoint).expect("the endpoints are valid addresses");
         let mut query = url.query_pairs_mut();
@@ -141,18 +154,26 @@ impl ProviderId {
         if let Some(login_hint) = request.login_hint {
             query.append_pair("login_hint", login_hint);
         }
-        if self == Self::Google {
+        if needs_consent {
             query.append_pair("prompt", "consent").append_pair("access_type", "offline");
         }
         query
             .append_pair("code_challenge_method", "S256")
             .append_pair("code_challenge", request.code_challenge);
-        if self == Self::Google {
+        if needs_consent {
             query.append_pair("include_granted_scopes", "true");
         }
         drop(query);
         url
     }
+}
+
+/// Adds scopes to those that were granted before, because providers only name the latest ones.
+pub fn merged_scopes(granted: &str, added: &str) -> String {
+    let mut seen = BTreeSet::new();
+    let scopes = granted.split([',', ' ']).chain(added.split([',', ' ']));
+    let scopes: Vec<_> = scopes.filter(|scope| !scope.is_empty() && seen.insert(*scope)).collect();
+    scopes.join(",")
 }
 
 impl From<TokenResponse> for Tokens {
@@ -331,6 +352,12 @@ mod tests {
         assert_eq!((profile.email.as_deref(), profile.is_email_verified), (Some("a@x"), true));
         assert_eq!(profile.name, "login");
         assert_eq!(github_user(None, None).into_profile(&[]).email, None);
+    }
+
+    #[test]
+    fn keeps_scopes_that_were_granted_before() {
+        assert_eq!(merged_scopes("openid,email", "email drive openid"), "openid,email,drive");
+        assert_eq!(merged_scopes("", "a b"), "a,b");
     }
 
     #[test]

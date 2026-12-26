@@ -8,6 +8,8 @@ const PERMISSIONS_PATH = resolve(REPOSITORY_DIR, 'docs/memory/endpoint-permissio
 const METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options'])
 /** Stands for routes whose handler decides about the method, as those of CalDAV do. */
 export const ANY_METHOD = '*'
+/** Tests that are too long for the file of what they test. */
+const TEST_FILE = '/tests.rs'
 /** These add no routes. */
 const OTHER_CALLS = new Set(['layer', 'route_layer', 'with_state', 'fallback', 'method_not_allowed_fallback'])
 
@@ -132,7 +134,7 @@ export const readRustRoutes = async () => readRouterOf('router', resolve(SOURCE_
 /** Counts what looks like a route, to notice those that {@link readRustRoutes} does not find. */
 export const countRouteCalls = async () => {
     const paths = await Array.fromAsync(new Bun.Glob('**/*.rs').scan({ cwd: SOURCE_DIR, absolute: true }))
-    const sources = await Promise.all(paths.map(readSource))
+    const sources = await Promise.all(paths.filter((path) => !path.endsWith(TEST_FILE)).map(readSource))
     return sources.flatMap(({ text }) => text.match(/\.(?:route|route_service|nest_service)\s*\(/g) ?? []).length
 }
 

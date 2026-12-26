@@ -58,6 +58,10 @@ named_by_types! {
         Ai,
         /// Whether articles still arrive. Reading them needs no permission.
         Trender,
+        /// What administrators do in the applications of the same name.
+        Trip,
+        Iidx,
+        Rbms,
     }
 }
 
@@ -232,6 +236,12 @@ mod tests {
             ("editor,operator", Resource::Log, Action::Read, true),
             ("user", Resource::Post, Action::Read, false),
             ("user", Resource::Trender, Action::Read, false),
+            ("admin", Resource::Trip, Action::Write, true),
+            ("admin", Resource::Iidx, Action::Delete, true),
+            ("admin", Resource::Rbms, Action::Write, true),
+            ("editor,operator", Resource::Trip, Action::Read, false),
+            ("editor,operator", Resource::Iidx, Action::Read, false),
+            ("editor,operator", Resource::Rbms, Action::Read, false),
             ("Admin", Resource::Post, Action::Read, false),
             ("", Resource::Post, Action::Read, false),
         ] {

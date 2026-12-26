@@ -235,7 +235,7 @@ mod tests {
     use sqlx::raw_sql;
 
     use super::*;
-    use crate::{PublicUrl, background::Background, console::Console, outbound::Outbound, trender::testing::TestServer};
+    use crate::{PublicUrl, background::Background, console::Console, outbound::Outbound, testing::TestServer};
 
     const USERS: [&str; 2] = ["compare-user-admin", "compare-user-normal"];
 

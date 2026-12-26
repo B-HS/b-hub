@@ -23,7 +23,7 @@ use super::{
     error::Refusal,
     oauth::{Callback, Link},
     session::{Lookup, client_ip},
-    tokens,
+    sso, tokens,
     user::UserChanges,
 };
 use crate::{access, extract::may_read_json, rate_limit::client_key, time::Timestamp, uri};
@@ -41,6 +41,7 @@ pub fn router<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
         .route("/get-session", get(show_session))
         .route("/sign-in/social", post(sign_in))
         .route("/callback/{provider}", get(callback))
+        .route("/sso/{site}", get(sso::hand_over))
         .route("/sign-out", post(sign_out))
         .route("/list-accounts", get(list_accounts))
         .route("/link-social", post(link_social))
@@ -146,13 +147,16 @@ async fn show_session(State(auth): State<Auth>, headers: HeaderMap, Query(query)
             timezone,
             is_extended,
         } => {
-            let cookie = is_extended.then(|| auth.session_cookie(&found.session.token));
+            let token = &found.session.token;
+            let cookies = is_extended.then(|| [Some(auth.session_cookie(token)), auth.renewed_host_cookie(&headers, token)]);
+            let cookies = cookies.into_iter().flatten().flatten();
+            let cookies = set_cookies(cookies);
             let shown = ShownSession {
                 permissions: access::permissions(found.user.role.as_deref()),
                 current: *found,
                 timezone,
             };
-            (uncached, set_cookies(cookie), Json(shown)).into_response()
+            (uncached, cookies, Json(shown)).into_response()
         }
     };
     Ok(response)
