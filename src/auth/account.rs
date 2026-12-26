@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use super::{Auth, AuthError, ProviderId};
+use super::{Auth, AuthError, ProviderId, User};
 use crate::{error::retry_locked, time::Timestamp};
 
 /// An identity at a provider that signs in to a user of this server.
@@ -34,6 +34,37 @@ impl Auth {
             updated_at: row.updated_at,
         });
         Ok(accounts.collect())
+    }
+
+    /// Finds the user who signs in with an identity at a provider, unless they are banned.
+    pub async fn user_with_identity(&self, provider: ProviderId, account_id: &str) -> Result<Option<User>, AuthError> {
+        let user = sqlx::query_as!(
+            User,
+            r#"
+            SELECT user.id, user.name, user.email, user.email_verified AS "email_verified: bool", user.image, user.created_at,
+                   user.updated_at, user.role, user.banned AS "banned: bool", user.ban_reason, user.ban_expires
+            FROM account JOIN user ON user.id = account.user_id
+            WHERE account.provider_id = ? AND account.account_id = ?
+            "#,
+            provider.as_str(),
+            account_id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        match user {
+            Some(user) if user.banned == Some(true) && self.is_banned(&user.id).await? => Ok(None),
+            user => Ok(user),
+        }
+    }
+
+    /// What a provider knows a user by. Of several accounts there it is the one that was linked first.
+    pub async fn identity_at(&self, provider: ProviderId, user_id: &str) -> Result<Option<String>, AuthError> {
+        let id = sqlx::query_scalar!(
+            "SELECT account_id FROM account WHERE provider_id = ? AND user_id = ? ORDER BY created_at, id LIMIT 1",
+            provider.as_str(),
+            user_id
+        );
+        Ok(id.fetch_optional(&self.pool).await?)
     }
 
     /// Unlinks an account, unless it is the only one left to sign in with.

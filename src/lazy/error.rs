@@ -2,6 +2,22 @@ use axum::response::{IntoResponse, Response};
 
 use crate::error::AppError;
 
+/// A failure that the installed applications read.
+#[derive(Debug)]
+pub struct Failure(pub AppError);
+
+impl<E: Into<AppError>> From<E> for Failure {
+    fn from(error: E) -> Self {
+        Self(error.into())
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        answer(self.0)
+    }
+}
+
 /// Words a failure for the installed applications, which show the sentence as it is. They know no other failure than a missing
 /// address when the method is wrong.
 pub fn answer(error: AppError) -> Response {
