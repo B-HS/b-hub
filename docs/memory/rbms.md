@@ -623,3 +623,41 @@ let ai = self.ai.interpret(&feature, subject, &digest, move |output| refine(outp
 원본과 견주는 항목은 `cases/ai-record.ts` 의 여덟 묶음, 자료는 `ai-record-seed.sql`(원본)과 `ai-record-hub-seed.sql`, 표의 이름은 `ai-record-tables.ts` 다. 사람은 `play-seed.sql` 의 것을 쓴다. 두 서버에 같은 `AI_CREDENTIAL_KEKS` 가 있어야 한다. 비교 도구에서는 원본이 늘 한국어로 답하므로 다른 언어는 골든과 시험으로만 본다. 골든의 정의는 `ai-record-golden.ts` 다.
 
 자료에는 두 주의 노트별 판이 있어서 주간 요약의 타이밍과 약점도 함께 견준다. `ai-record.test.ts` 가 값이 골고루 섞여 있는지 본다. 저장된 키의 암호문은 무작위라 그 조각이 id 처럼 보일 때가 있다. 그래서 `app.ts` 의 `normalize` 에 `RBMS_AI_SECRET_VALUES` 를 넣어 번호를 매기기 전에 지운다.
+
+## 18. 판으로 만드는 AI 기능
+
+모두 `/fe/me/ai` 아래에 있고 웹에 로그인한 게임 계정만 쓴다. `GET` 은 서버가 계산한 것과 저장된 마지막 답을 주고 공급자를 부르지 않는다. `POST` 는 한 번만 부르고 같은 입력의 답이 있으면 그것을 준다.
+
+| 주소 | 파일(`src/rbms/ai/play`) | 읽는 것 |
+| --- | --- | --- |
+| `GET`, `POST /report` | `report` | 최근 100판, 친 곡의 태그, 내장 난이도표의 레벨, 약점 프로필 |
+| `GET`, `POST /judge-habit` | `judge_habit` | 최근 점수 100개와 그 추적, 약점 프로필의 타이밍 |
+| `GET`, `POST /gauge-advice` | `gauge_advice` | 최근 100판의 게이지 아홉과 배치, 약점 프로필의 급락 |
+| `GET`, `POST /plays/{scoreId}/coach` | `coach` | 내 판 하나. 남의 점수와 없는 점수는 같은 404 다 |
+| `GET`, `POST /plays/{scoreId}/compare` | `compare` | 내 판과 다른 판의 구간 32개. `against` 는 `best` 나 `rival` 이고 `GET` 은 쿼리, `POST` 는 본문으로 받는다 |
+| `GET /profile` | 14절의 `weakness_profile` | 최근 90일 |
+
+- 순서는 로그인, 한도, 주소의 점수 id, 쿼리나 본문이다. 한도는 기능마다 읽기와 부르기를 따로 센다. 열쇠는 `<계정 id> <기능>` 이다.
+- **판의 목록은 하나씩만 든다.** `from_plays` 가 목록을 계산에 넘기고 끝나면 자리까지 놓는다. 그다음에 프로필을 읽는다. 목록에서 남겨야 할 것은 계산의 결과에 담아 나온다. 코치는 프로필을 먼저 읽는다.
+- 답의 수와 `digest` 의 수는 자바스크립트처럼 쓴다. 이 기능들은 `Success` 대신 `Shown` 으로 답한다. `Success` 로 쓰면 `12` 가 `12.0` 이 된다.
+- `digest` 의 칸은 순서까지 원본과 같다. 순서는 공급자에게 보내는 글자에 들어간다. 이름이 다른 원본의 칸(`analysisVersion` 등)은 실행기가 맞춘다.
+- `ANALYSIS_VERSION` 은 둘이다. 판을 읽는 넷은 `play/mod.rs` 의 2, 판정 습관은 자기 파일의 1 이다. 계산의 뜻을 바꾸면 올린다.
+- 라이벌의 구간은 서로 라이벌이고 상대가 공유를 켰을 때만 비교한다. 공급자에게는 라이벌이라는 것과 구간의 차이만 보낸다. 점수, 램프, 배치, 아이디는 보내지 않는다. 답의 `score_id` 도 라이벌이면 `null` 이다.
+- 구간의 판정 객체 수가 하나라도 다르면 구간을 맞대지 않고 판정의 합계만 보인다(`note_layout_differs`). 한쪽이 도달하지 못한 구간부터는 차이가 `null` 이고 합계에서 뺀다.
+- 판정 습관의 오프셋 방향은 서버가 정한다. 모델이 다르게 써도 서버의 값으로 바꾼다.
+- 기록이 모자라면 부르지 않고 422 `AI_NOT_ENOUGH_DATA` 다. 보고서와 게이지는 5판, 판정 습관은 10판이다. 화면은 `GET` 의 `notice.need` 를 본다.
+- 요약이 커서 읽지 않은 판은 `plays.stale` 에 더한다(12절).
+
+계산하는 동안 프로세스의 메모리다. macOS 의 디버그 빌드에서 계정마다 300판을 넣고 `/report`, `/judge-habit`, `/gauge-advice` 를 차례로 불러 `ps` 의 RSS 로 쟀다. 저장된 프로필이 없는 상태에서 시작했다. 요약의 크기는 골든의 판(노트 344개)에 타이밍 분포를 덧붙여 맞췄다.
+
+| 요약의 글자 | 한 계정 | 세 계정이 함께 |
+| --- | ---: | ---: |
+| 30 KB | 100 → 161 MiB | 100 → 252 MiB |
+| 44 KB | 100 → 165 MiB | 100 → 282 MiB |
+| 81 KB | 101 → 184 MiB | 101 → 301 MiB |
+
+골든의 정의는 `tools/compare/src/apps/rbms/ai-play-golden.ts`, 시험은 `src/rbms/ai/play/tests.rs` 다. 판과 프로필은 분석의 골든 파일에 있는 것을 번호로 가리킨다. 주소의 비교 항목은 `cases/ai-play.ts`, 자료는 `ai-play-seed.sql`(원본)과 `ai-play-hub-seed.sql` 이다. play 와 ai 의 시드 뒤에 넣는다.
+
+약점, 태그의 타이밍, 급락한 자리, 옛 버전과 실패한 판, 라이벌의 공유를 켰다 끄는 순서는 `cases/ai-play-rich.ts` 에서 견준다. 자료는 `ai-play-rich-seed.ts` 가 분석의 골든에 있는 판으로 묶음을 시작할 때 만들어 `.cache/seeds` 에 쓴다. 약점 프로필은 최근 90일만 보므로 판의 시각을 고정하지 않고 실행한 시각에서 거꾸로 센다. 원본의 답이 비면 양쪽이 같아도 뜻이 없다. 비면 안 되는 항목은 `requireFrom` 으로 감싼다. 비어 있으면 비교가 멈춘다.
+
+비교 도구의 원본은 언어를 요청에서 읽지 않으므로 언어는 서버 시험으로만 본다.
