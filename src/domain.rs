@@ -94,7 +94,7 @@ mod tests {
     use super::*;
 
     /// What applications may use. Everything else in `lib.rs` belongs to one part of the hub, or to another application.
-    const SHARED: [&str; 34] = [
+    const SHARED: [&str; 36] = [
         "access",
         "api_token",
         "auth",
@@ -107,6 +107,7 @@ mod tests {
         "filename",
         "golden",
         "heavy",
+        "image_header",
         "image_type",
         "javascript",
         "like",
@@ -118,6 +119,7 @@ mod tests {
         "public_url",
         "rate_limit",
         "response",
+        "rich_text",
         "services",
         "signed_state",
         "site",
@@ -130,7 +132,7 @@ mod tests {
         "uri",
         "user_cleanup",
     ];
-    /// The only table of the hub that applications may read and refer to. Those who sign in there are users of the applications too.
+    /// The only table of the hub that applications may read and refer to, but not change. Those who sign in there are users of the applications too.
     const USERS: &str = "user";
     /// Handlers that several applications add to their routes.
     const SHARED_ROUTES: &str = "crate::routes::site_auth";
@@ -251,9 +253,13 @@ mod tests {
         let words: BTreeSet<_> = word.find_iter(&code).map(|word| word.as_str()).collect();
         let statement = Regex::new(r"(?i)\b(?:from|join|into|update|table)\s+`?(\w+)").unwrap();
         let in_statements: BTreeSet<_> = statement.captures_iter(&code).map(|found| found.extract::<1>().1[0]).collect();
+        let change = Regex::new(&format!(r"(?i)\b(?:delete(?:\s+from)?|into|update|table)\s+`?{USERS}\b")).unwrap();
+        // Tests make the users that they need.
+        let served = code.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let changes_users = !path.ends_with("tests.rs") && change.is_match(served);
         let foreign_tables = tables
             .iter()
-            .filter(|table| !table.starts_with(&prefix) && **table != USERS)
+            .filter(|table| !table.starts_with(&prefix) && (**table != USERS || changes_users))
             .filter(|table| {
                 in_statements.contains(**table) || words.contains(**table) && other_prefixes.iter().any(|other| table.starts_with(other))
             })
@@ -320,10 +326,8 @@ mod tests {
                 if name.split('_').nth(1) == Some(app.name()) {
                     let sql = fs::read_to_string(&file).unwrap();
                     for table in captures(r"(?i)REFERENCES\s+`?(\w+)", &sql) {
-                        assert!(
-                            table == USERS || table.starts_with(&format!("{}_", app.name())),
-                            "{name} refers to {table}"
-                        );
+                        let is_known = table == USERS || table.starts_with(&format!("{}_", app.name()));
+                        assert!(is_known, "{name} refers to {table}");
                     }
                 }
             }
@@ -347,6 +351,11 @@ mod tests {
             r#"query!("SELECT * FROM rbms_score JOIN session ON TRUE")"#,
             r#"query!("SELECT * FROM rbms_score, trip_day")"#,
             r#"query!("UPDATE `domain_switch` SET mode = 'on'")"#,
+            r#"query!("UPDATE user SET role = 'admin' WHERE id = ?")"#,
+            r#"query!("INSERT INTO `user` (id) VALUES (?)")"#,
+            r#"query!("DELETE FROM user WHERE id = ?")"#,
+            r#"query!("DELETE user FROM user JOIN rbms_score ON TRUE")"#,
+            r#"query!("TRUNCATE TABLE user")"#,
         ] {
             assert_eq!(found("rbms/score.rs", code), 1, "{code}");
         }
@@ -356,10 +365,15 @@ mod tests {
             "/// Reads from trip_day.",
             r#"query!("SELECT * FROM rbms_score FOR UPDATE")"#,
             r#"query!("SELECT * FROM rbms_score JOIN user ON TRUE")"#,
+            r#"query!("DELETE FROM rbms_score WHERE user_id IN (SELECT id FROM user)")"#,
             "let (user, blog) = (1, 2);",
         ] {
             assert_eq!(found("rbms/score.rs", code), 0, "{code}");
         }
+        let change = r#"query!("DELETE FROM user")"#;
+        assert_eq!(found("routes/rbms/tests.rs", change), 0);
+        assert_eq!(found("rbms/score.rs", &format!("#[cfg(test)]\nmod tests {{ {change} }}")), 0);
+        assert_eq!(found("rbms/score.rs", &format!("{change}\n#[cfg(test)]\nmod tests {{}}")), 1);
         assert_eq!(found("routes/rbms/mod.rs", "use super::trip;"), 1);
         assert_eq!(found("routes/rbms/score.rs", "use super::guard; use crate::rbms::Rbms;"), 0);
         assert_eq!(found("routes/rbms/mod.rs", "use super::site_auth;"), 0);

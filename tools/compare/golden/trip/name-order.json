@@ -1,0 +1,6 @@
+{
+    "origin": {"revision":"df64040","file":"src/entities/trip/trip/trip.role.ts"},
+    "cases": [
+        {"input":["나비","bob","Bob","alice","Álvaro","alvaro","가나","김 철수","김철수","ゆき","ユキ","山田","Zoe","zoe","10","9","_a","-b","éclair","eclair","a b","ab"],"output":["_a","-b","10","9","a b","ab","alice","alvaro","Álvaro","bob","Bob","eclair","éclair","zoe","Zoe","가나","김 철수","김철수","나비","ゆき","ユキ","山田"]}
+    ]
+}
