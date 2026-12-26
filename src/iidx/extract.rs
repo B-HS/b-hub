@@ -62,8 +62,11 @@ pub struct Importer {
 /// An administrator who changes something.
 pub struct IidxAdmin(#[allow(dead_code, reason = "no route tells administrators apart yet")] pub Account);
 
-/// Somebody who came through the hub, even without an account.
+/// Somebody who came through the hub, even without an account. Their page may say which user of the hub it was shown to.
 pub struct HubSession(pub Visitor);
+
+/// The same for changes of an account, whose page may also say which one it was shown to.
+pub struct HubOwner(pub HubSession);
 
 /// A JSON body that was read and passed its rules.
 pub struct IidxJson<T>(pub T);
@@ -98,9 +101,9 @@ impl FromRequestParts<AppState> for IidxViewer {
 }
 
 /// A page that does not say whom it was shown to is let through, as in the original.
-fn check_viewer(headers: &HeaderMap, account: &Account) -> Result<()> {
+fn check_viewer(headers: &HeaderMap, account: Option<&Account>) -> Result<()> {
     match headers.get(VIEWER_HEADER) {
-        Some(viewer) if viewer != account.id.as_str() => Err(IidxError::ViewerChanged),
+        Some(viewer) if account.is_none_or(|account| viewer != account.id.as_str()) => Err(IidxError::ViewerChanged),
         _ => Ok(()),
     }
 }
@@ -110,7 +113,7 @@ impl FromRequestParts<AppState> for IidxWriter {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         let viewer = <IidxViewer as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
-        check_viewer(&parts.headers, &viewer.account).map_err(IntoResponse::into_response)?;
+        check_viewer(&parts.headers, Some(&viewer.account)).map_err(IntoResponse::into_response)?;
         Ok(Self(viewer))
     }
 }
@@ -152,7 +155,7 @@ impl FromRequestParts<AppState> for IidxAdmin {
         if !viewer.is_admin {
             return Err(IidxError::AdminRequired.into_response());
         }
-        check_viewer(&parts.headers, &viewer.account).map_err(IntoResponse::into_response)?;
+        check_viewer(&parts.headers, Some(&viewer.account)).map_err(IntoResponse::into_response)?;
         Ok(Self(viewer.account))
     }
 }
@@ -162,12 +165,30 @@ impl FromRequestParts<AppState> for HubSession {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         let found = <SiteAccount<Iidx> as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
-        let visitor = found.signed_in.into_visitor();
-        visitor.map(Self).ok_or_else(|| IidxError::HubSessionRequired.into_response())
+        Self::check(parts, found.signed_in).map_err(IntoResponse::into_response)
+    }
+}
+
+impl FromRequestParts<AppState> for HubOwner {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let found = <SiteAccount<Iidx> as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
+        let session = HubSession::check(parts, found.signed_in).map_err(IntoResponse::into_response)?;
+        check_viewer(&parts.headers, found.account.as_ref()).map_err(IntoResponse::into_response)?;
+        Ok(Self(session))
     }
 }
 
 impl HubSession {
+    fn check(parts: &Parts, signed_in: SignedIn) -> Result<Self> {
+        let visitor = signed_in.into_visitor().ok_or(IidxError::HubSessionRequired)?;
+        if visitor.is_replaced(Site::Iidx, &parts.headers) {
+            return Err(IidxError::ViewerChanged);
+        }
+        Ok(Self(visitor))
+    }
+
     /// Only somebody who has just proved who they are may change who else gets into an account.
     pub fn require_fresh(&self) -> Result<()> {
         if Timestamp::now() - self.0.signed_in_at < FRESH_FOR {

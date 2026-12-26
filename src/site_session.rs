@@ -10,6 +10,9 @@ use crate::{
     token,
 };
 
+/// Which user of the hub a page was shown to, as the mark that it was given. Another tab may have signed in as somebody else meanwhile.
+const HUB_VIEWER_HEADER: &str = "x-hub-viewer";
+const MARK_LENGTH: usize = 32;
 /// How many sessions are deleted at once, so that nobody waits for long.
 const PURGED_AT_ONCE: u32 = 1000;
 
@@ -57,6 +60,21 @@ impl From<SessionWithUser> for Visitor {
 impl Visitor {
     pub fn can(&self, resource: Resource, action: Action) -> bool {
         access::allows(self.user.role.as_deref(), resource, action)
+    }
+
+    /// Tells users of the hub apart on the pages of a site, which must not learn the identifiers. Those are random, so nobody finds one
+    /// by trying.
+    pub fn mark(&self, site: Site) -> String {
+        let mut mark = token::hash(&format!("viewer:{}:{}", site.name(), self.user.id));
+        mark.truncate(MARK_LENGTH);
+        mark
+    }
+
+    /// Whether a request comes from a page that was shown to somebody else. One that does not say so is let through.
+    pub fn is_replaced(&self, site: Site, headers: &HeaderMap) -> bool {
+        headers
+            .get(HUB_VIEWER_HEADER)
+            .is_some_and(|shown_to| shown_to != self.mark(site).as_str())
     }
 
     /// The role that the pages of a site know. Whoever manages the application is an administrator there.

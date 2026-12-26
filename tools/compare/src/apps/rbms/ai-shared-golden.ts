@@ -10,7 +10,7 @@ type Tables = { getSnapshotTables: () => Map<string, Table> }
 const DOMAIN = 'src/server/service/domain'
 const TABLE_DATA = 'src/server/service/domain/table-snapshot/table-snapshot.data.ts'
 /** What the original made of runs, which the tests of the analysis repeat. */
-const PROFILES = resolve(import.meta.dir, '../../../../../src/rbms/analysis/golden/analysis-weakness-profile.json')
+const PROFILES = resolve(import.meta.dir, '../../../golden/rbms/analysis-weakness-profile.json')
 const DAY_MS = 86_400_000
 const NOW = Date.UTC(2026, 10, 4, 15)
 

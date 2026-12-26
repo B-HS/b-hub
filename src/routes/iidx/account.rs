@@ -12,12 +12,13 @@ use crate::{
     extract::{ForwardedFor, SiteAccount},
     iidx::{
         Iidx, LinkedAccount, Result,
-        extract::{HubSession, IidxJson},
+        extract::{HubOwner, HubSession, IidxJson},
         input::{Credentials, NewName, NewPassword},
         limits::Limit,
     },
     mask::masked,
     response::Success,
+    site::Site,
     site_session::{SignedIn, Visitor},
 };
 
@@ -40,11 +41,14 @@ struct Connection {
 struct HubIdentity {
     name: String,
     email: String,
+    /// What the page sends back with a change, so that nobody changes the account of somebody else who has signed in since.
+    mark: String,
 }
 
 impl From<Visitor> for HubIdentity {
     fn from(visitor: Visitor) -> Self {
         Self {
+            mark: visitor.mark(Site::Iidx),
             email: masked(&visitor.user.email),
             name: visitor.user.name,
         }
@@ -101,7 +105,7 @@ async fn link(
     connection(&iidx, visitor).await
 }
 
-async fn unlink(State(iidx): State<Iidx>, session: HubSession) -> Result<Success<Connection>> {
+async fn unlink(State(iidx): State<Iidx>, HubOwner(session): HubOwner) -> Result<Success<Connection>> {
     session.require_fresh()?;
     iidx.accounts.unlink(&session.0.user.id).await?;
     connection(&iidx, session.0).await
@@ -109,7 +113,7 @@ async fn unlink(State(iidx): State<Iidx>, session: HubSession) -> Result<Success
 
 async fn set_password(
     State(iidx): State<Iidx>,
-    session: HubSession,
+    HubOwner(session): HubOwner,
     client: ForwardedFor,
     IidxJson(input): IidxJson<NewPassword>,
 ) -> Result<Success<Connection>> {
@@ -167,8 +171,11 @@ mod tests {
         let account = json!({
             "handle": "owner", "email": "owner@example.test", "hasPassword": true, "linkedAt": "2026-01-02T00:00:00.000Z", "isEmpty": false
         });
-        let hub = json!({ "name": "일반 사용자", "email": "us***@example.test" });
         let answer = server.send(&show("hub-owner")).await;
+        let mark = answer.body["data"]["hub"]["mark"].as_str().unwrap();
+        assert_eq!(mark.len(), 32);
+        assert!(!answer.body.to_string().contains("compare-user"));
+        let hub = json!({ "name": "일반 사용자", "email": "us***@example.test", "mark": mark });
         assert_eq!(
             answer.body.to_string(),
             json!({ "success": true, "data": { "hub": hub, "account": account } }).to_string()
@@ -181,6 +188,7 @@ mod tests {
         let answer = server.send(&show("hub-other")).await;
         assert_eq!((answer.status, &answer.body["data"]["account"]), (200, &Value::Null));
         assert_eq!(answer.body["data"]["hub"]["email"], "ot***@example.test");
+        assert_ne!(answer.body["data"]["hub"]["mark"], hub["mark"]);
         for request in [Request::get("/account"), show("unknown")] {
             let answer = server.send(&request).await;
             assert_eq!((answer.status, answer.code()), (401, "AUTH_REQUIRED"));
@@ -228,6 +236,48 @@ mod tests {
         assert_eq!((answer.status, answer.code()), (409, "EMAIL_REQUIRED"));
         let answer = server.send(&unlink("hub-other")).await;
         assert_eq!((answer.status, answer.code()), (409, "PASSWORD_REQUIRED"));
+        server.stop().await;
+    }
+
+    /// Another tab may have signed in as somebody else after the page was shown.
+    #[tokio::test]
+    async fn changes_nothing_for_somebody_else_than_the_page_shows() {
+        let server = IidxServer::start("iidx_account_viewer").await;
+        let mark_of = async |session: &str| {
+            let shown = server.send(&Request::get("/account").session(session)).await;
+            shown.body["data"]["hub"]["mark"].as_str().unwrap().to_owned()
+        };
+        let (owner, other) = (mark_of("hub-owner").await, mark_of("hub-other").await);
+        let before = owners(&server).await;
+        let password = || set_password("hub-owner", json!({ "password": "another-password" }));
+        for request in [
+            create("hub-other", "새 이름").header("x-hub-viewer", &owner),
+            link("hub-other", "free@example.test", FREE_PASSWORD).header("x-hub-viewer", &owner),
+            create("hub-other", "새 이름").header("x-hub-viewer", ""),
+            unlink("hub-owner").header("x-hub-viewer", &other),
+            unlink("hub-owner").header("x-viewer-id", ADMIN),
+            unlink("hub-other").header("x-viewer-id", OWNER),
+            unlink("hub-owner").header("x-viewer-id", OWNER).header("x-hub-viewer", &other),
+            password().header("x-hub-viewer", &other),
+            password().header("x-viewer-id", ADMIN),
+            // It says so even if the session is too old for the change.
+            set_password("hub-owner-stale", json!({ "password": "another-password" })).header("x-viewer-id", ADMIN),
+        ] {
+            let answer = server.send(&request).await;
+            assert_eq!((answer.status, answer.code()), (409, "VIEWER_CHANGED"), "{request:?}");
+        }
+        assert_eq!(owners(&server).await, before);
+        server.sign_in(OWNER).await;
+
+        // Both name whoever is signed in, so everything goes on as without them.
+        let mine = |request: Request| request.header("x-hub-viewer", &owner).header("x-viewer-id", OWNER);
+        assert_eq!(server.send(&mine(password())).await.status, 200);
+        assert_eq!(server.send(&mine(unlink("hub-owner"))).await.status, 200);
+        assert_eq!(owner_of(&server, OWNER).await, None);
+        let created = create("hub-other", "새 이름").header("x-hub-viewer", &other);
+        assert_eq!(server.send(&created).await.status, 200);
+        let linked = link("hub-other", "free@example.test", FREE_PASSWORD).header("x-hub-viewer", &other);
+        assert_eq!(server.send(&linked).await.status, 200);
         server.stop().await;
     }
 

@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import type { Side } from '../../config'
 import { SITES_ORIGIN } from '../../origins'
+import { MISSING, isHubHeader, isKeptPrivate, type Difference } from '../../diff'
 import { SESSION_COOKIE_NAME, createSignedCookieValue } from '../../session'
 import { createOriginApp } from '../create-app'
 import { BETTER_AUTH_VALUES, SESSION_VALUES, UUID_PATTERN, createClientHeaders, createIdentifierPattern } from '../requests'
@@ -10,6 +11,9 @@ import { tripCommunitySuite } from './cases/trip-community'
 import { tripContentSuite } from './cases/trip-content'
 import { tripVisitorSuite } from './cases/trip-visitors'
 import { tripSuite } from './cases/trips'
+
+/** The lists of somebody's own trips also say which ones everybody may see. */
+const isAddedToLists = ({ field, origin }: Difference) => origin === MISSING && /^body\.data\[\d+\]\.isPublic$/.test(field)
 
 const SECRET = 'compare-only-trip-secret-c4a1f7b0e6d94283'
 const CRON_SECRET = 'compare-only-trip-cron-secret-000000'
@@ -60,6 +64,7 @@ export const tripApp = createOriginApp({
     },
     createHeaders: (index) => ({ ...createClientHeaders(index), origin: PUBLIC_URL }),
     normalize: [...SESSION_VALUES, ...BETTER_AUTH_VALUES],
+    isIntended: (difference) => isHubHeader(difference) || isKeptPrivate(difference) || isAddedToLists(difference),
     extraStatements: { count: 14, reason: '여행의 표마다 따로 읽고, 함께 읽는 것은 한 스냅숏에서 읽는다' },
     identifiers: createIdentifierPattern(UUID_PATTERN, '[A-Za-z0-9]{32}'),
     tables: {

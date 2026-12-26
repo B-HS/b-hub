@@ -147,6 +147,10 @@ GitHub 와 Google 로그인은 hub 하나로 한다. 앱은 제공자를 따로 
 9. 비밀번호는 `src/password.rs` 로 확인한다. 웹에서 온 것은 `heavy::run` 의 `Page` 줄, 게임에서 온 것은 `Password` 줄에서 돌린다. 틀린 것만 세는 한도는 계산하기 전에 `RateLimiter::count` 로 세고 맞으면 `give_back` 으로 돌려준다.
 10. 주소가 다른 앱(lazy)도 `Auth::depart` 에 요청의 머리글을 그대로 넘긴다. 다른 사이트가 연 시작을 거기서 거른다.
 
+### 계정을 바꾸는 화면
+
+화면을 연 뒤 다른 탭에서 다른 사람으로 로그인하면, 남의 계정을 잇거나 끊을 수 있다. 계정을 고르기 전에는 견줄 계정의 id 도 없다. 그래서 `GET /api/iidx/account` 와 `GET /api/rbms/fe/account` 의 `hub` 에 사람마다 다른 표시 `mark`(32자)가 있다. 화면은 계정을 만들거나 잇거나 끊거나 비밀번호를 바꿀 때 이것을 `X-Hub-Viewer` 로 되돌려 보낸다. 지금 로그인한 사람의 것과 다르면 409 `VIEWER_CHANGED` 이고 아무것도 바뀌지 않는다. 보내지 않으면 견주지 않는다. 표시는 사이트와 hub 사용자의 id 에서 나온 해시라 id 를 알려 주지 않고, 로그인을 다시 해도 같다(`Visitor::mark`).
+
 ### 지키는 것
 
 - **코드.** 32바이트, 60초, 한 번이다. DB 에는 해시만 있다(`verification` 의 `sso:`). 다른 것을 확인하기 전에 먼저 지운다. 시작한 브라우저의 쿠키, 사이트, `challenge` 가 모두 맞아야 통과한다.
@@ -159,7 +163,8 @@ GitHub 와 Google 로그인은 hub 하나로 한다. 앱은 제공자를 따로 
 - 관리자가 남으로 둘러보다 trip 이나 hub 에서 로그아웃하면 본인의 세션도 끝난다.
 - `fresh=1` 로 시작하면 로그인돼 있어도 제공자를 다시 거친다. 최근에 로그인했는지는 `Visitor::signed_in_at` 으로 본다.
 - 끝난 세션은 매일의 정리에서 `site_session::delete_expired` 로 지운다. 비밀번호 세션은 따라 지워질 것이 없어 꼭 필요하다.
-- 실패하면 화면의 주소에 `error` 가 붙는다. trip 과 rbms 는 `/login`, iidx 는 시작한 화면이다.
+- 실패하면 화면의 주소에 `error` 가 붙는다. trip 과 rbms 는 `/login`, iidx 는 시작한 화면이다. trip 은 가려던 경로도 `next` 로 붙인다(`/login?next=%2Ftrips&error=...`). 첫 화면이었으면 붙이지 않는다.
+- hub 의 `/api/auth/sso/<앱>` 은 브라우저가 여는 주소라 JSON 으로 답하지 않는다. 한도를 넘거나 DB 를 쓰지 못해도 사이트로 돌려보낸다. 없는 사이트의 이름과, 주소가 설정되지 않은 사이트만 JSON 이다.
 
 | `error` | 뜻 |
 | --- | --- |
@@ -169,6 +174,8 @@ GitHub 와 Google 로그인은 hub 하나로 한다. 앱은 제공자를 따로 
 | `session_ended` | 그사이 로그아웃했거나 정지됐다 |
 | `provider_not_found`, `invalid_request` | 시작한 주소가 틀렸다 |
 | `impersonating` | 관리자가 남으로 둘러보는 세션이다 |
+| `too_many_requests` | 로그인을 너무 자주 시작했다. 주소마다 10초에 10번이다 |
+| `internal_error` | hub 가 DB 를 쓰지 못했다. 잠시 뒤 다시 하면 된다 |
 | `account_not_linked`, `BANNED_USER`, `access_denied` 등 | hub 의 로그인이 준 것 그대로 |
 
 ### 계정을 빼앗겼을 때

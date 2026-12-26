@@ -19,7 +19,7 @@ use crate::{
 #[strum(serialize_all = "lowercase")]
 enum Change {
     /// Links an account that is linked to nobody, for somebody who does not know its password. Nobody else shall sign in with it
-    /// either, but the game stays signed in.
+    /// either, and the keys for AI services go, because whoever had the account before pays for them. The game stays signed in.
     Link,
     /// Takes an account from whom it is linked to, along with the password, the keys for AI services and everything that was
     /// signed in.
@@ -50,7 +50,7 @@ pub async fn change_account_link(
         (_, Some(owner)) if owner == user.id => return Err("이미 그 hub 사용자에게 연결된 계정입니다.".into()),
         (Change::Link, Some(_)) => return Err("다른 hub 사용자에게 연결된 계정입니다. 옮기려면 move 를 쓰세요.".into()),
         (Change::Move, None) => return Err("아무에게도 연결되지 않은 계정입니다. 이으려면 link 를 쓰세요.".into()),
-        (Change::Link, None) => "비밀번호를 비우고 웹의 로그인을 끊습니다. 게임의 로그인은 그대로 둡니다.",
+        (Change::Link, None) => "비밀번호를 비우고, 등록한 AI 키를 지우고, 웹의 로그인을 끊습니다. 게임의 로그인은 그대로 둡니다.",
         (Change::Move, Some(_)) => "지금의 연결을 끊고, 비밀번호와 등록한 AI 키를 지우고, 모든 로그인을 끊습니다.",
     };
 
@@ -108,6 +108,7 @@ async fn link(database: &MySqlPool, account_id: &str, user_id: &str) -> sqlx::Re
         let is_linked = linked.execute(&mut *transaction).await?.rows_affected() > 0;
         if is_linked {
             end_sessions(&mut transaction, account_id).await?;
+            ai::forget_all(&mut transaction, account_id).await?;
         }
         transaction.commit().await?;
         Ok(is_linked)
@@ -189,7 +190,7 @@ mod tests {
         assert_eq!(
             output,
             "게임 계정: 黒猫 (Kuro_neko)\nhub 사용자: Other \"User\" & <b> ot***@example.test (compare-)\n이 게임 계정을 이 사용자에게 \
-             연결합니다. 비밀번호를 비우고 웹의 로그인을 끊습니다. 게임의 로그인은 그대로 둡니다. 계속할까요? (y/N): 연결했습니다. \
+             연결합니다. 비밀번호를 비우고, 등록한 AI 키를 지우고, 웹의 로그인을 끊습니다. 게임의 로그인은 그대로 둡니다. 계속할까요? (y/N): 연결했습니다. \
              게임 비밀번호는 이 사용자가 웹에서 새로 정합니다.\n"
         );
         assert_eq!(
@@ -252,6 +253,31 @@ mod tests {
         assert!(server.stand_in.take_requests().is_empty());
         server.register(owner, Provider::Openai, None).await;
         assert_eq!(server.ai().credentials(owner).await.unwrap().len(), 1);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_linked_account_starts_without_keys_for_ai_services() {
+        let server = AiServer::start("rbms_command_link_keys").await;
+        let (linked, other) = ("rbms-user-free", "rbms-user-owner");
+        for account_id in [linked, other] {
+            server.register(account_id, Provider::Openai, Some("gpt-a")).await;
+        }
+        server.stand_in.reply(Reply {
+            body: "{}".to_owned(),
+            delay: Duration::from_millis(500),
+            ..Reply::default()
+        });
+        let late = server.ai().register(linked, Provider::Anthropic, "made-up-key-of-before");
+        let link = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            run(&server.game, ["link", "kuro_neko", "compare-user-other"], "y\n").await.0
+        };
+        let (late, done) = tokio::join!(late, link);
+        assert_eq!(done, Ok(()));
+        assert_eq!(late.unwrap_err().code(), Code::Unauthorized);
+        assert_eq!(server.ai().credentials(linked).await.unwrap(), []);
+        assert_eq!(server.ai().credentials(other).await.unwrap().len(), 1);
         server.stop().await;
     }
 

@@ -176,17 +176,22 @@ impl SiteAddress {
     /// Turns the path that a visitor asked for into an address of the site, without the reason why they could not sign in before.
     /// Everything else leads to its first page.
     pub fn page(&self, path: Option<&str>) -> Url {
-        path.filter(|path| is_page_path(path))
-            .and_then(|path| self.url.join(path).ok())
-            .filter(|page| page.origin() == self.url.origin())
-            .map_or_else(|| self.join(HOME), without_error)
+        path.and_then(|path| self.own_page(path)).unwrap_or_else(|| self.join(HOME))
     }
 
-    /// The page to see before another one, which it has to lead to.
+    fn own_page(&self, path: &str) -> Option<Url> {
+        let page = self.url.join(path).ok().filter(|_| is_page_path(path))?;
+        (page.origin() == self.url.origin()).then(|| without_error(page))
+    }
+
+    /// The page to see before another one, which it has to lead to. Whoever asked for the first one itself gets it as they did, unless
+    /// it would lead them to another site or to itself again.
     pub fn page_before(&self, first: &str, next: &str) -> Url {
         let (mut first, next) = (self.page(Some(first)), self.page(Some(next)));
         if first.path() == next.path() {
-            return next;
+            let leads_on = |path: &str| self.own_page(path).is_some_and(|page| page.path() != first.path());
+            let is_sound = next.query_pairs().all(|(name, path)| name != "next" || leads_on(&path));
+            return if is_sound { next } else { first };
         }
         first
             .query_pairs_mut()
@@ -202,6 +207,16 @@ impl SiteAddress {
     /// The page on which visitors read why they are not signed in. It finds the reason in its address, as `error`.
     pub fn failure_page(&self, next: Option<&str>) -> Url {
         self.site.failure_path().map_or_else(|| self.page(next), |path| self.join(path))
+    }
+
+    /// The same for a page that visitors can try again from, so it keeps where they wanted to go.
+    pub fn failure_page_before(&self, next: Option<&str>) -> Url {
+        let next = self.page(next);
+        let next = &next[Position::BeforePath..Position::AfterQuery];
+        match self.site.failure_path() {
+            Some(path) if next != HOME => self.page_before(path, next),
+            _ => self.failure_page(Some(next)),
+        }
     }
 
     /// Where visitors go whom the hub cannot sign in and knows nothing else about.
@@ -350,6 +365,7 @@ mod tests {
             ("/table?a=1&b=2", "/connect?next=%2Ftable%3Fa%3D1%26b%3D2"),
             ("//evil.test", "/connect?next=%2F"),
             ("/connect?next=%2Fimport", "/connect?next=%2Fimport"),
+            ("/connect?next=//evil.test", "/connect"),
         ] {
             let page = iidx.page_before("/connect", next);
             assert_eq!(page.as_str(), format!("https://iidx.hyns.dev{expected}"));
@@ -366,6 +382,27 @@ mod tests {
         ] {
             assert_eq!(sites.at(site).unwrap().failure_page(Some("/table?tab=1")).as_str(), expected);
         }
+        let trip = sites.at(Site::Trip).unwrap();
+        for (next, expected) in [
+            (None, "/login"),
+            (Some("/"), "/login"),
+            (Some("//evil.test"), "/login"),
+            (Some("https://evil.test/a"), "/login"),
+            (Some("/trips?tab=1&error=old"), "/login?next=%2Ftrips%3Ftab%3D1"),
+            (Some("/a?next=//evil.test"), "/login?next=%2Fa%3Fnext%3D%2F%2Fevil.test"),
+            (Some("/login?next=%2Fa"), "/login?next=%2Fa"),
+            (Some("/login"), "/login"),
+            (Some("/login?next=//evil.test"), "/login"),
+            (Some("/login?next=https://evil.test"), "/login"),
+            (Some("/login?next=%2F%5Cevil.test"), "/login"),
+            (Some("/login?next=%2Fa&%6eext=%2F%2Fevil.test"), "/login"),
+            (Some("/login?next=%2Flogin%3Fnext%3D%2F%2Fevil.test"), "/login"),
+        ] {
+            let page = trip.failure_page_before(next);
+            assert_eq!(page.as_str(), format!("https://trip.gumyo.net{expected}"), "{next:?}");
+        }
+        let iidx = sites.at(Site::Iidx).unwrap();
+        assert_eq!(iidx.failure_page_before(Some("/table")).as_str(), "https://iidx.hyns.dev/table");
     }
 
     #[test]

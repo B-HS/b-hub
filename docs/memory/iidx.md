@@ -47,12 +47,13 @@
 
 | 주소 | 하는 일 | 실패 |
 | --- | --- | --- |
-| `GET /api/iidx/account` | `{ hub: { name, email } \| null, account: { handle, email, hasPassword, linkedAt, isEmpty } \| null }`. hub 의 이메일은 가린다 | 401 `AUTH_REQUIRED` |
+| `GET /api/iidx/account` | `{ hub: { name, email, mark } \| null, account: { handle, email, hasPassword, linkedAt, isEmpty } \| null }`. hub 의 이메일은 가린다 | 401 `AUTH_REQUIRED` |
 | `POST /api/iidx/account` `{ name }` | 새 계정을 만들어 잇는다 | 409 `ACCOUNT_LINKED` |
 | `POST /api/iidx/account/link` `{ email, password }` | 옛 계정을 잇는다 | 401 `INVALID_EMAIL_OR_PASSWORD`, 409 `ACCOUNT_LINKED`, 403 `BANNED_USER` |
 | `DELETE /api/iidx/account/link` | 끊는다 | 403 `SESSION_NOT_FRESH`, 409 `PASSWORD_REQUIRED`, 404 `ACCOUNT_REQUIRED` |
 | `PUT /api/iidx/account/password` `{ password, revokeOthers }` | 비밀번호를 다시 정한다. `revokeOthers` 는 기본이 `true` 이고 비밀번호 세션을 모두 끊는다 | 403 `SESSION_NOT_FRESH`, 409 `EMAIL_REQUIRED`, 404 `ACCOUNT_REQUIRED` |
 
+- 바꾸는 네 주소는 `X-Hub-Viewer` 가 있으면 지금 로그인한 사람의 `mark` 와 견주고, 다르면 409 `VIEWER_CHANGED` 다(`apps.md` 9절). 끊기와 비밀번호 바꾸기는 `X-Viewer-Id` 도 이 사람의 계정과 견준다. 계정이 없는 사람이 보내도 409 다. 본문, 한도, 로그인한 지 얼마나 됐는지보다 먼저 본다.
 - 끊기와 비밀번호 바꾸기는 하루 안에 hub 로 로그인했어야 한다.
 - 이메일이 같다는 이유로 잇지 않는다. 아무도 확인한 적이 없는 값이다. 먼저 이은 사람이 갖는다.
 - **빈 계정은 잇기가 바꾼다.** 비밀번호가 없고 기록, 이력, 가져오기, 글, 댓글, 파일, 팔로우, 차단이 한 줄도 없으면 빈 것이다(`isEmpty`). 옛 계정을 이으면 빈 새 계정은 지워진다. 계정에 딸리는 표를 더하면 `src/iidx/account/link.rs` 의 `is_empty` 에도 더한다. 잇는 트랜잭션은 두 계정의 행을 잠그는 것으로 시작한다. 그 앞에서 무엇이든 읽으면 잠금을 기다리는 동안 저장된 자료가 보이지 않는다.
@@ -84,7 +85,8 @@
 | `IidxWriter` | 위에 더해 `X-Viewer-Id` 가 있으면 계정의 id 와 같다(409 `VIEWER_CHANGED`) |
 | `Importer` | `IidxWriter` 와 같다. Origin 이 `IIDX_EXTENSION_ORIGINS` 에 있어도 된다. 가져온 길(`Channel`)도 정한다 |
 | `IidxAdmin` | `IidxViewer` → 관리자(403 `ADMIN_REQUIRED`) → `X-Viewer-Id` |
-| `HubSession` | hub 로 들어온 세션. 계정은 없어도 된다 |
+| `HubSession` | hub 로 들어온 세션. 계정은 없어도 된다. `X-Hub-Viewer` 가 있으면 견준다 |
+| `HubOwner` | 위에 더해 `X-Viewer-Id` 가 있으면 계정의 id 와 같다. 계정을 바꾸는 주소가 쓴다 |
 | `IidxJson<T>` | 415 `UNSUPPORTED_MEDIA_TYPE` → 413 `PAYLOAD_TOO_LARGE` → 400 `MALFORMED_JSON` → 400 `INVALID_INPUT` |
 | `LargeIidxJson<T>` | 같다. 본문이 커서 무거운 일의 차례에서 읽는다 |
 

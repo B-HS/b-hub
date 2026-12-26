@@ -4,7 +4,7 @@ use sqlx::QueryBuilder;
 
 use super::{Trender, filter::push_ids};
 use crate::{
-    error::{AppError, Result},
+    error::{AppError, Result, retry_locked},
     extract::comma_separated,
 };
 
@@ -39,6 +39,7 @@ fn missing(error: sqlx::Error, target: AppError) -> AppError {
     }
 }
 
+/// Marks are set and taken back at the same time, and MySQL ends one of two statements that wait for each other on the same index.
 impl Trender {
     pub async fn marks(&self, user_id: &str, filter: &MarkFilter) -> sqlx::Result<Marks> {
         let (viewed_article_ids, bookmarked_article_ids, bookmarked_report_ids) = tokio::try_join!(
@@ -65,62 +66,77 @@ impl Trender {
     }
 
     pub async fn bookmark_article(&self, user_id: &str, article_id: i64) -> Result<()> {
-        sqlx::query!(
-            "INSERT INTO trender_article_bookmarks (user_id, article_id) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE user_id = trender_article_bookmarks.user_id",
-            user_id,
-            article_id
-        )
-        .execute(&self.database)
+        retry_locked(async || {
+            sqlx::query!(
+                "INSERT INTO trender_article_bookmarks (user_id, article_id) VALUES (?, ?)
+                 ON DUPLICATE KEY UPDATE user_id = trender_article_bookmarks.user_id",
+                user_id,
+                article_id
+            )
+            .execute(&self.database)
+            .await
+        })
         .await
         .map_err(|error| missing(error, AppError::TrenderArticleNotFound))?;
         Ok(())
     }
 
     pub async fn remove_article_bookmark(&self, user_id: &str, article_id: i64) -> sqlx::Result<()> {
-        sqlx::query!(
-            "DELETE FROM trender_article_bookmarks WHERE user_id = ? AND article_id = ?",
-            user_id,
-            article_id
-        )
-        .execute(&self.database)
+        retry_locked(async || {
+            sqlx::query!(
+                "DELETE FROM trender_article_bookmarks WHERE user_id = ? AND article_id = ?",
+                user_id,
+                article_id
+            )
+            .execute(&self.database)
+            .await
+        })
         .await
         .map(drop)
     }
 
     pub async fn bookmark_report(&self, user_id: &str, report_id: i64) -> Result<()> {
-        sqlx::query!(
-            "INSERT INTO trender_report_bookmarks (user_id, report_id) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE user_id = trender_report_bookmarks.user_id",
-            user_id,
-            report_id
-        )
-        .execute(&self.database)
+        retry_locked(async || {
+            sqlx::query!(
+                "INSERT INTO trender_report_bookmarks (user_id, report_id) VALUES (?, ?)
+                 ON DUPLICATE KEY UPDATE user_id = trender_report_bookmarks.user_id",
+                user_id,
+                report_id
+            )
+            .execute(&self.database)
+            .await
+        })
         .await
         .map_err(|error| missing(error, AppError::TrenderReportNotFound))?;
         Ok(())
     }
 
     pub async fn remove_report_bookmark(&self, user_id: &str, report_id: i64) -> sqlx::Result<()> {
-        sqlx::query!(
-            "DELETE FROM trender_report_bookmarks WHERE user_id = ? AND report_id = ?",
-            user_id,
-            report_id
-        )
-        .execute(&self.database)
+        retry_locked(async || {
+            sqlx::query!(
+                "DELETE FROM trender_report_bookmarks WHERE user_id = ? AND report_id = ?",
+                user_id,
+                report_id
+            )
+            .execute(&self.database)
+            .await
+        })
         .await
         .map(drop)
     }
 
     /// Remembers that a user has opened an article.
     pub async fn view_article(&self, user_id: &str, article_id: i64) -> Result<()> {
-        sqlx::query!(
-            "INSERT INTO trender_article_views (user_id, article_id) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE user_id = trender_article_views.user_id",
-            user_id,
-            article_id
-        )
-        .execute(&self.database)
+        retry_locked(async || {
+            sqlx::query!(
+                "INSERT INTO trender_article_views (user_id, article_id) VALUES (?, ?)
+                 ON DUPLICATE KEY UPDATE user_id = trender_article_views.user_id",
+                user_id,
+                article_id
+            )
+            .execute(&self.database)
+            .await
+        })
         .await
         .map_err(|error| missing(error, AppError::TrenderArticleNotFound))?;
         Ok(())
