@@ -26,14 +26,13 @@ pub mod room;
 pub mod score;
 pub mod setting;
 mod site;
-#[allow(dead_code, unused_imports, reason = "the routes that use this are not written yet")]
 mod synthesis;
 mod table;
 #[cfg(test)]
 pub mod testing;
 mod ticket;
 pub mod trace;
-mod training;
+pub mod training;
 
 use std::sync::Arc;
 

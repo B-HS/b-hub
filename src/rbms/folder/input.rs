@@ -22,7 +22,7 @@ use crate::{
 const ID_LENGTH: usize = 30;
 const MAX_NAME_LENGTH: usize = 64;
 const MAX_DESCRIPTION_LENGTH: usize = 255;
-const MAX_NOTE_LENGTH: usize = 100;
+pub const MAX_NOTE_LENGTH: usize = 100;
 /// How many charts one request can add.
 const MAX_ADDED: usize = 500;
 /// How many charts a folder holds.

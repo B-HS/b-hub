@@ -31,17 +31,15 @@ use std::collections::HashSet;
 use crate::javascript::number::round;
 use bms::Note;
 use layout::{Chart, ChartLayout};
-use spec::{Section, SpecBounds, round_nps};
+use spec::{CorrectionField, Section, SpecBounds, round_nps};
 use timing::{MEASURE_TICKS, position};
 
 pub use archive::pack;
 pub use bms::{WrittenChart, write_chart};
 pub use kind::{PatternKind, kinds_of_key};
-pub use pattern::{PatternDocument, PatternNotes, TempoPoint};
-pub use plan::{Bounds, CorrectedPlan, Plan, PlannedSection, PlayerDensity, UnusablePlan, correct};
-pub use spec::{
-    Correction, CorrectionField, CorrectionValue, GENERATOR_VERSION, Intensity, LaneHint, NewChart, Shape, Spec, SpecInput, short_id,
-};
+pub use pattern::PatternDocument;
+pub use plan::{Bounds, CorrectedPlan, MAX_SECTIONS, MIN_SECTIONS, Plan, PlannedSection, PlayerDensity, correct};
+pub use spec::{Correction, Intensity, LaneHint, NewChart, Spec, SpecInput, WARMUP_KEY, short_id};
 
 /// How often a chart is laid at most, and how far from its target it may be to stop earlier.
 const MAX_PASSES: usize = 3;

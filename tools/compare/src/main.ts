@@ -209,6 +209,7 @@ const findDifferences = (
         extraStatements,
         ignoredTables = [],
         ignoredRequests,
+        ignoredFields,
         knownDifferences = [],
     }: AppCase,
     origin: RunResult,
@@ -230,9 +231,12 @@ const findDifferences = (
         : compareResponses(origin.response, rust.response, normalize, origin.method, pictureTolerance)
     return [
         ...statementDifference,
-        ...(app.areNumberFormsCompared ? compareNumberForms(origin.response.body, rust.response.body) : []),
+        ...(app.areNumberFormsCompared ? compareNumberForms(origin.response.body, rust.response.body) : []).filter(
+            ({ field }) => !ignoredFields?.test(field),
+        ),
         ...responseDifferences.filter(
             (difference) =>
+                !ignoredFields?.test(difference.field) &&
                 !(difference.origin === MISSING && additions.includes(difference.field)) &&
                 !(difference.rust === MISSING && omissions.includes(difference.field)) &&
                 !isKnown(knownDifferences, difference) &&

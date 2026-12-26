@@ -46,6 +46,8 @@ export type CompareCase<Visitor extends string = Actor> = {
     readHubAnswer?: (response: CapturedResponse) => CapturedResponse
     extraStatements?: { count: number; reason: string }
     ignoredTables?: string[]
+    /** Fields of an answer whose values differ every time, by their whole paths. */
+    ignoredFields?: RegExp
     ignoredRequests?: RegExp
     intended?: { status: number; reason: string }
     pictureTolerance?: number
