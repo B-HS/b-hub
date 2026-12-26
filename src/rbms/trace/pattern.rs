@@ -24,6 +24,7 @@ use crate::{
         analysis::{
             chart_features::{ChartFeatures, ChartNotes, ChartPattern, LongNoteKind, compute_chart_features},
             constants::ANALYSIS_VERSION,
+            pattern_tags::PatternTag,
             record::Record,
             to_json,
         },
@@ -302,6 +303,24 @@ pub fn read_pattern(data: &[u8]) -> Option<ChartPattern> {
 fn has_tag_shares(features: &Value) -> bool {
     let tags = features["tags"].as_object();
     tags.is_some_and(|tags| tags.values().all(|share| share["ratio"].is_number()))
+}
+
+/// Adds a condition to a query: at least one of these tags has at least this share of the judged notes of the chart, whose MD5 is in the
+/// column.
+pub fn push_tag_condition(query: &mut QueryBuilder<MySql>, column: &'static str, tags: &[PatternTag], min_ratio: f64) {
+    query
+        .push(column)
+        .push(" IN (SELECT pattern.md5 FROM rbms_chart_pattern pattern WHERE ");
+    for (place, tag) in tags.iter().enumerate() {
+        query.push(if place == 0 {
+            "JSON_EXTRACT(pattern.features, "
+        } else {
+            " OR JSON_EXTRACT(pattern.features, "
+        });
+        query.push_bind(format!("$.tags.{}.ratio", <&str>::from(tag)));
+        query.push(") >= ").push_bind(min_ratio);
+    }
+    query.push(")");
 }
 
 impl FeatureRow {
