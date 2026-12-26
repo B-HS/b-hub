@@ -1,0 +1,25 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/dto/ai-play.ts"},
+    "cases": [
+        {"input":{"schema":"aiShareSettingPutSchema","path":[],"value":{"rival_segments":true}},"output":null},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"]},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":null},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":""},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":"a"},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":"A"},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":"000000000000000000000000000000000000000000000000000000000000000"},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":"abababababababababababababababababababababababababababababababab"},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":-1},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":0},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":1},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":1.5},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":2147483647},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":2147483648},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":9007199254740992},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":1e+300},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":true},"output":null},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":[]},"output":"rival_segments"},
+        {"input":{"schema":"aiShareSettingPutSchema","path":["rival_segments"],"value":{}},"output":"rival_segments"}
+    ]
+}

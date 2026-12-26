@@ -1,6 +1,10 @@
 //! How much of what is sent and fetched may lie in memory at once. The applications share a process, which ends when its memory runs out.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError, Weak},
+    time::Duration,
+};
 
 use axum::{
     body::Bytes,
@@ -21,12 +25,19 @@ const MIB: usize = 1024 * KIB;
 const RUNS: usize = 4 * MIB;
 const SETTINGS: usize = 4 * MIB;
 const REPLAYS: usize = 32 * MIB;
+/// What is read from a trace can take eight times its size, and its analysis even more.
+const TRACES: usize = 8 * MIB;
+const PATTERNS: usize = 8 * MIB;
 /// Fewer than the application has connections, so that runs can still be stored.
 const ANSWERS_AT_ONCE: usize = 4;
+/// Lists of analyzed runs. Each can take tens of megabytes.
+const LISTS_AT_ONCE: usize = 3;
 /// How long somebody may wait for a place.
 const PATIENCE: Duration = Duration::from_secs(3);
 /// How long a body may take to arrive. The game gives up long before.
 const ARRIVAL: Duration = Duration::from_secs(10);
+/// The same for a trace, for which the game waits longer.
+const TRACE_ARRIVAL: Duration = Duration::from_secs(30);
 /// When whoever was sent away may ask again.
 const RETRY_AFTER: Duration = Duration::from_secs(3);
 
@@ -36,13 +47,20 @@ pub enum Kind {
     Run,
     Setting,
     Replay,
+    Trace,
+    Pattern,
 }
 
 pub struct Room {
     runs: Arc<Semaphore>,
     settings: Arc<Semaphore>,
     replays: Arc<Semaphore>,
+    traces: Arc<Semaphore>,
+    patterns: Arc<Semaphore>,
     answers: Arc<Semaphore>,
+    lists: Arc<Semaphore>,
+    /// Those whose trace is on its way. The game sends one after the other.
+    senders: Mutex<HashMap<String, Weak<Semaphore>>>,
 }
 
 /// Room that is taken until this is dropped.
@@ -68,7 +86,11 @@ impl Default for Room {
             runs: room(RUNS),
             settings: room(SETTINGS),
             replays: room(REPLAYS),
+            traces: room(TRACES),
+            patterns: room(PATTERNS),
             answers: Arc::new(Semaphore::new(ANSWERS_AT_ONCE)),
+            lists: Arc::new(Semaphore::new(LISTS_AT_ONCE)),
+            senders: Mutex::default(),
         }
     }
 }
@@ -96,16 +118,43 @@ impl Room {
             Kind::Run => (&self.runs, body::SCORE),
             Kind::Setting => (&self.settings, body::SETTING),
             Kind::Replay => (&self.replays, body::REPLAY),
+            Kind::Trace => (&self.traces, body::TRACE),
+            Kind::Pattern => (&self.patterns, body::CHART_PATTERN),
         };
+        let arrival = if matches!(kind, Kind::Trace) { TRACE_ARRIVAL } else { ARRIVAL };
         let place = take(room, size_of(request.headers(), max)).await?;
-        let body = timeout(ARRIVAL, read_body(request)).await;
+        let body = timeout(arrival, read_body(request)).await;
         let body = body.map_err(|_| AppError::ServiceUnavailable(RETRY_AFTER))??;
         Ok((body, place))
+    }
+
+    /// Receives a trace like [`Room::receive`], but only one at a time from each account, so that a slow connection takes a single place.
+    pub async fn receive_trace(&self, account_id: &str, request: Request) -> Result<(Bytes, Place)> {
+        let turns = self.turns_of(account_id);
+        let _turn = take(&turns, 1).await?;
+        self.receive(Kind::Trace, request).await
+    }
+
+    fn turns_of(&self, account_id: &str) -> Arc<Semaphore> {
+        let mut senders = self.senders.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(turns) = senders.get(account_id).and_then(Weak::upgrade) {
+            return turns;
+        }
+        senders.retain(|_, turns| turns.strong_count() > 0);
+        let turns = Arc::new(Semaphore::new(1));
+        senders.insert(account_id.to_owned(), Arc::downgrade(&turns));
+        turns
     }
 
     /// Waits until a large answer may be read from the database.
     pub async fn answer(&self) -> Result<Place> {
         take(&self.answers, 1).await
+    }
+
+    /// Waits until a list of analyzed runs may be read from the database.
+    #[allow(dead_code, reason = "bundles S11 and S12 use this")]
+    pub async fn plays(&self) -> Result<Place> {
+        take(&self.lists, 1).await
     }
 }
 
@@ -155,6 +204,8 @@ mod tests {
             (Kind::Run, body::SCORE, RUNS),
             (Kind::Setting, body::SETTING, SETTINGS),
             (Kind::Replay, body::REPLAY, REPLAYS),
+            (Kind::Trace, body::TRACE, TRACES),
+            (Kind::Pattern, body::CHART_PATTERN, PATTERNS),
         ] {
             let mut places = Vec::new();
             // Some of these do not tell their size, and some claim more than they may send.
@@ -176,6 +227,33 @@ mod tests {
         let error = room.receive(Kind::Run, Request::new(never)).await.unwrap_err();
         assert_eq!(error.code(), Code::ServiceUnavailable);
         assert_eq!(room.runs.available_permits(), RUNS / KIB);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_an_account_one_place_for_the_traces_on_their_way() {
+        let room = Arc::new(Room::default());
+        let never = || Request::new(Body::from_stream(futures_util::stream::pending::<std::io::Result<Bytes>>()));
+        let slow: Vec<_> = (0..TRACES / body::TRACE)
+            .map(|_| {
+                let (room, request) = (room.clone(), never());
+                tokio::spawn(async move { room.receive_trace("slow", request).await.map(drop) })
+            })
+            .collect();
+        tokio::task::yield_now().await;
+        assert_eq!(room.traces.available_permits(), (TRACES - body::TRACE) / KIB);
+
+        let mut places = Vec::new();
+        for _ in 1..TRACES / body::TRACE {
+            places.push(room.receive_trace("other", request(None)).await.unwrap().1);
+        }
+        drop(places);
+        for request in slow {
+            assert_eq!(request.await.unwrap().unwrap_err().code(), Code::ServiceUnavailable);
+        }
+        // Whoever was sent away can come back, and nobody is remembered for longer than that.
+        room.receive_trace("slow", request(None)).await.unwrap();
+        assert_eq!(room.senders.lock().unwrap().len(), 1);
+        assert_eq!(room.traces.available_permits(), TRACES / KIB);
     }
 
     #[tokio::test(start_paused = true)]

@@ -6,7 +6,7 @@ pub mod play;
 pub mod policy;
 pub mod record;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 pub mod value;
 
 use serde::Serialize;
