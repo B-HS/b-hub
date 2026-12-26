@@ -1,0 +1,7 @@
+{
+    "origin": {"revision":"df64040","file":"src/shared/trip/constants/countries.ts"},
+    "cases": [
+        {"input":"countries","output":["KR","JP","CN","TW","HK","MO","MN","VN","TH","SG","MY","ID","PH","KH","LA","MM","BN","IN","NP","LK","BD","PK","MV","UZ","KZ","KG","GE","AM","AZ","AE","QA","SA","OM","KW","BH","JO","IL","LB","TR","IR","GB","IE","FR","DE","NL","BE","LU","CH","AT","IT","ES","PT","GR","MT","CY","MC","CZ","PL","HU","SK","SI","HR","RS","BA","AL","RO","BG","DK","SE","NO","FI","IS","EE","LV","LT","RU","UA","BY","US","CA","MX","BR","AR","CL","PE","CO","EC","UY","BO","PY","VE","CR","PA","GT","CU","DO","JM","BS","AU","NZ","FJ","PG","GU","NC","PF","WS","VU","EG","MA","TN","DZ","ZA","KE","TZ","ET","NG","GH","SN","CI","MU","SC","MG","NA","BW","ZW","UG","RW"]},
+        {"input":"airports","output":["ICN","GMP","PUS","CJU","KIX","ITM","NRT","HND","FUK","CTS","NGO","OKA","TPE","HKG","SIN","BKK","DAD","SGN","HAN","MNL","CEB","DPS","KUL","PEK","PVG","SYD","MEL","LAX","SFO","SEA","JFK","YVR","HNL","GUM","LHR","CDG","FRA","AMS","FCO","BCN","IST","DXB","DOH"]}
+    ]
+}
