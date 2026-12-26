@@ -340,7 +340,7 @@ async fn release(turn: Turn) {
 mod tests {
     use std::time::Duration;
 
-    use tokio::time::timeout;
+    use tokio::time::sleep;
 
     use super::*;
     use crate::testing::{TestServer, config};
@@ -407,7 +407,15 @@ mod tests {
     async fn goes_on_when_nobody_waits_any_more() {
         let server = TestServer::start("jobs_abandoned").await;
         let state = server.state.clone();
-        assert!(timeout(Duration::from_millis(500), state.jobs.run(&SLOW, &state)).await.is_err());
+        let has_started = async {
+            while runs(&server.database).await.is_empty() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::select! {
+            _ = state.jobs.run(&SLOW, &state) => panic!("nobody has left"),
+            () = has_started => {}
+        }
         assert_eq!(runs(&server.database).await, [run("slow", "running", None)]);
         server.settle().await;
         assert_eq!(runs(&server.database).await, [run("slow", "succeeded", None)]);

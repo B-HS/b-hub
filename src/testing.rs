@@ -3,6 +3,10 @@
 use std::{
     env, io,
     net::{Ipv4Addr, SocketAddr},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -12,7 +16,7 @@ use axum::{
     response::Response,
 };
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, Connection, MySqlConnection, MySqlPool, raw_sql};
+use sqlx::{AssertSqlSafe, Connection, MySqlConnection, MySqlPool, Row, raw_sql};
 use tokio::net::TcpListener;
 use url::Url;
 
@@ -28,6 +32,23 @@ const STAFF: &str = "
         ('test-session-editor', 'test-session-token-editor', 'test-user-editor', '2036-01-01', NOW(), NOW()),
         ('test-session-operator', 'test-session-token-operator', 'test-user-operator', '2036-01-01', NOW(), NOW());
 ";
+
+/// Databases that finished tests have left as they were after the migrations. Making all tables takes longer than most tests.
+static EMPTY: Mutex<Vec<TestDatabase>> = Mutex::new(Vec::new());
+/// How many databases were made for the tests of this process.
+static CREATED: AtomicUsize = AtomicUsize::new(0);
+/// What the names of the tables begin with that remember the rows of migrations.
+const KEPT: &str = "kept_";
+/// Tells apart two versions of the tables. Some tests take a table or a column away.
+const SHAPE: &str = "
+    SELECT CONCAT(COUNT(*), ':', BIT_XOR(CRC32(CONCAT_WS(',', table_name, column_name, ordinal_position, column_type, is_nullable, collation_name))))
+        FROM information_schema.columns WHERE table_schema = DATABASE()
+    UNION ALL
+    SELECT CONCAT(COUNT(*), ':', BIT_XOR(CRC32(CONCAT_WS(',', table_name, index_name, seq_in_index, column_name, non_unique))))
+        FROM information_schema.statistics WHERE table_schema = DATABASE()
+    UNION ALL
+    SELECT CONCAT(COUNT(*), ':', BIT_XOR(CRC32(CONCAT_WS(',', table_name, constraint_name, constraint_type, enforced))))
+        FROM information_schema.table_constraints WHERE table_schema = DATABASE()";
 
 /// Databases are dropped and created here, which must never happen on a real server.
 const LOCAL_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
@@ -62,7 +83,92 @@ pub struct TestServer {
     pub address: SocketAddr,
     pub state: AppState,
     pub database_url: Url,
+    lease: Box<TestDatabase>,
     client: reqwest::Client,
+}
+
+/// A database with all tables and the rows that the migrations insert, for one test at a time.
+struct TestDatabase {
+    url: Url,
+    tables: Vec<String>,
+    /// The tables that are not empty after the migrations.
+    kept: Vec<String>,
+    shape: Vec<String>,
+}
+
+async fn rows(connection: &mut MySqlConnection, sql: String) -> Vec<String> {
+    let rows = sqlx::query(AssertSqlSafe(sql)).fetch_all(connection).await.unwrap();
+    // MySQL takes some of these for bytes.
+    rows.iter().map(|row| row.try_get_unchecked(0).unwrap()).collect()
+}
+
+async fn run(connection: &mut MySqlConnection, sql: String) {
+    raw_sql(AssertSqlSafe(sql)).execute(connection).await.unwrap();
+}
+
+async fn filled(connection: &mut MySqlConnection, tables: &[String]) -> Vec<String> {
+    let checks = tables
+        .iter()
+        .map(|table| format!("SELECT '{table}' FROM DUAL WHERE EXISTS (SELECT 1 FROM `{table}`)"));
+    rows(connection, checks.collect::<Vec<_>>().join(" UNION ALL ")).await
+}
+
+impl TestDatabase {
+    async fn lease() -> Self {
+        let left = EMPTY.lock().unwrap().pop();
+        match left {
+            Some(database) => database,
+            None => Self::create().await,
+        }
+    }
+
+    async fn create() -> Self {
+        let url = create_empty_database(&format!("pool_{}", CREATED.fetch_add(1, Ordering::Relaxed))).await;
+        migrate(url.as_str(), MigrationCommand::Apply, io::sink()).await.unwrap();
+        let mut connection = MySqlConnection::connect(url.as_str()).await.unwrap();
+        let tables = "SELECT CAST(table_name AS CHAR) FROM information_schema.tables WHERE table_schema = DATABASE()";
+        let tables = rows(&mut connection, tables.to_owned()).await;
+        let kept = filled(&mut connection, &tables).await;
+        for table in &kept {
+            let keep = format!("CREATE TABLE {KEPT}{table} LIKE `{table}`; INSERT INTO {KEPT}{table} SELECT * FROM `{table}`;");
+            run(&mut connection, keep).await;
+        }
+        let shape = rows(&mut connection, SHAPE.to_owned()).await;
+        connection.close().await.unwrap();
+        Self { url, tables, kept, shape }
+    }
+
+    /// Takes everything out that a test has stored, for the next one. A test that has changed a table costs the database.
+    async fn give_back(self) {
+        let mut connection = MySqlConnection::connect(self.url.as_str()).await.unwrap();
+        // The server of the test could still write otherwise.
+        let others = "SELECT CAST(processlist_id AS CHAR) FROM performance_schema.threads
+                      WHERE processlist_db = DATABASE() AND processlist_id <> CONNECTION_ID()";
+        for id in rows(&mut connection, others.to_owned()).await {
+            // It may have gone on its own.
+            let _ = raw_sql(AssertSqlSafe(format!("KILL {id}"))).execute(&mut connection).await;
+        }
+        if rows(&mut connection, SHAPE.to_owned()).await != self.shape {
+            connection.close().await.unwrap();
+            drop_database(&self.url).await;
+            return;
+        }
+        let filled = filled(&mut connection, &self.tables).await;
+        let empty: Vec<_> = filled.iter().map(|table| format!("DELETE FROM `{table}`;")).collect();
+        let settings = "SET FOREIGN_KEY_CHECKS = 0, SESSION information_schema_stats_expiry = 0;";
+        run(&mut connection, format!("{settings}{}", empty.concat())).await;
+        let counted =
+            "SELECT CAST(table_name AS CHAR) FROM information_schema.tables WHERE table_schema = DATABASE() AND auto_increment > 1";
+        let counted = rows(&mut connection, counted.to_owned()).await;
+        let restart = counted.iter().map(|table| format!("ALTER TABLE `{table}` AUTO_INCREMENT = 1;"));
+        let restore = self
+            .kept
+            .iter()
+            .map(|table| format!("INSERT INTO `{table}` SELECT * FROM {KEPT}{table};"));
+        run(&mut connection, restart.chain(restore).collect::<Vec<_>>().concat()).await;
+        connection.close().await.unwrap();
+        EMPTY.lock().unwrap().push(self);
+    }
 }
 
 impl Actor {
@@ -78,7 +184,7 @@ impl Actor {
 }
 
 impl TestServer {
-    /// Starts a server on the seed. Tests run at the same time, so each of them needs another name.
+    /// Starts a server on the seed. The name only tells which database a failed test has left.
     pub async fn start(name: &str) -> Self {
         Self::start_with(name, Some(WEBHOOK_SECRET)).await
     }
@@ -89,8 +195,10 @@ impl TestServer {
 
     /// Starts a server whose settings differ from the usual ones.
     pub async fn start_configured(name: &str, change: impl FnOnce(&mut Config)) -> Self {
-        let database_url = create_empty_database(name).await;
-        migrate(database_url.as_str(), MigrationCommand::Apply, io::sink()).await.unwrap();
+        let lease = Box::new(Box::pin(TestDatabase::lease()).await);
+        let database_url = lease.url.clone();
+        // Only shown when the test fails, which leaves the database behind.
+        println!("{name} uses the database {}", database_url.path());
         let mut connection = MySqlConnection::connect(database_url.as_str()).await.unwrap();
         for script in [SEED, STAFF] {
             raw_sql(script).execute(&mut connection).await.unwrap();
@@ -108,6 +216,7 @@ impl TestServer {
             address,
             state,
             database_url,
+            lease,
             client: reqwest::Client::new(),
         }
     }
@@ -186,10 +295,10 @@ impl TestServer {
         self.state.background.finish(Duration::from_secs(60)).await;
     }
 
-    /// Removes the database. A failed test leaves it behind to be looked at, until the test runs again.
+    /// Leaves the database to the next test. A failed test keeps it to be looked at, until the tests run again.
     pub async fn stop(self) {
         self.settle().await;
-        drop_database(&self.database_url).await;
+        Box::pin(self.lease.give_back()).await;
     }
 }
 
