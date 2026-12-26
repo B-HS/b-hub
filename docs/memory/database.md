@@ -93,7 +93,7 @@ DB 를 쓰는 `cargo test` 와 `tools/compare` 는 `/hub migrate` 와 같은 코
 | `app_databases.trip` | trip | 5 | 5초 | 3초 |
 | `app_databases.iidx` | iidx | 4 | 5초 | 3초 |
 | `app_databases.small` | lazy, luck | 2 | 5초 | 3초 |
-| `app_databases.jobs` | 정기 작업 | 3 | 120초 | 30초 |
+| `app_databases.jobs` | 정기 작업, trip 의 그림 지우기(한 번에 하나) | 3 | 120초 | 30초 |
 
 - **합이 32개인 이유.** 같은 MySQL 에 시험 hub 가 함께 붙어도 64개다. 접속 상한을 기본값(151)보다 낮춘 MySQL 에서도 다른 앱, 백업, 사람이 쓸 자리가 남게 했다. 접속은 쓸 때 열리고 10분 동안 쓰지 않으면 닫히므로 평소에는 이보다 적다. 가벼운 조회를 한 접속은 MySQL 의 메모리를 약 0.1MB 썼다(로컬 9.7.4 에서 32개로 잰 값). 앱을 옮긴 뒤 부하 시험으로 다시 정한다. 풀을 늘릴 때는 합을 함께 본다.
 - **rbms 의 조회 제한이 4초인 이유.** 게임이 5초에 끊고 다시 보낸다. 그 전에 끝나야 재시도가 접속을 쌓지 않는다.

@@ -252,7 +252,11 @@ impl Apps {
             luck: Luck::new(services(&databases.small)),
             lazy: Lazy::new(services(&databases.small), usable(Domain::Lazy, configs.lazy, &mut misconfigured)),
             iidx: Iidx::new(services(&databases.iidx), usable(Domain::Iidx, configs.iidx, &mut misconfigured)),
-            trip: Trip::new(services(&databases.trip), usable(Domain::Trip, configs.trip, &mut misconfigured)),
+            trip: Trip::new(
+                services(&databases.trip),
+                databases.jobs.clone(),
+                usable(Domain::Trip, configs.trip, &mut misconfigured),
+            ),
             rbms: Rbms::new(services(&databases.rbms), usable(Domain::Rbms, configs.rbms, &mut misconfigured)),
         };
         (apps, misconfigured)

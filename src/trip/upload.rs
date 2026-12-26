@@ -7,14 +7,6 @@ use super::{Result, TripError, content::EditedBooking, record::push_list};
 /// The pictures that the bookings of a trip show: the upload and its key in the storage, by attachment.
 pub type AttachedUploads = HashMap<String, (String, String)>;
 
-/// Takes the keys of uploads that a trip has stopped showing. Their files are only deleted together with the check that nothing else
-/// shows them, which belongs to the scheduled purge. Until then they stay.
-pub fn release(keys: &[String]) {
-    if !keys.is_empty() {
-        tracing::debug!(count = keys.len(), "uploads were released");
-    }
-}
-
 pub async fn find_attached(connection: &mut MySqlConnection, trip_id: &str) -> sqlx::Result<AttachedUploads> {
     let rows = query!(
         "SELECT attachment.id, upload.id AS upload_id, upload.`key` AS upload_key FROM trip_booking_attachment AS attachment

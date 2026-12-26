@@ -1,27 +1,19 @@
-use std::borrow::Cow;
-
-use axum::extract::{RawQuery, State};
+use axum::extract::State;
 use futures_util::future::BoxFuture;
 use serde::Serialize;
 use serde_json::Value;
-use url::form_urlencoded;
 
 use super::{
-    request::{Body, Ids},
+    request::{Body, Ids, Search, check_user_id},
     visitor::{TripUser, Visitor},
 };
 use crate::{
     response::Success,
     trip::{
-        CardPage, Change, Checked, EditedDay, Fields, INVALID, Invitation, Invited, Level, Likes, Members, NewTrip, Result, Saved,
+        Among, CardPage, Change, Checked, EditedDay, Fields, INVALID, Invitation, Invited, Level, Likes, Members, NewTrip, Result, Saved,
         SavedDay, ShareRequest, ShareSettings, Sort, Summary, Template, Trip, TripDetail, TripId, read_assignable_role, uuid,
     },
 };
-
-/// Users have identifiers of another form than everything else.
-const MAX_USER_ID_LENGTH: usize = 36;
-/// Beyond this, the site does not take a text for a number.
-const MAX_SAFE_PAGE: u64 = (1 << 53) - 1;
 
 type Answer<T> = Result<Success<T>>;
 
@@ -49,32 +41,12 @@ pub async fn shared(State(trip): State<Trip>, Ids(slug): Ids<String>) -> Answer<
 }
 
 /// No query is refused. Values that mean nothing stand for the first page and the usual order.
-pub async fn explore(State(trip): State<Trip>, RawQuery(query): RawQuery) -> Answer<CardPage> {
-    let query = query.unwrap_or_default();
-    let sort = match only_value(&query, "sort").as_deref() {
+pub async fn explore(State(trip): State<Trip>, search: Search) -> Answer<CardPage> {
+    let sort = match search.value("sort").as_deref() {
         Some("popular") => Sort::Popular,
         _ => Sort::Recent,
     };
-    trip.explore(sort, read_page(only_value(&query, "page").as_deref()))
-        .await
-        .map(Success)
-}
-
-/// The value of a name in a query. One that is named more than once has none.
-fn only_value<'a>(query: &'a str, name: &str) -> Option<Cow<'a, str>> {
-    let mut values = form_urlencoded::parse(query.as_bytes()).filter(|(key, _)| key == name);
-    let (_, value) = values.next()?;
-    values.next().is_none().then_some(value)
-}
-
-/// Pages that do not exist are taken for the last one, however large their numbers are.
-fn read_page(page: Option<&str>) -> u32 {
-    let is_plain = |page: &&str| page.bytes().all(|byte| byte.is_ascii_digit()) && !page.is_empty() && !page.starts_with('0');
-    let page = page
-        .filter(is_plain)
-        .and_then(|page| page.parse().ok())
-        .filter(|page| *page <= MAX_SAFE_PAGE);
-    page.map_or(1, |page: u64| u32::try_from(page).unwrap_or(u32::MAX))
+    trip.explore(Among::All, sort, search.page()).await.map(Success)
 }
 
 pub async fn create(State(trip): State<Trip>, user: TripUser, body: Body) -> Answer<TripId> {
@@ -196,14 +168,6 @@ pub async fn remove_invite(State(trip): State<Trip>, user: TripUser, Ids((id, in
     Ok(Success(TripId { id }))
 }
 
-fn check_user_id(id: &str) -> Checked<()> {
-    if id.chars().count() <= MAX_USER_ID_LENGTH {
-        Ok(())
-    } else {
-        Err(INVALID)
-    }
-}
-
 fn read_order(value: &Value) -> Checked<Vec<String>> {
     let days = Fields::of(value)?
         .get("dayIds")
@@ -211,27 +175,4 @@ fn read_order(value: &Value) -> Checked<Vec<String>> {
         .filter(|days| !days.is_empty());
     let days = days.ok_or(INVALID)?.iter();
     days.map(|day| uuid(day.as_str().ok_or(INVALID)?)).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_pages_like_the_site() {
-        for (page, expected) in [
-            (None, 1),
-            (Some("3"), 3),
-            (Some("99999999999"), u32::MAX),
-            (Some("99999999999999999999"), 1),
-            (Some("0"), 1),
-            (Some("-1"), 1),
-            (Some("+2"), 1),
-            (Some("041"), 1),
-            (Some("a"), 1),
-            (Some(""), 1),
-        ] {
-            assert_eq!(read_page(page), expected, "{page:?}");
-        }
-    }
 }
