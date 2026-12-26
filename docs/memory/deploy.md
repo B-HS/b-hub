@@ -6,11 +6,11 @@
 
 | 파일 | 시작 | 하는 일 |
 | --- | --- | --- |
-| `.github/workflows/check.yml` | `prod` 이 아닌 모든 브랜치의 push, PR | 형식 검사, clippy, 시험. secret 을 쓰지 않는다 |
+| `.github/workflows/check.yml` | `prod` 가 아닌 모든 브랜치의 push, PR | 형식 검사, clippy, 시험. secret 을 쓰지 않는다 |
 | `.github/workflows/deploy.yml` | `prod` 브랜치에 push, 또는 직접 시작 | 같은 커밋을 검사하고, 통과하면 운영에 배포한다 |
 | `.github/workflows/hub.yml` | 직접 시작 | 같은 커밋을 검사하고, 통과하면 시험 서버에 배포한다 |
 
-- 문서만 바꾼 push 와 PR 은 건너뛴다.
+- 문서만 바꾼 push 와 PR 은 검사를 건너뛴다. `prod` 에 push 하면 문서만 바뀌어도 배포한다. 경로로 거르면 새로 만든 브랜치의 첫 push 가 배포되지 않는다.
 - 두 배포는 `check.yml` 을 불러 자기 커밋을 검사한다. 검사가 실패하면 배포하는 job 이 시작하지 않는다.
 - 검사에 쓸 Rust 를 설치하고 MySQL 을 띄우는 일은 `.github/actions/prepare`, 릴리스를 빌드해 이미지로 묶는 일은 `.github/actions/image` 에 있다. Rust 의 버전은 두 곳에 있고 함께 바꾼다.
 - 이미지의 바탕(`Dockerfile`), MySQL, 빌드하는 Rust, cosign 은 다이제스트로 고정한다. 올릴 때 이름표와 다이제스트를 함께 바꾼다. 새 값은 `docker buildx imagetools inspect <이미지>` 의 첫 `Digest` 다.
@@ -35,7 +35,7 @@ gh workflow run deploy.yml --ref prod
     git push origin feat/apps:prod
     ```
 
-2. 검사가 통과하면 `prod` environment 의 보호 규칙을 거쳐 이미지를 만든다. 이름표는 `hub:<커밋 40자>` 이고 라벨 `org.opencontainers.image.revision` 에도 커밋이 있다. `latest` 는 쓰지 않는다.
+2. 검사가 통과하면 이미지를 만든다. 이름표는 `hub:<커밋 40자>` 이고 라벨 `org.opencontainers.image.revision` 에도 커밋이 있다. `latest` 는 쓰지 않는다.
 3. cosign 으로 서명한다. 키는 없다. GitHub 가 이 저장소, 이 브랜치, 이 워크플로에만 주는 신분으로 서명한다. **서버는 이 서명이 맞는 이미지만 받는다. 워크플로 파일의 이름이나 브랜치를 바꾸면 서버의 설정도 바꾼다.** cosign 의 버전은 서버가 확인할 때 쓰는 것과 같게 고정했다.
 4. WireGuard 로 들어가 `deploy <커밋>` 하나를 부른다. 표준 입력의 첫 줄은 서명(base64), 나머지는 `docker save | gzip` 의 결과다.
 5. 서버가 마이그레이션을 돌리고, 새 hub 가 준비된 것을 확인한 뒤 옛 것과 바꾼다. 어느 단계든 실패하면 옛 hub 가 계속 돌고 워크플로가 실패로 끝난다. 이유는 서버의 기록에만 있다. 받기만 하고 켜지 않도록 해 둔 동안에는 마지막 줄이 `held` 다.
@@ -63,11 +63,7 @@ gh workflow run deploy.yml --ref prod
 
 ## 3. GitHub 에 등록할 것
 
-값을 넣기 전에 아래를 먼저 정한다.
-
-1. 브랜치 `prod` 에 ruleset 을 만들어 강제 push 와 삭제를 막는다. 이 브랜치에 들어간 커밋은 운영에서 돈다.
-2. `prod` environment 를 만들고 배포할 수 있는 브랜치를 `prod` 하나로 제한한다.
-3. 같은 environment 에 승인할 사람(required reviewers)으로 본인을 넣는다. push 만으로는 배포되지 않고, Actions 화면에서 승인해야 이미지를 만들기 시작한다. 혼자 쓰는 저장소이므로 "Prevent self-review" 는 켜지 않는다.
+`prod` environment 를 만들고 아래 값을 넣는다. 브랜치 보호와 배포 승인은 쓰지 않기로 했다(사용자 결정 2026-12-26). `prod` 에 들어간 커밋은 바로 운영에 배포된다.
 
 | environment secret | 내용 |
 | --- | --- |
