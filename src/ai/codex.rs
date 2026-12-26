@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{
     Ai,
-    provider::{ChatMessage, ModelInfo, Question, Role, accepted},
+    provider::{ChatMessage, ModelInfo, Question, Role, accepted, with_body},
     stream::{self, EventStream},
 };
 use crate::{
@@ -214,7 +214,8 @@ impl CodexClient {
         Ok(models.collect())
     }
 
-    pub async fn stream(&self, question: &Question) -> Result<EventStream> {
+    pub async fn stream(&self, question: Question) -> Result<EventStream> {
+        let model_id = question.model_id.clone();
         let body = json!({
             "model": question.model_id,
             "instructions": question.system.as_deref().unwrap_or_default(),
@@ -227,10 +228,9 @@ impl CodexClient {
         let request = self
             .outbound
             .request_patiently(Method::POST, format!("{CODEX_URL}/responses"))
-            .header("session_id", Uuid::new_v4().to_string())
-            .json(&body);
-        let response = self.send(request, AppError::AiCompletionFailed).await?;
-        Ok(stream::from_codex(response, question.model_id.clone()))
+            .header("session_id", Uuid::new_v4().to_string());
+        let response = self.send(with_body(request, &body, question), AppError::AiCompletionFailed).await?;
+        Ok(stream::from_codex(response, model_id))
     }
 }
 
@@ -243,7 +243,7 @@ fn input(message: &ChatMessage) -> Value {
     let images = message
         .images
         .iter()
-        .map(|image| json!({ "type": "input_image", "image_url": format!("data:{};base64,{}", image.mime_type, image.base64) }));
+        .map(|image| json!({ "type": "input_image", "image_url": format!("data:{};base64,{}", image.mime_type, image.placeholder) }));
     let content: Vec<_> = images.chain([json!({ "type": text_kind, "text": message.content })]).collect();
     json!({ "type": "message", "role": message.role, "content": content })
 }

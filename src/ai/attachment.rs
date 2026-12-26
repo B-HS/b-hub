@@ -1,5 +1,4 @@
 use axum::body::Bytes;
-use base64::{Engine, prelude::BASE64_STANDARD};
 use futures_util::future::try_join_all;
 use serde::Serialize;
 use sqlx::QueryBuilder;
@@ -8,7 +7,7 @@ use uuid::Uuid;
 use super::{Ai, provider::Image};
 use crate::{
     error::{AppError, Result},
-    filename, image_type,
+    filename, image_type, token,
 };
 
 pub const MAX_BYTES: usize = 20 * 1024 * 1024;
@@ -100,7 +99,7 @@ impl Ai {
         Ok(())
     }
 
-    /// Loads images to show them to a model. All of them must belong to the user.
+    /// Opens images to show them to a model. All of them must belong to the user.
     pub(super) async fn images(&self, user_id: &str, ids: &[i32]) -> Result<Vec<Image>> {
         let mut ids = ids.to_vec();
         ids.sort_unstable();
@@ -119,13 +118,13 @@ impl Ai {
         if attachments.len() != ids.len() {
             return Err(AppError::AiAttachmentNotFound);
         }
-        let load = |(mime_type, key): (String, String)| async move {
-            let content = self.storage.read(&key).await?.ok_or(AppError::AiAttachmentNotFound)?;
+        let open = |(mime_type, key): (String, String)| async move {
             Ok::<_, AppError>(Image {
                 mime_type,
-                base64: BASE64_STANDARD.encode(content),
+                placeholder: token::generate(),
+                content: self.storage.open(&key).await?.ok_or(AppError::AiAttachmentNotFound)?,
             })
         };
-        try_join_all(attachments.into_iter().map(load)).await
+        try_join_all(attachments.into_iter().map(open)).await
     }
 }

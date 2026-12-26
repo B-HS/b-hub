@@ -22,6 +22,8 @@ pub const DIGEST_KEY_RULE: &str = "Use only numbers that appear in the input; ne
 /// Explains the lamps in a digest that has them together with an `assist_grade`.
 pub const ASSIST_GRADE_RULE: &str = "`assist_grade` is 0 for every lamp but LightAssistEasy; there it is 0 (LIGHT ASSIST), 1 (ASSIST EASY), 2 (ASSIST CLEAR), 3 (ASSIST HARD), 4 (ASSIST EXHARD), a clear with SCRATCH AUTO on the gauge the grade names, and a higher grade is a better clear of the same lamp.";
 
+/// Tells the language of the very page that a request comes from. The cookie is the same for all tabs.
+const LANGUAGE_HEADER: &str = "x-site-language";
 const LANGUAGE_COOKIE: &str = "NEXT_LOCALE";
 
 /// The language of the page that somebody looks at, which the model should write in.
@@ -44,18 +46,16 @@ impl Language {
         }
     }
 
-    /// The cookie of the pages counts more than what the browser accepts.
+    /// What the page itself says counts more than the cookie of all pages, and that more than what the browser accepts.
     pub fn of(headers: &HeaderMap) -> Self {
+        let named = headers.get(LANGUAGE_HEADER).and_then(|value| value.to_str().ok()?.parse().ok());
         let cookies = headers.get_all(COOKIE).iter().filter_map(|value| value.to_str().ok());
         let mut cookies = cookies
             .flat_map(|value| value.split(';'))
             .filter_map(|cookie| cookie.trim().split_once('='));
-        let chosen = cookies.rfind(|(name, _)| *name == LANGUAGE_COOKIE);
+        let chosen = || cookies.rfind(|(name, _)| *name == LANGUAGE_COOKIE)?.1.parse().ok();
         let accepted = || Self::accepted(headers.get(ACCEPT_LANGUAGE)?.to_str().ok()?);
-        chosen
-            .and_then(|(_, language)| language.parse().ok())
-            .or_else(accepted)
-            .unwrap_or_default()
+        named.or_else(chosen).or_else(accepted).unwrap_or_default()
     }
 
     fn accepted(header: &str) -> Option<Self> {
@@ -139,6 +139,25 @@ mod tests {
                 headers.insert(ACCEPT_LANGUAGE, accepted.parse().unwrap());
             }
             assert_eq!(output, <&str>::from(Language::of(&headers)), "{input}");
+        }
+    }
+
+    /// Two tabs in different languages have the same cookie.
+    #[test]
+    fn follows_the_page_before_the_cookie() {
+        for (named, cookie, expected) in [
+            ("ja", "en", Language::Ja),
+            ("ko", "en", Language::Ko),
+            ("fr", "en", Language::En),
+            ("", "en", Language::En),
+            ("fr", "fr", Language::Ja),
+        ] {
+            let headers = HeaderMap::from_iter([
+                (LANGUAGE_HEADER.parse().unwrap(), named.parse().unwrap()),
+                (COOKIE, format!("NEXT_LOCALE={cookie}").parse().unwrap()),
+                (ACCEPT_LANGUAGE, "ja".parse().unwrap()),
+            ]);
+            assert_eq!(Language::of(&headers), expected, "{named:?} {cookie}");
         }
     }
 
