@@ -13,7 +13,7 @@ pub mod dan;
 mod dashboard;
 mod error;
 pub mod extract;
-mod folder;
+pub mod folder;
 pub mod limits;
 mod number;
 mod origin;
