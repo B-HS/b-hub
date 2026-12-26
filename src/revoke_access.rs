@@ -44,6 +44,10 @@ pub async fn revoke_access(database_url: &str, user_id: &str, mut output: impl W
     for (name, count) in counts {
         writeln!(output, "{name} {count}개를 끊었습니다.")?;
     }
+    writeln!(
+        output,
+        "lazy 앱의 로그인은 이 명령에 들어 있지 않습니다. 막으려면 사용자를 정지하거나 LAZY_JWT_SECRET 을 바꾸세요. 키를 바꾸면 모든 사람이 다시 로그인합니다."
+    )?;
     writeln!(output, "로그인 수단은 그대로입니다. GitHub 와 Google 의 계정을 먼저 되찾으세요.")?;
     Ok(connection.close().await?)
 }
@@ -72,6 +76,7 @@ mod tests {
             .unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("게임의 토큰 1개를 끊었습니다."), "{output}");
+        assert!(output.contains("lazy 앱의 로그인은 이 명령에 들어 있지 않습니다."), "{output}");
 
         let working = "SELECT id FROM rbms_account WHERE password IS NOT NULL
              UNION ALL SELECT id FROM rbms_api_token WHERE revoked = FALSE
