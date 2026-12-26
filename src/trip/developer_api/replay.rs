@@ -13,7 +13,7 @@ use crate::{
     javascript::json,
     time::Timestamp,
     token,
-    trip::{Result, Trip, TripError, error::retry, upload::release},
+    trip::{Result, Trip, TripError, error::retry},
 };
 
 const ETAG: &str = "ETag";
@@ -73,7 +73,7 @@ impl Trip {
             Ok((outcome, released))
         })
         .await?;
-        release(&released);
+        self.release(released);
         Ok(outcome)
     }
 }

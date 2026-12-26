@@ -103,6 +103,7 @@ async fn start_configured(name: &str, deletes_pictures: bool) -> (Site, FakeStor
                 public_url: PUBLIC_URL.to_owned(),
             })),
             deletes_pictures,
+            encryption_key: None,
         });
     })
     .await;

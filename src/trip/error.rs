@@ -111,6 +111,13 @@ impl From<AppError> for TripError {
     }
 }
 
+/// For work that is recorded and not answered.
+impl From<TripError> for AppError {
+    fn from(error: TripError) -> Self {
+        error.cause
+    }
+}
+
 impl From<sqlx::Error> for TripError {
     fn from(error: sqlx::Error) -> Self {
         AppError::from(error).into()
