@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | 뼈대 | `mod`, `config`, `error`, `extract`, `limits`, `number`, `origin`, `response`, `site`, `testing` | `mod`, `system` |
 | S1 계정, 입장권 | `account/`, `player`, `ticket` | `account`, `link` |
-| S2 곡, 점수, 리플레이 | `chart`, `score`, `replay`, `rival`, `setting`, `build` | `play` |
+| S2 곡, 점수, 리플레이 | `chart`, `score/`, `replay`, `rival`, `setting`, `build`, `room` | `play/` |
 | S3 난이도표, 레이팅 | `table`, `rating` | `table` |
 | S4 코스, 단위 | `course`, `dan` | `course` |
 | S5, S6 순수 계산 | `analysis/`, `synthesis/` | 없음 |
@@ -35,7 +35,7 @@
 | S10 공개 조회, 대시보드 | `browse`, `dashboard` | `browse`, `dashboard` |
 | S12 훈련곡 | `training` | `training` |
 
-뼈대와 S1 은 만들었다. 나머지는 자리만 있다.
+뼈대, S1, S2, S5, S6 은 만들었다. 나머지는 자리만 있다.
 
 - 경로는 전체를 글자로 적는다. 비교 도구가 글자로 읽는다. 같은 자리의 매개변수는 이름이 같아야 서버가 시작한다: `{hash}`, `{playerId}`, `{courseHash}`, `{tableId}`, `{folderId}`, `{scoreId}`, `{id}`.
 - 표의 이름에서 게임 계정의 id 는 `account_id` 이고 `user_id` 는 hub 사용자의 id 다. 섞으면 외래 키가 없는 표는 조용히 틀린다.
@@ -49,7 +49,11 @@
 | `Rbms::rank_points_of`, `rank_points` | S3 | S1, S2, S8, S10 |
 | `Rbms::displayed_dans` | S4 | S1, S2, S10 |
 | `Rbms::tables`, `bundled_table`, `table_text` | S3 | S2, S4, S8, S10, S11 |
-| `Rbms::find_chart`, `is_blocked`, `ChartHashes::of` | S2 | S3, S9, S12 |
+| `Rbms::find_chart`, `chart_at`(경로의 해시), `is_blocked`, `refuse_blocked`, `ChartHashes::of` | S2 | S3, S9, S10, S12 |
+| `Rbms::fill_chart_text`(빈 제목을 표에서 채운다) | S2 | S8, S10 |
+| `Rbms::find_player`, `player`(없으면 404) | S2 | S4, S8, S10 |
+| `score::play`(램프, 게이지, 배치, 판정 수), `score::value`(열에 맞는 수와 글자), `score::input` 의 쿼리 | S2 | S4, S9, S10 |
+| `score::policy`(표지와 순위 대상), `Standing`, `check_time`, `check_build`, `build_trust`, `record_submission`, `record_refusal` | S2 | S4 |
 | `Rbms::create_folder`, `add_to_folder` | S8 | S11, S12 |
 | `Rbms::profile`, `PlayerProfile::new` | S1 | S2 |
 
@@ -60,6 +64,7 @@
 - 핸들러는 `rbms::Result` 를 돌려준다. `RbmsError` 의 코드와 문구는 원본과 같고, 밖으로 나가는 `details` 는 `field`, `reason`, `provider`, `request_id`, `retry_after_seconds` 뿐이다. DB 오류는 번호만 기록한다. MySQL 의 문장에 보낸 값이 섞일 수 있기 때문이다.
 - 본문은 `RbmsJson`, 쿼리는 `RbmsQuery`, 경로는 `RbmsPath` 로 읽는다. 틀린 칸의 이름은 원본처럼 `events.3.time_us` 로 나간다. **한도를 본문보다 먼저 세야 하면** `Request` 를 받아 `limits.count` 다음에 `read_json` 을 부른다.
 - 본문의 상한은 `limits::body` 에 있다. 라우트에 `DefaultBodyLimit::max` 로 붙인다.
+- 점수, 설정, 리플레이처럼 큰 본문은 `read_json` 대신 `rbms.room.receive(Kind::…, request)` 로 받는다. 5절의 메모리 규칙을 본다.
 - 한도는 `Limit` 의 이름으로 센다. 로그인하지 않은 조회는 `count_visitor` 로 센다. 화면의 서버가 주소 없이 보낸 요청은 세지 않는다.
 - 답은 따로 정하지 않으면 `private, no-store` 다. 공개 캐시를 허용할 주소만 머리글을 직접 붙인다.
 
@@ -107,7 +112,33 @@
 
 둘 다 새 비밀번호는 이어진 사용자가 웹에서 정한다. `/hub revoke-access` 는 이은 게임 계정의 비밀번호, 웹 로그인, 토큰도 함께 끝낸다. hub 사용자를 지우면 게임 계정은 남고 웹의 비밀번호 로그인만 끝난다.
 
-## 5. 원본과 일부러 다르게 한 것
+## 5. 점수, 리플레이, 설정
+
+- 점수를 받는 순서는 토큰, 한도, 본문, `check_score`, 곡 만들기, 저장, 최고 기록이다. `check_score` 의 순서가 어떤 오류가 먼저 나오는지를 정한다. 본문을 읽은 뒤의 거절은 `rbms_submission_audit` 에 남긴다. 서버의 잘못(500)과 너무 큰 본문은 남기지 않는다.
+- **최고 기록은 `Rbms::improve_best` 만 쓴다.** `INSERT IGNORE` 를 먼저 하고, 있으면 "더 좋을 때만" 조건을 단 `UPDATE` 를 한다. 먼저 읽고 나서 쓰는 방법으로 바꾸면 동시에 온 두 판 가운데 나쁜 쪽이 남을 수 있다.
+- 비교하는 순서는 램프, 보조 등급, EX, BP(적은 쪽)다. SQL 에서는 `(clear, assist_grade, ex_score, ?) > (?, ?, ?, minbp)` 처럼 BP 만 양쪽을 바꿔 적는다. Rust 에서는 `Standing` 이다. 둘을 함께 고친다.
+- 일반과 자동 스크래치의 최고 기록은 따로 둔다. 함께 볼 때는 더 좋은 쪽 하나이고 같으면 일반이다.
+- 같은 사람, 같은 곡, 끝난 시각이 같은 초인 점수는 같은 판이다. 저장된 판의 id 를 주고 최고 기록을 한 번 더 맞춘다. 표지와 `ranked` 는 이번 본문으로 계산한다.
+- 설정은 쓰는 문장 하나가 이전 시각을 확인한다. 충돌의 답(409)은 오류 봉투가 아니라 `{ conflict, server }` 다.
+- 리플레이의 사건은 다시 적은 JSON 글자로 저장한다. 읽고 쓰는 계산은 `heavy::run` 에서 한다.
+- 순위, 라이벌, 추월은 저장해 두지 않고 매번 DB 에서 읽는다.
+- 저장은 `Rbms::finish` 안에서 한다. 게임은 5초 뒤에 연결을 끊는다. 그래도 최고 기록과 감사 기록, 리플레이와 점수의 연결까지 끝낸다.
+- 리플레이의 저장과 점수에 잇는 일은 한 트랜잭션이다. 점수의 행을 먼저 잠그므로 같은 점수의 리플레이가 동시에 와도 하나만 남는다.
+
+메모리는 앱 다섯이 함께 쓴다. 한 사람이 큰 요청을 몰아 보내도 넘치지 않게 `src/rbms/room.rs` 가 한꺼번에 들고 있을 양을 정한다.
+
+| 것 | 한꺼번에 | 자리를 돌려주는 때 |
+| --- | --- | --- |
+| 점수의 본문 | 4 MiB | 저장이 끝났을 때 |
+| 설정의 본문 | 4 MiB | 답을 만들었을 때 |
+| 리플레이의 본문 | 32 MiB | 저장이 끝났을 때 |
+| `GET /replays/{id}` 의 답 | 4개 | 답을 다 보냈을 때 |
+
+- 본문은 `Content-Length` 만큼 자리를 얻은 뒤에 읽는다. 3초 안에 자리가 없으면 503 과 `Retry-After` 다. 보통의 점수는 1 KiB 에서 2 KiB 라 기다리지 않는다.
+- `extra` 는 `Value` 로 만들지 않는다. 값 하나가 수십 바이트라 본문의 40배까지 커진다. 저장할 것은 글자로 옮겨 적는 `Extra`, 확인만 할 것은 `Unstored` 로 받는다.
+- 리플레이의 사건은 저장된 글자를 그대로 답에 이어 붙인다.
+
+## 6. 원본과 일부러 다르게 한 것
 
 | 것 | 이유 |
 | --- | --- |
@@ -118,8 +149,16 @@
 | 로그인과 가입이 `application/json` 만 받는다 | 게임은 늘 이 형식으로 보낸다 |
 | 웹 세션이 30일 대신 7일이고 쓰는 동안 늘어난다 | 다른 사이트와 같게 한다 |
 | 토큰 없는 큰 본문은 413 대신 401 | 게임에서는 생기지 않는다 |
+| 토큰 없는 점수는 늘 401. `guest` 를 받지 않는다 | 비회원의 제출을 뺐다. 저장된 비회원의 행은 남아 있다 |
+| 같은 판이 동시에 두 번 오면 500 대신 중복 답 | 게임이 다시 보내지 않아도 된다 |
+| `/admin/chart-blocklist` 에 게임의 토큰을 보내면 403 대신 401 | 스크립트는 hub 의 토큰을 쓴다 |
+| 곡의 빈칸을 채울 때 바뀐 열만 쓴다 | 결과는 같다. 원본은 행 전체를 다시 썼다 |
+| 짝 없는 서로게이트, 같은 이름의 칸이 두 번 나오는 본문, UTF-8 이 아닌 바이트는 400 | Rust 로 만든 게임은 이런 본문을 만들 수 없다 |
+| 쿼리의 수는 십진수와 지수만 받는다. `0x10` 은 400 | 게임과 화면은 십진수만 보낸다 |
+| 큰 요청이 몰리면 503 과 `Retry-After` | 원본은 막지 않았다. 게임은 503 을 받은 기록을 다시 보낸다 |
+| 같은 점수의 리플레이가 동시에 와도 하나만 저장 | 원본은 둘 다 저장하고 나중 것을 이었다 |
 
-## 6. 시험
+## 7. 시험
 
 `rbms::testing::GameServer` 가 앱을 켠 서버와 계정 셋(`src/rbms/seed.sql`)을 준비한다.
 
@@ -131,4 +170,6 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 
 `hub-owner`, `hub-owner-stale`(로그인한 지 이틀), `hub-admin`, `hub-other`(게임 계정이 없다)는 hub 로 로그인한 세션의 쿠키이고, 같은 글자가 hub 의 API 토큰이기도 하다. 게임 비밀번호로 만든 세션은 `server.sign_in("rbms-user-owner")` 로 얻는다.
 
-원본의 함수에서 뽑은 결과는 `tools/compare/golden/rbms` 에 있다. 정의는 `tools/compare/src/apps/rbms/account-golden.ts` 이고 `tools/compare` 에서 `bun run golden rbms` 로 다시 뽑는다.
+원본의 함수에서 뽑은 결과는 `tools/compare/golden/rbms` 에 있다. 정의는 `tools/compare/src/apps/rbms` 의 `account-golden.ts` 와 `play-golden.ts` 이고 `tools/compare` 에서 `bun run golden rbms` 로 다시 뽑는다.
+
+점수, 리플레이, 설정, 라이벌, 관리 주소를 원본과 나란히 견주는 항목은 `cases/play.ts` 다. 시드는 `play-seed.sql`(원본)과 `play-hub-seed.sql`(hub), 표의 이름은 `play-tables.ts` 에 있다. 게임이 보내는 파일은 `src/routes/rbms/play/tests.rs` 가 원본의 답과 함께 확인한다.
