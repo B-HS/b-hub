@@ -1,0 +1,12 @@
+{
+    "origin": {"revision":"df64040","file":"src/shared/luck/lib/episode-schedule.ts"},
+    "cases": [
+        {"input":1,"output":"20021207"},
+        {"input":2,"output":"20021214"},
+        {"input":4,"output":"20021228"},
+        {"input":5,"output":"20030104"},
+        {"input":1000,"output":"20220129"},
+        {"input":1256,"output":"20261226"},
+        {"input":9999,"output":"21940719"}
+    ]
+}

@@ -1,11 +1,16 @@
 import { resolve } from 'node:path'
 import { CACHE_DIR, SIDES, type Side } from './config'
-import { connectMailAccounts, createDatabaseReader, resetDatabases } from './database'
+import { APPS } from './apps'
+import { isAppName, type CompareApp } from './apps/types'
+import { REQUEST_LOG_TABLE, connectMailAccounts, type DatabaseReader } from './database'
+import { createIdentifierLabels, findSharedIdentifiers, type IdentifierLabels } from './identifiers'
 import { readMailbox, resetMailboxes } from './mailbox'
 import { createMongoReader } from './mongo'
 import {
     FIRST_ERROR_STATUS,
     MISSING,
+    compareActionResponses,
+    compareNumberForms,
     compareResponses,
     compareTables,
     findChangedRows,
@@ -15,15 +20,15 @@ import {
     type Difference,
     type TableRows,
 } from './diff'
-import { buildOrigin, startServer } from './servers'
-import { createSessionCookie } from './session'
-import { MISSING_CONTENT_TYPE_HEADER } from './platform'
+import { ACTION_PATH, MISSING_CONTENT_TYPE_HEADER } from './platform'
+import { normalizeText } from './normalize'
 import { createSmtpServer } from './smtp'
 import { createUpstreamServer } from './upstream'
-import { SUITES } from './cases'
 import type { CapturedResponse, CompareCase, CompareSuite, Normalizer, RequestSpec, Saved } from './types'
 
 const SELF_FLAG = '--self'
+const APP_OPTION = '--app='
+const UPSTREAM_TABLE = '외부 요청'
 const PICTURE_CONTENT_TYPE = 'image/png'
 const SETTLE_INTERVAL_MS = 10
 const MAX_PRINTED_FAILURES = 8
@@ -35,12 +40,34 @@ const DATABASE_NORMALIZERS: Normalizer[] = [
 
 const args = process.argv.slice(2)
 const isSelfCheck = args.includes(SELF_FLAG)
-const suiteFilters = args.filter((arg) => arg !== SELF_FLAG)
+const suiteFilters = args.filter((arg) => arg !== SELF_FLAG && !arg.startsWith(APP_OPTION))
+const appName = args.find((arg) => arg.startsWith(APP_OPTION))?.slice(APP_OPTION.length) ?? 'hub'
+if (!isAppName(appName)) throw new Error(`해당하는 앱이 없습니다: ${appName}`)
+const app: CompareApp = APPS[appName]
+const fileSuffix = appName === 'hub' ? '' : `-${appName}`
 
-const sendRequest = async (side: Side, baseUrl: string, spec: RequestSpec): Promise<CapturedResponse> => {
-    const isRust = side === 'rust' && !isSelfCheck
-    const headers = new Headers({ 'accept-encoding': 'identity', ...spec.headers, ...(isRust ? spec.rustHeaders : {}) })
-    if (spec.actor) headers.set('cookie', [headers.get('cookie'), createSessionCookie(spec.actor)].filter(Boolean).join('; '))
+type AppCase = CompareCase<string>
+type AppRequest = RequestSpec<string>
+
+/** What runs on each side. The original runs on both to find out what differs between any two runs. */
+const IMPLEMENTATIONS: Record<Side, Side> = { origin: 'origin', rust: isSelfCheck ? 'origin' : 'rust' }
+
+/** Describes the request as the server of that side gets it. */
+const adaptRequest = (spec: AppRequest, implementation: Side): AppRequest => {
+    if (implementation === 'origin') {
+        return spec.action ? { ...spec, path: ACTION_PATH, method: 'POST', json: spec.action } : spec
+    }
+    const headers = { ...spec.headers, ...spec.rustHeaders }
+    return { ...spec, path: app.toHubPath(spec.path), headers, ...spec.rust }
+}
+
+const sendRequest = async (side: Side, baseUrl: string, request: AppRequest, index: number): Promise<CapturedResponse> => {
+    const implementation = IMPLEMENTATIONS[side]
+    const spec = adaptRequest(request, implementation)
+    const headers = new Headers({ 'accept-encoding': 'identity', ...app.createHeaders?.(index), ...spec.headers })
+    const { cookie, ...credentials } = spec.actor ? app.signIn(spec.actor, implementation) : {}
+    if (cookie) headers.set('cookie', [headers.get('cookie'), cookie].filter(Boolean).join('; '))
+    for (const [name, value] of Object.entries(credentials)) headers.set(name, value)
     if (spec.json !== undefined) headers.set('content-type', 'application/json')
     const response = await fetch(`${baseUrl}${spec.path}`, {
         method: spec.method ?? 'GET',
@@ -64,19 +91,48 @@ const sendRequest = async (side: Side, baseUrl: string, spec: RequestSpec): Prom
     }
 }
 
-const waitForBackgroundWrites = async ({
-    readStatementCount,
-}: Pick<ReturnType<typeof createDatabaseReader>, 'readStatementCount'>): Promise<number> => {
-    const current = await readStatementCount()
+const waitForBackgroundWrites = async ({ readActivity }: Pick<DatabaseReader, 'readActivity'>): Promise<number> => {
+    const current = await readActivity()
     await Bun.sleep(SETTLE_INTERVAL_MS)
-    return (await readStatementCount()) === current ? current : waitForBackgroundWrites({ readStatementCount })
+    return (await readActivity()) === current ? current : waitForBackgroundWrites({ readActivity })
 }
 
-const createSideContext = async (side: Side, suite: CompareSuite) => {
+/**
+ * Replaces what differs between any two runs, before rows are put in order. What means nothing goes first, because a part of it may look
+ * like an identifier in one run and not in the other, which would shift all later numbers.
+ */
+const labelResult = (result: RunResult, labels: IdentifierLabels, normalizers: Normalizer[]): RunResult => {
+    const { response, changes, upstreamRequests } = result
+    const labelText = (text: string) => labels.labelText(normalizeText(text, normalizers))
+    const body = response.isBinary ? response.body : labelText(response.body)
+    const headers = response.headers.map(([name, value]): [string, string] => [name, labelText(value)])
+    const rows = new Map([...changes, [UPSTREAM_TABLE, upstreamRequests] as const])
+    const { [UPSTREAM_TABLE]: labelledRequests = [], ...labelledChanges } = Object.fromEntries(
+        labels.labelRows(new Map([...rows].map(([table, entries]) => [table, entries.map((row) => normalizeText(row, normalizers))]))),
+    )
+    return {
+        ...result,
+        response: { ...response, body, headers },
+        changes: new Map(Object.entries(labelledChanges)),
+        upstreamRequests: labelledRequests,
+    }
+}
+
+/** The new hub may answer something else, which is reported as a difference. The cases after that should still run. */
+const readSaved = (save: AppCase['save'], response: CapturedResponse, implementation: Side): Saved => {
+    try {
+        return save?.(response) ?? {}
+    } catch (error) {
+        if (implementation === 'origin') throw error
+        return {}
+    }
+}
+
+const createSideContext = async (side: Side, suite: CompareSuite<string>) => {
     const upstream = createUpstreamServer(side, suite.upstream ?? [])
     const mongo = suite.mongo ? await createMongoReader(side, suite.mongo) : undefined
-    const server = await startServer(isSelfCheck ? 'origin' : side, side)
-    const reader = createDatabaseReader(side)
+    const server = await app.startServer(IMPLEMENTATIONS[side], side)
+    const reader = app.createReader(IMPLEMENTATIONS[side], side)
     const smtp = suite.mailbox ? createSmtpServer(side, upstream.record) : undefined
     const readAllTables = async () =>
         new Map([...(await reader.readTables()), ...((await mongo?.readCollections()) ?? []), ...(suite.mailbox ? await readMailbox(side) : [])])
@@ -88,7 +144,7 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
 
     const readInitialState = async () => {
         try {
-            return { saved: {} as Saved, tables: (await readAllTables()) as TableRows, statements: await reader.readStatementCount() }
+            return { saved: {} as Saved, tables: (await readAllTables()) as TableRows, activity: await reader.readActivity(), requests: 0 }
         } catch (error) {
             await stop()
             throw error
@@ -96,20 +152,23 @@ const createSideContext = async (side: Side, suite: CompareSuite) => {
     }
     const state = await readInitialState()
 
-    const run = async ({ request, save }: CompareCase) => {
+    const run = async ({ request, save }: AppCase) => {
         const spec = typeof request === 'function' ? request(state.saved) : request
-        const response = await sendRequest(side, server.baseUrl, spec)
-        if (save) state.saved = { ...state.saved, ...save(response) }
-        const statements = await waitForBackgroundWrites(reader)
+        const response = await sendRequest(side, server.baseUrl, spec, state.requests)
+        state.requests += 1
+        state.saved = { ...state.saved, ...readSaved(save, response, IMPLEMENTATIONS[side]) }
+        const activity = await waitForBackgroundWrites(reader)
         const tables = await readAllTables()
-        const statementCount = statements - state.statements
-        state.statements = statements
-        const changes = findChangedRows(state.tables, tables)
+        const changes = new Map(findChangedRows(state.tables, tables))
+        const isRequestLogWritten = (changes.get(REQUEST_LOG_TABLE)?.length ?? 0) > 0
+        changes.delete(REQUEST_LOG_TABLE)
+        const statementCount = reader.areStatementsCounted ? activity - state.activity - Number(isRequestLogWritten) : 0
+        state.activity = activity
         state.tables = tables
         return { spec, method: spec.method ?? 'GET', response, changes, statementCount, upstreamRequests: upstream.takeRequests() }
     }
 
-    return { run, stop }
+    return { run, stop, initialTables: state.tables, areStatementsCounted: reader.areStatementsCounted }
 }
 
 type RunResult = Awaited<ReturnType<Awaited<ReturnType<typeof createSideContext>>['run']>>
@@ -123,55 +182,80 @@ const keepPictures = async (name: string, origin: RunResult, rust: RunResult) =>
 }
 
 const findDifferences = (
-    { intended, pictureTolerance = 0, normalize = [], additions = [], extraStatements, ignoredTables = [], ignoredRequests }: CompareCase,
+    { intended, pictureTolerance = 0, normalize = [], additions = [], extraStatements, ignoredTables = [], ignoredRequests }: AppCase,
     origin: RunResult,
     rust: RunResult,
+    areStatementsCounted: boolean,
 ) => {
     if (intended && !isSelfCheck) {
         const { status, reason } = intended
         return rust.response.status === status ? [] : [{ field: `status (${reason})`, origin: String(status), rust: String(rust.response.status) }]
     }
     const statementDifference =
-        rust.response.status < FIRST_ERROR_STATUS && rust.statementCount > origin.statementCount + (extraStatements?.count ?? 0)
+        areStatementsCounted &&
+        rust.response.status < FIRST_ERROR_STATUS &&
+        rust.statementCount > origin.statementCount + (extraStatements?.count ?? 0)
             ? [{ field: 'SQL 실행 횟수', origin: String(origin.statementCount), rust: String(rust.statementCount) }]
             : []
+    const responseDifferences = origin.spec.action
+        ? compareActionResponses(origin.response, rust.response, normalize)
+        : compareResponses(origin.response, rust.response, normalize, origin.method, pictureTolerance)
     return [
         ...statementDifference,
-        ...compareResponses(origin.response, rust.response, normalize, origin.method, pictureTolerance).filter(
+        ...(app.areNumberFormsCompared ? compareNumberForms(origin.response.body, rust.response.body) : []),
+        ...responseDifferences.filter(
             (difference) =>
                 !(difference.origin === MISSING && additions.includes(difference.field)) &&
                 !(isPersonal(rust.spec, rust.response) && isKeptPrivate(difference)) &&
-                !isOwnOrigin(rust.spec, difference),
+                !isOwnOrigin(rust.spec, difference) &&
+                !app.isIntended?.(difference),
         ),
         ...compareTables(origin.changes, rust.changes, [...DATABASE_NORMALIZERS, ...normalize]).filter(
             ({ field }) => !ignoredTables.some((table) => field === `table ${table}`),
         ),
         ...compareTables(
-            new Map([['외부 요청', origin.upstreamRequests.filter((target) => !ignoredRequests?.test(target))]]),
-            new Map([['외부 요청', rust.upstreamRequests.filter((target) => !ignoredRequests?.test(target))]]),
+            new Map([[UPSTREAM_TABLE, origin.upstreamRequests.filter((target) => !ignoredRequests?.test(target))]]),
+            new Map([[UPSTREAM_TABLE, rust.upstreamRequests.filter((target) => !ignoredRequests?.test(target))]]),
             normalize,
         ),
     ]
 }
 
-const runSuite = async (suite: CompareSuite) => {
-    await resetDatabases()
+/** Makes the results of both sides comparable where a server makes up identifiers. */
+const createLabelling = (origin: TableRows, rust: TableRows) => {
+    const { identifiers, normalize = [] } = app
+    if (!identifiers) return (results: [RunResult, RunResult]) => results
+    const rowsOf = (tables: TableRows) => [...tables.values()].flat()
+    const shared = findSharedIdentifiers(rowsOf(origin), rowsOf(rust), identifiers)
+    const [originLabels, rustLabels] = [createIdentifierLabels(identifiers, shared), createIdentifierLabels(identifiers, shared)]
+    return ([originResult, rustResult]: [RunResult, RunResult]): [RunResult, RunResult] => {
+        const sent = findSharedIdentifiers([JSON.stringify(originResult.spec)], [JSON.stringify(rustResult.spec)], identifiers)
+        for (const labels of [originLabels, rustLabels]) labels.keep(sent)
+        return [labelResult(originResult, originLabels, normalize), labelResult(rustResult, rustLabels, normalize)]
+    }
+}
+
+const runSuite = async (suite: CompareSuite<string>) => {
+    await app.reset(IMPLEMENTATIONS)
     if (suite.mailbox) await Promise.all([resetMailboxes(suite.mailbox), connectMailAccounts()])
     const [origin, rust] = await Promise.all([createSideContext('origin', suite), createSideContext('rust', suite)])
+    const label = createLabelling(origin.initialTables, rust.initialTables)
+    const areStatementsCounted = origin.areStatementsCounted && rust.areStatementsCounted
     const failures: { suite: string; name: string; differences: Difference[] }[] = []
     const statementTotals = { origin: 0, rust: 0 }
     const originResponses: Record<string, CapturedResponse & { upstreamRequests: string[]; changes: Record<string, string[]> }> = {}
 
     try {
-        for (const compareCase of suite.cases) {
-            const [originResult, rustResult] = await Promise.all([origin.run(compareCase), rust.run(compareCase)])
+        for (const suiteCase of suite.cases) {
+            const compareCase = { ...suiteCase, normalize: [...(app.normalize ?? []), ...(suiteCase.normalize ?? [])] }
+            const [originResult, rustResult] = label(await Promise.all([origin.run(compareCase), rust.run(compareCase)]))
             originResponses[compareCase.name] = {
                 ...originResult.response,
                 picture: undefined,
                 upstreamRequests: originResult.upstreamRequests,
                 changes: Object.fromEntries([...originResult.changes].filter(([, rows]) => rows.length > 0)),
             }
-            const differences = findDifferences(compareCase, originResult, rustResult)
+            const differences = findDifferences(compareCase, originResult, rustResult, areStatementsCounted)
             statementTotals.origin += originResult.statementCount
             statementTotals.rust += rustResult.statementCount
             await keepPictures(compareCase.name, originResult, rustResult)
@@ -181,21 +265,21 @@ const runSuite = async (suite: CompareSuite) => {
         await Promise.all([origin.stop(), rust.stop()])
     }
 
-    await Bun.write(resolve(CACHE_DIR, `origin-${suite.name}.json`), JSON.stringify(originResponses, null, 4))
+    await Bun.write(resolve(CACHE_DIR, `origin${fileSuffix}-${suite.name}.json`), JSON.stringify(originResponses, null, 4))
     return { failures, statementTotals }
 }
 
-const suites = SUITES.filter(({ name }) => suiteFilters.length === 0 || suiteFilters.includes(name))
+const suites = app.suites.filter(({ name }) => suiteFilters.length === 0 || suiteFilters.includes(name))
 if (suites.length === 0) throw new Error(`해당하는 비교 묶음이 없습니다: ${suiteFilters.join(', ')}`)
 
-await buildOrigin()
+await app.prepare()
 
 const results = []
 for (const suite of suites) {
     const { failures, statementTotals } = await runSuite(suite)
     results.push({ suite: suite.name, total: suite.cases.length, failures, statementTotals })
     process.stdout.write(
-        `${suite.name}: ${suite.cases.length}건 중 차이 ${failures.length}건 (SQL ${statementTotals.origin} → ${statementTotals.rust}회)\n`,
+        `${suite.name}: ${suite.cases.length}건 중 차이 ${failures.length}건${statementTotals.origin > 0 ? ` (SQL ${statementTotals.origin} → ${statementTotals.rust}회)` : ''}\n`,
     )
     for (const { name, differences } of failures.slice(0, MAX_PRINTED_FAILURES)) {
         process.stdout.write(`  [${name}]\n`)
@@ -205,5 +289,5 @@ for (const suite of suites) {
     }
 }
 
-await Bun.write(resolve(CACHE_DIR, 'report.json'), JSON.stringify({ sides: SIDES, isSelfCheck, results }, null, 4))
+await Bun.write(resolve(CACHE_DIR, `report${fileSuffix}.json`), JSON.stringify({ app: app.name, sides: SIDES, isSelfCheck, results }, null, 4))
 process.exit(results.some(({ failures }) => failures.length > 0) ? 1 : 0)

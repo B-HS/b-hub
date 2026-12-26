@@ -4,6 +4,18 @@ import { MYSQL_PORT, MYSQL_ROOT_PASSWORD, REDIS_PORT, REPOSITORY_DIR, SCHEMA_DAT
 
 const LOG_TABLES = ['log_events', 'weather_api_log']
 
+/** The new hub collects these and stores many at a time with one statement, after some later request. The original does not store them. */
+export const REQUEST_LOG_TABLE = 'api_request_log'
+
+export type DatabaseReader = {
+    readTables: () => Promise<Map<string, string[]>>
+    /** A number that changes while the server still uses the database. */
+    readActivity: () => Promise<number>
+    /** Whether that number is how many statements were run, which then is compared too. */
+    areStatementsCounted: boolean
+    close: () => Promise<void>
+}
+
 /** The new hub also records who made a failed request. The original does not, so it is left out of comparisons. */
 const withoutUser = ({ details, ...row }: Record<string, unknown>) => {
     if (typeof details !== 'object' || details === null) return { ...row, details }
@@ -28,7 +40,7 @@ export const runMysql = async (sql: string, database?: string) => runMysqlIn(['d
 const readSql = async (name: string) => Bun.file(resolve(REPOSITORY_DIR, 'database', name)).text()
 
 /** Changing a password, even to the same one, makes MySQL forget earlier logins. Every server then has to log in like after a restart. */
-const createDatabaseSql = (database: string) => `
+export const createDatabaseSql = (database: string) => `
     DROP DATABASE IF EXISTS ${database};
     CREATE DATABASE ${database};
     CREATE USER IF NOT EXISTS ${database};
@@ -43,16 +55,16 @@ export const createDatabase = async (run: typeof runMysql, database: string, adj
     await run(`SET FOREIGN_KEY_CHECKS = 0;\n${schema}\nSET FOREIGN_KEY_CHECKS = 1;\n${adjustSeed(seed)}`, database)
 }
 
+export const resetDatabase = async (side: Side, adjustSeed = (seed: string) => seed) => {
+    const { database, redisIndex } = SIDE_CONFIG[side]
+    await createDatabase(runMysql, database, adjustSeed)
+    const redis = new RedisClient(`redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`)
+    await redis.send('FLUSHDB', [])
+    redis.close()
+}
+
 export const resetDatabases = async (adjustSeed = (seed: string) => seed) => {
-    await Promise.all(
-        SIDES.map(async (side) => {
-            const { database, redisIndex } = SIDE_CONFIG[side]
-            await createDatabase(runMysql, database, adjustSeed)
-            const redis = new RedisClient(`redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`)
-            await redis.send('FLUSHDB', [])
-            redis.close()
-        }),
-    )
+    await Promise.all(SIDES.map(async (side) => resetDatabase(side, adjustSeed)))
 }
 
 export const connectMailAccounts = async () => {
@@ -66,7 +78,7 @@ export const connectMailAccounts = async () => {
 
 export const createDatabaseReader = (side: Side) => createDatabaseReaderAt(MYSQL_PORT, SIDE_CONFIG[side].database)
 
-export const createDatabaseReaderAt = (port: number, database: string) => {
+export const createDatabaseReaderAt = (port: number, database: string): DatabaseReader => {
     const sql = new SQL(`mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${port}/${SCHEMA_DATABASE}`, { max: 4 })
 
     const readTables = async () => {
@@ -82,7 +94,7 @@ export const createDatabaseReaderAt = (port: number, database: string) => {
         return new Map(entries)
     }
 
-    const readStatementCount = async () => {
+    const readActivity = async () => {
         const [row]: { count: string | number }[] = await sql`
             SELECT COALESCE(SUM(COUNT_STAR), 0) AS count
             FROM performance_schema.events_statements_summary_by_user_by_event_name
@@ -94,5 +106,5 @@ export const createDatabaseReaderAt = (port: number, database: string) => {
 
     const close = () => sql.close()
 
-    return { readTables, readStatementCount, close }
+    return { readTables, readActivity, areStatementsCounted: true, close }
 }
