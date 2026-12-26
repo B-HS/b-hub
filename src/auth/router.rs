@@ -41,7 +41,6 @@ pub fn router<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
         .route("/get-session", get(show_session))
         .route("/sign-in/social", post(sign_in))
         .route("/callback/{provider}", get(callback))
-        .route("/sso/{site}", get(sso::hand_over))
         .route("/sign-out", post(sign_out))
         .route("/list-accounts", get(list_accounts))
         .route("/link-social", post(link_social))
@@ -57,14 +56,23 @@ pub fn router<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
         .route("/ok", get(async || Json(Health { ok: true })))
         .route("/error", get(explain_error))
         .layer(from_fn_with_state(auth.clone(), protect))
+        // Only visitors come here, who cannot read what the clients of better-auth hear.
+        .route("/sso/{site}", get(sso::hand_over))
         .with_state(auth)
+}
+
+impl Auth {
+    /// Refuses a request of a client who has already sent too many of them.
+    pub fn count_request(&self, headers: &HeaderMap, uri: &Uri) -> Result<(), AuthError> {
+        let client = client_key(client_ip(headers).unwrap_or_default());
+        self.limiter.check(&client, uri.path())
+    }
 }
 
 /// Limits request rates and refuses requests that foreign sites make with the cookies of a user.
 async fn protect(State(auth): State<Auth>, request: Request, next: Next) -> Result<Response, AuthError> {
-    let client = client_key(client_ip(request.headers()).unwrap_or_default());
+    auth.count_request(request.headers(), request.uri())?;
     let path = request.uri().path();
-    auth.limiter.check(&client, path)?;
     let is_writing = !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     if is_writing {
         auth.config.check_origin(request.headers())?;

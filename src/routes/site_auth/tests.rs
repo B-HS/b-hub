@@ -231,6 +231,8 @@ struct Browser<'a> {
     identity: (&'static str, &'static str),
     /// Browsers can be told to keep nothing.
     keeps_cookies: bool,
+    /// Where all requests come from, instead of somewhere else every time.
+    client: Option<&'static str>,
     /// Every address since the last visit began.
     path: Vec<Url>,
 }
@@ -275,6 +277,7 @@ impl Internet {
             cookies: Vec::new(),
             identity,
             keeps_cookies: true,
+            client: None,
             path: Vec::new(),
         }
     }
@@ -354,9 +357,10 @@ impl Browser<'_> {
     }
 
     async fn send(&mut self, method: Method, address: &str, headers: &[(&str, &str)]) -> Answer {
-        // Every request comes from somewhere else, so that only the test of the limit meets it.
+        // Every request comes from somewhere else, so that only the tests of the limit meet it.
         static CLIENTS: AtomicU32 = AtomicU32::new(0x0a00_0000);
-        let client = Ipv4Addr::from_bits(CLIENTS.fetch_add(1, Ordering::Relaxed)).to_string();
+        let elsewhere = || Ipv4Addr::from_bits(CLIENTS.fetch_add(1, Ordering::Relaxed)).to_string();
+        let client = self.client.map_or_else(elsewhere, str::to_owned);
         let url: Url = address.parse().unwrap();
         let host = url.host_str().unwrap();
         let mut request = self.internet.client.request(method, self.internet.route(&url));
@@ -780,7 +784,7 @@ async fn explains_what_went_wrong_without_going_in_circles() {
         .get(&format!("{HUB}/api/auth/sso/trip?next=%2Fa&returned=1"))
         .await
         .location();
-    assert_eq!(returned, at(TRIP, "/login?error=cookies_blocked"));
+    assert_eq!(returned, at(TRIP, "/login?next=%2Fa&error=cookies_blocked"));
 
     let mut browser = internet.browser(ADMIN_IDENTITY);
     for (provider, code) in [("naver", "provider_not_found"), ("", "provider_not_found")] {
@@ -1154,13 +1158,57 @@ async fn limits_how_often_a_visitor_is_handed_over() {
     let mut browser = internet.browser(ADMIN_IDENTITY);
     let mut hand_over = async |site: &str, client: &str| {
         let url = format!("{HUB}/api/auth/sso/{site}?provider=github");
-        browser.send(Method::GET, &url, &[("x-forwarded-for", client)]).await.status
+        let answer = browser.send(Method::GET, &url, &[("x-forwarded-for", client)]).await;
+        (
+            answer.status,
+            answer.headers.get(header::LOCATION).map(|url| url.to_str().unwrap().to_owned()),
+        )
+    };
+    let is_refused = |(status, location): (StatusCode, Option<String>)| {
+        assert_eq!(status, StatusCode::FOUND);
+        location.unwrap().ends_with("error=too_many_requests")
     };
     for site in ["iidx", "trip"].into_iter().cycle().take(10) {
-        assert_eq!(hand_over(site, "203.0.113.9").await, StatusCode::FOUND);
+        assert!(!is_refused(hand_over(site, "203.0.113.9").await));
     }
-    assert_eq!(hand_over("rbms", "203.0.113.9").await, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(hand_over("rbms", "203.0.113.10").await, StatusCode::FOUND);
+    assert!(is_refused(hand_over("rbms", "203.0.113.9").await));
+    assert!(is_refused(hand_over("trip", "203.0.113.9").await));
+    assert_eq!(hand_over("nowhere", "203.0.113.9").await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert!(!is_refused(hand_over("rbms", "203.0.113.10").await));
+    internet.server.stop().await;
+}
+
+/// A browser shows whatever it gets, and nobody can read what is meant for programs.
+#[tokio::test]
+async fn visitors_return_to_the_site_when_the_hub_cannot_go_on() {
+    let internet = Internet::start("sso_unavailable").await;
+    let mut browser = internet.browser(ADMIN_IDENTITY);
+    browser.sign_in(IIDX).await;
+    browser.client = Some("203.0.113.76");
+    for _ in 0..10 {
+        browser.get(&format!("{HUB}/api/auth/sso/trip?next=%2Fa")).await;
+    }
+    let trip = format!("{TRIP}/api/auth/start?provider=github&next=%2Ftrips%3Ftab%3D1");
+    let iidx = format!("{IIDX}/api/auth/start?provider=github&fresh=1&next=%2Ftable%3Ftab%3D1");
+    let expect_reason = async |browser: &mut Browser, code: &str| {
+        let arrived = browser.visit(&trip).await;
+        assert_eq!(arrived, at(TRIP, &format!("/login?next=%2Ftrips%3Ftab%3D1&error={code}")));
+        // The site knows the page and recognizes the browser from its own cookie.
+        assert_eq!(browser.visit(&iidx).await, at(IIDX, &format!("/table?tab=1&error={code}")));
+        for next in ["//evil.test", "https://evil.test/a", "/%5Cevil.test", "/login?next=//evil.test"] {
+            let next: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
+            let answer = browser.get(&format!("{HUB}/api/auth/sso/trip?provider=github&next={next}")).await;
+            assert_eq!(answer.location(), at(TRIP, &format!("/login?error={code}")), "{next}");
+            assert!(answer.headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"));
+        }
+    };
+    expect_reason(&mut browser, "too_many_requests").await;
+    let answer = browser.get(&format!("{HUB}/api/auth/sso/iidx?state=//evil.test&challenge=c")).await;
+    assert_eq!(answer.location(), at(IIDX, "/api/auth/callback?error=too_many_requests"));
+
+    let mut visitor = internet.browser(ADMIN_IDENTITY);
+    internet.server.database.close().await;
+    expect_reason(&mut visitor, "internal_error").await;
     internet.server.stop().await;
 }
 

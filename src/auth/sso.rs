@@ -4,7 +4,7 @@
 use axum::{
     extract::{Path, Query, State},
     http::{
-        HeaderMap, HeaderValue, StatusCode,
+        HeaderMap, HeaderValue, StatusCode, Uri,
         header::{CACHE_CONTROL, LOCATION, REFERRER_POLICY},
     },
     response::{IntoResponse, Response},
@@ -34,6 +34,8 @@ const MAX_ERROR_LENGTH: usize = 64;
 const SEC_FETCH_SITE: &str = "sec-fetch-site";
 const FOREIGN_SITES: [&[u8]; 2] = [b"cross-site", b"same-site"];
 pub const STATE_MISMATCH: &str = "state_mismatch";
+pub const TOO_MANY_REQUESTS: &str = "too_many_requests";
+pub const INTERNAL_ERROR: &str = "internal_error";
 
 const UNKNOWN_SITE: Refusal = Refusal::new(StatusCode::NOT_FOUND, "SITE_NOT_FOUND", "Site not found");
 const UNAVAILABLE_SITE: Refusal = Refusal::new(
@@ -122,31 +124,32 @@ pub fn with_error(address: Url, code: &str) -> Url {
     address
 }
 
-/// Shows a site who is signed in here, after a visit to a provider if nobody is.
+/// Shows a site who is signed in here, after a visit to a provider if nobody is. Whoever cannot be handed over reads why at the site.
+/// Only an address that belongs to none is answered here.
 pub async fn hand_over(
     State(auth): State<Auth>,
     Path(site): Path<String>,
     Query(request): Query<Request>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Result<Response, AuthError> {
-    let site: Site = site.parse().map_err(|_| UNKNOWN_SITE)?;
-    let address = auth.config.sites.at(site).ok_or(UNAVAILABLE_SITE)?;
-    let destination = if site.shares_hub_session() {
-        auth.shared_session(address, &request, &headers).await?
-    } else {
-        auth.session_by_code(address, &request, &headers).await?
+    let counted = auth.count_request(&headers, &uri);
+    let Ok(site) = site.parse::<Site>() else {
+        return Err(counted.err().unwrap_or_else(|| UNKNOWN_SITE.into()));
     };
-    match destination {
-        Destination::Site { url, cookie } => Ok(redirect(url.as_str(), cookie)),
-        Destination::Provider { return_url, error_url } => {
-            // Whoever comes back without a session has a browser that did not keep the cookie. Another visit would end the same way.
-            if is_yes(request.returned.as_deref()) {
-                return Ok(redirect(with_error(error_url, "cookies_blocked").as_str(), []));
-            }
-            auth.send_to_provider(site, request.provider.as_deref(), return_url, error_url)
-                .await
-        }
-    }
+    let address = auth.config.sites.at(site).ok_or(UNAVAILABLE_SITE)?;
+    let sent = async {
+        counted?;
+        auth.send_on(address, &request, &headers).await
+    };
+    Ok(sent.await.unwrap_or_else(|error| {
+        error.log();
+        let code = match error {
+            AuthError::TooManyRequests { .. } => TOO_MANY_REQUESTS,
+            _ => INTERNAL_ERROR,
+        };
+        redirect(with_error(request.failure_url(address), code).as_str(), [])
+    }))
 }
 
 /// Where a visitor who wants to sign in at a site goes next.
@@ -185,9 +188,40 @@ impl Request {
     fn is_fresh(&self) -> bool {
         is_yes(self.fresh.as_deref())
     }
+
+    /// Where the visitor reads why nobody was signed in.
+    fn failure_url(&self, address: &SiteAddress) -> Url {
+        if address.site.shares_hub_session() {
+            return address.failure_page_before(self.next.as_deref());
+        }
+        let mut callback = address.callback();
+        if let Some((state, _)) = self.proof() {
+            callback.query_pairs_mut().append_pair("state", state);
+        }
+        callback
+    }
 }
 
 impl Auth {
+    async fn send_on(&self, address: &SiteAddress, request: &Request, headers: &HeaderMap) -> Result<Response, AuthError> {
+        let destination = if address.site.shares_hub_session() {
+            self.shared_session(address, request, headers).await?
+        } else {
+            self.session_by_code(address, request, headers).await?
+        };
+        match destination {
+            Destination::Site { url, cookie } => Ok(redirect(url.as_str(), cookie)),
+            Destination::Provider { return_url, error_url } => {
+                // Whoever comes back without a session has a browser that did not keep the cookie. Another visit would end the same way.
+                if is_yes(request.returned.as_deref()) {
+                    return Ok(redirect(with_error(error_url, "cookies_blocked").as_str(), []));
+                }
+                self.send_to_provider(address.site, request.provider.as_deref(), return_url, error_url)
+                    .await
+            }
+        }
+    }
+
     /// Browsers send the session of the hub to the site by themselves, so there only has to be one.
     async fn shared_session(&self, address: &SiteAddress, request: &Request, headers: &HeaderMap) -> Result<Destination, AuthError> {
         let page = address.page(request.next.as_deref());
@@ -204,16 +238,15 @@ impl Auth {
         return_url.query_pairs_mut().append_pair("next", next).append_pair("returned", YES);
         Ok(Destination::Provider {
             return_url,
-            error_url: address.failure_page(None),
+            error_url: request.failure_url(address),
         })
     }
 
     async fn session_by_code(&self, address: &SiteAddress, request: &Request, headers: &HeaderMap) -> Result<Destination, AuthError> {
-        let mut callback = address.callback();
+        let mut callback = request.failure_url(address);
         let Some((state, challenge)) = request.proof() else {
             return Ok(Destination::failure(callback, "invalid_request"));
         };
-        callback.query_pairs_mut().append_pair("state", state);
         let found = if request.is_fresh() {
             None
         } else {
