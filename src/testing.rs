@@ -79,6 +79,11 @@ impl TestServer {
     }
 
     pub async fn start_with(name: &str, webhook_secret: Option<&str>) -> Self {
+        Self::start_configured(name, |config| config.trender_webhook_secret = webhook_secret.map(str::to_owned)).await
+    }
+
+    /// Starts a server whose settings differ from the usual ones.
+    pub async fn start_configured(name: &str, change: impl FnOnce(&mut Config)) -> Self {
         let database_url = create_empty_database(name).await;
         migrate(database_url.as_str(), MigrationCommand::Apply, io::sink()).await.unwrap();
         let mut connection = MySqlConnection::connect(database_url.as_str()).await.unwrap();
@@ -88,7 +93,7 @@ impl TestServer {
         connection.close().await.unwrap();
 
         let mut config = config(database_url.to_string());
-        config.trender_webhook_secret = webhook_secret.map(str::to_owned);
+        change(&mut config);
         let state = AppState::new(config).await.unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();

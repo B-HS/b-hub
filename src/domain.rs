@@ -94,7 +94,9 @@ mod tests {
     use super::*;
 
     /// What applications may use. Everything else in `lib.rs` belongs to one part of the hub, or to another application.
-    const SHARED: [&str; 25] = [
+    const SHARED: [&str; 31] = [
+        "access",
+        "api_token",
         "auth",
         "background",
         "cipher",
@@ -109,18 +111,24 @@ mod tests {
         "listing",
         "logs",
         "outbound",
+        "password",
         "public_url",
         "rate_limit",
         "response",
         "services",
         "signed_state",
+        "site",
+        "site_session",
         "storage",
         "switch",
         "testing",
         "time",
         "token",
         "uri",
+        "user_cleanup",
     ];
+    /// Handlers that several applications add to their routes.
+    const SHARED_ROUTES: &str = "crate::routes::site_auth";
     /// Where the applications are put together.
     const ASSEMBLY: [&str; 4] = ["lib.rs", "config.rs", "state.rs", "routes/mod.rs"];
 
@@ -221,6 +229,7 @@ mod tests {
         let code = comments.replace_all(code, "");
         let code = without_super(path, &code);
         let is_route = path.starts_with("routes");
+        let code = code.replace(SHARED_ROUTES, "");
         let own_routes = format!("crate::routes::{own}");
         let used = modules_of_crate(&code.replace(&own_routes, if is_route { "" } else { "crate::routes" }));
         let foreign_modules = modules
@@ -344,5 +353,6 @@ mod tests {
         }
         assert_eq!(found("routes/rbms/mod.rs", "use super::trip;"), 1);
         assert_eq!(found("routes/rbms/score.rs", "use super::guard; use crate::rbms::Rbms;"), 0);
+        assert_eq!(found("routes/rbms/mod.rs", "use super::site_auth;"), 0);
     }
 }

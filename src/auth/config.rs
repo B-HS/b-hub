@@ -1,11 +1,12 @@
 use url::Url;
 
 use super::ProviderId;
-use crate::console::Console;
+use crate::{console::Console, site::Sites, user_cleanup::UserCleanups};
 
 /// Where the endpoints are mounted below the base address.
 pub const BASE_PATH: &str = "/api/auth";
 
+#[derive(Clone)]
 pub struct AuthConfig {
     /// The public address of the server. Cookies are marked as secure when it uses HTTPS.
     pub base_url: Url,
@@ -22,6 +23,10 @@ pub struct AuthConfig {
     pub console: Console,
     pub github: Option<ProviderCredentials>,
     pub google: Option<ProviderCredentials>,
+    /// The sites that users are handed over to once they are signed in here.
+    pub sites: Sites,
+    /// What else has to be done before a user is deleted.
+    pub user_cleanups: UserCleanups,
 }
 
 #[derive(Clone)]
@@ -55,6 +60,7 @@ impl AuthConfig {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::config::AppConfigs;
 
     pub fn config() -> AuthConfig {
         AuthConfig {
@@ -66,6 +72,8 @@ pub mod tests {
             console: Console::default(),
             github: None,
             google: None,
+            sites: Sites::new(&AppConfigs::default()),
+            user_cleanups: UserCleanups::default(),
         }
     }
 }

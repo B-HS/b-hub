@@ -142,7 +142,7 @@ impl Auth {
         };
         match self.refresh_tokens(provider, credentials, refresh_token).await {
             Ok(tokens) => {
-                self.update_tokens(&account.id, &tokens).await?;
+                self.update_tokens(&account.id, &tokens, None).await?;
                 Ok(tokens)
             }
             Err(error) => {

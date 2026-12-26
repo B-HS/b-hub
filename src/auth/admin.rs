@@ -22,6 +22,7 @@ use super::{
 use crate::{
     access::{self, Action, Resource, Role},
     time::Timestamp,
+    user_cleanup,
 };
 
 const DEFAULT_BAN_REASON: &str = "No reason";
@@ -736,6 +737,7 @@ async fn remove_user(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) 
     let mut transaction = auth.pool.begin().await?;
     // This locks users. Whoever signs in locks theirs before their session, so sessions have to come second here as well.
     keep_an_administrator(&mut transaction, &user_id, |_| None).await?;
+    let left = auth.config.user_cleanups.run(&mut transaction, &user_id).await?;
     sqlx::query!("DELETE FROM session WHERE user_id = ?", user_id)
         .execute(&mut *transaction)
         .await?;
@@ -749,6 +751,7 @@ async fn remove_user(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) 
         return Err(USER_NOT_FOUND.into());
     }
     transaction.commit().await?;
+    user_cleanup::finish(left);
     Ok(SUCCEEDED)
 }
 

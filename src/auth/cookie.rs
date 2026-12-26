@@ -11,22 +11,82 @@ use crate::uri::COMPONENT;
 
 const COOKIE_PREFIX: &str = "better-auth";
 const SECURE_PREFIX: &str = "__Secure-";
+const HOST_PREFIX: &str = "__Host-";
+
+/// A cookie that belongs to one host alone.
+pub struct HostCookie {
+    name: &'static str,
+    /// Browsers only accept the prefix over HTTPS.
+    is_secure: bool,
+}
+
+impl HostCookie {
+    pub const fn new(name: &'static str, is_secure: bool) -> Self {
+        Self { name, is_secure }
+    }
+
+    pub fn read(&self, headers: &HeaderMap) -> Option<String> {
+        find_cookie(headers, &self.full_name())
+    }
+
+    /// Creates a `Set-Cookie` value.
+    pub fn set(&self, value: &str, lifetime: Duration) -> HeaderValue {
+        let (name, value) = (self.full_name(), utf8_percent_encode(value, COMPONENT));
+        let secure = if self.is_secure { "; Secure" } else { "" };
+        format!(
+            "{name}={value}; Max-Age={}; Path=/; HttpOnly{secure}; SameSite=Lax",
+            lifetime.as_secs()
+        )
+        .parse()
+        .expect("cookies consist of visible characters")
+    }
+
+    /// Creates a `Set-Cookie` value that makes browsers forget the cookie.
+    pub fn expire(&self) -> HeaderValue {
+        self.set("", Duration::ZERO)
+    }
+
+    fn full_name(&self) -> String {
+        let prefix = if self.is_secure { HOST_PREFIX } else { "" };
+        format!("{prefix}{}", self.name)
+    }
+}
 
 impl AuthConfig {
     /// Returns the value of a signed cookie when its signature is valid.
     pub fn signed_cookie(&self, headers: &HeaderMap, name: &str) -> Option<String> {
-        let cookie = find_cookie(headers, &self.cookie_name(name))?;
-        let (value, signature) = cookie.rsplit_once('.')?;
+        self.verified(&find_cookie(headers, &self.cookie_name(name))?)
+    }
+
+    /// Returns the value of a signed cookie that belongs to this host alone.
+    pub fn signed_host_cookie(&self, headers: &HeaderMap, name: &'static str) -> Option<String> {
+        self.verified(&self.host_cookie(name).read(headers)?)
+    }
+
+    /// Creates a `Set-Cookie` value for a cookie that stays on this host.
+    pub fn signed_host_cookie_header(&self, name: &'static str, value: &str, lifetime: Duration) -> HeaderValue {
+        self.host_cookie(name).set(&self.signed(value), lifetime)
+    }
+
+    pub fn host_cookie(&self, name: &'static str) -> HostCookie {
+        HostCookie::new(name, self.uses_https())
+    }
+
+    fn verified(&self, signed: &str) -> Option<String> {
+        let (value, signature) = signed.rsplit_once('.')?;
         let signature = BASE64_STANDARD.decode(signature).ok()?;
         self.mac(value).verify_slice(&signature).ok()?;
         Some(value.to_owned())
     }
 
+    fn signed(&self, value: &str) -> String {
+        let signature = BASE64_STANDARD.encode(self.mac(value).finalize().into_bytes());
+        format!("{value}.{signature}")
+    }
+
     /// Creates a `Set-Cookie` value. Without a lifetime the cookie ends with the browser session.
     pub fn signed_cookie_header(&self, name: &str, value: &str, lifetime: Option<Duration>) -> HeaderValue {
-        let signature = BASE64_STANDARD.encode(self.mac(value).finalize().into_bytes());
-        let signed = format!("{value}.{signature}");
-        self.cookie_header(name, &utf8_percent_encode(&signed, COMPONENT).to_string(), lifetime)
+        self.cookie_header(name, &utf8_percent_encode(&self.signed(value), COMPONENT).to_string(), lifetime)
     }
 
     /// Creates a `Set-Cookie` value that makes browsers forget the cookie.
@@ -115,6 +175,26 @@ mod tests {
         for value in [tampered.as_str(), "token-1", "token-1.", "token-1.not-base64", ""] {
             let cookie = format!("__Secure-better-auth.session_token={value}");
             assert_eq!(config().signed_cookie(&headers(&cookie), "session_token"), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn keeps_cookies_of_the_host_apart_from_shared_ones() {
+        let config = config();
+        let header = config.signed_host_cookie_header("hub.session", "token-1", Duration::from_secs(60));
+        let header = header.to_str().unwrap();
+        assert_eq!(
+            header,
+            format!("__Host-hub.session={SIGNED_BY_BETTER_AUTH}; Max-Age=60; Path=/; HttpOnly; Secure; SameSite=Lax")
+        );
+        let read = |cookie: &str| config.signed_host_cookie(&headers(cookie), "hub.session");
+        assert_eq!(read(header.split(';').next().unwrap()).as_deref(), Some("token-1"));
+        for cookie in [
+            format!("__Secure-better-auth.session_token={SIGNED_BY_BETTER_AUTH}"),
+            format!("hub.session={SIGNED_BY_BETTER_AUTH}"),
+            "__Host-hub.session=token-1".to_owned(),
+        ] {
+            assert_eq!(read(&cookie), None, "{cookie}");
         }
     }
 

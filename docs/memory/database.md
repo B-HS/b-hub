@@ -27,6 +27,9 @@
 | `20261226000600_hub_verification_identifier` | `verification.identifier` 를 255자와 색인으로 | 255자를 넘는 값 |
 | `20261226000700_hub_domain_switch` | 앱의 스위치 `domain_switch`. 다섯 앱을 모두 `off` 로 넣는다 | |
 | `20261226000800_hub_request_service` | `api_request_log.service` 와 색인 | |
+| `20261226033500_hub_account_identity` | `account` 의 두 열을 `varchar` 로 바꾸고 `(provider_id, account_id)` 유일 제약 | 겹친 로그인 수단, 길이를 넘는 값 |
+| `20261227000100_hub_site_session` | 다른 도메인에 있는 사이트의 세션 `site_session`. hub 로 들어온 것과 앱의 비밀번호로 들어온 것을 함께 담는다 | `user.id` 와 `session.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261227000200_hub_account_merge` | 앱의 옛 계정을 hub 사용자에 잇는 목록 `account_merge` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 

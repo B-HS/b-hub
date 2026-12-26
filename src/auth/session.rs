@@ -5,16 +5,18 @@ use chrono::TimeDelta;
 use serde::Serialize;
 
 use super::{Auth, AuthError, User, random};
-use crate::time::Timestamp;
+use crate::{error::retry_locked, time::Timestamp};
 
 pub const SESSION_COOKIE: &str = "session_token";
+/// Holds the same session as [`SESSION_COOKIE`], for handing users over to sites on other domains.
+pub const HOST_SESSION_COOKIE: &str = "hub.session";
 const SESSION_DATA_COOKIE: &str = "session_data";
 const DO_NOT_REMEMBER_COOKIE: &str = "dont_remember";
 /// Holds the session of an administrator who looks at the site as somebody else.
 const OWN_SESSION_COOKIE: &str = "admin_session";
-const SESSION_LIFETIME: Duration = Duration::from_hours(7 * 24);
-const SESSION_LIFETIME_DELTA: TimeDelta = TimeDelta::days(7);
-const SESSION_UPDATE_AGE: TimeDelta = TimeDelta::days(1);
+pub const SESSION_LIFETIME: Duration = Duration::from_hours(7 * 24);
+pub const SESSION_LIFETIME_DELTA: TimeDelta = TimeDelta::days(7);
+pub const SESSION_UPDATE_AGE: TimeDelta = TimeDelta::days(1);
 const FRESH_SESSION_AGE: TimeDelta = TimeDelta::days(1);
 
 #[derive(Clone, Debug, Serialize)]
@@ -88,6 +90,79 @@ impl Auth {
         Ok(current)
     }
 
+    /// Finds the session in the cookie of this host alone. Only that one is handed over to the sites on other domains.
+    pub async fn host_session(&self, headers: &HeaderMap) -> Result<Option<SessionWithUser>, AuthError> {
+        let Some(token) = self.config.signed_host_cookie(headers, HOST_SESSION_COOKIE) else {
+            return Ok(None);
+        };
+        let found = self.find_session(&token).await?.map(|stored| stored.current);
+        Ok(found.filter(|found| found.session.expires_at > Timestamp::now()))
+    }
+
+    /// Creates the cookies for a session that has just begun. The sites of the sessions that the browser had before follow the new one,
+    /// so that signing out still ends all of them. Only somebody on the way to a site gets the cookie of this host for the first time.
+    pub async fn hand_over_session(&self, headers: &HeaderMap, token: &str, is_handover: bool) -> Result<Vec<HeaderValue>, AuthError> {
+        let own = self.config.signed_host_cookie(headers, HOST_SESSION_COOKIE);
+        let shared = self
+            .config
+            .signed_cookie(headers, SESSION_COOKIE)
+            .filter(|shared| own.as_ref() != Some(shared));
+        let mut cookies = vec![self.session_cookie(token)];
+        let is_followed = match own {
+            Some(previous) => retry_locked(|| self.replace_session(&previous, token, is_handover)).await?,
+            None => false,
+        };
+        if let Some(previous) = shared {
+            retry_locked(|| self.replace_session(&previous, token, false)).await?;
+        }
+        if is_handover || is_followed {
+            cookies.push(self.host_session_cookie(token));
+        }
+        Ok(cookies)
+    }
+
+    /// Ends a session and gives its sites to another one of the same user. A session of somebody else is left alone, or ends with its
+    /// sites. Returns whether the user is the same.
+    async fn replace_session(&self, previous: &str, token: &str, ends_others: bool) -> sqlx::Result<bool> {
+        let mut transaction = self.pool.begin().await?;
+        let sessions = sqlx::query!(
+            r#"SELECT previous.id AS previous_id, current.id AS current_id, previous.user_id = current.user_id AS "is_same_user!: bool"
+               FROM session AS previous JOIN session AS current ON current.token = ?
+               WHERE previous.token = ? AND previous.id <> current.id FOR UPDATE"#,
+            token,
+            previous
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some(sessions) = sessions else { return Ok(false) };
+        if sessions.is_same_user {
+            sqlx::query!(
+                "UPDATE site_session SET hub_session_id = ? WHERE hub_session_id = ?",
+                sessions.current_id,
+                sessions.previous_id
+            )
+            .execute(&mut *transaction)
+            .await?;
+        }
+        if sessions.is_same_user || ends_others {
+            sqlx::query!("DELETE FROM session WHERE id = ?", sessions.previous_id)
+                .execute(&mut *transaction)
+                .await?;
+        }
+        transaction.commit().await?;
+        Ok(sessions.is_same_user)
+    }
+
+    pub fn host_session_cookie(&self, token: &str) -> HeaderValue {
+        self.config.signed_host_cookie_header(HOST_SESSION_COOKIE, token, SESSION_LIFETIME)
+    }
+
+    /// Renews the cookie of this host if the browser has one for the session.
+    pub fn renewed_host_cookie(&self, headers: &HeaderMap, token: &str) -> Option<HeaderValue> {
+        let own = self.config.signed_host_cookie(headers, HOST_SESSION_COOKIE)?;
+        (own == token).then(|| self.host_session_cookie(token))
+    }
+
     /// Finds the session of a request, and extends it once it is more than a day old.
     pub async fn look_up_session(&self, headers: &HeaderMap, may_extend: bool) -> Result<Lookup, AuthError> {
         let Some(token) = self.config.signed_cookie(headers, SESSION_COOKIE) else {
@@ -107,7 +182,11 @@ impl Auth {
             return Ok(Lookup::Ended);
         }
 
-        let is_due = found.session.expires_at - SESSION_LIFETIME_DELTA + SESSION_UPDATE_AGE <= now;
+        let is_old = found.session.expires_at - SESSION_LIFETIME_DELTA + SESSION_UPDATE_AGE <= now;
+        // A site that extended the session could not renew the cookie of the hub, so that is still due.
+        let is_extended_elsewhere =
+            found.session.updated_at + SESSION_UPDATE_AGE <= now && found.session.expires_at <= now + SESSION_LIFETIME_DELTA;
+        let is_due = is_old || is_extended_elsewhere;
         let is_extended = may_extend && is_due && self.config.signed_cookie(headers, DO_NOT_REMEMBER_COOKIE).is_none();
         if is_extended {
             found.session.expires_at = now + SESSION_LIFETIME_DELTA;
@@ -191,7 +270,7 @@ impl Auth {
         let Some(cookie) = self.config.signed_cookie(headers, OWN_SESSION_COOKIE) else {
             return Ok(None);
         };
-        let (token, is_temporary) = cookie.split_once(':').unwrap_or((&cookie, ""));
+        let (token, is_temporary) = own_session_token(&cookie);
         let found = self.find_session(token).await?.map(|stored| stored.current);
         let Some(own) = found.filter(|own| own.user.id == user_id && own.session.expires_at > Timestamp::now()) else {
             return Ok(None);
@@ -214,12 +293,22 @@ impl Auth {
         )))
     }
 
-    /// Ends the session of a request and returns the cookies that make the browser forget it.
-    pub async fn sign_out(&self, headers: &HeaderMap) -> Result<[HeaderValue; 3], AuthError> {
+    /// Ends every session that a request has a cookie for, and returns the cookies that make the browser forget them. An administrator
+    /// who looks at the site as somebody else has one of their own next to that.
+    pub async fn sign_out(&self, headers: &HeaderMap) -> Result<Vec<HeaderValue>, AuthError> {
+        let mut cookies = Vec::from(self.expired_session_cookies());
         if let Some(token) = self.config.signed_cookie(headers, SESSION_COOKIE) {
             self.delete_session(&token).await?;
         }
-        Ok(self.expired_session_cookies())
+        if let Some(cookie) = self.config.signed_cookie(headers, OWN_SESSION_COOKIE) {
+            self.delete_session(own_session_token(&cookie).0).await?;
+            cookies.push(self.config.expired_cookie_header(OWN_SESSION_COOKIE));
+        }
+        if let Some(token) = self.config.signed_host_cookie(headers, HOST_SESSION_COOKIE) {
+            self.delete_session(&token).await?;
+            cookies.push(self.config.host_cookie(HOST_SESSION_COOKIE).expire());
+        }
+        Ok(cookies)
     }
 
     pub fn session_cookie(&self, token: &str) -> HeaderValue {
@@ -262,6 +351,22 @@ impl Auth {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Finds a session that still counts by what other tables know about it.
+    pub async fn session_of(&self, user_id: &str, session_id: &str) -> Result<Option<SessionWithUser>, AuthError> {
+        let token = sqlx::query_scalar!(
+            "SELECT token FROM session WHERE id = ? AND user_id = ? AND expires_at > ?",
+            session_id,
+            user_id,
+            Timestamp::now()
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        match token {
+            Some(token) => Ok(self.find_session(&token).await?.map(|stored| stored.current)),
+            None => Ok(None),
+        }
     }
 
     async fn find_session(&self, token: &str) -> Result<Option<StoredSession>, AuthError> {
@@ -311,6 +416,11 @@ impl Auth {
             timezone: row.timezone,
         }))
     }
+}
+
+/// Reads what [`Auth::impersonation_cookies`] remembers: a token, and whether its cookie ends with the browser session.
+fn own_session_token(cookie: &str) -> (&str, &str) {
+    cookie.split_once(':').unwrap_or((cookie, ""))
 }
 
 /// The client is the first address a chain of proxies reports.

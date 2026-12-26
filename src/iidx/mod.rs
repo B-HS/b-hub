@@ -3,7 +3,7 @@ mod error;
 
 use std::sync::Arc;
 
-use crate::services::Services;
+use crate::{services::Services, user_cleanup::UserCleanup};
 
 pub use config::IidxConfig;
 pub use error::answer;
@@ -23,3 +23,5 @@ impl Iidx {
         }
     }
 }
+
+impl UserCleanup for Iidx {}

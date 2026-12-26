@@ -13,6 +13,7 @@ use crate::{
     extract::{CurrentUser, Id, Permitted, Reason},
     response::Success,
     time::Timestamp,
+    user_cleanup::{self, UserCleanups},
 };
 
 pub fn router() -> Router<AppState> {
@@ -85,6 +86,7 @@ async fn remove_user(
     _: Permitted<resource::User, action::Delete>,
     CurrentUser(current): CurrentUser,
     State(database): State<MySqlPool>,
+    State(cleanups): State<UserCleanups>,
     Id(id): Id<String>,
 ) -> Result<Success<DeletedUser>> {
     let mut transaction = database.begin().await?;
@@ -99,7 +101,9 @@ async fn remove_user(
     if administrators.iter().all(|administrator| Some(administrator) == found.as_ref()) {
         return Err(AppError::LastAdmin);
     }
+    let left = cleanups.run(&mut transaction, &id).await?;
     sqlx::query!("DELETE FROM user WHERE id = ?", id).execute(&mut *transaction).await?;
     transaction.commit().await?;
+    user_cleanup::finish(left);
     Ok(Success(DeletedUser { id }))
 }

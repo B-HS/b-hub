@@ -107,9 +107,13 @@ test('대리 로그인의 응답에는 더하지 않는다', async () => {
 
 describe('세션 연장', () => {
     test('남은 시간이 6일이 되면 연장하고, 지난 세션은 지운다', async () => {
+        const sevenDays = 7 * 24 * 60 * 60 * 1000
         const ask = async (seconds: number) => {
+            const expiresAt = Date.now() + seconds * 1000
+            // The hub writes both at once. Only a site that extended the session leaves the older time of the change.
             await getHub().sql`
-                UPDATE session SET expires_at = ${new Date(Date.now() + seconds * 1000)} WHERE token = ${ACTOR_SESSION_TOKEN.other}`
+                UPDATE session SET expires_at = ${new Date(expiresAt)}, updated_at = ${new Date(expiresAt - sevenDays)}
+                WHERE token = ${ACTOR_SESSION_TOKEN.other}`
             const { json, cookies } = await getHub().request(GET_SESSION, { actor: 'other' })
             return [json !== null, cookies.some((cookie) => cookie.includes('session_token=') && !cookie.includes('Max-Age=0'))]
         }
