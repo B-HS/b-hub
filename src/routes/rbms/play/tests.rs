@@ -421,6 +421,62 @@ async fn keeps_the_better_of_two_runs_that_arrive_together() {
     server.stop().await;
 }
 
+/// The original failed here every time, and the game sent the run again and again.
+#[tokio::test]
+async fn stores_a_run_whose_md5_belongs_to_another_chart() {
+    let server = GameServer::start("rbms_play_md5").await;
+    let nameless = "INSERT INTO rbms_chart (sha256, md5, title, artist, mode, notes) VALUES
+        (REPEAT('1', 64), NULL, '', '', 'BEAT_7K', 1000), (REPEAT('2', 64), '', '', '', 'BEAT_7K', 1000)";
+    sqlx::raw_sql(nameless).execute(server.database()).await.unwrap();
+    // One that has never been played is not there at all.
+    for (digit, seconds) in [("1", 1), ("2", 2), ("3", 3)] {
+        let mut body = run(digit, "Hard", 900, seconds);
+        body["chart"]["md5"] = "ab".repeat(16).into();
+        for status in [201, 200] {
+            let answer = server.send(&submit(body.clone())).await;
+            assert_eq!(answer.status, status, "{digit}: {}", answer.body);
+        }
+    }
+    let charts = sqlx::query!("SELECT sha256, md5, title FROM rbms_chart ORDER BY sha256");
+    let charts = charts.fetch_all(server.database()).await.unwrap().into_iter();
+    let charts: Vec<_> = charts.map(|chart| (chart.sha256, chart.md5, chart.title)).collect();
+    let expected = [
+        ("1".repeat(64), None, "제목"),
+        ("2".repeat(64), Some(String::new()), "제목"),
+        ("3".repeat(64), None, "제목"),
+        ("ab".repeat(32), Some("ab".repeat(16)), "첫 곡"),
+    ];
+    assert_eq!(charts, expected.map(|(sha256, md5, title)| (sha256, md5, title.to_owned())));
+
+    // A MD5 of its own still fills the gap.
+    assert_eq!(server.send(&submit(run("1", "Hard", 900, 9))).await.status, 201);
+    let filled = "SELECT COUNT(*) FROM rbms_chart WHERE sha256 = REPEAT('1', 64) AND md5 = REPEAT('1', 32)";
+    assert_eq!(count(&server, filled).await, 1);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn stores_runs_that_arrive_together_on_a_new_chart_whose_md5_is_taken() {
+    let server = GameServer::start("rbms_play_md5_race").await;
+    for digit in ["1", "2", "3", "4"] {
+        let requests: Vec<_> = (0..12)
+            .map(|seconds| {
+                let mut body = run(digit, "Hard", 900, seconds);
+                body["chart"]["md5"] = "ab".repeat(16).into();
+                submit(body)
+            })
+            .collect();
+        for answer in join_all(requests.iter().map(|request| server.send(request))).await {
+            assert_eq!(answer.status, 201, "{digit}: {}", answer.body);
+        }
+    }
+    let charts = "SELECT COUNT(*) FROM rbms_chart WHERE md5 IS NULL AND title = '제목'";
+    assert_eq!(count(&server, charts).await, 4);
+    let owner = "SELECT COUNT(*) FROM rbms_chart WHERE sha256 = REPEAT('ab', 32) AND md5 = REPEAT('ab', 16) AND title = '첫 곡'";
+    assert_eq!(count(&server, owner).await, 1);
+    server.stop().await;
+}
+
 /// The original failed here, and the game had to send the run once more.
 #[tokio::test]
 async fn takes_a_run_that_arrives_twice_at_once_for_the_same() {
