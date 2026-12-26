@@ -1,0 +1,14 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/compose/ai-score-features.ts"},
+    "cases": [
+        {"input":"0077fe17f69a9db8922c16ac00df960f","output":"★16"},
+        {"input":"00b4a7cacb64ccd3b6e377699c914075","output":"★11"},
+        {"input":"00b7d72f7ecd3d4f0af4ebdc0ee69f61","output":"★18"},
+        {"input":"ff82e0003d07d1933f7a12c87c84218f","output":"★21"},
+        {"input":"ff9f25ad005083c6173b565d054405c0","output":"★1"},
+        {"input":"fff439eaf47b9c8a9d2cd00f128ca902","output":"★12"},
+        {"input":"0077FE17F69A9DB8922C16AC00DF960F","output":null},
+        {"input":"ffffffffffffffffffffffffffffffff","output":null},
+        {"input":"","output":null}
+    ]
+}
