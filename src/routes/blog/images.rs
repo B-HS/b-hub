@@ -23,7 +23,7 @@ use crate::{
     uri::COMPONENT,
 };
 
-const MIME_TYPE: &str = "image/webp";
+pub const MIME_TYPE: &str = "image/webp";
 
 /// What browsers escape in the path of an address.
 const PATH: AsciiSet = CONTROLS
@@ -130,11 +130,20 @@ pub struct CompletedUpload {
     height: Option<i32>,
 }
 
+/// An image that nothing is recorded about yet.
+pub struct NewImage {
+    pub id: Uuid,
+    pub uploaded_by: String,
+    pub size_bytes: i32,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredImage {
     id: Uuid,
-    url: String,
+    pub url: String,
     mime_type: &'static str,
     size_bytes: i32,
     width: Option<i32>,
@@ -259,13 +268,14 @@ pub async fn prepare(
     State(upload_server): State<Arc<UploadServer>>,
 ) -> Result<Success<Upload>> {
     let token = UploadTokens::new(upload_server.secret.as_deref())?.issue(&user.id);
+    upload_server.expected_images.expect_one();
     Ok(Success(Upload {
         token,
         upload_url: upload_server.url.clone(),
     }))
 }
 
-/// Records an uploaded image. The token proves that an administrator started the upload.
+/// Records an image that the upload server has stored. The token proves that an administrator started the upload.
 pub async fn complete(
     State(database): State<MySqlPool>,
     State(storage): State<Storage>,
@@ -273,39 +283,58 @@ pub async fn complete(
     ValidJson(upload): ValidJson<CompletedUpload>,
 ) -> Result<Success<StoredImage>> {
     let uploaded_by = UploadTokens::new(upload_server.secret.as_deref())?.verify(&upload.upload_token, upload.asset_id)?;
-    let key = image_key(upload.asset_id);
-    if upload.s3_key != key {
+    if upload.s3_key != image_key(upload.asset_id) {
         return Err(AppError::Unauthorized);
     }
     let known = |length: Option<i32>| length.filter(|length| *length > 0);
-    let (width, height) = (known(upload.width), known(upload.height));
+    let image = NewImage {
+        id: upload.asset_id,
+        uploaded_by,
+        size_bytes: upload.size_bytes,
+        width: known(upload.width),
+        height: known(upload.height),
+    };
+    record(&database, &storage, image).await.map(Success)
+}
+
+pub async fn exists(database: &MySqlPool, id: Uuid) -> Result<bool> {
+    let exists = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM image_assets WHERE id = ?) AS "exists: bool""#,
+        id.to_string()
+    );
+    Ok(exists.fetch_one(database).await?)
+}
+
+/// Records an image that is in the storage under the key of its id.
+pub async fn record(database: &MySqlPool, storage: &Storage, image: NewImage) -> Result<StoredImage> {
+    let key = image_key(image.id);
     let now = Timestamp::now();
     sqlx::query!(
         "
         INSERT INTO image_assets (id, r2_key, bucket, mime_type, size_bytes, width, height, uploaded_by, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ",
-        upload.asset_id.to_string(),
+        image.id.to_string(),
         key,
         storage.bucket_name().unwrap_or_default(),
         MIME_TYPE,
-        upload.size_bytes,
-        width,
-        height,
-        uploaded_by,
+        image.size_bytes,
+        image.width,
+        image.height,
+        image.uploaded_by,
         now,
         now
     )
-    .execute(&database)
+    .execute(database)
     .await?;
-    Ok(Success(StoredImage {
-        id: upload.asset_id,
+    Ok(StoredImage {
+        id: image.id,
         url: storage.public_url(&key),
         mime_type: MIME_TYPE,
-        size_bytes: upload.size_bytes,
-        width,
-        height,
-    }))
+        size_bytes: image.size_bytes,
+        width: image.width,
+        height: image.height,
+    })
 }
 
 pub async fn remove(

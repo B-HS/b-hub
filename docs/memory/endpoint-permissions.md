@@ -736,6 +736,8 @@
 | `POST /manage/tokens/:id/delete` | 로그인 |
 | `POST /manage/weather/keys` | 로그인 |
 | `POST /manage/weather/keys/:id/delete` | 로그인 |
+| `POST /upload` | 공개 |
+| `POST /upload-blog-image` | 공개 |
 | `PROPFIND /` | 키·토큰 |
 | `PROPFIND /.well-known/caldav` | 키·토큰 |
 | `PROPFIND /.well-known/caldav/` | 키·토큰 |

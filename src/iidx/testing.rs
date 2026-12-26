@@ -314,7 +314,7 @@ impl IidxServer {
     }
 
     pub async fn start_with(name: &str, storage: Option<StorageConfig>) -> Self {
-        Self::start_configured(name, storage, None).await
+        Box::pin(Self::start_configured(name, storage, None)).await
     }
 
     /// Starts a server that asks a stand-in instead of other servers.

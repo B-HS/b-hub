@@ -34,6 +34,8 @@ impl Domain {
         match (segments.next(), segments.next()) {
             (Some("api"), segment) => segment.and_then(Self::of_api).unwrap_or(Self::Api),
             (Some("caldav" | ".well-known"), _) => Self::Caldav,
+            (Some("upload"), None) => Self::Drive,
+            (Some("upload-blog-image"), None) => Self::Blog,
             _ => Self::Web,
         }
     }
@@ -155,6 +157,8 @@ mod tests {
             ("/api", "b-hub-api"),
             ("/caldav/token/", "b-hub-caldav"),
             ("/.well-known/caldav", "b-hub-caldav"),
+            ("/upload", "b-hub-drive"),
+            ("/upload-blog-image", "b-hub-blog"),
             ("/admin/users", "b-hub-web"),
             ("/", "b-hub-web"),
         ] {

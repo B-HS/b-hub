@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{fmt, time::Duration};
 
 use super::{Drive, upload::new_key};
 use crate::{storage::StorageError, time::Timestamp};
@@ -16,6 +16,14 @@ const STORAGE_PAUSE: Duration = Duration::from_millis(200);
 pub struct Tiers {
     pub object_storage: bool,
     pub google_drive: bool,
+}
+
+impl fmt::Display for Tiers {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = [(self.object_storage, OBJECT_STORAGE), (self.google_drive, GOOGLE_DRIVE)];
+        let names: Vec<_> = names.into_iter().filter_map(|(is_there, name)| is_there.then_some(name)).collect();
+        formatter.write_str(&names.join(","))
+    }
 }
 
 impl Tiers {
@@ -118,6 +126,9 @@ mod tests {
                 },
                 "{text}"
             );
+        }
+        for text in ["", "L1", "L3", "L1,L3"] {
+            assert_eq!(Tiers::parse(text).to_string(), text);
         }
     }
 }
