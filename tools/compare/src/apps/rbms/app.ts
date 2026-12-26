@@ -3,21 +3,47 @@ import type { Side } from '../../config'
 import { RBMS_ORIGIN } from '../../origins'
 import { createSignedCookieValue } from '../../session'
 import { createOriginApp } from '../create-app'
-import { BETTER_AUTH_VALUES, UUID_PATTERN, createClientHeaders, createIdentifierPattern } from '../requests'
+import { BETTER_AUTH_VALUES, SESSION_VALUES, createClientHeaders } from '../requests'
+import { RBMS_AI_TABLES } from './ai-tables'
 import { accountSuite } from './cases/account'
-import { scoreSuite } from './cases/scores'
+import { aiSuite } from './cases/ai'
+import { RBMS_COURSE_SUITES } from './cases/courses'
+import { RBMS_PLAY_SUITES } from './cases/play'
+import { CRON_SECRET, RBMS_REFRESH_SUITES } from './cases/refresh'
+import { tableSuite } from './cases/table'
+import { RBMS_COURSE_TABLES } from './course-tables'
+import { RBMS_IDENTIFIERS } from './identifiers'
+import { RBMS_PLAY_TABLES } from './play-tables'
 
 const SECRET = 'compare-only-rbms-secret-91e3d5a7b2c04f86'
-const CRON_SECRET = 'compare-only-rbms-cron-secret-000000'
 const PUBLIC_URL = 'https://rbms.example.test'
-const SESSION_COOKIES = { origin: '__Secure-better-auth.session_token', rust: '__Secure-rbms.session_token' } as const satisfies Record<Side, string>
 /** The sessions of the sample data. */
 const SESSION_TOKENS: ReadonlyMap<string, string> = new Map([
     ['owner', 'RbmsSessionTokenOwner00000000001'],
     ['admin', 'RbmsSessionTokenAdmin00000000001'],
 ])
-/** The game sends a token instead of a cookie. The sample data has only the hash of it. */
-const GAME_TOKENS: ReadonlyMap<string, string> = new Map([['game', 'rbms_compare-token-of-the-owner']])
+/** The players of the sample data, whose games send tokens. */
+const PLAYERS = new Set(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'])
+/** Scripts of an administrator send a token of the game to the original, but one of the hub to the hub. */
+const SCRIPT_TOKENS = { origin: 'rbms_compare-token-of-the-admin', rust: 'hub-admin' } as const satisfies Record<Side, string>
+
+/** A made-up key that wraps the keys for AI services. */
+const AI_KEKS = JSON.stringify({ v1: Buffer.alloc(32, 1).toString('base64') })
+/** What is encrypted differs every time. */
+const AI_SECRETS = { pattern: /(?<="(?:ciphertext|iv|auth_tag|wrapped_dek|dek_iv|dek_tag)":")[^"]+/g, label: 'secret' }
+
+/** The sessions of the original, which nothing in the new hub corresponds to. */
+const ORIGIN_SESSIONS = { pattern: /(?<=__Secure-better-auth\.session_token=)[^;\s"]+/g, label: 'session' }
+/** What compresses writes down the system that it runs on. */
+const COMPRESSING_SYSTEM = { pattern: /(?<=_gz":\{"type":"Buffer","data":\[31,139,8,0,0,0,0,0,0,)\d+/g, label: 'system' }
+
+/** Finds the sample data of a suite in the form of both sides. */
+const createSeeds = (names: string[]): Record<Side, string[]> => ({
+    origin: names.map((name) => resolve(import.meta.dir, `${name}seed.sql`)),
+    rust: names.map((name) => resolve(import.meta.dir, `${name}hub-seed.sql`)),
+})
+const PLAY_SEEDS = createSeeds(['play-'])
+const COURSE_SEEDS = createSeeds(['play-', 'course-'])
 
 const SITE_HEADERS = {
     'x-content-type-options': 'nosniff',
@@ -38,21 +64,43 @@ export const rbmsApp = createOriginApp({
         NEXT_PUBLIC_APP_URL: PUBLIC_URL,
         BETTER_AUTH_SECRET: SECRET,
         CRON_SECRET,
+        AI_CREDENTIAL_KEKS: AI_KEKS,
+        AI_CREDENTIAL_KEK_CURRENT: 'v1',
         SERVER_VERSION: '0.0.0',
         SERVER_COMMIT: 'compare',
     }),
-    database: { kind: 'mysql', migrations: 'drizzle', seed: resolve(import.meta.dir, 'seed.sql') },
+    database: { kind: 'mysql', migrations: 'drizzle', seeds: PLAY_SEEDS.origin },
     signIn: (visitor, implementation): Record<string, string> => {
-        const gameToken = GAME_TOKENS.get(visitor)
-        if (gameToken) return { authorization: `Bearer ${gameToken}` }
+        if (visitor === 'game') return { authorization: 'Bearer rbms_compare-token-of-the-owner' }
+        if (PLAYERS.has(visitor)) return { authorization: `Bearer rbms_compare-token-of-the-${visitor}` }
+        if (visitor === 'script') return { authorization: `Bearer ${SCRIPT_TOKENS[implementation]}` }
         const token = SESSION_TOKENS.get(visitor)
         if (!token) throw new Error(`시드에 없는 사용자입니다: ${visitor}`)
-        return { cookie: `${SESSION_COOKIES[implementation]}=${createSignedCookieValue(token, SECRET)}` }
+        return implementation === 'origin'
+            ? { cookie: `__Secure-better-auth.session_token=${createSignedCookieValue(token, SECRET)}` }
+            : { cookie: `__Host-rbms.session=hub-${visitor}`, origin: PUBLIC_URL }
+    },
+    tables: { ...RBMS_PLAY_TABLES, ...RBMS_COURSE_TABLES, ...RBMS_AI_TABLES },
+    hub: {
+        environment: {
+            RBMS_PUBLIC_URL: PUBLIC_URL,
+            RBMS_SERVER_VERSION: '0.0.0',
+            RBMS_RULES_VERSION: 'compare',
+            RBMS_AI_CREDENTIAL_KEKS: AI_KEKS,
+            RBMS_AI_CREDENTIAL_KEK_CURRENT: 'v1',
+        },
+        seeds: PLAY_SEEDS.rust,
     },
     createHeaders: createClientHeaders,
-    normalize: BETTER_AUTH_VALUES,
-    // New rows have a prefix before the random part, and a token is stored as its hash.
-    identifiers: createIdentifierPattern(UUID_PATTERN, '[a-z]{1,8}_[0-9a-f]{30}', 'rbms_[A-Za-z0-9_-]{43}', '[0-9a-f]{64}', '[A-Za-z0-9]{32}'),
+    normalize: [ORIGIN_SESSIONS, ...SESSION_VALUES, COMPRESSING_SYSTEM, ...BETTER_AUTH_VALUES, AI_SECRETS],
+    identifiers: RBMS_IDENTIFIERS,
     areNumberFormsCompared: true,
-    suites: [accountSuite, scoreSuite],
+    suites: [
+        { ...accountSuite, seeds: createSeeds(['']) },
+        ...RBMS_PLAY_SUITES,
+        ...RBMS_COURSE_SUITES.map((suite) => ({ ...suite, seeds: COURSE_SEEDS })),
+        { ...tableSuite, seeds: createSeeds(['table-']) },
+        ...RBMS_REFRESH_SUITES.map((suite) => ({ ...suite, seeds: COURSE_SEEDS })),
+        { ...aiSuite, seeds: createSeeds(['', 'ai-']) },
+    ],
 })

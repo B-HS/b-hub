@@ -113,7 +113,7 @@ type Attempt = {
     name: string
     method: string
     path: string
-    body?: Fields
+    body?: Fields | unknown[]
     ownerIsRefused?: string
     /** Everybody gets an answer, as from a list of what belongs to them. */
     isForEverybody?: boolean
@@ -249,7 +249,9 @@ try {
     }
     attempts.push(...HIDDEN_REFERENCES)
     for (const endpoint of HUB_ENDPOINTS) {
-        const { method, path, foreign } = endpoint
+        const { method, path, foreign, visitors } = endpoint
+        // Applications have visitors of their own. `src/api/ownership.test.ts` knows them.
+        if (visitors) continue
         const name = `${method} ${path}`
         if (foreign === undefined && canNameBelongings(endpoint)) problems.push(`${name}: 남의 자원으로 시험하는 요청이 없다`)
         if (foreign === undefined || foreign === 'none') continue

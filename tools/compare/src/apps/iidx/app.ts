@@ -77,7 +77,7 @@ export const iidxApp = createOriginApp({
         IIDX_EXTENSION_ORIGINS: EXTENSION_ORIGINS,
         ...createStorageEnvironment(upstreamUrl),
     }),
-    database: { kind: 'sqlite', migrations: 'drizzle/iidx-rank', seed: resolve(import.meta.dir, 'seed.sql') },
+    database: { kind: 'sqlite', migrations: 'drizzle/iidx-rank', seeds: [resolve(import.meta.dir, 'seed.sql')] },
     tables: {
         verification: null,
         session: null,
@@ -100,7 +100,7 @@ export const iidxApp = createOriginApp({
         catalog_source: { convert: ({ updated_at, ...row }) => ({ ...row, updated_on: updated_at && `${updated_at}T00:00:00.000Z` }) },
     },
     hub: {
-        seed: resolve(import.meta.dir, 'hub-seed.sql'),
+        seeds: [resolve(import.meta.dir, 'hub-seed.sql')],
         environment: { IIDX_EXTENSION_ORIGINS: EXTENSION_ORIGINS, ...createStorageEnvironment(`http://127.0.0.1:${SIDE_CONFIG.rust.upstreamPort}`) },
     },
     signIn: (visitor, implementation) => {

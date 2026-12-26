@@ -238,6 +238,7 @@ const nothing = () => ({})
 export const tripAiSuite: CompareSuite<string> = {
     name: 'trip-ai',
     upstream: UPSTREAM,
+    unfinished: { table: 'trip_ai_dispatch', pattern: /"status":"(?:queued|sending)"/ },
     cases: [
         createTrip,
         listModels('키 없이', '?provider=openai'),

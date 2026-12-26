@@ -4,6 +4,8 @@ import type { UpstreamFixture } from './types'
 
 const UNEXPECTED_UPSTREAM_STATUS = 599
 const STORAGE_PATH = '/r2/'
+/** The storage under the address of its service, which some applications are told by the name of the account. */
+const STORAGE_HOST_PATTERN = /^\/[^/]+\.r2\.cloudflarestorage\.com\//
 const STORAGE_LIST_PATTERN = /^\/r2\/[^/]+\/?$/
 const GZIP_CONTENT_TYPE = 'application/gzip'
 const COPY_SOURCE_HEADER = 'x-amz-copy-source'
@@ -92,8 +94,8 @@ export const createUpstreamServerAt = (port: number, fixtures: UpstreamFixture[]
         await fixture?.hold?.()
         return fixture
     }
-    const createAnswer = ({ body, status = 200, headers = { 'content-type': 'application/json' } }: UpstreamFixture) =>
-        new Response(body, { status, headers })
+    const createAnswer = ({ body, status = 200, headers = { 'content-type': 'application/json' } }: UpstreamFixture, request = '') =>
+        new Response(typeof body === 'function' ? body(request) : body, { status, headers })
 
     const handleStorage = async (request: Request, url: URL) => {
         const body = new Uint8Array(await request.arrayBuffer())
@@ -150,6 +152,7 @@ export const createUpstreamServerAt = (port: number, fixtures: UpstreamFixture[]
         port,
         fetch: async (request) => {
             const url = new URL(request.url)
+            url.pathname = url.pathname.replace(STORAGE_HOST_PATTERN, STORAGE_PATH)
             if (url.pathname.startsWith(STORAGE_PATH)) return handleStorage(request, url)
             const target = `${request.method} ${url.pathname}${url.search}`
             const text = await request.text()
@@ -158,7 +161,7 @@ export const createUpstreamServerAt = (port: number, fixtures: UpstreamFixture[]
             const requestLine = `${target}${text ? ` ${text}` : ''}`
             const token = request.headers.get('authorization')?.replace('Bearer ', '')
             const fixture = await findFixture(token ? `${requestLine}#${token}` : requestLine)
-            return fixture ? createAnswer(fixture) : new Response(`예상하지 않은 외부 요청: ${target}`, { status: UNEXPECTED_UPSTREAM_STATUS })
+            return fixture ? createAnswer(fixture, text) : new Response(`예상하지 않은 외부 요청: ${target}`, { status: UNEXPECTED_UPSTREAM_STATUS })
         },
     })
 

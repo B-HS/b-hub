@@ -10,6 +10,8 @@ const METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'optio
 export const ANY_METHOD = '*'
 /** Tests that are too long for the file of what they test. */
 const TEST_FILE = '/tests.rs'
+/** Names such a file, which can be at the top of the one that it tests. */
+const TEST_MODULE_PATTERN = /#\[cfg\(test\)\]\s*(?:pub )?mod \w+;/g
 /** These add no routes. */
 const OTHER_CALLS = new Set(['layer', 'route_layer', 'with_state', 'fallback', 'method_not_allowed_fallback'])
 
@@ -21,7 +23,8 @@ type Chain = { source: Source; functionName: string; variable: string | undefine
 
 /** Leaves out tests and comments, which may contain examples of routes. */
 const readSource = async (path: string): Promise<Source> => {
-    const [code = ''] = (await Bun.file(path).text()).split('#[cfg(test)]')
+    const text = (await Bun.file(path).text()).replaceAll(TEST_MODULE_PATTERN, '')
+    const [code = ''] = text.split('#[cfg(test)]')
     return { path, text: code.replaceAll(/^\s*\/\/.*$/gm, '') }
 }
 

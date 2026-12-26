@@ -17,7 +17,10 @@ export type AppVisitors = {
 
 /** An endpoint that the original does not have, with what its tests need to know. */
 export type HubEndpoint = Endpoint & {
-    /** `key` stands for endpoints that never look at a session. */
+    /**
+     * `key` stands for endpoints that never look at a session. An empty list is for those that name somebody in their address and only
+     * answer that one, so that no role helps.
+     */
     access: 'public' | 'login' | 'key' | StaffRole[]
     /** Sites below the cookie domain that manage this part of the hub themselves, such as `blog`. */
     sites?: string[]
@@ -30,13 +33,15 @@ export type HubEndpoint = Endpoint & {
     foreign?: ForeignRequest | 'none'
     /** Missing for endpoints of the hub itself, and for those that look at nobody. */
     visitors?: AppVisitors
-    /** The tests have no MongoDB. Whoever may use an endpoint that needs it hears of a failure of the server instead. */
-    needsMongo?: boolean
+    /** Needs something that the tests do not have, such as MongoDB. Whoever may use it hears of a failure of the server instead. */
+    isUnavailable?: boolean
+    /** Answers everybody alike and may stay in shared caches, whoever asks. */
+    isCacheable?: boolean
 }
 
 export type ForeignRequest = {
     path: string
-    json?: Record<string, unknown>
+    json?: Record<string, unknown> | unknown[]
     /** What strangers hear. Lists, and endpoints for several things at once, answer with 200. */
     status?: number
     /** Why even the owner is refused here, such as a mail server that the tests do not have. */

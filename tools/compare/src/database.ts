@@ -116,12 +116,19 @@ export const createDatabaseReaderAt = (port: number, database: string): Database
     }
 
     const readActivity = async () => {
+        // The new hub reads the switches of the applications again every few seconds, whichever request comes next.
         const [row]: { count: string | number }[] = await sql`
-            SELECT COALESCE(SUM(COUNT_STAR), 0) AS count
-            FROM performance_schema.events_statements_summary_by_user_by_event_name
-            WHERE USER = ${database}
-              AND (EVENT_NAME = 'statement/com/Execute' OR EVENT_NAME LIKE 'statement/sql/%')
-              AND EVENT_NAME NOT IN ('statement/sql/begin', 'statement/sql/commit', 'statement/sql/rollback', 'statement/sql/set_option', 'statement/sql/prepare_sql', 'statement/sql/execute_sql')`
+            SELECT (
+                SELECT COALESCE(SUM(COUNT_STAR), 0)
+                FROM performance_schema.events_statements_summary_by_user_by_event_name
+                WHERE USER = ${database}
+                  AND (EVENT_NAME = 'statement/com/Execute' OR EVENT_NAME LIKE 'statement/sql/%')
+                  AND EVENT_NAME NOT IN ('statement/sql/begin', 'statement/sql/commit', 'statement/sql/rollback', 'statement/sql/set_option', 'statement/sql/prepare_sql', 'statement/sql/execute_sql')
+            ) - (
+                SELECT COALESCE(SUM(COUNT_STAR), 0)
+                FROM performance_schema.events_statements_summary_by_digest
+                WHERE SCHEMA_NAME = ${database} AND DIGEST_TEXT LIKE 'EXECUTE SELECT%domain_switch%'
+            ) AS count`
         return Number(row?.count ?? 0)
     }
 

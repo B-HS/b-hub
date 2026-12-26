@@ -9,6 +9,7 @@ const ORIGIN_BUNDLE = resolve(ORIGIN_RUN_DIR, 'api/hub.js')
 const EXPORTED_APP = /fetch: (\w+)\.fetch(?=,?\s*\})/
 const START_TIMEOUT_MS = 20_000
 const START_POLL_MS = 50
+const STOP_TIMEOUT_MS = 5000
 
 export const buildOrigin = async () => {
     await rm(ORIGIN_RUN_DIR, { recursive: true, force: true })
@@ -89,6 +90,9 @@ export const launchServer = async (
 
     const stop = async () => {
         child.kill()
+        // An original may still wait for something that never comes.
+        await Promise.race([child.exited, Bun.sleep(STOP_TIMEOUT_MS)])
+        if (child.exitCode === null) child.kill('SIGKILL')
         await child.exited
     }
 

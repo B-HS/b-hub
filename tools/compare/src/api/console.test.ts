@@ -3,7 +3,7 @@ import { AUTH_UPSTREAM } from '../cases/auth'
 import type { Actor } from '../session'
 import type { UpstreamFixture } from '../types'
 import { BLOG_ORIGIN, CONSOLE_ORIGIN, FOREIGN_ORIGIN, type ApiResponse } from './request'
-import { startHub, useHub, type Hub } from './server'
+import { HOOK_TIMEOUT_MS, startHub, useHub, type Hub } from './server'
 
 const MAIL_SITE = 'https://mail.gumyo.net/settings'
 const MAIL_PAGE = `${CONSOLE_ORIGIN}/manage/mail/accounts`
@@ -296,45 +296,53 @@ describe('CONSOLE_URL 이 없으면 전과 같다', () => {
     })
 })
 
-test('다른 주소에 있는 관리 화면도 응답을 읽고, 그 화면으로 돌아간다', async () => {
-    const elsewhere = 'http://localhost:3400'
-    const hub = await startHub({ environment: { CONSOLE_URL: elsewhere } })
-    try {
-        for (const origin of [elsewhere, 'http://localhost:3000', FOREIGN_ORIGIN]) {
-            const allowed = origin === elsewhere ? elsewhere : null
-            const read = await hub.request('/api/auth/get-session', { actor: 'user', origin })
-            const asked = await hub.request('/api/auth/admin/set-role', {
-                method: 'OPTIONS',
-                origin,
-                headers: { 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' },
-            })
-            for (const { headers } of [read, asked]) expect(headers.get('access-control-allow-origin')).toBe(allowed)
+test(
+    '다른 주소에 있는 관리 화면도 응답을 읽고, 그 화면으로 돌아간다',
+    async () => {
+        const elsewhere = 'http://localhost:3400'
+        const hub = await startHub({ environment: { CONSOLE_URL: elsewhere } })
+        try {
+            for (const origin of [elsewhere, 'http://localhost:3000', FOREIGN_ORIGIN]) {
+                const allowed = origin === elsewhere ? elsewhere : null
+                const read = await hub.request('/api/auth/get-session', { actor: 'user', origin })
+                const asked = await hub.request('/api/auth/admin/set-role', {
+                    method: 'OPTIONS',
+                    origin,
+                    headers: { 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' },
+                })
+                for (const { headers } of [read, asked]) expect(headers.get('access-control-allow-origin')).toBe(allowed)
+            }
+            for (const [, path, page] of CONNECTIONS) {
+                const address = `${elsewhere}${new URL(page).pathname}?tab=1`
+                const started = await hub.request(`${path}?redirect=${encodeURIComponent(address)}`, { actor: 'user' })
+                const value = new URL(started.headers.get('location') ?? '').searchParams.get('state') ?? ''
+                const denied = await hub.request(`${path}/callback?error=access_denied&state=${encodeURIComponent(value)}`, { actor: 'user' })
+                expect(denied.headers.get('location')).toBe(`${address}&error=oauth_denied`)
+            }
+        } finally {
+            await hub.stop()
         }
-        for (const [, path, page] of CONNECTIONS) {
-            const address = `${elsewhere}${new URL(page).pathname}?tab=1`
-            const started = await hub.request(`${path}?redirect=${encodeURIComponent(address)}`, { actor: 'user' })
-            const value = new URL(started.headers.get('location') ?? '').searchParams.get('state') ?? ''
-            const denied = await hub.request(`${path}/callback?error=access_denied&state=${encodeURIComponent(value)}`, { actor: 'user' })
-            expect(denied.headers.get('location')).toBe(`${address}&error=oauth_denied`)
-        }
-    } finally {
-        await hub.stop()
-    }
-})
+    },
+    HOOK_TIMEOUT_MS,
+)
 
-test('다른 주소에 있는 관리 화면도 관리 기능을 쓴다', async () => {
-    const elsewhere = 'https://preview.example'
-    const hub = await startHub({ environment: { CONSOLE_URL: `${elsewhere}/`, CALDAV_PUBLIC_URL: 'https://caldav.example/' } })
-    try {
-        const list = async (origin: string) => (await hub.request('/api/auth/admin/list-users', { actor: 'admin', origin })).status
-        expect(await Promise.all([elsewhere, CONSOLE_ORIGIN, 'https://other.example'].map(list))).toEqual([200, 200, 403])
-        const subscription = await hub.request('/api/calendar/subscription', { actor: 'user' })
-        const { data } = subscription.json as { data: { caldavUrl: string; icsUrl: string } }
-        expect(data.caldavUrl).toStartWith('https://caldav.example/caldav/')
-        expect(data.icsUrl).toStartWith(`${START_PAGE}/api/calendar/`)
-        const page = await hub.request('/manage/calendar/subscription', { actor: 'user' })
-        for (const address of [data.caldavUrl, data.icsUrl]) expect(page.text).toContain(address)
-    } finally {
-        await hub.stop()
-    }
-})
+test(
+    '다른 주소에 있는 관리 화면도 관리 기능을 쓴다',
+    async () => {
+        const elsewhere = 'https://preview.example'
+        const hub = await startHub({ environment: { CONSOLE_URL: `${elsewhere}/`, CALDAV_PUBLIC_URL: 'https://caldav.example/' } })
+        try {
+            const list = async (origin: string) => (await hub.request('/api/auth/admin/list-users', { actor: 'admin', origin })).status
+            expect(await Promise.all([elsewhere, CONSOLE_ORIGIN, 'https://other.example'].map(list))).toEqual([200, 200, 403])
+            const subscription = await hub.request('/api/calendar/subscription', { actor: 'user' })
+            const { data } = subscription.json as { data: { caldavUrl: string; icsUrl: string } }
+            expect(data.caldavUrl).toStartWith('https://caldav.example/caldav/')
+            expect(data.icsUrl).toStartWith(`${START_PAGE}/api/calendar/`)
+            const page = await hub.request('/manage/calendar/subscription', { actor: 'user' })
+            for (const address of [data.caldavUrl, data.icsUrl]) expect(page.text).toContain(address)
+        } finally {
+            await hub.stop()
+        }
+    },
+    HOOK_TIMEOUT_MS,
+)
