@@ -3,6 +3,7 @@ name: hub-compare
 services:
     mysql:
         image: mysql:9.7.4
+        command: ['--innodb-native-foreign-keys=ON']
         environment:
             MYSQL_ROOT_PASSWORD: compare
             MYSQL_DATABASE: hub_schema

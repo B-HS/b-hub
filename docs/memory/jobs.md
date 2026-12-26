@@ -16,6 +16,7 @@ hub 가 스스로 돌지 않는 이유: 시험 서버가 운영의 환경변수�
 | 05:00 | `drive/auto-promote` | 최근 30일 안에 열었고 모두 5번 이상 연 파일을 R2 로 복사한다 | 50개 | `/api/drive/lifecycle/auto-promote` |
 | 05:20 | `drive/clean-uploads` | 하루가 지나도 끝나지 않은 업로드를 지운다 | 500개 | `/api/drive/lifecycle/clean-uploads` |
 | 05:30 | `auth/purge-expired` | 끝난 지 하루가 지난 세션과 로그인 시도를 지운다 | 표마다 50,000행 | 없음 |
+| 15:00 | `rbms/refresh-tables` | 다른 사이트의 난이도표 둘을 받아 두고 그 코스와 단위를 맞춘다. 표 하나가 실패해도 성공이다(`rbms.md` 11절) | 표 2개 | 없음 |
 | 05:40 | `api/review-jobs` | 제때 성공하지 못한 작업을 알리고, 90일이 지난 실행 기록을 지운다 | 10,000행 | 없음 |
 | 정하지 않음 | `blog/purge-messages` | 지운 지 30일이 지난 메시지와 그림을 완전히 지운다 | **제한 없음** | `/api/blog/lifecycle/purge-messages` |
 

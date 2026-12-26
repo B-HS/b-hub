@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn draws_what_the_original_drew() {
-        for (input, output) in golden::cases(include_str!("golden/training-random.json")) {
+        for (input, output) in golden::cases(include_str!("../../../tools/compare/golden/rbms/training-random.json")) {
             let read = |name: &str| u32::try_from(input[name].as_u64().unwrap()).unwrap();
             let mut random = Random::of_section(read("seed"), read("index"));
             let drawn: Vec<_> = (0..20).map(|_| random.draw()).collect();

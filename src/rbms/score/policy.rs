@@ -1,6 +1,6 @@
 //! Which runs are believed, and which of them count for the rankings.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     input::{PlayOptions, ScoreSubmission},
@@ -16,7 +16,7 @@ const SCRATCH_AUTO_TAG: &str = "AUTO_SCRATCH";
 const BATTLE_TAG: &str = "BATTLE";
 
 /// Why a run differs from others. The game does not send the replay of one with a flag that it does not know.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, strum::IntoStaticStr)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, strum::IntoStaticStr)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[strum(serialize_all = "snake_case")]
 pub enum Flag {
@@ -27,6 +27,8 @@ pub enum Flag {
     TotalOverride,
     JudgeRule,
     UnknownBuild,
+    /// Nobody was signed in. The server no longer takes such runs, but older ones are stored.
+    Guest,
 }
 
 /// What an administrator thinks of the build that a run was played with.
@@ -44,7 +46,7 @@ pub struct Verdict {
 }
 
 impl Flag {
-    const fn blocks_rank(self) -> bool {
+    pub const fn blocks_rank(self) -> bool {
         !matches!(self, Self::ScratchAuto | Self::UnknownBuild)
     }
 }
@@ -81,6 +83,14 @@ impl Verdict {
             is_ranked: is_build_fine && !flags.iter().any(|flag| flag.blocks_rank()),
             flags,
         }
+    }
+
+    /// Decides about a course, which has fewer flags than a chart. How a chart was judged is not told about one.
+    pub fn of_course(scratch_auto: bool, assist: &[String], rule: &str, trust: BuildTrust, is_build_required: bool) -> Self {
+        let flags = assist_flags(is_scratch_auto(scratch_auto, assist), assist)
+            .chain(judge_rule_flag(rule))
+            .chain(build_flag(trust));
+        Self::of(flags.collect(), trust, is_build_required)
     }
 
     pub fn of_score(options: &PlayOptions, rule: &str, trust: BuildTrust, is_build_required: bool) -> Self {

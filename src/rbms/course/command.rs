@@ -11,12 +11,12 @@ use super::{
 use crate::rbms::{dan, error::RbmsError};
 
 /// Errors of the application are made for answers, so what the log would be told is said here.
-fn describe(error: &RbmsError) -> Box<dyn Error> {
+pub fn describe(error: &RbmsError) -> Box<dyn Error> {
     format!("{error:?}").into()
 }
 
 /// Connects without showing where to or as whom if that fails.
-async fn connect(database_url: &str) -> Result<MySqlPool, Box<dyn Error>> {
+pub async fn connect(database_url: &str) -> Result<MySqlPool, Box<dyn Error>> {
     MySqlPool::connect(database_url).await.map_err(|error| describe(&error.into()))
 }
 

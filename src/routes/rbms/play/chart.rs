@@ -3,10 +3,11 @@
 use axum::{
     Json,
     extract::{Request, State},
-    http::{HeaderMap, StatusCode, header::CONTENT_TYPE, header::USER_AGENT},
+    http::{StatusCode, header::CONTENT_TYPE},
     response::IntoResponse,
 };
 
+use super::{status_of, user_agent};
 use crate::{
     domain::Domain,
     extract::ForwardedFor,
@@ -24,15 +25,6 @@ use crate::{
         },
     },
 };
-
-const fn status_of(is_new: bool) -> StatusCode {
-    if is_new { StatusCode::CREATED } else { StatusCode::OK }
-}
-
-fn user_agent(headers: &HeaderMap) -> Option<String> {
-    let agent = headers.get(USER_AGENT)?;
-    Some(String::from_utf8_lossy(agent.as_bytes()).into_owned())
-}
 
 /// Stores a run. The game never sends a run again after a refusal, so only what is wrong with the run itself may refuse it. Refusals are
 /// written down.

@@ -79,6 +79,10 @@ tokio = { version = "1.55.0", features = ["test-util"] }
 [profile.release]
 lto = "thin"
 
+# Without any optimization there are so many functions that the linker of macOS cannot index how to unwind all of them, and says so.
+[profile.dev]
+opt-level = 1
+
 # Deriving keys is slow on purpose, and unbearable without optimization.
 [profile.dev.package]
 pbkdf2.opt-level = 3

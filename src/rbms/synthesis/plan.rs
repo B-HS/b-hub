@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn has_the_bounds_of_the_original() {
-        for (input, output) in golden::cases(include_str!("golden/training-bounds.json")) {
+        for (input, output) in golden::cases(include_str!("../../../tools/compare/golden/rbms/training-bounds.json")) {
             let density = serde_json::from_value(input["density"].clone()).unwrap();
             let intensity = serde_json::from_value(input["intensity"].clone()).unwrap();
             assert_eq!(to_string(&json!(Bounds::new(density, intensity))), to_string(&output), "{input}");

@@ -5,13 +5,17 @@ use std::ops::RangeInclusive;
 use garde::Validate;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 
-use super::{
-    input::PlayerId,
-    play::{ClearLamp, Judge, Standing},
-};
+use super::input::PlayerId;
 use crate::{
     javascript::text::trim,
-    rbms::{Rbms, error::Result},
+    rbms::{
+        Rbms,
+        error::Result,
+        score::{
+            best::Standing,
+            play::{Judge, Lamp},
+        },
+    },
 };
 
 const DEFAULT_LIMIT: i64 = 50;
@@ -46,7 +50,7 @@ pub struct RankingQuery {
 pub struct RankedRun {
     player: PlayerId,
     player_name: String,
-    clear: ClearLamp,
+    clear: Lamp,
     assist_grade: i8,
     ex_score: i32,
     max_combo: i32,
@@ -165,7 +169,7 @@ impl Rbms {
         let runs = rows.map(|row| RankedRun {
             player: PlayerId { id: row.login_id },
             player_name: row.name,
-            clear: ClearLamp::from_id(row.clear),
+            clear: Lamp::from_id(row.clear),
             assist_grade: row.assist_grade,
             ex_score: row.ex_score,
             max_combo: row.max_combo,
@@ -200,7 +204,7 @@ impl Rbms {
                 avgjudge: 0,
                 empty_poor: row.empty_poor.into(),
             }
-            .settled(),
+            .as_scored(),
             extra: RunExtra {
                 scratch_auto: row.scratch_auto.then_some(true),
             },

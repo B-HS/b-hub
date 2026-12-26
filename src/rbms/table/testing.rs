@@ -16,6 +16,7 @@ use axum::{
 use futures_util::stream;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use url::Url;
 
 use crate::{
     outbound::Outbound,
@@ -83,13 +84,18 @@ impl Publisher {
         self.requests().into_iter().map(|(path, _)| path).collect()
     }
 
+    /// Where a server finds this in the place of every other site.
+    pub fn address(&self) -> Url {
+        format!("http://127.0.0.1:{}", self.port).parse().unwrap()
+    }
+
     /// The application with the database of a server, for which this is every other site.
     pub fn application(&self, server: &GameServer) -> Rbms {
         let state = &server.server.state;
         let services = Services {
             database: server.database().clone(),
             background: state.background.clone(),
-            outbound: Outbound::new(Some(format!("http://127.0.0.1:{}", self.port).parse().unwrap())),
+            outbound: Outbound::new(Some(self.address())),
             logs: state.logs.clone(),
         };
         Rbms::new(services, RbmsConfig::default())

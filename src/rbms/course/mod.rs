@@ -4,10 +4,8 @@ pub mod catalog;
 mod command;
 pub mod definition;
 pub mod input;
-pub mod play;
 mod ranking;
 mod submit;
-#[allow(dead_code, reason = "bundle S3 stores the courses of the tables that it copies")]
 pub mod table;
 #[cfg(test)]
 mod tests;
@@ -15,9 +13,9 @@ mod tests;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-pub use command::{award_dans_again, store_bundled_courses};
+pub use command::{award_dans_again, connect, describe, store_bundled_courses};
 pub use ranking::{RankedRun, RankingQuery};
-pub use submit::{CourseRun, Sender, StoredStage, Submitted, stored_flags, stored_ranked_without_assist};
+pub use submit::{CourseRun, StoredStage, stored_flags, stored_ranked_without_assist};
 
 use super::{Rbms, error::Result};
 use input::ChartId;

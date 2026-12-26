@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn makes_the_same_charts_from_plans_as_the_original() {
-        for (input, output) in golden::cases(include_str!("golden/training-chart.json")) {
+        for (input, output) in golden::cases(include_str!("../../../tools/compare/golden/rbms/training-chart.json")) {
             let request: Request = serde_json::from_value(input.clone()).unwrap();
             let corrected = correct(&request.plan, &KEYS, &Bounds::new(request.density, request.intensity));
             let Ok(corrected) = corrected else {
