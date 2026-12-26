@@ -1,0 +1,23 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/lib/env.ts"},
+    "cases": [
+        {"input":{"keks":null,"current":null},"output":"ai_credential_kek_missing"},
+        {"input":{"keks":"{\"v1\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\"}","current":null},"output":"ai_credential_kek_missing"},
+        {"input":{"keks":null,"current":"v1"},"output":"ai_credential_kek_missing"},
+        {"input":{"keks":"","current":"v1"},"output":"ai_credential_kek_missing"},
+        {"input":{"keks":"not json","current":"v1"},"output":"ai_credential_kek_invalid"},
+        {"input":{"keks":"[]","current":"v1"},"output":"ai_credential_kek_invalid"},
+        {"input":{"keks":"{}","current":"v1"},"output":"ai_credential_kek_invalid"},
+        {"input":{"keks":"{\"v1\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\"}","current":"v1"},"output":null},
+        {"input":{"keks":"{\"v1\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"v2\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"old_1\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=\"}","current":"old_1"},"output":null},
+        {"input":{"keks":"{\"v1\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\"}","current":"v2"},"output":"ai_credential_kek_invalid"},
+        {"input":{"keks":"{\"v 1\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\"}","current":"v 1"},"output":"ai_credential_kek_invalid"},
+        {"input":{"keks":"{\"v1\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"v 2\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\"}","current":"v1"},"output":"ai_credential_kek_invalid"},
+        {"input":{"keks":"{\"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\"}","current":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"},"output":"ai_credential_kek_invalid"},
+        {"input":{"keks":"{\"v1\":\"AQEBAQEBAQEBAQEBAQEBAQ==\"}","current":"v1"},"output":"ai_credential_kek_invalid"},
+        {"input":{"keks":"{\"v1\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB\"}","current":"v1"},"output":"ai_credential_kek_invalid"},
+        {"input":{"keks":"{\"v1\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\"}","current":"v1"},"output":"ai_credential_kek_invalid"},
+        {"input":{"keks":"{\"v1\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQF=\"}","current":"v1"},"output":null},
+        {"input":{"keks":"{\"v1\":1}","current":"v1"},"output":"ai_credential_kek_invalid"}
+    ]
+}
