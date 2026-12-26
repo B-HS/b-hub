@@ -1,18 +1,25 @@
 import type { Actor } from './session'
 
+/** A function that the browser calls through Next.js instead of an address of its own. */
+export type ServerAction = { file: string; name: string; args: unknown[] }
+
 export type Saved = Readonly<Record<string, string>>
 
-export type RequestSpec = {
+export type RequestSpec<Visitor extends string = Actor> = {
     method?: string
     path: string
     headers?: Record<string, string>
     /** Headers that only the new hub gets, where both do not accept the same ones. */
     rustHeaders?: Record<string, string>
-    actor?: Actor
+    actor?: Visitor
     json?: unknown
     body?: string
     form?: Record<string, string>
     createForm?: () => FormData
+    /** What the original is asked for instead of the path, which then only names the address of the new hub. */
+    action?: ServerAction
+    /** What the new hub gets instead, where the original was called in another way. A path here is that of the hub itself. */
+    rust?: Partial<Omit<RequestSpec<Visitor>, 'rust' | 'rustHeaders' | 'action'>>
 }
 
 export type CapturedResponse = {
@@ -25,9 +32,9 @@ export type CapturedResponse = {
 
 export type Normalizer = { pattern: RegExp; label: string }
 
-export type CompareCase = {
+export type CompareCase<Visitor extends string = Actor> = {
     name: string
-    request: RequestSpec | ((saved: Saved) => RequestSpec)
+    request: RequestSpec<Visitor> | ((saved: Saved) => RequestSpec<Visitor>)
     normalize?: Normalizer[]
     additions?: string[]
     extraStatements?: { count: number; reason: string }
@@ -61,10 +68,10 @@ export type MailboxSeed = {
     messages: { source: string; flags: string[]; receivedAt: string }[]
 }[]
 
-export type CompareSuite = {
+export type CompareSuite<Visitor extends string = Actor> = {
     name: string
     mongo?: MongoSeed
     mailbox?: MailboxSeed
-    cases: CompareCase[]
+    cases: CompareCase<Visitor>[]
     upstream?: UpstreamFixture[]
 }

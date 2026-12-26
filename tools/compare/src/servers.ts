@@ -2,6 +2,7 @@ import { spawn } from 'bun'
 import { mkdir, rm, symlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { CACHE_DIR, ORIGIN_DIR, RUST_BINARY, SIDE_CONFIG, createServerEnv, type Side } from './config'
+import { READY_PATH } from './platform'
 
 const ORIGIN_RUN_DIR = resolve(CACHE_DIR, 'origin')
 const ORIGIN_BUNDLE = resolve(ORIGIN_RUN_DIR, 'api/hub.js')
@@ -32,7 +33,7 @@ const SERVER_COMMAND = {
 
 const isServing = async (url: string) => {
     try {
-        return (await fetch(`${url}/api/health`)).ok
+        return (await fetch(url)).ok
     } catch {
         return false
     }
@@ -44,17 +45,43 @@ type ServerOptions = {
     runner?: string[]
 }
 
-export const startServer = async (kind: Side, side: Side = kind, { environment = {}, runner = [] }: ServerOptions = {}) => {
-    const baseUrl = `http://127.0.0.1:${SIDE_CONFIG[side].port}`
-    if (await isServing(baseUrl)) throw new Error(`${side} 포트에 이전 서버가 남아 있습니다: ${baseUrl}`)
-    const child = spawn([...runner, ...SERVER_COMMAND[kind]], {
-        cwd: ORIGIN_RUN_DIR,
-        env: { ...createServerEnv(side), ORIGIN_BUNDLE, ...environment },
-        stdout: Bun.file(resolve(CACHE_DIR, `${side}.log`)),
-        stderr: Bun.file(resolve(CACHE_DIR, `${side}.error.log`)),
+export const startServer = async (kind: Side, side: Side = kind, { environment = {}, runner = [] }: ServerOptions = {}) =>
+    launchServer(side, {
+        command: [...runner, ...SERVER_COMMAND[kind]],
+        directory: ORIGIN_RUN_DIR,
+        environment: { ...createServerEnv(side), ORIGIN_BUNDLE, ...environment },
     })
+
+/** Runs the new hub without the original one. */
+export const startHub = async (side: Side, environment: Record<string, string> = {}) => {
+    await mkdir(CACHE_DIR, { recursive: true })
+    return launchServer(side, { command: [RUST_BINARY], directory: CACHE_DIR, environment: { ...createServerEnv(side), ...environment } })
+}
+
+export type ServerLaunch = {
+    command: string[]
+    directory: string
+    /** All of its settings. Those of this process are not passed on. */
+    environment: Record<string, string>
+    /** An address that answers once the server can be used. */
+    readyPath?: string
+}
+
+export type RunningServer = { baseUrl: string; stop: () => Promise<void> }
+
+export const launchServer = async (
+    side: Side,
+    { command, directory, environment, readyPath = READY_PATH.hub }: ServerLaunch,
+): Promise<RunningServer> => {
+    const baseUrl = `http://127.0.0.1:${SIDE_CONFIG[side].port}`
+    const readyUrl = `${baseUrl}${readyPath}`
+    if (await isServing(readyUrl)) throw new Error(`${side} 포트에 이전 서버가 남아 있습니다: ${baseUrl}`)
+    const logs = { stdout: Bun.file(resolve(CACHE_DIR, `${side}.log`)), stderr: Bun.file(resolve(CACHE_DIR, `${side}.error.log`)) }
+    // A server writes over the lines of an earlier one, which would leave the end of a longer log.
+    await Promise.all(Object.values(logs).map(async (log) => Bun.write(log, '')))
+    const child = spawn(command, { cwd: directory, env: environment, ...logs })
     const deadline = Date.now() + START_TIMEOUT_MS
-    while (!(await isServing(baseUrl))) {
+    while (!(await isServing(readyUrl))) {
         if (child.exitCode !== null) throw new Error(`${side} 서버가 시작 중 종료됐습니다. .cache/${side}.error.log 를 확인하세요`)
         if (Date.now() > deadline) throw new Error(`${side} 서버 시작 시간 초과`)
         await Bun.sleep(START_POLL_MS)

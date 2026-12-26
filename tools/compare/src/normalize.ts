@@ -8,6 +8,7 @@ const LIFETIMES = [
     { label: 'now+10m', offset: 10 * MINUTE_MS },
     { label: 'now+1h', offset: 60 * MINUTE_MS },
     { label: 'now+7d', offset: 7 * DAY_MS },
+    { label: 'now+30d', offset: 30 * DAY_MS },
     { label: 'now+90d', offset: 90 * DAY_MS },
 ] as const
 const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z/g
