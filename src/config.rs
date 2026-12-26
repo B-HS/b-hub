@@ -18,6 +18,10 @@ const GOOGLE_SCOPES: [&str; 6] = [
 const DEFAULT_BUCKET: &str = "blog-cloud";
 const DEFAULT_STORAGE_PUBLIC_URL: &str = "https://blogimg.gumyo.net";
 const DEFAULT_MAX_UPLOAD_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+/// The only folder that the container can write to is the home of its user.
+const DEFAULT_UPLOAD_DIRECTORY: &str = "/home/nonroot/uploads";
+/// The largest file fits, and leaves some room to the others.
+const DEFAULT_UPLOAD_DISK_BYTES: u64 = 12 * 1024 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -48,11 +52,16 @@ pub struct Config {
     pub mail_encryption_key: Option<String>,
     /// Shared with whatever starts the scheduled jobs. Without one, the secret of the upload server counts.
     pub cron_secret: Option<String>,
-    /// Shared with the upload server.
+    /// Signs what permits browsers to send files. The previous upload server knows it as well. Without it, no files are taken.
     pub upload_server_secret: Option<String>,
+    /// Where browsers send files if not here, which was a server of its own before.
     pub upload_server_url: String,
-    /// The largest file that the upload server accepts.
+    /// The largest file that somebody can send.
     pub max_upload_bytes: u64,
+    /// Where files wait until they are stored.
+    pub upload_directory: PathBuf,
+    /// How much of the disk all of them may take together.
+    pub upload_disk_bytes: u64,
     /// Shared with the collector of trender, which signs what it sends.
     pub trender_webhook_secret: Option<String>,
     pub google_drive_root_folder_id: String,
@@ -123,6 +132,8 @@ impl Config {
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
             upload_server_url: optional("UPLOAD_SERVER_URL")?.unwrap_or_default(),
             max_upload_bytes: optional("MAX_UPLOAD_SIZE_BYTES")?.unwrap_or(DEFAULT_MAX_UPLOAD_BYTES),
+            upload_directory: optional("UPLOAD_DIRECTORY")?.unwrap_or_else(|| DEFAULT_UPLOAD_DIRECTORY.into()),
+            upload_disk_bytes: optional("UPLOAD_DISK_BYTES")?.unwrap_or(DEFAULT_UPLOAD_DISK_BYTES),
             trender_webhook_secret: optional("TRENDER_WEBHOOK_SECRET")?,
             google_drive_root_folder_id: optional("GDRIVE_ROOT_FOLDER_ID")?.unwrap_or_default(),
             discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
@@ -202,7 +213,7 @@ mod tests {
     const TEST_SERVER: &str = include_str!("../deploy/compose.yml");
     const IMAGE: &str = include_str!("../Dockerfile");
     /// What the test server may set for itself. Nothing here may change or sign anything that production uses.
-    const SHARED: [&str; 31] = [
+    const SHARED: [&str; 33] = [
         "AI_ENCRYPTION_KEY",
         "BETTER_AUTH_SECRET",
         "CALDAV_PUBLIC_URL",
@@ -234,6 +245,8 @@ mod tests {
         "TRIP_R2_BUCKET",
         "TRIP_R2_PUBLIC_BASE_URL",
         "TRUSTED_ORIGINS",
+        "UPLOAD_DIRECTORY",
+        "UPLOAD_DISK_BYTES",
     ];
 
     /// The allocator reads these when the server starts, so nothing in the server can set them.

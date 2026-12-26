@@ -358,6 +358,8 @@ pub fn config(database_url: String) -> Config {
         upload_server_secret: None,
         upload_server_url: UNREACHABLE.to_owned(),
         max_upload_bytes: 0,
+        upload_directory: env::temp_dir().join("hub-test-uploads"),
+        upload_disk_bytes: 64 * 1024 * 1024,
         trender_webhook_secret: None,
         google_drive_root_folder_id: String::new(),
         discord_webhook_url: None,

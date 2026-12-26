@@ -131,6 +131,8 @@ mod tests {
             upload_server_secret: None,
             upload_server_url: String::new(),
             max_upload_bytes: 0,
+            upload_directory: "/dev/null".into(),
+            upload_disk_bytes: 0,
             trender_webhook_secret: None,
             google_drive_root_folder_id: String::new(),
             discord_webhook_url: None,

@@ -34,7 +34,9 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | MySQL 테이블 | 53개, MongoDB 컬렉션 2개 |
 | 크론 | 4개 |
 
-범위 밖: `deploy/upload-server`, `deploy/caldav-proxy` (별도 Docker 서비스이고 hub 와 HTTP 로만 통신), `scripts/` 일회성 작업, DB 스키마 변경. 관리 API 에 필요한 열과 제약은 예외이고 "배포 전에 운영 DB 에 넣을 스키마 변경" 에 있다.
+`deploy/upload-server` 도 hub 에 합쳤다(사용자 결정 2026-12-27, `docs/memory/uploads.md`).
+
+범위 밖: `deploy/caldav-proxy` (별도 Docker 서비스이고 hub 와 HTTP 로만 통신), `scripts/` 일회성 작업, DB 스키마 변경. 관리 API 에 필요한 열과 제약은 예외이고 "배포 전에 운영 DB 에 넣을 스키마 변경" 에 있다.
 
 ## 원본과 일부러 다르게 만든 동작
 
@@ -311,7 +313,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/migrations` 로 만
 
 값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 와 `src/<앱>/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 로컬이 아니면 비우지 않는다. 비우면 `TRUSTED_ORIGINS` 에 적은 출처가 블로그와 이력서를 관리할 수 있다. `CONSOLE_URL`(관리 화면의 주소), `CALDAV_PUBLIC_URL`(구독 주소의 앞부분), `MAX_UPLOAD_SIZE_BYTES`(업로드 상한, 기본 10GiB)도 새 값이고 모두 비워도 된다. `TRENDER_WEBHOOK_SECRET` 도 새 값이고 시험과 운영에 서로 다른 값을 넣는다. 비우면 수집 요청이 모두 503 이므로 운영에는 반드시 넣는다. `FONT_DIRECTORY` 도 새 값이고 `deploy/compose.yml` 이 정한다. 배포로 컨테이너가 바뀌어도 남도록 볼륨 `home` 에 둔다. 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
 
-`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `CRON_SECRET`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `FONT_DIRECTORY`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HUB_DOMAINS_OFF`, `IIDX_PUBLIC_URL`, `KMA_API_KEY`, `LAZY_PUBLIC_URL`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `RBMS_PUBLIC_URL`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRENDER_WEBHOOK_SECRET`, `TRIP_PUBLIC_URL`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
+`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `CRON_SECRET`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `FONT_DIRECTORY`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HUB_DOMAINS_OFF`, `IIDX_PUBLIC_URL`, `KMA_API_KEY`, `LAZY_PUBLIC_URL`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `RBMS_PUBLIC_URL`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRENDER_WEBHOOK_SECRET`, `TRIP_PUBLIC_URL`, `TRUSTED_ORIGINS`, `UPLOAD_DIRECTORY`, `UPLOAD_DISK_BYTES`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
 
 ### 배포 구성 (Lightsail)
 
@@ -377,7 +379,8 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 - DB 는 같은 MySQL 안의 복사본을 쓴다. 운영 DB 에는 전환할 때 연결한다.
 - 복사본의 외부 계정 토큰은 비우고 시험용으로 다시 연결한다. AI codex 토큰은 갱신할 때 새 값으로 바뀌므로, 복사본에서 갱신하면 운영 쪽 연결이 끊길 수 있다.
 - 메일 동기화, 크론, Discord 알림은 끄고 시작한다.
-- 업로드 서버와 CalDAV 프록시는 `api.gumyo.net` 을 가리킨다. 시험용은 hub 주소를 바꾼 별도 컨테이너로 띄운다.
+- CalDAV 프록시는 `api.gumyo.net` 을 가리킨다. 시험용은 hub 주소를 바꾼 별도 컨테이너로 띄운다.
+- 시험 서버는 `UPLOAD_SERVER_SECRET` 이 비어 있어 파일을 받지 않는다. 운영의 저장소에 쓰지 않게 하기 위해서다.
 
 ## better-auth 호환 모듈 (`src/auth`)
 
@@ -463,6 +466,11 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
 - [x] 8-2. 앱 연동 테스트: `bblog`(76), `Storage`(38), `Calendar`(38), `mail`(67). API 함수만 실행하는 시험이다
 - [x] 8-3. 브라우저 시험: 앱 8개의 화면을 Rust hub 에 연결해 조작, 시나리오 52개 통과. `bblog` 12, `Storage` 9, `Calendar` 8, `mail` 14, `RESUME` 2, `Rirekisyo` 3, `weather` 2, `Banga` 2
 - [x] 8-4. 모노레포 `gumyo.net` 의 앱으로 연동 테스트(219개 동작)와 브라우저 시험(시나리오 52개)을 다시 실행해 모두 통과. 원본 저장소와 비교하면 hub 를 부르는 코드는 import 경로와 코드 정렬만 다르다
+- [x] 8-5. 업로드 서버를 hub 에 합치기(`docs/memory/uploads.md`)
+    - [x] `POST /upload`, `POST /upload-blog-image`, 디스크의 자리, Google Drive 와 R2 로 흘려보내기, 그림의 변환
+    - [ ] 프록시에서 `/upload` 의 본문 크기와 시간을 늘린다
+    - [ ] 운영의 Google Drive 와 R2 로 한 번 올려 본다
+    - [ ] 전환이 끝나면 옛 업로드 서버가 부르던 주소(`status`, `gdrive-token`, `complete`)와 `FromUploadServer` 를 지운다
 - [ ] 9. 전환
     - [x] 운영 배포의 워크플로와 시험 서버의 보강(`docs/memory/deploy.md`). GitHub 와 서버에서는 아직 돌리지 않았다
     - [x] 배포 검토의 지적 반영: 릴리스 빌드를 권한 없는 컨테이너로 옮기고, 이미지의 바탕을 다이제스트로 고정하고, 환경변수를 GitHub 에서 서버로 옮기던 단계를 뺐다
