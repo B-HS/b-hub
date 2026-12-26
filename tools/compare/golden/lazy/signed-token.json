@@ -1,0 +1,8 @@
+{
+    "origin": {"revision":"fdfc4d5","file":"src/lib/jwt.ts"},
+    "cases": [
+        {"input":{"sub":"1","login":"octo","exp":4102444800},"output":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwibG9naW4iOiJvY3RvIiwiZXhwIjo0MTAyNDQ0ODAwfQ.A-EBsOP8x3gLhPgMDCANc3G13AozJad6QUTqs4mHaoQ"},
+        {"input":{"sub":"1001","login":"이름 \"따옴표\" \\ \n \u0001 😀 <&>","exp":4102444800},"output":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMDAxIiwibG9naW4iOiLsnbTrpoQgXCLrlLDsmLTtkZxcIiBcXCBcbiBcdTAwMDEg8J-YgCA8Jj4iLCJleHAiOjQxMDI0NDQ4MDB9.i25YjS-TmmMMK6f3Gabl1doL6S56MaKZCxQZhl2hCAo"},
+        {"input":{"sub":"","login":"","exp":2592000},"output":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIiLCJsb2dpbiI6IiIsImV4cCI6MjU5MjAwMH0.yGgHCkX__U4Nze-YXwMIrL-0FlAAD0fMof7_KVrrzyw"}
+    ]
+}
