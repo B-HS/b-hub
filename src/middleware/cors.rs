@@ -4,7 +4,7 @@ use axum::http::{HeaderName, HeaderValue, Method, header::RETRY_AFTER, request::
 use tower_http::cors::{AllowHeaders, AllowOrigin, CorsLayer};
 use url::Url;
 
-use crate::console::Console;
+use crate::{auth::is_separate_site, console::Console};
 
 const ALLOWED_DOMAINS: [&str; 2] = ["gumyo.net", "hyns.dev"];
 /// What scripts may read in addition to the headers that browsers always show them.
@@ -17,7 +17,7 @@ const EXPOSED_HEADERS: [HeaderName; 4] = [
 /// How long browsers remember that they may send a request, so that they do not ask before every one.
 const PREFLIGHT_LIFETIME: Duration = Duration::from_mins(10);
 
-/// Lets the sites of the hub read its answers, and the console wherever it is.
+/// Lets the sites that use the hub read its answers, and the console wherever it is.
 pub fn cors(console: Console) -> CorsLayer {
     CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(move |origin: &HeaderValue, _: &Parts| {
@@ -41,7 +41,7 @@ fn is_allowed(origin: &HeaderValue, console: &Console) -> bool {
         host.strip_suffix(domain)
             .is_some_and(|subdomain| subdomain.is_empty() || subdomain.ends_with('.'))
     });
-    is_owned || console.contains(&origin)
+    (is_owned && !is_separate_site(&origin)) || console.contains(&origin)
 }
 
 #[cfg(test)]
@@ -56,6 +56,8 @@ mod tests {
         for origin in [
             "https://evilgumyo.net",
             "https://gumyo.net.evil.com",
+            "https://trip.gumyo.net",
+            "https://luck.gumyo.net",
             "http://localhost:3000",
             "null",
             "",

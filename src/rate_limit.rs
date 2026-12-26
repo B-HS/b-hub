@@ -1,5 +1,6 @@
 use std::{
     convert::Infallible,
+    net::{IpAddr, Ipv6Addr},
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
@@ -22,6 +23,8 @@ const MAX_TRACKED_CLIENTS: u64 = 100_000;
 const MINUTE: Duration = Duration::from_mins(1);
 const DAY: Duration = Duration::from_hours(24);
 const MILLIS_PER_SECOND: i64 = 1000;
+/// The part of an IPv6 address that names the network.
+const IPV6_NETWORK: u128 = u128::MAX << 64;
 
 /// The quotas of everything that is limited.
 pub struct RateLimits {
@@ -73,6 +76,15 @@ pub struct Usage {
     limit: u32,
     requests: u32,
     resets_at: Timestamp,
+}
+
+/// What the requests from an address are counted by. All IPv6 addresses of one network count as the same client.
+pub fn client_key(address: &str) -> String {
+    match address.parse::<IpAddr>().map(|address| address.to_canonical()) {
+        Ok(IpAddr::V6(address)) => Ipv6Addr::from_bits(address.to_bits() & IPV6_NETWORK).to_string(),
+        Ok(address) => address.to_string(),
+        Err(_) => address.to_owned(),
+    }
 }
 
 impl RateLimiter {
@@ -160,6 +172,21 @@ mod tests {
         assert!(!limiter.count("a").is_exceeded());
         assert!(limiter.count("a").is_exceeded());
         assert!(!limiter.count("b").is_exceeded());
+    }
+
+    #[test]
+    fn counts_the_addresses_of_a_network_together() {
+        for (address, expected) in [
+            ("203.0.113.1", "203.0.113.1"),
+            ("::ffff:203.0.113.1", "203.0.113.1"),
+            ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::"),
+            ("2001:DB8:1:2::1", "2001:db8:1:2::"),
+            ("2001:db8:1:3::1", "2001:db8:1:3::"),
+            ("unknown", "unknown"),
+            ("", ""),
+        ] {
+            assert_eq!(client_key(address), expected, "{address}");
+        }
     }
 
     #[test]

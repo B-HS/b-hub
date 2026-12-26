@@ -18,7 +18,7 @@ use crate::{
     error::Result,
     extract::ForwardedFor,
     fingerprint::{etag, is_unchanged},
-    rate_limit::RateLimits,
+    rate_limit::{RateLimits, client_key},
 };
 
 /// The address describes the whole badge, so what it shows never changes.
@@ -38,7 +38,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
 }
 
 async fn limit(client: ForwardedFor, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
-    limits.badges.count(client.address()).enforce(request, next).await
+    limits.badges.count(&client_key(client.address())).enforce(request, next).await
 }
 
 async fn example(State(badges): State<Badges>, RawQuery(query): RawQuery, headers: HeaderMap) -> Result<Response> {

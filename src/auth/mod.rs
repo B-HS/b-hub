@@ -26,6 +26,7 @@ use sqlx::MySqlPool;
 pub use config::{AuthConfig, ProviderCredentials};
 pub use error::AuthError;
 pub use oauth::{SignIn, SignInRequest};
+pub use origin::is_separate_site;
 pub use provider::ProviderId;
 pub use router::router;
 pub use session::{Session, SessionWithUser};
@@ -52,3 +53,6 @@ impl Auth {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

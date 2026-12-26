@@ -6,6 +6,9 @@ use url::Url;
 
 use super::{Auth, AuthConfig, AuthError};
 
+/// Sites below a trusted domain whose pages do not use the hub. Their own servers do that for them.
+const SEPARATE_SITES: [&str; 2] = ["luck.gumyo.net", "trip.gumyo.net"];
+
 impl AuthConfig {
     /// Protects requests that carry cookies from being made by foreign sites.
     pub fn check_origin(&self, headers: &HeaderMap) -> Result<(), AuthError> {
@@ -75,15 +78,11 @@ impl AuthConfig {
         if !matches!(url.scheme(), "http" | "https") {
             return false;
         }
-        let is_within = |domain: &String| {
-            url.host_str()
-                .and_then(|host| host.strip_suffix(domain.as_str()))
-                .is_some_and(|subdomain| subdomain.is_empty() || subdomain.ends_with('.'))
-        };
+        let is_within = |domain: &String| url.host_str().is_some_and(|host| is_at_or_below(host, domain));
         url.origin() == self.base_url.origin()
             || self.console.contains(&url)
             || self.is_additional_origin(&url)
-            || self.trusted_domains.iter().any(is_within)
+            || (!is_separate_site(&url) && self.trusted_domains.iter().any(is_within))
     }
 }
 
@@ -97,6 +96,17 @@ impl Auth {
     pub fn may_manage(&self, origin: &str, sites: &[&str]) -> bool {
         self.config.may_manage(origin, sites)
     }
+}
+
+/// Whether an address belongs to one of the sites whose pages do not use the hub.
+pub fn is_separate_site(url: &Url) -> bool {
+    url.host_str()
+        .is_some_and(|host| SEPARATE_SITES.iter().any(|site| is_at_or_below(host, site)))
+}
+
+fn is_at_or_below(host: &str, domain: &str) -> bool {
+    host.strip_suffix(domain)
+        .is_some_and(|subdomain| subdomain.is_empty() || subdomain.ends_with('.'))
 }
 
 /// Accepts paths on this server. Browsers read `//host` and `/\host` as other servers.
@@ -204,6 +214,23 @@ mod tests {
             "http://localhost:4000",
         ] {
             assert!(!config().is_trusted_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn leaves_out_the_separate_sites() {
+        let mut config = config();
+        config.trusted_domains.push("gumyo.net".to_owned());
+        for url in ["https://gumyo.net", "https://blog.gumyo.net/a", "https://roundtrip.gumyo.net"] {
+            assert!(config.is_trusted_url(url), "{url}");
+        }
+        for url in [
+            "https://trip.gumyo.net/a",
+            "https://luck.gumyo.net",
+            "http://a.trip.gumyo.net:8080",
+            "https://TRIP.gumyo.net",
+        ] {
+            assert!(!config.is_trusted_url(url), "{url}");
         }
     }
 

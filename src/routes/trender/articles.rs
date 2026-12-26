@@ -9,7 +9,7 @@ use axum::{
 use crate::{
     error::Result,
     extract::{ForwardedFor, Id, ValidQuery},
-    rate_limit::RateLimits,
+    rate_limit::{RateLimits, client_key},
     response::Success,
     time::Timestamp,
     trender::{ArticleDetail, ArticleFilter, ArticlePage, Summary, Trender},
@@ -28,7 +28,9 @@ pub async fn limit_searches(
     if filter.keyword().is_none() {
         return next.run(request).await;
     }
-    let usage = limits.trender_search.count(&format!("{}:{SEARCH_PATH}", client.address()));
+    let usage = limits
+        .trender_search
+        .count(&format!("{}:{SEARCH_PATH}", client_key(client.address())));
     usage.enforce(request, next).await
 }
 

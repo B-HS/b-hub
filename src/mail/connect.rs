@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::Mail;
 use crate::{
-    error::{AppError, Result},
+    error::{AppError, Result, is_duplicate, retry_locked},
     google,
     signed_state::{self, with_parameter},
     time::Timestamp,
@@ -34,6 +34,8 @@ struct State {
 enum ConnectError {
     #[error("the state is invalid or too old")]
     InvalidState,
+    #[error("the account belongs to another user")]
+    TakenAccount,
     #[error("Google refused the connection: {0}")]
     Refused(String),
     #[error(transparent)]
@@ -44,6 +46,7 @@ impl ConnectError {
     fn code(&self) -> &'static str {
         match self {
             Self::InvalidState => "MAIL_OAUTH_STATE_INVALID",
+            Self::TakenAccount => "MAIL_OAUTH_ACCOUNT_TAKEN",
             Self::Refused(_) => "MAIL_OAUTH_EXCHANGE_FAILED",
             Self::Internal(error) => error.code(),
         }
@@ -153,7 +156,9 @@ impl Mail {
         let tokens: Tokens = accepted(request.send().await?).await?;
         let request = self.outbound.get(PROFILE_URL).bearer_auth(&tokens.access_token);
         let profile: Profile = accepted(request.send().await?).await?;
-        let oauth_account_id = self.store_tokens(user_id, &tokens, &profile.sub).await?;
+        let oauth_account_id = retry_locked(|| self.store_tokens(user_id, &tokens, &profile.sub))
+            .await?
+            .ok_or(ConnectError::TakenAccount)?;
         let updated = sqlx::query!(
             "UPDATE mail_accounts SET better_auth_account_id = ?, updated_at = ? WHERE user_id = ? AND email = ?",
             oauth_account_id,
@@ -169,46 +174,68 @@ impl Mail {
         Ok(profile.email)
     }
 
-    async fn store_tokens(&self, user_id: &str, tokens: &Tokens, google_id: &str) -> Result<String, ConnectError> {
+    /// Returns the id of the stored tokens, or nothing if the account belongs to another user.
+    async fn store_tokens(&self, user_id: &str, tokens: &Tokens, google_id: &str) -> sqlx::Result<Option<String>> {
         let now = Timestamp::now();
         let expires_at = now + TimeDelta::seconds(tokens.expires_in.into());
         let mut transaction = self.database.begin().await?;
         let existing = sqlx::query!(
-            "SELECT id, scope FROM account WHERE provider_id = ? AND user_id = ? AND account_id = ? FOR UPDATE",
+            "SELECT id, user_id, scope FROM account WHERE provider_id = ? AND account_id = ? ORDER BY user_id = ? DESC LIMIT 1 FOR UPDATE",
             PROVIDER,
-            user_id,
-            google_id
+            google_id,
+            user_id
         )
         .fetch_optional(&mut *transaction)
         .await?;
-        let (id, granted) = existing.map_or_else(
-            || (Uuid::new_v4().to_string(), String::new()),
-            |account| (account.id, account.scope.unwrap_or_default()),
-        );
-        sqlx::query!(
-            "
-            INSERT INTO account (id, account_id, provider_id, user_id, access_token, refresh_token, access_token_expires_at, scope,
-                                 created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS new
-            ON DUPLICATE KEY UPDATE access_token = new.access_token, refresh_token = COALESCE(new.refresh_token, account.refresh_token),
-                                    access_token_expires_at = new.access_token_expires_at, scope = new.scope,
-                                    updated_at = new.updated_at
-            ",
-            id,
-            google_id,
-            PROVIDER,
-            user_id,
-            tokens.access_token,
-            tokens.refresh_token,
-            expires_at,
-            merged_scopes(&granted, &tokens.scope),
-            now,
-            now
-        )
-        .execute(&mut *transaction)
-        .await?;
+        let id = if let Some(account) = existing {
+            if account.user_id != user_id {
+                return Ok(None);
+            }
+            sqlx::query!(
+                "
+                UPDATE account
+                SET access_token = ?, refresh_token = COALESCE(?, refresh_token), access_token_expires_at = ?, scope = ?, updated_at = ?
+                WHERE id = ?
+                ",
+                tokens.access_token,
+                tokens.refresh_token,
+                expires_at,
+                merged_scopes(&account.scope.unwrap_or_default(), &tokens.scope),
+                now,
+                account.id
+            )
+            .execute(&mut *transaction)
+            .await?;
+            account.id
+        } else {
+            let id = Uuid::new_v4().to_string();
+            let inserted = sqlx::query!(
+                "
+                INSERT INTO account (id, account_id, provider_id, user_id, access_token, refresh_token, access_token_expires_at, scope,
+                                     created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ",
+                id,
+                google_id,
+                PROVIDER,
+                user_id,
+                tokens.access_token,
+                tokens.refresh_token,
+                expires_at,
+                merged_scopes("", &tokens.scope),
+                now,
+                now
+            )
+            .execute(&mut *transaction)
+            .await;
+            if inserted.as_ref().is_err_and(is_duplicate) {
+                return Ok(None);
+            }
+            inserted?;
+            id
+        };
         transaction.commit().await?;
-        Ok(id)
+        Ok(Some(id))
     }
 }
 

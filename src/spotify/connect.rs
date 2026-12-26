@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::Spotify;
 use crate::{
-    error::{AppError, Result, retry_locked},
+    error::{AppError, Result, is_duplicate, retry_locked},
     signed_state::{self, with_parameter},
     time::Timestamp,
 };
@@ -32,6 +32,8 @@ struct State {
 pub enum ConnectError {
     #[error("the state is invalid or too old")]
     InvalidState,
+    #[error("the account belongs to another user")]
+    TakenAccount,
     #[error("Spotify refused the connection: {0}")]
     Refused(String),
     #[error(transparent)]
@@ -42,6 +44,7 @@ impl ConnectError {
     fn code(&self) -> &'static str {
         match self {
             Self::InvalidState => "SPOTIFY_OAUTH_STATE_INVALID",
+            Self::TakenAccount => "SPOTIFY_OAUTH_ACCOUNT_TAKEN",
             Self::Refused(_) => "SPOTIFY_OAUTH_EXCHANGE_FAILED",
             Self::Internal(_) => "unknown",
         }
@@ -142,46 +145,69 @@ impl Spotify {
         let tokens: Tokens = accepted(request.send().await?).await?;
         let request = self.outbound.get(PROFILE_URL).bearer_auth(&tokens.access_token);
         let profile: Profile = accepted(request.send().await?).await?;
-        retry_locked(|| self.store_connection(user_id, &tokens, &profile)).await?;
-        Ok(profile.id)
+        if retry_locked(|| self.store_connection(user_id, &tokens, &profile)).await? {
+            Ok(profile.id)
+        } else {
+            Err(ConnectError::TakenAccount)
+        }
     }
 
-    /// Stores the tokens of an account. If the user has given it a name, it keeps that.
-    async fn store_connection(&self, user_id: &str, tokens: &Tokens, profile: &Profile) -> sqlx::Result<()> {
+    /// Stores the tokens of an account, unless it belongs to another user. If the user has given it a name, it keeps that.
+    async fn store_connection(&self, user_id: &str, tokens: &Tokens, profile: &Profile) -> sqlx::Result<bool> {
         let now = Timestamp::now();
         let expires_at = now + TimeDelta::seconds(tokens.expires_in);
         let mut transaction = self.begin_for(user_id).await?;
-        let existing = sqlx::query_scalar!(
-            "SELECT id FROM account WHERE provider_id = ? AND user_id = ? AND account_id = ?",
+        let existing = sqlx::query!(
+            "SELECT id, user_id FROM account WHERE provider_id = ? AND account_id = ? ORDER BY user_id = ? DESC LIMIT 1 FOR UPDATE",
             PROVIDER,
-            user_id,
-            profile.id
+            profile.id,
+            user_id
         )
         .fetch_optional(&mut *transaction)
         .await?;
-        let oauth_account_id = existing.unwrap_or_else(|| Uuid::new_v4().to_string());
-        sqlx::query!(
-            "
-            INSERT INTO account (id, account_id, provider_id, user_id, access_token, refresh_token, access_token_expires_at, scope,
-                                 created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS new
-            ON DUPLICATE KEY UPDATE access_token = new.access_token, refresh_token = new.refresh_token,
-                                    access_token_expires_at = new.access_token_expires_at, scope = new.scope,
-                                    updated_at = new.updated_at
-            ",
-            oauth_account_id,
-            profile.id,
-            PROVIDER,
-            user_id,
-            tokens.access_token,
-            tokens.refresh_token,
-            expires_at,
-            tokens.scope,
-            now,
-            now
-        )
-        .execute(&mut *transaction)
-        .await?;
+        let oauth_account_id = if let Some(account) = existing {
+            if account.user_id != user_id {
+                return Ok(false);
+            }
+            sqlx::query!(
+                "UPDATE account SET access_token = ?, refresh_token = ?, access_token_expires_at = ?, scope = ?, updated_at = ? WHERE id = ?",
+                tokens.access_token,
+                tokens.refresh_token,
+                expires_at,
+                tokens.scope,
+                now,
+                account.id
+            )
+            .execute(&mut *transaction)
+            .await?;
+            account.id
+        } else {
+            let id = Uuid::new_v4().to_string();
+            let inserted = sqlx::query!(
+                "
+                INSERT INTO account (id, account_id, provider_id, user_id, access_token, refresh_token, access_token_expires_at, scope,
+                                     created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ",
+                id,
+                profile.id,
+                PROVIDER,
+                user_id,
+                tokens.access_token,
+                tokens.refresh_token,
+                expires_at,
+                tokens.scope,
+                now,
+                now
+            )
+            .execute(&mut *transaction)
+            .await;
+            if inserted.as_ref().is_err_and(is_duplicate) {
+                return Ok(false);
+            }
+            inserted?;
+            id
+        };
         sqlx::query!(
             "
             INSERT INTO spotify_accounts (user_id, spotify_user_id, display_name, email, better_auth_account_id)
@@ -198,6 +224,62 @@ impl Spotify {
         )
         .execute(&mut *transaction)
         .await?;
-        transaction.commit().await
+        transaction.commit().await?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::future::join_all;
+    use sqlx::raw_sql;
+
+    use super::*;
+    use crate::{PublicUrl, background::Background, console::Console, outbound::Outbound, trender::testing::TestServer};
+
+    const USERS: [&str; 2] = ["compare-user-admin", "compare-user-normal"];
+
+    #[tokio::test]
+    async fn an_account_belongs_to_one_user() {
+        let server = TestServer::start("spotify_owner").await;
+        let public_url = PublicUrl::new(&"https://api.example.test".parse().unwrap());
+        let spotify = Spotify::new(
+            server.database.clone(),
+            Background::default(),
+            Outbound::new(None),
+            None,
+            "test-secret",
+            public_url,
+            Console::default(),
+        );
+        for change in [None, Some("ALTER TABLE account DROP INDEX uq_account_provider_account")] {
+            if let Some(change) = change {
+                raw_sql(change).execute(&server.database).await.unwrap();
+            }
+            for round in 0..5 {
+                let tokens = Tokens {
+                    access_token: "access".to_owned(),
+                    refresh_token: None,
+                    expires_in: 3600,
+                    scope: None,
+                };
+                let profile = Profile {
+                    id: format!("listener-{round}"),
+                    display_name: None,
+                    email: None,
+                };
+                let connect = async |user_id| retry_locked(|| spotify.store_connection(user_id, &tokens, &profile)).await;
+                let outcomes = join_all([USERS, USERS, USERS].concat().into_iter().map(connect)).await;
+                let connected = outcomes.into_iter().filter(|outcome| *outcome.as_ref().unwrap()).count();
+                assert_eq!(connected, 3, "{change:?}");
+            }
+            let accounts = sqlx::query_scalar!("SELECT COUNT(*) FROM account WHERE account_id LIKE 'listener-%'");
+            assert_eq!(accounts.fetch_one(&server.database).await.unwrap(), 5, "{change:?}");
+            raw_sql("DELETE FROM account WHERE account_id LIKE 'listener-%'")
+                .execute(&server.database)
+                .await
+                .unwrap();
+        }
+        server.stop().await;
     }
 }

@@ -13,7 +13,7 @@ use axum::{
 use crate::{
     error::Result,
     extract::{ForwardedFor, Id, ValidQuery},
-    rate_limit::RateLimits,
+    rate_limit::{RateLimits, client_key},
     response::Success,
     spotify::{Spotify, Theme, ThemeQuery},
 };
@@ -30,7 +30,9 @@ pub async fn limit(
     request: Request,
     next: Next,
 ) -> Response {
-    let usage = limits.public.count(&format!("{token}:{}:{LIMITED_PATH}", client.address()));
+    let usage = limits
+        .public
+        .count(&format!("{token}:{}:{LIMITED_PATH}", client_key(client.address())));
     usage.enforce(request, next).await
 }
 
