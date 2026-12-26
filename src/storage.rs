@@ -20,7 +20,7 @@ const REQUEST_SIGNATURE_LIFETIME: Duration = Duration::from_secs(300);
 const REGION: &str = "auto";
 const KIB: usize = 1024;
 /// How much content may be in memory at once. The largest files fit, but only one of them.
-const ROOM: usize = 32 * 1024 * KIB;
+pub const ROOM: usize = 32 * 1024 * KIB;
 /// How long somebody waits until there is room for an object.
 const PATIENCE: Duration = Duration::from_secs(10);
 const COPY_SOURCE: &str = "x-amz-copy-source";
@@ -81,7 +81,10 @@ pub struct Storage {
     room: Arc<Semaphore>,
 }
 
-/// The content of an object, which takes room until nobody needs it anymore.
+/// Room for content that is about to be read into memory.
+pub struct Place(OwnedSemaphorePermit);
+
+/// Content that takes room until nobody needs it anymore.
 struct Held {
     content: Bytes,
     _place: OwnedSemaphorePermit,
@@ -90,6 +93,15 @@ struct Held {
 impl AsRef<[u8]> for Held {
     fn as_ref(&self) -> &[u8] {
         &self.content
+    }
+}
+
+impl Place {
+    /// Puts content there, and gives back the room that it does not need.
+    pub fn hold(self, content: impl Into<Bytes>) -> Bytes {
+        let (mut place, content) = (self.0, content.into());
+        drop(place.split(place.num_permits().saturating_sub(content.len().div_ceil(KIB))));
+        Bytes::from_owner(Held { content, _place: place })
     }
 }
 
@@ -232,13 +244,15 @@ impl Storage {
         let size = response
             .content_length()
             .map_or(ROOM, |length| usize::try_from(length).unwrap_or(ROOM));
-        let size = u32::try_from(size.min(ROOM).div_ceil(KIB)).expect("the room is small");
+        let place = self.room_for(size).await?;
+        Ok(Some(place.hold(response.bytes().await?)))
+    }
+
+    /// Waits until there is room for so much content, wherever it comes from. The largest takes all of it.
+    pub async fn room_for(&self, bytes: usize) -> Result<Place, StorageError> {
+        let size = u32::try_from(bytes.min(ROOM).div_ceil(KIB)).expect("the room is small");
         let place = timeout(PATIENCE, self.room.clone().acquire_many_owned(size)).await;
-        let held = Held {
-            _place: place.map_err(|_| StorageError::NoRoom)?.expect("nothing closes this"),
-            content: response.bytes().await?,
-        };
-        Ok(Some(Bytes::from_owner(held)))
+        Ok(Place(place.map_err(|_| StorageError::NoRoom)?.expect("nothing closes this")))
     }
 
     pub async fn list_keys(&self, prefix: &str) -> Result<Vec<String>, StorageError> {
@@ -347,6 +361,17 @@ mod tests {
         assert_eq!(storage.read("1").await.unwrap().unwrap(), "a");
         drop(first);
         assert_eq!(storage.read(&(ROOM + 1).to_string()).await.unwrap().unwrap().len(), ROOM + 1);
+    }
+
+    #[tokio::test]
+    async fn gives_back_the_room_that_content_does_not_need() {
+        let storage = storage();
+        let content = storage.room_for(ROOM).await.unwrap().hold(vec![b'a'; KIB + 1]);
+        assert_eq!((content.len(), storage.room.available_permits()), (KIB + 1, ROOM / KIB - 2));
+        let larger = storage.room_for(KIB).await.unwrap().hold(vec![b'a'; 3 * KIB]);
+        assert_eq!(storage.room.available_permits(), ROOM / KIB - 3);
+        drop((content, larger));
+        assert_eq!(storage.room.available_permits(), ROOM / KIB);
     }
 
     #[test]

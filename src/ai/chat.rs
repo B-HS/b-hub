@@ -94,10 +94,9 @@ pub enum ChatEvent {
     Done(Answer),
 }
 
-/// A question that is ready to be asked, with what is needed to record the answer.
+/// What is needed to ask a question and to record the answer.
 struct Prepared {
     connection: UsableConnection,
-    question: Question,
     usage: Usage,
 }
 
@@ -158,9 +157,9 @@ impl Answer {
 
 impl Ai {
     pub async fn send_message(&self, user_id: &str, session_id: &str, message: NewMessage) -> Result<Answer> {
-        let (prepared, exchange) = self.prepare_message(user_id, session_id, message).await?;
+        let (prepared, question, exchange) = self.prepare_message(user_id, session_id, message).await?;
         let started_at = Instant::now();
-        let completion = self.ask(&prepared).await?;
+        let completion = self.ask(&prepared, question).await?;
         let mut answer = Answer::new(completion, started_at);
         answer.id = Some(self.store_exchange(&exchange, &answer).await?);
         answer.role = Some(Role::Assistant);
@@ -169,9 +168,9 @@ impl Ai {
     }
 
     pub async fn complete(&self, user_id: &str, completion: NewCompletion) -> Result<Answer> {
-        let prepared = self.prepare_completion(user_id, completion).await?;
+        let (prepared, question) = self.prepare_completion(user_id, completion).await?;
         let started_at = Instant::now();
-        let answer = Answer::new(self.ask(&prepared).await?, started_at);
+        let answer = Answer::new(self.ask(&prepared, question).await?, started_at);
         self.record_success(&prepared, &answer);
         Ok(answer)
     }
@@ -183,8 +182,8 @@ impl Ai {
         session_id: &str,
         message: NewMessage,
     ) -> Result<impl Stream<Item = Result<ChatEvent>> + Send + use<>> {
-        let (prepared, exchange) = self.prepare_message(user_id, session_id, message).await?;
-        self.stream(prepared, Some(exchange)).await
+        let (prepared, question, exchange) = self.prepare_message(user_id, session_id, message).await?;
+        self.stream(prepared, question, Some(exchange)).await
     }
 
     pub async fn stream_completion(
@@ -192,11 +191,11 @@ impl Ai {
         user_id: &str,
         completion: NewCompletion,
     ) -> Result<impl Stream<Item = Result<ChatEvent>> + Send + use<>> {
-        let prepared = self.prepare_completion(user_id, completion).await?;
-        self.stream(prepared, None).await
+        let (prepared, question) = self.prepare_completion(user_id, completion).await?;
+        self.stream(prepared, question, None).await
     }
 
-    async fn prepare_message(&self, user_id: &str, session_id: &str, message: NewMessage) -> Result<(Prepared, Exchange)> {
+    async fn prepare_message(&self, user_id: &str, session_id: &str, message: NewMessage) -> Result<(Prepared, Question, Exchange)> {
         let session = self.session(user_id, session_id).await?;
         let provider = session.provider.parse().map_err(|_| AppError::AiProviderNotFound)?;
         let prompt_ids = session.prompt_ids.map_or_default(|ids| ids.0);
@@ -226,23 +225,23 @@ impl Ai {
                 })),
             },
             connection,
-            question: Question {
-                model_id,
-                system: join(system.into_iter().chain(message.context)),
-                messages,
-                max_tokens: message.max_tokens,
-                temperature: message.temperature,
-            },
+        };
+        let question = Question {
+            model_id,
+            system: join(system.into_iter().chain(message.context)),
+            messages,
+            max_tokens: message.max_tokens,
+            temperature: message.temperature,
         };
         let exchange = Exchange {
             session_id: session.id,
             content: message.content,
             attachment_ids: message.attachment_ids,
         };
-        Ok((prepared, exchange))
+        Ok((prepared, question, exchange))
     }
 
-    async fn prepare_completion(&self, user_id: &str, completion: NewCompletion) -> Result<Prepared> {
+    async fn prepare_completion(&self, user_id: &str, completion: NewCompletion) -> Result<(Prepared, Question)> {
         let (connection, preamble) = tokio::try_join!(
             self.usable_connection(user_id, completion.provider),
             self.preamble(user_id, &completion.prompt_ids)
@@ -263,24 +262,22 @@ impl Ai {
         if let Some(feature_key) = completion.feature_key {
             details.insert("featureKey".to_owned(), json!(feature_key));
         }
-        Ok(Prepared {
-            connection,
-            question: Question {
-                model_id: completion.model_id,
-                system: join(system),
-                messages,
-                max_tokens: completion.max_tokens,
-                temperature: completion.temperature,
-            },
-            usage: Usage {
-                kind: Kind::Completion,
-                details,
-            },
-        })
+        let question = Question {
+            model_id: completion.model_id,
+            system: join(system),
+            messages,
+            max_tokens: completion.max_tokens,
+            temperature: completion.temperature,
+        };
+        let usage = Usage {
+            kind: Kind::Completion,
+            details,
+        };
+        Ok((Prepared { connection, usage }, question))
     }
 
-    async fn ask(&self, prepared: &Prepared) -> Result<Completion> {
-        let ask = async { self.open(&prepared.connection).await?.ask(&prepared.question).await };
+    async fn ask(&self, prepared: &Prepared, question: Question) -> Result<Completion> {
+        let ask = async { self.open(&prepared.connection).await?.ask(question).await };
         match ask.await {
             Ok(completion) => Ok(completion),
             Err(error) => {
@@ -290,9 +287,14 @@ impl Ai {
         }
     }
 
-    async fn stream(&self, prepared: Prepared, exchange: Option<Exchange>) -> Result<impl Stream<Item = Result<ChatEvent>> + Send + use<>> {
+    async fn stream(
+        &self,
+        prepared: Prepared,
+        question: Question,
+        exchange: Option<Exchange>,
+    ) -> Result<impl Stream<Item = Result<ChatEvent>> + Send + use<>> {
         let started_at = Instant::now();
-        let open = async { self.open(&prepared.connection).await?.stream(&prepared.question).await };
+        let open = async { self.open(&prepared.connection).await?.stream(question).await };
         let mut events = match open.await {
             Ok(events) => events,
             Err(error) => {

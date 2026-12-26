@@ -192,7 +192,7 @@ impl Request {
     /// Where the visitor reads why nobody was signed in.
     fn failure_url(&self, address: &SiteAddress) -> Url {
         if address.site.shares_hub_session() {
-            return address.failure_page_before(self.next.as_deref());
+            return address.failure_page(self.next.as_deref());
         }
         let mut callback = address.callback();
         if let Some((state, _)) = self.proof() {
