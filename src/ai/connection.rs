@@ -10,7 +10,7 @@ use super::{
     provider::{Client, ModelInfo},
 };
 use crate::{
-    error::{AppError, Result, retry_deadlocks},
+    error::{AppError, Result, retry_locked},
     extract::read_part,
     time::Timestamp,
 };
@@ -153,7 +153,7 @@ impl Ai {
             }
         };
         let store = || self.store_connection(user_id, new.provider, new.display_name.as_deref(), &checked);
-        Ok(retry_deadlocks(store).await?)
+        Ok(retry_locked(store).await?)
     }
 
     async fn store_connection(

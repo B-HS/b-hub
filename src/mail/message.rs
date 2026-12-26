@@ -328,7 +328,7 @@ impl Mail {
             Ok::<_, AppError>(messages)
         };
         match marked.await {
-            Ok(messages) => self.background.spawn({
+            Ok(messages) => self.background.spawn("mark as read", {
                 let mail = self.clone();
                 async move {
                     mail.send_flag(&user_id, &messages, FlagChange::READ).await;

@@ -172,7 +172,7 @@ mod tests {
     use axum::extract::Query;
 
     use super::*;
-    use crate::{background::Background, trender::testing::TestServer};
+    use crate::{background::Background, testing::TestServer};
 
     fn filter(query: &str) -> ArticleFilter {
         let Query(filter) = Query::try_from_uri(&format!("/?{query}").parse().unwrap()).unwrap();

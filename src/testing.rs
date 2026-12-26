@@ -1,20 +1,24 @@
 //! A server with a database of its own, for tests that send requests or look at what is stored.
 
 use std::{
-    env,
+    env, io,
     net::{Ipv4Addr, SocketAddr},
+    time::Duration,
 };
 
-use axum::http::{HeaderMap, Method, StatusCode, header::COOKIE};
+use axum::{
+    body::to_bytes,
+    http::{HeaderMap, Method, StatusCode, header::COOKIE},
+    response::Response,
+};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, MySqlConnection, MySqlPool, raw_sql};
 use tokio::net::TcpListener;
 use url::Url;
 
-use crate::{AppState, Config, router};
+use crate::{AppState, Config, MigrationCommand, config::AppConfigs, migrate, router, switch_app};
 
-const SCHEMA: &str = include_str!("../../database/schema.sql");
-const SEED: &str = include_str!("../../database/seed.sql");
+const SEED: &str = include_str!("../database/seed.sql");
 /// The seed has nobody with these roles.
 const STAFF: &str = "
     INSERT INTO user (id, name, email, email_verified, role, banned) VALUES
@@ -51,8 +55,8 @@ pub struct Answer {
 pub struct TestServer {
     pub database: MySqlPool,
     pub address: SocketAddr,
-    state: AppState,
-    database_name: String,
+    pub state: AppState,
+    pub database_url: Url,
     client: reqwest::Client,
 }
 
@@ -75,22 +79,15 @@ impl TestServer {
     }
 
     pub async fn start_with(name: &str, webhook_secret: Option<&str>) -> Self {
-        let mut url: Url = env::var("DATABASE_URL").unwrap().parse().unwrap();
-        assert!(
-            url.host_str().is_some_and(|host| LOCAL_HOSTS.contains(&host)),
-            "tests need a local database"
-        );
-        let database_name = format!("trender_test_{name}");
-        let mut connection = MySqlConnection::connect(url.as_str()).await.unwrap();
-        let create = format!("DROP DATABASE IF EXISTS {database_name}; CREATE DATABASE {database_name}; USE {database_name};");
-        raw_sql(AssertSqlSafe(create)).execute(&mut connection).await.unwrap();
-        for script in ["SET FOREIGN_KEY_CHECKS = 0", SCHEMA, "SET FOREIGN_KEY_CHECKS = 1", SEED, STAFF] {
+        let database_url = create_empty_database(name).await;
+        migrate(database_url.as_str(), MigrationCommand::Apply, io::sink()).await.unwrap();
+        let mut connection = MySqlConnection::connect(database_url.as_str()).await.unwrap();
+        for script in [SEED, STAFF] {
             raw_sql(script).execute(&mut connection).await.unwrap();
         }
         connection.close().await.unwrap();
 
-        url.set_path(&database_name);
-        let mut config = config(url.into());
+        let mut config = config(database_url.to_string());
         config.trender_webhook_secret = webhook_secret.map(str::to_owned);
         let state = AppState::new(config).await.unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -100,7 +97,7 @@ impl TestServer {
             database: state.database.clone(),
             address,
             state,
-            database_name,
+            database_url,
             client: reqwest::Client::new(),
         }
     }
@@ -161,20 +158,61 @@ impl TestServer {
         marks.into_iter().map(|mark| (mark.kind, mark.user_id, mark.target_id)).collect()
     }
 
+    /// Switches an application, which are all off in the beginning.
+    pub async fn switch(&self, app: &str, mode: &str) {
+        switch_app(self.database_url.as_str(), Some((app, mode)), io::sink()).await.unwrap();
+    }
+
     /// Waits for what the server still does after it has answered, such as writing to the log.
     pub async fn settle(&self) {
-        self.state.background.finish().await;
+        self.state.background.finish(Duration::from_secs(60)).await;
     }
 
     /// Removes the database. A failed test leaves it behind to be looked at, until the test runs again.
     pub async fn stop(self) {
         self.settle().await;
-        let drop = format!("DROP DATABASE {}", self.database_name);
-        raw_sql(AssertSqlSafe(drop)).execute(&self.database).await.unwrap();
+        drop_database(&self.database_url).await;
     }
 }
 
-fn config(database_url: String) -> Config {
+/// The status, the code and the sentence of a failure.
+pub async fn read_failure(response: Response) -> (u16, String, String) {
+    let status = response.status().as_u16();
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["success"], false);
+    let text = |name: &str| body["error"][name].as_str().unwrap().to_owned();
+    (status, text("code"), text("message"))
+}
+
+/// The database that queries are checked against, on a server where tests may create others.
+pub fn local_database_url() -> Url {
+    let url: Url = env::var("DATABASE_URL").unwrap().parse().unwrap();
+    assert!(
+        url.host_str().is_some_and(|host| LOCAL_HOSTS.contains(&host)),
+        "tests need a local database"
+    );
+    url
+}
+
+/// Creates a database without tables. An older one of that name is lost.
+pub async fn create_empty_database(name: &str) -> Url {
+    let mut url = local_database_url();
+    let mut connection = MySqlConnection::connect(url.as_str()).await.unwrap();
+    let name = format!("cargo_test_{name}");
+    let create = format!("DROP DATABASE IF EXISTS {name}; CREATE DATABASE {name};");
+    raw_sql(AssertSqlSafe(create)).execute(&mut connection).await.unwrap();
+    connection.close().await.unwrap();
+    url.set_path(&name);
+    url
+}
+
+pub async fn drop_database(url: &Url) {
+    let mut connection = MySqlConnection::connect(url.as_str()).await.unwrap();
+    let drop = format!("DROP DATABASE {}", url.path().trim_start_matches('/'));
+    raw_sql(AssertSqlSafe(drop)).execute(&mut connection).await.unwrap();
+}
+
+pub fn config(database_url: String) -> Config {
     Config {
         port: 0,
         base_url: "https://hub.example.test".parse().unwrap(),
@@ -202,5 +240,7 @@ fn config(database_url: String) -> Config {
         storage_public_url: UNREACHABLE.to_owned(),
         font_directory: None,
         stand_in: Some(UNREACHABLE.parse().unwrap()),
+        domains_off: Vec::new(),
+        apps: AppConfigs::default(),
     }
 }

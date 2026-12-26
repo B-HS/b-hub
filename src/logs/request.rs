@@ -17,6 +17,8 @@ const MAX_WAITING: usize = 200;
 /// A request to the API that was answered.
 #[derive(Clone, Debug)]
 pub struct NewRequest {
+    /// The part of the server that answered.
+    pub service: String,
     pub method: String,
     pub path: String,
     pub status: u16,
@@ -88,10 +90,12 @@ impl Logs {
             return Ok(());
         }
         let mut query = QueryBuilder::new(
-            "INSERT INTO api_request_log (method, path, status_code, user_id, ip, user_agent, duration_ms, error_code, created_at) ",
+            "INSERT INTO api_request_log (service, method, path, status_code, user_id, ip, user_agent, duration_ms, \
+             error_code, created_at) ",
         );
         query.push_values(requests, |mut row, request| {
-            row.push_bind(request.method)
+            row.push_bind(request.service)
+                .push_bind(request.method)
                 .push_bind(request.path)
                 .push_bind(request.status)
                 .push_bind(request.user_id)
@@ -123,6 +127,7 @@ mod tests {
 
     fn request(path: &str) -> NewRequest {
         NewRequest {
+            service: "b-hub-api".to_owned(),
             method: "GET".to_owned(),
             path: path.to_owned(),
             status: 200,

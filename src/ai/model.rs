@@ -4,7 +4,7 @@ use sqlx::{MySqlConnection, QueryBuilder, types::Json};
 
 use super::{Ai, ProviderName, connection::UsableConnection, provider::ModelInfo};
 use crate::{
-    error::{Result, retry_deadlocks},
+    error::{Result, retry_locked},
     time::Timestamp,
 };
 
@@ -40,7 +40,7 @@ impl Ai {
                 return Err(error);
             }
         };
-        if retry_deadlocks(|| self.store_fetched_models(&connection, &models)).await? {
+        if retry_locked(|| self.store_fetched_models(&connection, &models)).await? {
             Ok(self.stored_models(connection.id).await?)
         } else {
             self.models(user_id, provider).await

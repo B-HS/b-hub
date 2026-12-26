@@ -55,7 +55,7 @@ const isServing = async (url: string) => {
 export const startHub = async ({ environment = {}, upstream = [] }: HubOptions = {}) => {
     const baseUrl = `http://127.0.0.1:${PORT}`
     if (await isServing(baseUrl)) throw new Error(`포트를 쓰는 서버가 있습니다. HUB_API_SLOT 을 바꾸세요: ${baseUrl}`)
-    await createDatabase(run, DATABASE)
+    await createDatabase(run, MYSQL_PORT, DATABASE)
     await run(`${ADD_ROLES}${ADD_SESSIONS}`, DATABASE)
     await mkdir(CACHE_DIR, { recursive: true })
 

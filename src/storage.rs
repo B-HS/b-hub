@@ -122,7 +122,7 @@ impl Storage {
     fn put(&self, key: &str, content_type: &str) -> Result<RequestBuilder, StorageError> {
         let Access { bucket, credentials } = self.access()?;
         let url = bucket.put_object(Some(credentials), key).sign(REQUEST_SIGNATURE_LIFETIME);
-        Ok(describe(self.outbound.request(Method::PUT, url), content_type))
+        Ok(describe(self.outbound.request_patiently(Method::PUT, url), content_type))
     }
 
     /// Makes sure that browsers treat an object as what it is recorded as. Another server stored it with a type that was sent to
@@ -155,7 +155,7 @@ impl Storage {
         }
         let mut request = self
             .outbound
-            .request(Method::PUT, action.sign(REQUEST_SIGNATURE_LIFETIME))
+            .request_patiently(Method::PUT, action.sign(REQUEST_SIGNATURE_LIFETIME))
             .header(CONTENT_LENGTH, 0);
         for (name, value) in headers {
             request = request.header(name, value);
@@ -189,7 +189,7 @@ impl Storage {
     pub async fn open(&self, key: &str) -> Result<Option<Response>, StorageError> {
         let response = self
             .outbound
-            .get(self.temporary_url(key, REQUEST_SIGNATURE_LIFETIME)?)
+            .request_patiently(Method::GET, self.temporary_url(key, REQUEST_SIGNATURE_LIFETIME)?)
             .send()
             .await?;
         if response.status() == StatusCode::NOT_FOUND {

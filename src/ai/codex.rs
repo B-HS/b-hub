@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use chrono::TimeDelta;
-use reqwest::{RequestBuilder, Response, StatusCode};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -226,7 +226,7 @@ impl CodexClient {
         });
         let request = self
             .outbound
-            .post(format!("{CODEX_URL}/responses"))
+            .request_patiently(Method::POST, format!("{CODEX_URL}/responses"))
             .header("session_id", Uuid::new_v4().to_string())
             .json(&body);
         let response = self.send(request, AppError::AiCompletionFailed).await?;
@@ -285,7 +285,9 @@ impl Ai {
         }
         let ai = self.clone();
         self.background
-            .complete(async move { ai.renew_once(connection_id, &stored, now).await })
+            .complete("renewal of ai credentials", async move {
+                ai.renew_once(connection_id, &stored, now).await
+            })
             .await
     }
 

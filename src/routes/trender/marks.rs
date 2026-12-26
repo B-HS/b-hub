@@ -81,7 +81,7 @@ mod tests {
     use futures_util::future::join_all;
     use serde_json::{Value, json};
 
-    use crate::trender::testing::{Actor, TestServer};
+    use crate::testing::{Actor, TestServer};
 
     /// Everything on the seed that can be marked.
     const ALL_MARKS: &str = "/api/trender/marks?articleIds=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16&reportIds=1,2,3,4,5";

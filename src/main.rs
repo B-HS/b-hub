@@ -1,18 +1,28 @@
-use std::{env, error::Error, io, net::Ipv4Addr};
+use std::{env, error::Error, io, net::Ipv4Addr, time::Duration};
 
-use hub::{AppState, Config};
+use hub::{AppState, Config, MigrationCommand};
 use sentry::{ClientOptions, integrations::tracing::ErrorLayer};
 use sqlx::MySqlPool;
 use tokio::{
     net::TcpListener,
     runtime::{self, Runtime},
     signal,
+    sync::SetOnce,
+    time::{Instant, sleep},
 };
 use tracing_subscriber::{EnvFilter, Layer, filter::LevelFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
 /// Parts of an icon can be nested hundreds of times, and the painter visits them by calling itself.
 /// An overflow would end the whole server.
 const STACK_BYTES: usize = 8 * 1024 * 1024;
+/// How long requests may take to end once the server was asked to stop. Some answers, such as those of an AI, go on for minutes.
+const REQUEST_GRACE: Duration = Duration::from_secs(30);
+/// How long everything together may take. The container is stopped by force after `stop_grace_period` in `deploy/compose.yml`.
+const GRACE: Duration = Duration::from_secs(45);
+/// How long work on the threads for heavy work may take after that.
+const LAST_GRACE: Duration = Duration::from_secs(5);
+
+static ASKED_TO_STOP_AT: SetOnce<Instant> = SetOnce::const_new();
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = env::args().skip(1).collect();
@@ -20,8 +30,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         [] => start_server(),
         // Shows names that must not reach the logs or Sentry, so neither of them is started.
         ["trender-link"] => Runtime::new()?.block_on(link_previous_users()),
-        _ => Err("the only command is trender-link; without one, the server starts".into()),
+        ["migrate"] => migrate(MigrationCommand::Apply),
+        ["migrate", "--check"] => migrate(MigrationCommand::Check),
+        ["domain"] => switch(None),
+        ["domain", app, mode] => switch(Some((app, mode))),
+        ["migrate", "--baseline", version] => migrate(MigrationCommand::Baseline(version.parse()?)),
+        _ => Err("the commands are migrate [--check | --baseline <version>], domain [<app> on|read_only|off] and trender-link; without one, the \
+                   server starts"
+            .into()),
     }
+}
+
+fn migrate(command: MigrationCommand) -> Result<(), Box<dyn Error>> {
+    let database_url = hub::database_url()?;
+    let migration = hub::migrate(&database_url, command, io::stdout().lock());
+    // As it is, the error would be shown the way it is written in the code.
+    Runtime::new()?.block_on(migration).map_err(|error| error.to_string().into())
+}
+
+fn switch(change: Option<(&str, &str)>) -> Result<(), Box<dyn Error>> {
+    let database_url = hub::database_url()?;
+    Runtime::new()?.block_on(hub::switch_app(&database_url, change, io::stdout().lock()))
 }
 
 async fn link_previous_users() -> Result<(), Box<dyn Error>> {
@@ -44,7 +73,9 @@ fn start_server() -> Result<(), Box<dyn Error>> {
         .enable_all()
         .thread_stack_size(STACK_BYTES)
         .build()?;
-    runtime.block_on(serve(config))
+    let result = runtime.block_on(serve(config));
+    runtime.shutdown_timeout(LAST_GRACE);
+    result
 }
 
 async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
@@ -52,10 +83,28 @@ async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     tracing::info!(address = %listener.local_addr()?, "listening");
 
     let state = AppState::new(config).await?;
+    match hub::unapplied_migrations(&state.database).await {
+        Ok(missing) if missing.is_empty() => {}
+        Ok(missing) => return Err(format!("/hub migrate has to run first, the database lacks {}", missing.join(", ")).into()),
+        // The database may start later than this server, which has always been able to wait for it.
+        Err(error) => tracing::warn!(%error, "the structure of the database is unknown"),
+    }
     // Given the router itself, axum would prepare every route again for each connection.
     let service = hub::router(state.clone()).into_make_service();
-    axum::serve(listener, service).with_graceful_shutdown(shutdown_requested()).await?;
-    state.background.finish().await;
+    let server = axum::serve(listener, service).with_graceful_shutdown(async {
+        shutdown_requested().await;
+        ASKED_TO_STOP_AT.set(Instant::now()).expect("this happens once");
+    });
+    let requests_are_late = async {
+        ASKED_TO_STOP_AT.wait().await;
+        sleep(REQUEST_GRACE).await;
+    };
+    tokio::select! {
+        result = server.into_future() => result?,
+        () = requests_are_late => tracing::warn!("some requests were cut off"),
+    }
+    let passed = ASKED_TO_STOP_AT.get().map_or(Duration::ZERO, Instant::elapsed);
+    state.background.finish(GRACE.saturating_sub(passed)).await;
     Ok(())
 }
 

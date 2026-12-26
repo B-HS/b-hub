@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::Spotify;
 use crate::{
-    error::{AppError, Result, retry_deadlocks},
+    error::{AppError, Result, retry_locked},
     signed_state::{self, with_parameter},
     time::Timestamp,
 };
@@ -142,7 +142,7 @@ impl Spotify {
         let tokens: Tokens = accepted(request.send().await?).await?;
         let request = self.outbound.get(PROFILE_URL).bearer_auth(&tokens.access_token);
         let profile: Profile = accepted(request.send().await?).await?;
-        retry_deadlocks(|| self.store_connection(user_id, &tokens, &profile)).await?;
+        retry_locked(|| self.store_connection(user_id, &tokens, &profile)).await?;
         Ok(profile.id)
     }
 

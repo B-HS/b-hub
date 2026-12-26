@@ -126,7 +126,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::trender::testing::{Actor, Answer, TestServer, WEBHOOK_SECRET};
+    use crate::testing::{Actor, Answer, TestServer, WEBHOOK_SECRET};
 
     const INGEST: &str = "/api/trender/ingest";
     const CHECK: &str = "/api/trender/ingest/check";

@@ -26,7 +26,7 @@ mod tests {
     use axum::http::{StatusCode, header::CACHE_CONTROL};
     use serde_json::json;
 
-    use crate::trender::testing::{Actor, TestServer};
+    use crate::testing::{Actor, TestServer};
 
     #[tokio::test]
     async fn lists_reports_starting_with_the_latest() {

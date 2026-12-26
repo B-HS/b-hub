@@ -63,7 +63,10 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 공통 | 429 에 `Retry-After` 를 붙인다. 최근 24시간을 세는 키와 토큰의 한도에는 없다. 댓글의 분당 한도와 하루 한도를 모두 넘기면 더 오래 기다리는 쪽의 머리글을 준다 | 화면이 기다릴 시간을 안내한다 |
 | 공통 | 파일 양식이 아닌 업로드, UTF-8 이 아닌 경로, 되풀이된 쿼리의 400 도 오류 봉투로 준다. `/api/auth` 는 전처럼 평문이다 | 전에는 평문이라 화면이 JSON 으로 읽지 못했다 |
 | 공통 | 실패 기록의 `details` 에 `userId` 를 남긴다 | 사용자별로 실패를 찾는다 |
-| 공통 | 36자를 넘는 `x-correlation-id` 는 기록하지 않고, 접속 주소는 45자까지만 기록한다 | 열에 들어가지 않는 머리글을 보내면 실패 기록이 통째로 사라졌다. 기기가 기록을 보낼 때는 500 이었다 |
+| 공통 | 모든 응답에 `x-correlation-id` 가 있다. 보낸 값이 없거나 36자를 넘으면 새로 만든다. 실패 기록과 서버 로그에 같은 번호가 남는다 | 화면의 오류에서 서버의 원인을 바로 찾는다 |
+| 공통 | 처리하다 패닉이 나면 500 `INTERNAL_ERROR` 를 주고 `PANIC` 으로 기록한다 | 전에는 답 없이 연결이 끊기고 기록도 없었다 |
+| 공통 | 외부 요청은 10초 안에 끝나야 한다. Gmail 은 1분이다. 파일과 AI 의 답은 전체 시간을 재지 않고 5분 동안 아무것도 오지 않을 때만 끊는다. 따로 정한 곳은 그 값을 쓴다 | 전에는 답하지 않는 서버를 끝없이 기다렸다 |
+| 공통 | 36자를 넘는 `x-correlation-id` 는 새 번호로 바꿔 기록하고, 접속 주소는 45자까지만 기록한다 | 열에 들어가지 않는 머리글을 보내면 실패 기록이 통째로 사라졌다. 기기가 기록을 보낼 때는 500 이었다 |
 | 공통 | 본문과 쿼리의 검증 실패는 틀린 칸과 이유만 기록하고 보낸 값은 남기지 않는다 | 모양이 틀린 비밀번호와 키가 기록에 남지 않게 한다 |
 | 인증 | 이메일·비밀번호 로그인, 비밀번호 재설정, 이메일 변경, 탈퇴 경로는 404 | 원본 설정에서 꺼져 있어 실패만 하는 경로다 |
 | 인증 | 관리자가 비밀번호를 정하는 요청은 400 `EMAIL_PASSWORD_DISABLED` | 비밀번호로 로그인할 수 없으므로 쓰지 못할 값을 저장하지 않는다 |
@@ -204,11 +207,13 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | `src/routes` | 경로와 핸들러. 입력을 읽고 도메인 모듈을 부른 뒤 응답 모양으로 바꾼다 |
 | `src/pages` | 서버가 그리는 화면. 틀·양식·표는 공용이고 `admin/`, `manage/` 에 화면별 파일이 있다 |
 | `src/{ai,blog,calendar,drive,logs,mail,metrics,resume,spotify,trender,weather}` | 도메인 로직과 SQL |
+| `src/{luck,lazy,iidx,trip,rbms}`, `src/routes/<앱>` | 합쳐질 앱의 자리. 규칙은 `docs/memory/apps.md` 에 있다 |
+| `src/{domain,switch,heavy,services}.rs` | 앱의 이름, 스위치, 무거운 일의 차례, 앱에 빌려주는 것 |
 | `src/error.rs` | `AppError`. 변형 이름이 응답의 `error.code` 가 된다 |
 | `src/auth` | better-auth 호환 로그인·세션·연결 계정·사용자 관리 |
 | `tools/compare` | 원본과 Rust 비교 도구 |
 
-SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만든 로컬 DB(`hub_schema`)와 대조한다. 그래서 빌드 전에 `docker compose up -d --wait` 가 필요하다. GitHub Actions 도 같은 DB 를 띄워 빌드하므로 `cargo sqlx prepare` 로 만드는 `.sqlx` 는 쓰지 않는다.
+SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/migrations` 로 만든 로컬 DB(`hub_schema`)와 대조한다. 그래서 빌드 전에 `docker compose up -d --wait` 가 필요하다. 구조를 바꾸는 방법과 접속 풀은 `docs/memory/database.md` 에 있다. GitHub Actions 도 같은 DB 를 띄워 빌드하므로 `cargo sqlx prepare` 로 만드는 `.sqlx` 는 쓰지 않는다.
 
 ### 권한
 
@@ -266,7 +271,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 | `bun run browser` | 실제 앱을 빌드해 브라우저로 조작한 결과. 화면, DB, 메일 서버, 밖으로 나간 요청을 함께 본다. 아래 "브라우저 시험" 참고 |
 | `bun run consumers` | `bblog`, `Storage`, `Calendar`, `mail` 의 API 함수를 그대로 실행한 결과와 브라우저의 CORS 검사 |
 
-원본에 없는 API 는 `bun run api` 로 시험한다. 원본을 쓰지 않으며 `check` 에 들어 있지 않다. MySQL 컨테이너 `hub-admin-mysql`(포트 23326)과 `cargo build` 가 먼저 필요하고, 다른 DB 는 `HUB_API_MYSQL_CONTAINER` 와 `HUB_API_MYSQL_PORT` 로 정한다. 동시에 돌릴 때는 `HUB_API_SLOT` 에 서로 다른 번호를 준다. 새 경로의 권한과 남의 자원 시험은 `src/endpoints/<도메인>.ts` 에 적은 목록으로 실행한다. 라우터에 있는 경로가 이 목록과 `docs/memory/endpoint-permissions.md` 어디에도 없으면 실패한다. 경로를 읽는 `src/rust-routes.ts` 는 경로를 문자열로 적은 `.route`, `.nest`, `.merge` 만 안다. 로그인한 본인이 쓰는 경로에는 모두 남의 것을 부르는 요청(`foreign`)을 적는다. 매개변수가 없는 목록은 자기 주소와 `status: 200` 을 적으면 관리자의 것이 섞여 나오는지 확인한다. 누구의 것도 보이거나 바꾸지 않는 경로만 `none` 을 적는다. 주인에게는 같은 요청이 통해야 하고, 시험 환경에 없는 서버 때문에 주인도 거절되면 `ownerIsRefused` 에 이유를 적는다. 응답에 `pagination` 이 있는 경로는 `page=0`, `limit=0`, 너무 큰 `limit` 을 거절하는지 자동으로 확인한다. 가짜 저장소는 진짜처럼 동작하고, `useHub` 의 `upstream` 에 `/r2/` 주소의 응답을 적으면 그것을 준다. 저장소가 실패할 때를 이렇게 시험한다. 메일의 API 시험은 `tools/compare/src/api/imap-server.ts` 의 가짜 IMAP 서버와 `smtp.ts` 의 가짜 SMTP 서버를 쓴다. 암호화한 연결은 시험하지 않는다.
+원본에 없는 API 는 `bun run api` 로 시험한다. 원본을 쓰지 않으며 `check` 에 들어 있지 않다. MySQL 컨테이너 `hub-admin-mysql`(포트 23326)과 `cargo build` 가 먼저 필요하고(표를 `/hub migrate` 로 만든다), 다른 DB 는 `HUB_API_MYSQL_CONTAINER` 와 `HUB_API_MYSQL_PORT` 로 정한다. 동시에 돌릴 때는 `HUB_API_SLOT` 에 서로 다른 번호를 준다. 새 경로의 권한과 남의 자원 시험은 `src/endpoints/<도메인>.ts` 에 적은 목록으로 실행한다. 라우터에 있는 경로가 이 목록과 `docs/memory/endpoint-permissions.md` 어디에도 없으면 실패한다. 경로를 읽는 `src/rust-routes.ts` 는 경로를 문자열로 적은 `.route`, `.nest`, `.merge` 만 안다. 로그인한 본인이 쓰는 경로에는 모두 남의 것을 부르는 요청(`foreign`)을 적는다. 매개변수가 없는 목록은 자기 주소와 `status: 200` 을 적으면 관리자의 것이 섞여 나오는지 확인한다. 누구의 것도 보이거나 바꾸지 않는 경로만 `none` 을 적는다. 주인에게는 같은 요청이 통해야 하고, 시험 환경에 없는 서버 때문에 주인도 거절되면 `ownerIsRefused` 에 이유를 적는다. 응답에 `pagination` 이 있는 경로는 `page=0`, `limit=0`, 너무 큰 `limit` 을 거절하는지 자동으로 확인한다. 가짜 저장소는 진짜처럼 동작하고, `useHub` 의 `upstream` 에 `/r2/` 주소의 응답을 적으면 그것을 준다. 저장소가 실패할 때를 이렇게 시험한다. 메일의 API 시험은 `tools/compare/src/api/imap-server.ts` 의 가짜 IMAP 서버와 `smtp.ts` 의 가짜 SMTP 서버를 쓴다. 암호화한 연결은 시험하지 않는다.
 
 ### 브라우저 시험
 
@@ -292,9 +297,9 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/schema.sql` 로 만
 
 ### 환경변수
 
-값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 로컬이 아니면 비우지 않는다. 비우면 `TRUSTED_ORIGINS` 에 적은 출처가 블로그와 이력서를 관리할 수 있다. `CONSOLE_URL`(관리 화면의 주소), `CALDAV_PUBLIC_URL`(구독 주소의 앞부분), `MAX_UPLOAD_SIZE_BYTES`(업로드 상한, 기본 10GiB)도 새 값이고 모두 비워도 된다. `TRENDER_WEBHOOK_SECRET` 도 새 값이고 시험과 운영에 서로 다른 값을 넣는다. 비우면 수집 요청이 모두 503 이므로 운영에는 반드시 넣는다. `FONT_DIRECTORY` 도 새 값이고 `deploy/compose.yml` 이 정한다. 배포로 컨테이너가 바뀌어도 남도록 볼륨 `home` 에 둔다. 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
+값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 와 `src/<앱>/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 로컬이 아니면 비우지 않는다. 비우면 `TRUSTED_ORIGINS` 에 적은 출처가 블로그와 이력서를 관리할 수 있다. `CONSOLE_URL`(관리 화면의 주소), `CALDAV_PUBLIC_URL`(구독 주소의 앞부분), `MAX_UPLOAD_SIZE_BYTES`(업로드 상한, 기본 10GiB)도 새 값이고 모두 비워도 된다. `TRENDER_WEBHOOK_SECRET` 도 새 값이고 시험과 운영에 서로 다른 값을 넣는다. 비우면 수집 요청이 모두 503 이므로 운영에는 반드시 넣는다. `FONT_DIRECTORY` 도 새 값이고 `deploy/compose.yml` 이 정한다. 배포로 컨테이너가 바뀌어도 남도록 볼륨 `home` 에 둔다. 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
 
-`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `FONT_DIRECTORY`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KMA_API_KEY`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRENDER_WEBHOOK_SECRET`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
+`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `FONT_DIRECTORY`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HUB_DOMAINS_OFF`, `IIDX_PUBLIC_URL`, `KMA_API_KEY`, `LAZY_PUBLIC_URL`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `MONGODB_URI`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `RBMS_PUBLIC_URL`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRENDER_WEBHOOK_SECRET`, `TRIP_PUBLIC_URL`, `TRUSTED_ORIGINS`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
 
 ### 배포 구성 (Lightsail)
 
@@ -316,7 +321,7 @@ nginx 의 `conf.d` 에 `deploy/nginx/hub.conf` 를 둔다. 이 파일은 자동�
 `HUB_ENV` 는 운영 값이므로 시험 서버에서 달라야 하는 값은 `deploy/compose.yml` 의 `environment` 와 서버의 `database.env` 가 덮어쓴다. `database.env` 가 `hub_test` 를 가리키지 않으면 배포를 멈춘다. 9단계에서 운영으로 전환할 때 이 두 가지를 함께 없앤다.
 
 1. `check` 와 `image` 를 동시에 실행한다. `check` 는 형식 검사, clippy, 단위 테스트이고 `image` 는 릴리스 빌드와 이미지 생성이다. 컴파일에 쓰는 `DATABASE_URL` 은 워크플로에 적힌 시험 DB 주소다. 이미지는 실행 파일만 담고 7일 동안 산출물로 남는다. 릴리스는 `lto = "thin"` 으로 빌드한다. `fat` 보다 요청당 CPU 를 5% 안팎 더 쓰지만 hub 코드만 바꾼 빌드가 절반 이하로 줄었다(코어 4개 기준 291초 → 130초).
-2. 둘 다 통과하면 `deploy` 가 이미지를 서버로 보내고 `deploy/activate.sh` 가 컨테이너를 교체한다. DB 를 읽는 주소가 응답하지 않으면 직전 이미지로 되돌리고 실패로 끝난다. 컴파일하는 동안 실행되는 코드가 서버 키를 읽지 못하게 작업을 나눴다.
+2. 둘 다 통과하면 `deploy` 가 이미지를 서버로 보내고 `deploy/activate.sh` 가 새 이미지로 `/hub migrate` 를 실행한 뒤 컨테이너를 교체한다. 마이그레이션이 실패하면 배포를 멈추고 옛 컨테이너가 계속 돈다. DB 를 읽는 주소가 응답하지 않으면 직전 이미지로 되돌리고 실패로 끝난다. 컴파일하는 동안 실행되는 코드가 서버 키를 읽지 못하게 작업을 나눴다.
 3. 필요한 secret: `HOST_IP`, `HOST_PORT`, `HOST_CREDENTIAL`(SSH 개인 키), `HOST_KNOWN_HOSTS`(`ssh-keyscan -p <포트> <주소>` 의 결과), `TARGET_ROOT_FOLDER`(서버의 hub 폴더). 없으면 배포를 건너뛴다. 사용자 이름은 변수 `HOST_USER` 로 바꾸고 기본값은 `hs` 다. `HUB_ENV` 에는 운영용 `.env` 전체를 넣는다. 배포할 때마다 서버의 `.env` 로 옮기고, 내용이 달라졌으면 이전 것을 `.env.previous` 로 남긴다.
 4. nginx 는 컨테이너 주소를 요청할 때 조회하므로 reload 하지 않아도 되고, hub 가 꺼져 있어도 다른 사이트는 영향을 받지 않는다.
 
@@ -334,40 +339,20 @@ Vercel 이 대신 해 주던 일이라 nginx 나 앱에서 맞춰야 하는 것:
 
 ### 배포 전에 운영 DB 에 넣을 스키마 변경
 
-관리 API 가 쓰는 열과 제약이다. `database/schema.sql` 에는 들어 있다. 새 hub 를 올리기 전에 먼저 넣는다. `posts.create_key` 가 없으면 `createKey` 를 보내지 않아도 글을 만들지 못하고, `comments.moderated_at` 이 없으면 댓글 조회, 작성, 숨김이 500 이다. 시험용 `hub_test` 에도 `deploy/prepare-test.sh` 로 복사한 뒤 같은 순서로 넣는다.
+관리 API 가 쓰는 열과 제약, trender 의 표, `verification` 의 색인이다. `database/migrations` 의 파일이고 `/hub migrate` 가 적용한다. 새 hub 는 이것이 모두 적용되지 않은 DB 에서 시작하지 않는다. 파일의 목록과 규칙은 `docs/memory/database.md` 에 있다.
 
 1. 운영 DB 를 백업한다.
-2. 새 규칙에서 같은 이름이 되는 태그와 카테고리를 찾는다. 두 조회의 결과가 모두 비어야 다음으로 간다.
+2. 구조가 기준 파일과 같은지 본다. 방법은 `docs/memory/database.md` 의 "이미 표가 있는 DB" 에 있다.
+3. `/hub migrate --baseline 20261226000000` 으로 지금의 구조를 적는다. 기록 표와 한 줄만 생긴다.
+4. `/hub migrate --check` 를 실행한다. 새 규칙에서 같은 이름이 되는 태그와 카테고리, 이미 있는 표, 너무 긴 값을 찾아 준다. 나온 것을 정리하고 다시 실행한다. 합치는 방법도 같은 문서에 있다.
+5. `/hub migrate` 로 적용한다.
+6. 새 hub 를 배포한다.
 
-    ```sql
-    SELECT GROUP_CONCAT(tagId ORDER BY tagId) AS ids, GROUP_CONCAT(tag ORDER BY tagId) AS names
-    FROM tags GROUP BY tag COLLATE utf8mb4_0900_as_ci HAVING COUNT(*) > 1;
-    SELECT GROUP_CONCAT(categoryId ORDER BY categoryId) AS ids, GROUP_CONCAT(category ORDER BY categoryId) AS names
-    FROM categories GROUP BY category COLLATE utf8mb4_0900_as_ci HAVING COUNT(*) > 1;
-    ```
+시험용 `hub_test` 도 `deploy/prepare-test.sh` 로 복사한 뒤 한 번은 3번을 한다. 기록이 없으면 배포가 `/hub migrate` 에서 멈추고 옛 컨테이너가 계속 돈다. 이미지는 서버에 남으므로 hub 폴더에서 `bash activate.sh migrate --baseline 20261226000000` 을 실행하고 배포를 다시 돌린다. 손으로 일부만 바꾼 `hub_test` 는 지우고 다시 복사한다.
 
-    나온 것이 있으면 남길 항목을 정해 합친다. 태그는 `post_tags.tagId` 와 `post_drafts.tag_ids` 를, 카테고리는 `posts.categoryId` 와 `post_drafts.category_id` 를 남길 id 로 바꾼 뒤 나머지를 지운다.
-3. 새 열을 넣는다.
+2026-12-26 에 로컬 MySQL 에서 확인했다. 파일을 모두 넣은 구조는 예전 `database/schema.sql` 과 `verification` 만 다르고, 빈 DB 와 기준을 적은 DB 가 같은 구조가 된다. 운영 DB 와 `hub_test` 에는 아직 실행하지 않았다.
 
-    ```sql
-    ALTER TABLE comments ADD COLUMN moderated_at datetime NULL AFTER isHide;
-    ALTER TABLE posts
-        ADD COLUMN create_key varchar(36) NULL,
-        ADD CONSTRAINT uq_posts_create_key UNIQUE (create_key);
-    ```
-4. 조합 규칙을 바꾼 뒤에 유일 제약을 건다. 순서가 바뀌면 탁점이나 악센트만 다른 이름이 겹친 것으로 거절된다.
-
-    ```sql
-    ALTER TABLE tags MODIFY tag varchar(255) COLLATE utf8mb4_0900_as_ci NOT NULL;
-    ALTER TABLE tags ADD CONSTRAINT uq_tags_tag UNIQUE (tag);
-    ALTER TABLE categories MODIFY category varchar(255) COLLATE utf8mb4_0900_as_ci NOT NULL;
-    ALTER TABLE categories ADD CONSTRAINT uq_categories_category UNIQUE (category);
-    ```
-5. 새 hub 를 배포한다.
-
-2026-12-25 에 로컬 MySQL 에서 바꾸기 전의 스키마에 이 SQL 을 실행해 지금의 `database/schema.sql` 과 같아지는 것을 확인했다. 운영 DB 에는 아직 실행하지 않았다.
-
-원본으로 되돌릴 때 새 열과 제약은 그대로 두어도 된다. 다만 원본은 `moderated_at` 을 모르므로, 되돌리기 전에 `UPDATE comments SET isHide = TRUE WHERE moderated_at IS NOT NULL` 로 관리자가 숨긴 댓글을 가린다.
+원본으로 되돌릴 때 새 열과 제약은 그대로 두어도 된다. 다만 원본은 `moderated_at` 을 모르므로, 되돌리기 전에 `UPDATE comments SET isHide = TRUE WHERE moderated_at IS NOT NULL` 로 관리자가 숨긴 댓글을 가린다. 원본의 `db:push` 는 자기가 모르는 표를 지울 수 있으므로 적용한 뒤에는 쓰지 않는다.
 
 ### 응답 시간 실측 (2026-12-22, 한국의 사용자 맥에서 health 요청, 연결 재사용 시 첫 바이트)
 
@@ -422,7 +407,7 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
     - [x] Mongo 연결, 자격증명 복호화(AES-256-GCM + scrypt, v1·v2). 원본이 암호화한 값을 읽는 테스트 포함
 - [x] 2. 공통 미들웨어
     - [x] CORS, 보안 헤더, 기본 캐시 헤더, 압축, 실패 요청 기록, 오류 봉투, 404·405 (비교 30건 차이 0건)
-    - [x] Discord 알림
+    - [x] Discord 알림. 1분에 20개이고 서비스 하나는 5개까지다
     - [x] Sentry. 예상하지 못한 오류(`ERROR` 로그)만 보낸다. 로컬 수집 서버로 전송을 확인했고, 원본의 성능 추적(10% 표본)은 넣지 않았다
 - [x] 3. 인증·검증·가드
     - [x] 세션 확인·만료·연장, 관리자 가드, 본문 검증. 카테고리·태그 API 로 확인 (비교 38건 차이 0건)
@@ -479,16 +464,26 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
     - [ ] Vercel b-hub 는 그대로 두었다가 안정된 뒤 중지(중지 전 사용자 확인). 문제가 생기면 DNS 를 되돌린다. 스키마는 되돌리지 않아도 된다. 숨긴 댓글만 "배포 전에 운영 DB 에 넣을 스키마 변경" 의 마지막 문단대로 처리한다
     - [ ] 다른 외부 앱이 쓰지 않으면 DB 접속 경로 정리
 
+## 앱 합치기의 공통 기반
+
+luck, lazy, iidx, trip, rbms 의 서버를 hub 로 옮기기 전에 함께 쓸 것을 만든다. 아직 배포하지 않았다. 규칙은 `docs/memory/apps.md`, DB 는 `docs/memory/database.md` 에 있다.
+
+- [x] DB: 마이그레이션, 앱마다의 접속 풀, 시간 제한
+- [x] 격리와 추적: 앱의 이름, 패닉, 요청 번호, 무거운 일의 차례, 스위치, 끝낼 때의 기한, 외부 요청의 시간 제한, 다섯 앱의 자리, DB 까지 보는 상태 주소
+- [ ] 앱의 스위치를 바꾸는 관리 API. 그때까지 `/hub domain` 을 쓴다
+- [ ] 로그인 도구. 앱의 계정을 어떻게 둘지 정한 뒤에 만든다
+- [ ] 정기 작업의 틀. 스위치가 `on` 이 아니면 건너뛰게 한다(`Switches::mode`)
+
 ## trender
 
 기사 모음 사이트 trender 가 자기 DB 대신 hub 의 API 를 쓰게 한다. 원본에 없는 기능이다. 2026-12-25 에 API, 수집 webhook, 이전 사용자 연결 도구를 구현했고 아직 어디에도 배포하지 않았다. 테이블 만들기, 환경변수, 데이터 이전, 수집기 등록, 연결 도구의 사용법은 `docs/memory/trender-operations.md` 에 있다. 설계의 이유와 API 전체는 `gumyo.net` 저장소의 `docs/memory/single-app/trender-hub-spec.md` 에 있다.
 
-- 테이블 10개의 이름은 모두 `trender_` 로 시작한다. 이미 있는 DB 에는 `database/schema.sql` 에서 이 이름이 든 문장만 뽑아 실행한다. 시험 서버와 운영 DB 에는 아직 실행하지 않았다.
-- 비교할 원본이 없으므로 시험은 `cargo test` 에서 DB 를 쓴다. `src/trender/testing.rs` 가 시험마다 `DATABASE_URL` 의 서버에 `trender_test_<이름>` DB 를 만들어 `schema.sql` 과 `seed.sql` 을 넣고, 라우터를 띄워 요청을 보낸다. 주소가 이 컴퓨터가 아니면 멈춘다. 통과한 시험의 DB 는 지우고, 실패한 시험의 DB 는 다음 실행까지 남는다.
+- 테이블 10개의 이름은 모두 `trender_` 로 시작한다. 표는 `database/migrations` 의 `trender_create` 가 만들고 `/hub migrate` 가 적용한다. 시험 서버와 운영 DB 에는 아직 실행하지 않았다.
+- 비교할 원본이 없으므로 시험은 `cargo test` 에서 DB 를 쓴다. `src/testing.rs` 가 시험마다 `DATABASE_URL` 의 서버에 `cargo_test_<이름>` DB 를 만들어 마이그레이션과 `seed.sql` 을 넣고, 라우터를 띄워 요청을 보낸다. 주소가 이 컴퓨터가 아니면 멈춘다. 통과한 시험의 DB 는 지우고, 실패한 시험의 DB 는 다음 실행까지 남는다.
 - `trender_` 테이블의 언어, 기업, 리포트 주기는 varchar 다. sqlx 가 enum 에 만들어 주는 `Type` 은 MySQL 의 `enum` 컬럼만 읽으므로 `src/trender/mod.rs` 의 `stored_as_text!` 로 바꿨다. varchar 를 읽을 enum 을 더하면 여기에 넣는다.
 
 - [x] 1. 테이블과 뼈대
-    - [x] `schema.sql` 의 테이블과 `seed.sql` 의 합성 데이터
+    - [x] 테이블과 `seed.sql` 의 합성 데이터
     - [x] 권한 자원 `Trender`. 동작은 읽기뿐이고 `admin` 과 `operator` 가 쓴다
     - [x] `GET /api/trender/sources`, `GET /api/trender/sources/status`
     - [x] DB 를 쓰는 시험의 도우미
@@ -514,12 +509,12 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
 - [ ] 7. 운영 크기의 데이터로 기사 목록의 실행 계획을 다시 본다. 시험은 기사 5,600개로 본다
 - [ ] 8. 시험 서버가 운영의 `TRENDER_WEBHOOK_SECRET` 을 쓰지 않게 한다. `HUB_ENV` 에 이 값을 넣기 전에 서버의 `database.env` 에 같은 이름의 빈 줄을 더한다. 자세한 것은 `trender-operations.md` 3절
 - [ ] 9. 시험 서버에 배포한다
-    - [ ] `hub_test` 에 테이블을 먼저 만든다. `rust-migration` 에 합치면 자동으로 배포된다. CI 도 그 브랜치에서만 돌므로 `feat/trender` 를 push 해도 검사가 실행되지 않는다
+    - [ ] `hub_test` 에 기준을 먼저 적는다("배포 전에 운영 DB 에 넣을 스키마 변경"). `rust-migration` 에 합치면 자동으로 배포되고 테이블도 이때 만든다. CI 도 그 브랜치에서만 돌므로 `feat/trender` 를 push 해도 검사가 실행되지 않는다
     - [ ] `GET /api/trender/sources?lang=ko` 가 200 인지, `/hub trender-link` 가 목록을 보이는지 확인한다
     - [ ] nginx 를 거친 수집 요청을 확인한다. `deploy/nginx/hub.conf` 의 본문 한도는 30MB 라 5MiB 를 막지 않는다
 - [ ] 10. `hub_test` 에서 데이터 이전을 처음부터 끝까지 해 본다. 원본에 접속한 적이 없어 행 수, 정렬 규칙, 정해지지 않은 기업 값이 있는지를 모른다
 - [ ] 11. 수집기를 만들어 연결한다. `gumyo.net` 쪽의 일이다
-- [ ] 12. 9단계의 전환이 안정된 뒤 운영에 적용한다. 테이블 만들기, 데이터 이전, 화면 전환의 순서이고 사용자 확인을 받는다. 그 전에 예전 TypeScript 판의 `db:push` 가 새 테이블을 지우지 않게 막는다
+- [ ] 12. 9단계의 전환이 안정된 뒤 운영에 적용한다. 데이터 이전, 화면 전환의 순서이고 사용자 확인을 받는다. 빈 테이블은 9단계의 스키마 변경 때 함께 생기므로, 그 전에 예전 TypeScript 판의 `db:push` 가 새 테이블을 지우지 않게 막는다
 - [ ] 13. 사용자가 이전 사용자를 연결한다. 모두 확인하면 이전 사용자의 이름과 기록을 지운다
 
 2026-12-25 의 검사: `cargo fmt --check` 와 `cargo clippy` 통과, `cargo test` 234개 통과(trender 67개). `trender-operations.md` 의 명령과 SQL 은 문서에서 뽑아 자리표시와 컨테이너 이름만 바꾸고 합성 데이터로 끝까지 실행했다.

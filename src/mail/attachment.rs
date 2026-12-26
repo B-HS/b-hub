@@ -101,7 +101,7 @@ impl Mail {
             return;
         }
         let storage = self.storage.clone();
-        self.background.spawn(async move {
+        self.background.spawn("deletion of attachments", async move {
             for key in keys {
                 storage.delete_quietly(&key).await;
             }
@@ -116,7 +116,7 @@ impl Mail {
         );
         let (content, mime_type) = (download.content.clone(), download.mime_type.clone());
         let mail = self.clone();
-        self.background.spawn(async move {
+        self.background.spawn("copy of an attachment", async move {
             if let Err(error) = mail.storage.upload(&key, content, &mime_type).await {
                 tracing::warn!(%error, key, "the copy of an attachment could not be stored");
                 return;

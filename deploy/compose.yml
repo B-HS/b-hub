@@ -2,9 +2,11 @@ name: hub
 
 services:
     hub:
-        image: hub:latest
+        image: ${HUB_IMAGE:-hub:latest}
         container_name: hub
         restart: unless-stopped
+        # The hub gives up on what is still going on after 50 seconds (src/main.rs).
+        stop_grace_period: 60s
         # Later sources win: .env holds the values of production, database.env and environment those of the test server.
         env_file:
             - path: .env

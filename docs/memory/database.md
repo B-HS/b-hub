@@ -1,0 +1,103 @@
+# DB 의 구조와 접속
+
+작성: 2026-12-26. 표를 만들고 바꾸는 방법, 앱의 표를 더하는 규칙, 접속 풀과 시간 제한을 적는다.
+
+## 1. 마이그레이션
+
+구조는 `database/migrations` 의 파일이 정한다. `sqlx::migrate!` 가 실행 파일에 넣고, 적용한 기록은 DB 의 `hub_migration` 표에 남는다. 서버는 구조를 바꾸지 않는다. 시작할 때 자기가 아는 파일이 모두 적용됐는지만 보고, 빠진 것이 있으면 이름을 적고 끝난다. DB 에 접속하지 못하면 경고만 남기고 시작한다. DB 에만 있는 더 새로운 기록은 문제로 보지 않는다. 되돌린 옛 이미지도 떠야 하기 때문이다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `/hub migrate --check` | 적용할 파일과 먼저 정리할 것을 보인다. 아무것도 바꾸지 않는다. 정리할 것이 있으면 실패로 끝난다 |
+| `/hub migrate` | 같은 확인을 먼저 하고, 정리할 것이 없을 때만 차례로 적용한다 |
+| `/hub migrate --baseline <번호>` | 표가 이미 있는 DB 에 그 번호까지 적용한 것으로 적는다. 기록이 없는 DB 에서 한 번만 쓴다 |
+
+`DATABASE_URL` 만 있으면 된다. 표를 바꿀 권한이 있는 계정이 따로 있으면 그 주소를 이 명령에만 준다. 서버의 계정에는 `hub_migration` 을 읽는 권한이 필요하다.
+
+### 지금 있는 파일
+
+| 파일 | 내용 | 먼저 확인하는 것 |
+| --- | --- | --- |
+| `20261226000000_hub_baseline` | 원본 b-hub 가 운영에서 쓰는 구조. 표 53개 | |
+| `20261226000100_hub_comment_moderation` | `comments.moderated_at` | |
+| `20261226000200_hub_post_create_key` | `posts.create_key` 와 유일 제약 | |
+| `20261226000300_hub_tag_names` | 태그 이름의 조합 규칙과 유일 제약 | 새 규칙에서 같은 이름이 되는 태그 |
+| `20261226000400_hub_category_names` | 카테고리 이름의 조합 규칙과 유일 제약 | 새 규칙에서 같은 이름이 되는 카테고리 |
+| `20261226000500_trender_create` | trender 의 표 10개 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261226000600_hub_verification_identifier` | `verification.identifier` 를 255자와 색인으로 | 255자를 넘는 값 |
+| `20261226000700_hub_domain_switch` | 앱의 스위치 `domain_switch`. 다섯 앱을 모두 `off` 로 넣는다 | |
+| `20261226000800_hub_request_service` | `api_request_log.service` 와 색인 | |
+
+기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
+
+### 파일을 더하는 규칙
+
+1. 이름은 `<YYYYMMDDHHMMSS>_<앱>_<하는 일>.sql` 이다. 번호는 파일을 만든 UTC 시각이다. 앱은 `hub`, `trender`, `luck`, `lazy`, `iidx`, `trip`, `rbms` 가운데 하나다. 앱을 더하면 `src/migration.rs` 의 시험에 있는 목록에도 더한다.
+2. 번호 순서로 적용한다. 앞 번호가 나중에 합쳐져도 빠진 것은 적용된다. 그래서 앱의 파일은 다른 앱의 파일에 기대지 않는다.
+3. 앱의 표를 처음 만드는 파일은 앱마다 하나이고 이름은 `..._<앱>_create.sql` 이다. 표의 이름은 `<앱>_` 로 시작한다. 다른 앱과 hub 의 표를 가리키는 외래 키를 만들지 않는다. trender 만 hub 의 사용자를 쓴다. 글자로 견주는 키에는 정렬 규칙을 적는다.
+4. 그 뒤의 변경은 파일 하나에 문장 하나다. MySQL 은 구조 변경을 되돌리지 못해서, 문장이 둘이면 앞의 것만 남을 수 있다. 같은 표의 변경은 `ALTER TABLE` 하나에 모은다.
+5. 직전 이미지에서도 돌아가는 변경만 한다. 배포할 때 옛 서버가 도는 동안 적용하고, 되돌려도 구조는 되돌리지 않는다. 열은 먼저 더하고, 쓰지 않게 된 열은 다음 배포에서 지운다.
+6. 적용한 파일은 고치거나 지우지 않는다. 내용이 달라지면 `/hub migrate` 가 거절한다.
+7. 자료를 먼저 정리해야 하는 변경은 `database/checks` 에 같은 이름의 파일을 둔다. `SELECT` 하나이고, 문제 하나마다 설명 한 줄을 글자 열 하나로 돌려준다. `/hub migrate` 가 적용하기 전에 실행한다. 새 표의 이름이 이미 쓰이고 있는지는 따로 적지 않아도 확인한다.
+
+이름, 번호, 표의 접두사, 문장 수는 `cargo test` 가 확인한다.
+
+### 로컬과 CI
+
+`compose.yml` 의 MySQL 은 처음 뜰 때 `database/migrations` 의 파일을 이름 순서로 실행해 `hub_schema` 를 만든다. `sqlx::query!` 를 컴파일할 때 이 DB 와 대조한다. 파일을 더했으면 다시 만든다.
+
+```bash
+docker compose up -d --wait --force-recreate mysql
+```
+
+포트는 `HUB_MYSQL_PORT` 로 바꾼다. 함께 작업할 때는 저마다 다른 포트와 `docker compose -p <이름>` 을 쓰고 셸의 `DATABASE_URL` 로 자기 DB 를 가리킨다. 이 값이 `.cargo/config.toml` 보다 우선한다.
+
+DB 를 쓰는 `cargo test` 와 `tools/compare` 는 `/hub migrate` 와 같은 코드로 표를 만든다. `tools/compare` 는 빌드한 실행 파일을 부르므로 파일을 더한 뒤 `cargo build` 를 먼저 한다. `hub_schema` 에는 `hub_migration` 이 없으므로 서버를 직접 띄울 때는 다른 DB 를 만들어 `migrate` 를 실행한다.
+
+### 이미 표가 있는 DB
+
+1. 백업한다.
+2. 구조가 기준과 같은지 본다. 로컬 MySQL 에 빈 DB 를 만들어 기준 파일만 넣고, 두 쪽에서 `mysql --default-character-set=utf8mb4` 로 `database/structure.sql` 을 실행해 `diff` 한다. 기본값 앞의 `_utf8mb4` 와 `_latin1` 은 표를 만든 접속의 문자 집합일 뿐이고 동작은 같다. 메일 검색에 쓰는 `ft_mail_messages_subject_body` 색인이 있는지도 여기서 드러난다. 다른 것이 있으면 이유를 알기 전에는 다음으로 가지 않는다.
+3. 기준을 적는다. 기록 표와 한 줄만 생긴다. 이 명령은 표의 이름만 확인하므로 2번을 건너뛰지 않는다.
+
+    ```bash
+    /hub migrate --baseline 20261226000000
+    ```
+
+4. `/hub migrate --check` 로 정리할 것을 찾아 정리한다. 이름이 겹친 태그와 카테고리는 남길 항목을 정해 합친다. 태그는 `post_tags.tagId` 와 `post_drafts.tag_ids` 를, 카테고리는 `posts.categoryId` 와 `post_drafts.category_id` 를 남길 id 로 바꾼 뒤 나머지를 지운다.
+5. `/hub migrate` 를 실행한다.
+
+### 실패했을 때
+
+구조를 바꾸는 문장은 표를 쓰는 요청이 끝나기를 30초까지 기다린다. 넘으면 실패한다. 실패한 파일은 `hub_migration` 에 `success = 0` 으로 남고, 이 행이 있으면 다음 실행을 거절한다.
+
+1. 문장이 하나인 파일은 전부 적용되거나 하나도 적용되지 않는다. `SHOW CREATE TABLE` 로 확인한다. 표를 처음 만드는 파일은 그 파일이 만든 표를 모두 지운다. 자료가 들어간 표는 지우지 않는다.
+2. `DELETE FROM hub_migration WHERE version = <번호> AND success = 0` 으로 기록을 지운다.
+3. 원인을 고치고 다시 실행한다.
+
+## 2. 접속 풀
+
+풀을 나눠 한 앱의 느린 조회가 다른 앱과 로그인을 막지 않게 한다. `src/database.rs` 에 있다.
+
+| 풀 | 쓰는 곳 | 접속 | 조회 제한 | 접속을 기다리는 시간 |
+| --- | --- | ---: | ---: | ---: |
+| `AppState::database` | hub 의 모든 기능, 로그인, 기록 | 12 | 10초 | 5초 |
+| `app_databases.rbms` | rbms | 6 | 4초 | 3초 |
+| `app_databases.trip` | trip | 5 | 5초 | 3초 |
+| `app_databases.iidx` | iidx | 4 | 5초 | 3초 |
+| `app_databases.small` | lazy, luck | 2 | 5초 | 3초 |
+| `app_databases.jobs` | 정기 작업 | 3 | 120초 | 30초 |
+
+- **합이 32개인 이유.** 같은 MySQL 에 시험 hub 가 함께 붙어도 64개다. 접속 상한을 기본값(151)보다 낮춘 MySQL 에서도 다른 앱, 백업, 사람이 쓸 자리가 남게 했다. 접속은 쓸 때 열리고 10분 동안 쓰지 않으면 닫히므로 평소에는 이보다 적다. 가벼운 조회를 한 접속은 MySQL 의 메모리를 약 0.1MB 썼다(로컬 9.7.4 에서 32개로 잰 값). 앱을 옮긴 뒤 부하 시험으로 다시 정한다. 풀을 늘릴 때는 합을 함께 본다.
+- **rbms 의 조회 제한이 4초인 이유.** 게임이 5초에 끊고 다시 보낸다. 그 전에 끝나야 재시도가 접속을 쌓지 않는다.
+- 앱의 핸들러는 `State<MySqlPool>` 을 쓰지 않는다. hub 의 풀을 받는다. 앱의 구조체는 `Services` 로 자기 풀을 받는다(`docs/memory/apps.md`).
+- 지금의 정기 작업 주소는 아직 hub 의 풀을 쓴다. 정기 작업을 한곳에 모을 때 `jobs` 로 옮긴다.
+
+### 시간 제한
+
+접속할 때 `max_execution_time` 과 `innodb_lock_wait_timeout` 을 정한다.
+
+- 조회 제한은 읽기만 하는 `SELECT` 에 걸린다. 손님이 떠나 버린 조회도 이때 끝나 접속이 돌아온다. 제한이 없으면 조회가 끝날 때까지 접속을 쓸 수 없다. 넘으면 오류 3024 이고 응답은 500 이다.
+- 쓰기와 `SELECT … FOR UPDATE` 는 잠금을 5초까지 기다린다(MySQL 의 기본값은 50초). 넘으면 오류 1205 다.
+- 여러 문장으로 된 쓰기는 `error::retry_locked` 로 감싼다. 교착(1213)은 모두 다섯 번, 잠금 대기(1205)는 모두 두 번까지 해 본다. 잠금 대기는 한 번에 5초씩 접속을 잡으므로 적게 한다. 1205 는 마지막 문장만 되돌리므로 감싸는 함수 안에서 트랜잭션을 시작해야 한다. 외부 요청은 이 함수 안에 넣지 않는다.
+- 접속을 잡은 채 외부 요청이나 무거운 계산을 기다리지 않는다.
