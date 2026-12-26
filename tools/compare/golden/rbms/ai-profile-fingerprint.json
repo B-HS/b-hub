@@ -1,0 +1,12 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/service/domain/ai/weakness-profile.service.ts"},
+    "cases": [
+        {"input":{"now":1793804400000,"plays":{"analyses":12,"latestComputedAt":1793804399000,"latestPlayedAt":1793804398000,"trainingCharts":0}},"output":{"since":1785974400000,"fingerprint":"e7a1e2ed39a3508d7fa487365e61505cbf76fee4367b345f89587773b3531160"}},
+        {"input":{"now":1793804400000,"plays":{"analyses":12,"latestComputedAt":1793804399000,"latestPlayedAt":1793804398000,"trainingCharts":1}},"output":{"since":1785974400000,"fingerprint":"96ffed4a0563fe505e657b42e653e4a5879343453d4654097f32ac4f6cb92549"}},
+        {"input":{"now":1793890800000,"plays":{"analyses":12,"latestComputedAt":1793804399000,"latestPlayedAt":1793804398000,"trainingCharts":0}},"output":{"since":1786060800000,"fingerprint":"08e39feee2655092827bd4e3c7eff839d3e13b7158445c2f1bf1d91bb48f4365"}},
+        {"input":{"now":1793804400000,"plays":{"analyses":0,"latestComputedAt":null,"latestPlayedAt":null,"trainingCharts":0}},"output":{"since":1785974400000,"fingerprint":"3aaaf24e2d08a27684ab0d176303f636fb7601d720b8ad8a49c1f65d630ec4fc"}},
+        {"input":{"now":1843171199999,"plays":{"analyses":12,"latestComputedAt":1793804399000,"latestPlayedAt":1793804398000,"trainingCharts":0}},"output":{"since":1835308800000,"fingerprint":"b0af207378a6a4d76c8b98d327e9a3f074abd490765a0ae85fb5fd5b07896bb1"}},
+        {"input":{"now":1843171200000,"plays":{"analyses":12,"latestComputedAt":1793804399000,"latestPlayedAt":1793804398000,"trainingCharts":0}},"output":{"since":1835395200000,"fingerprint":"2faba71a9d8854f92b90da33b5b0bf93874bcaefc064006f89a8533f07011c27"}},
+        {"input":{"now":1798761600000,"plays":{"analyses":12,"latestComputedAt":1793804399000,"latestPlayedAt":1793804398000,"trainingCharts":0}},"output":{"since":1790985600000,"fingerprint":"b7caf004285264d2408f72b8a2dc28b5380b5310fa338761b99de4c5d4d2b40a"}}
+    ]
+}

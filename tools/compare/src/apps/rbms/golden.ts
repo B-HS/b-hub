@@ -1,6 +1,7 @@
 import { defineGolden } from '../../golden/types'
 import { RBMS_ACCOUNT_GOLDEN } from './account-golden'
 import { RBMS_AI_GOLDEN } from './ai-golden'
+import { RBMS_AI_SHARED_GOLDEN } from './ai-shared-golden'
 import { RBMS_ANALYSIS_GOLDEN } from './analysis-golden'
 import { RBMS_BROWSE_GOLDEN } from './browse-golden'
 import { RBMS_COURSE_GOLDEN } from './course-golden'
@@ -42,6 +43,7 @@ export const RBMS_GOLDEN = [
     ...RBMS_RATING_GOLDEN,
     ...RBMS_COURSE_GOLDEN,
     ...RBMS_AI_GOLDEN,
+    ...RBMS_AI_SHARED_GOLDEN,
     ...RBMS_TRAINING_GOLDEN,
     ...RBMS_ANALYSIS_GOLDEN,
     ...RBMS_FOLDER_GOLDEN,
