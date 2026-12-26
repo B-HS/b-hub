@@ -248,7 +248,7 @@ async fn signs_in_with_the_hub() {
 
     let capabilities = site.get(Person::Nobody, "/capabilities").await.data();
     let expected = json!({
-        "uploads": false, "storageBaseUrl": null, "termsVersion": TERMS_VERSION, "privacyVersion": PRIVACY_VERSION,
+        "uploads": false, "ai": false, "storageBaseUrl": null, "termsVersion": TERMS_VERSION, "privacyVersion": PRIVACY_VERSION,
     });
     assert_eq!(capabilities, expected);
     site.stop().await;
