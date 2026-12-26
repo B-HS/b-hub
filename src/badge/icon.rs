@@ -1,7 +1,7 @@
 use std::{io::Cursor, time::Duration};
 
 use axum::body::Bytes;
-use image::{ImageFormat, ImageReader};
+use image::ImageFormat;
 use reqwest::header::{LOCATION, USER_AGENT};
 use takumi::prelude::{Error, Fonts, ImageData, ImageSource, ImageSourceInput, Node};
 use tokio::time::timeout;
@@ -17,7 +17,7 @@ use super::{
 use crate::{
     assets, outbound,
     painter::{self, Turn},
-    public_host,
+    picture, public_host,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(8);
@@ -50,8 +50,8 @@ fn local_icon(name: &str) -> Option<Bytes> {
 
 /// Reads the width and height of a picture, unless it is an SVG or in a format that is not supported.
 fn size(file: &[u8]) -> Option<(u32, u32)> {
-    let format = image::guess_format(file).ok().filter(|format| FORMATS.contains(format))?;
-    ImageReader::with_format(Cursor::new(file), format).into_dimensions().ok()
+    image::guess_format(file).ok().filter(|format| FORMATS.contains(format))?;
+    picture::size(file)
 }
 
 /// Decides next to which pictures a file is opened, and refuses those that take too much memory.
@@ -88,6 +88,7 @@ fn drawable(file: Bytes) -> Option<Bytes> {
 
 /// Opens a file from another server to find out whether it can be drawn.
 async fn checked(file: Bytes) -> Option<Bytes> {
+    let file = picture::without_extras(file)?;
     painter::in_turn(turn(&file)?, || drawable(file)).await.ok().flatten()
 }
 
@@ -247,6 +248,14 @@ pub mod tests {
             assert_eq!(checked(png).await.is_some(), expected.is_some(), "{width} {height}");
         }
         assert_eq!(turn(b"<svg/>"), Some(Turn::Unsure));
+    }
+
+    #[tokio::test]
+    async fn opens_only_what_is_drawn() {
+        let png = encoded(ImageFormat::Png, 32, 32);
+        assert_eq!(checked(picture::tests::with_extras(&png).into()).await, Some(png));
+        assert!(checked(picture::tests::with_large_frame(100, 100).into()).await.is_some());
+        assert!(checked(picture::tests::with_large_frame(2_000, 1_000).into()).await.is_none());
     }
 
     #[test]
