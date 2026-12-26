@@ -58,16 +58,30 @@ impl From<Busy> for SyncError {
     }
 }
 
+fn is_from_today(source: &CatalogSource) -> bool {
+    let day = |instant: Timestamp| instant.utc().date_naive();
+    source.fetched_at.map(day) == Some(day(Timestamp::now()))
+}
+
 impl Iidx {
     /// Fetches the tables unless that was done today already, in UTC.
     #[allow(dead_code, reason = "the scheduled job is not written yet")]
     pub async fn sync_catalog_daily(&self) -> SyncResult {
         let source = read_source(&self.services.database).await.map_err(|error| Arc::new(error.into()))?;
-        let day = |instant: Timestamp| instant.utc().date_naive();
-        if source.fetched_at.map(day) == Some(day(Timestamp::now())) {
+        if is_from_today(&source) {
             return Ok(source);
         }
         self.sync_catalog().await
+    }
+
+    /// Tells what [`Self::sync_catalog_daily`] would do now, without storing anything.
+    #[allow(dead_code, reason = "the scheduled job is not written yet")]
+    pub async fn preview_catalog_daily(&self) -> Result<CatalogSource, SyncError> {
+        let source = read_source(&self.services.database).await?;
+        if is_from_today(&source) {
+            return Ok(source);
+        }
+        Ok(self.fetch_catalog().await?.source)
     }
 
     /// Fetches the tables and replaces the catalog. The previous one stays if anything goes wrong. It goes on without whoever asked.
@@ -98,6 +112,12 @@ impl Iidx {
         if !retry_locked(|| self.claim_sync(Timestamp::now())).await? {
             return Err(SyncError::Cooldown);
         }
+        let catalog = self.fetch_catalog().await?;
+        retry_locked(|| self.store_catalog(&catalog)).await?;
+        Ok(catalog.source)
+    }
+
+    async fn fetch_catalog(&self) -> Result<Catalog, SyncError> {
         let (normal, hard, intro) = try_join!(
             self.fetch_sheet(NORMAL_SHEET),
             self.fetch_sheet(HARD_SHEET),
@@ -105,9 +125,7 @@ impl Iidx {
         )?;
         let fetched_at = Timestamp::now();
         let read = move || parse(&normal, &hard, &intro, fetched_at);
-        let catalog = heavy::run(Domain::Iidx, Lane::Shared, read).await??;
-        retry_locked(|| self.store_catalog(&catalog)).await?;
-        Ok(catalog.source)
+        Ok(heavy::run(Domain::Iidx, Lane::Shared, read).await??)
     }
 
     /// Notes the attempt, unless the last one was only just made.
@@ -205,6 +223,7 @@ mod tests {
     use super::*;
     use crate::{
         golden,
+        iidx::testing::{ADMIN, IidxServer, OWNER, Request},
         outbound::Outbound,
         testing::{Actor, TestServer},
     };
@@ -311,7 +330,11 @@ mod tests {
             .take();
         expected["source"]["fetchedAt"] = json!(synced.fetched_at);
         let charts = expected["charts"].as_array_mut().unwrap();
-        charts.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
+        let place = |chart: &Value| {
+            let difficulty = ["H", "A", "L"].iter().position(|difficulty| chart["difficulty"] == *difficulty);
+            (difficulty, chart["id"].as_str().map(str::to_owned))
+        };
+        charts.sort_by_key(place);
         assert_eq!(first.to_string(), expected.to_string());
         assert_eq!(json!(synced), first["source"]);
         let generation =
@@ -380,6 +403,65 @@ mod tests {
             // Attempts that failed count as well.
             assert!(matches!(&*iidx.sync_catalog().await.unwrap_err(), SyncError::Cooldown));
         }
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn previews_what_the_daily_job_would_do() {
+        let (server, iidx, google) = start("iidx_catalog_preview").await;
+        assert_eq!(iidx.preview_catalog_daily().await.unwrap().chart_count, 666);
+        assert_eq!(google.asked(), 3);
+        // Nothing was stored, and the next attempt does not have to wait.
+        assert_eq!(read(&server, "/api/iidx/catalog/state").await, json!({ "generation": "0:empty" }));
+        let synced = iidx.sync_catalog_daily().await.unwrap();
+        assert_eq!(google.asked(), 3);
+        assert_eq!(iidx.preview_catalog_daily().await.unwrap(), synced);
+        assert_eq!(google.asked(), 0);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn only_administrators_ask_for_new_tables() {
+        let google = Google::default();
+        let server = IidxServer::start_beside("iidx_catalog_admin", google.clone().start().await).await;
+        let (page, admin_page) = (server.sign_in(OWNER).await, server.sign_in(ADMIN).await);
+        let request = || Request::post("/catalog/sync").on_page();
+        for (request, expected) in [
+            (
+                request().header("origin", "https://evil.example.test").session("hub-admin"),
+                (403, "ORIGIN_NOT_ALLOWED"),
+            ),
+            (Request::post("/catalog/sync").session("hub-admin"), (403, "ORIGIN_NOT_ALLOWED")),
+            (request(), (401, "AUTH_REQUIRED")),
+            (request().header("cookie", "__Host-rbms.session=hub-admin"), (401, "AUTH_REQUIRED")),
+            (request().session(&page), (403, "ADMIN_REQUIRED")),
+            (request().session(&admin_page), (403, "ADMIN_REQUIRED")),
+            (request().session("hub-owner"), (403, "ADMIN_REQUIRED")),
+            (request().session("hub-looking"), (403, "IMPERSONATING")),
+            (request().session("hub-admin").header("x-viewer-id", OWNER), (409, "VIEWER_CHANGED")),
+            // The daily job asked for this. It is no address any more.
+            (Request::get("/catalog/sync").session("hub-admin"), (405, "METHOD_NOT_ALLOWED")),
+        ] {
+            let answer = server.send(&request).await;
+            assert_eq!((answer.status, answer.code()), expected, "{request:?}");
+        }
+        assert_eq!(google.asked(), 0);
+
+        let request = request().session("hub-admin").header("x-viewer-id", ADMIN);
+        let answer = server.send(&request).await;
+        let catalog = server.send(&Request::get("/catalog")).await;
+        assert_eq!(
+            (answer.status, &answer.body["data"]),
+            (200, &json!({ "source": catalog.body["data"]["source"] }))
+        );
+        assert_eq!(answer.body["data"]["source"]["chartCount"], 666);
+        let answer = server.send(&request).await;
+        assert_eq!((answer.status, answer.code()), (429, "SYNC_COOLDOWN"));
+        *google.mood.lock().unwrap() = Mood::Broken;
+        end_cooldown(&server.server).await;
+        let answer = server.send(&request).await;
+        assert_eq!((answer.status, answer.code()), (503, "SYNC_FAILED"));
+        assert_eq!(answer.body["error"]["message"], "곡 목록 동기화를 완료하지 못했습니다.");
         server.stop().await;
     }
 

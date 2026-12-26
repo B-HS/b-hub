@@ -1,0 +1,23 @@
+{
+    "origin": {"revision":"df64040","file":"src/entities/iidx-rank/preferences/preferences.dto.ts"},
+    "cases": [
+        {"input":{"versionDisplay":"title","logoOpacity":55},"output":true},
+        {"input":{"versionDisplay":"logo","logoOpacity":55},"output":true},
+        {"input":{"versionDisplay":"title","logoOpacity":55},"output":true},
+        {"input":{"versionDisplay":"Logo","logoOpacity":55},"output":false},
+        {"input":{"versionDisplay":"","logoOpacity":55},"output":false},
+        {"input":{"versionDisplay":null,"logoOpacity":55},"output":false},
+        {"input":{"logoOpacity":55},"output":false},
+        {"input":{"versionDisplay":"title","logoOpacity":0},"output":true},
+        {"input":{"versionDisplay":"title","logoOpacity":100},"output":true},
+        {"input":{"versionDisplay":"title","logoOpacity":-1},"output":false},
+        {"input":{"versionDisplay":"title","logoOpacity":101},"output":false},
+        {"input":{"versionDisplay":"title","logoOpacity":256},"output":false},
+        {"input":{"versionDisplay":"title","logoOpacity":0.5},"output":false},
+        {"input":{"versionDisplay":"title","logoOpacity":1e+21},"output":false},
+        {"input":{"versionDisplay":"title","logoOpacity":"55"},"output":false},
+        {"input":{"versionDisplay":"title","logoOpacity":null},"output":false},
+        {"input":{"versionDisplay":"title"},"output":false},
+        {"input":{"versionDisplay":"title","logoOpacity":55,"userId":"3f2b8c1e-5a47-4d9e-9b3a-1c2d3e4f5a6b"},"output":false}
+    ]
+}
