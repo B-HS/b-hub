@@ -16,6 +16,8 @@ pub struct TripConfig {
     pub pictures: Option<Box<PictureStorageConfig>>,
     /// Whether pictures that nothing shows are deleted. Deleted files never come back, so this has to be asked for.
     pub deletes_pictures: bool,
+    /// Encrypts the keys that users have for AI services. While it is unusable, only the AI is off.
+    pub encryption_key: Option<String>,
 }
 
 impl TripConfig {
@@ -24,6 +26,7 @@ impl TripConfig {
             public_url: optional("TRIP_PUBLIC_URL")?,
             pictures: pictures()?,
             deletes_pictures: optional("TRIP_DELETE_PICTURES")?.unwrap_or(false),
+            encryption_key: optional("TRIP_APP_ENCRYPTION_KEY")?,
         })
     }
 }

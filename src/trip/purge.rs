@@ -65,7 +65,6 @@ impl Trip {
 
     /// Deletes old pictures that nothing shows, a limited number at a time. This is for the scheduler. It is only a preview when the settings
     /// do not allow to delete anything.
-    #[allow(dead_code, reason = "the scheduled jobs are not part of this branch yet")]
     pub async fn purge_pictures(&self) -> Result<Purged> {
         if !self.deletes_pictures {
             return self.preview_picture_purge().await;
@@ -88,7 +87,6 @@ impl Trip {
     }
 
     /// Lists all pictures that [`Self::purge_pictures`] would delete if it ran again and again. This needs no storage and changes nothing.
-    #[allow(dead_code, reason = "the scheduled jobs are not part of this branch yet")]
     pub async fn preview_picture_purge(&self) -> Result<Purged> {
         let deleted = find_unused(&self.jobs, None).await?;
         Ok(Purged {

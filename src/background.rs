@@ -96,9 +96,18 @@ impl Background {
         self.running.counts().clone()
     }
 
+    /// Says that the server is about to end. What takes long should not begin anymore.
+    pub fn close(&self) {
+        self.tasks.close();
+    }
+
+    pub fn is_closing(&self) -> bool {
+        self.tasks.is_closed()
+    }
+
     /// Waits until everything that was started has finished, but no longer than this. What is left is named in the log.
     pub async fn finish(&self, limit: Duration) {
-        self.tasks.close();
+        self.close();
         if timeout(limit, self.tasks.wait()).await.is_err() {
             tracing::warn!(running = ?self.running(), "background work was cut off");
         }
@@ -119,6 +128,19 @@ mod tests {
         background.spawn("ends", async {});
         background.spawn("panics", async { panic!("on purpose") });
         assert_eq!(background.running(), BTreeMap::from([("ends", 1), ("panics", 1)]));
+        background.finish(LONG).await;
+        assert!(background.running().is_empty());
+    }
+
+    #[tokio::test]
+    async fn finishes_what_was_started_before_and_after_it_closed() {
+        let background = Background::default();
+        assert!(!background.is_closing());
+        let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+        background.spawn("before", async { finished.await.unwrap() });
+        background.close();
+        assert!(background.is_closing());
+        background.spawn("after", async { finish.send(()).unwrap() });
         background.finish(LONG).await;
         assert!(background.running().is_empty());
     }

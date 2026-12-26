@@ -1,4 +1,5 @@
 mod access;
+mod ai;
 mod block;
 mod board;
 mod change;
@@ -8,6 +9,7 @@ mod config;
 mod content;
 mod day;
 mod detail;
+mod developer_api;
 mod error;
 mod explore;
 mod home;
@@ -44,6 +46,9 @@ use tokio::sync::Mutex;
 use crate::{services::Services, time::Timestamp};
 
 pub use access::Level;
+pub use ai::{Applied, Conversation, Decided, Decision, KeyStatus, Model, NewJob, NewKey, Provider, QueuedJob, RetriedJob};
+#[cfg(test)]
+pub use ai::{JobOutcome, testing::StandIn};
 pub use board::{Board, ListedBoard};
 pub use change::{Change, Saved};
 pub use comment::{Comment, CommentId, DeletedComment, NewComment};
@@ -51,6 +56,9 @@ pub use config::TripConfig;
 pub use content::EditedDay;
 pub use day::SavedDay;
 pub use detail::TripDetail;
+pub use developer_api::{
+    Action, ApiToken, Authorized, Conditions, DOCUMENT, IssuedToken, Mutation, NewToken, Rate, Scope, etag, fingerprint,
+};
 pub use error::{Result, TripError, answer};
 pub use explore::{Among, CardPage, Sort};
 pub use home::{Home, Sitemap};
@@ -72,6 +80,7 @@ pub use template::Template;
 pub use user_state::UserState;
 pub use welcome::{PRIVACY_VERSION, TERMS_VERSION, Welcomed};
 
+use ai::Assistant;
 use picture::PictureStorage;
 
 #[derive(Clone)]
@@ -85,6 +94,7 @@ pub struct Trip {
     jobs: MySqlPool,
     /// Held while a picture is deleted, which keeps a connection until the storage answers. So that is one connection at most.
     deleting: Arc<Mutex<()>>,
+    assistant: Arc<Assistant>,
 }
 
 impl Trip {
@@ -98,6 +108,7 @@ impl Trip {
             deletes_pictures: config.deletes_pictures,
             jobs,
             deleting: Arc::default(),
+            assistant: Assistant::new(config.encryption_key.as_deref()),
         }
     }
 

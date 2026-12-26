@@ -23,6 +23,8 @@ services:
             R2_END_POINT: ''
             # With the bucket of production, the purge would delete pictures that are in use there.
             TRIP_R2_ACCOUNT_ID: ''
+            # With the key of production, copied questions would be asked at the cost of their users.
+            TRIP_APP_ENCRYPTION_KEY: ''
             UPLOAD_SERVER_URL: ''
             UPSTREAM_ORIGIN: ''
             IIDX_R2_URL: ''

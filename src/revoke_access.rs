@@ -5,7 +5,7 @@ use sqlx::{Connection, MySqlConnection, query, query_scalar};
 /// Everything that keeps somebody signed in, with its name for the operator. Those at the sites come first, because the sessions of
 /// the hub would take them along uncounted. An application adds here what it gives out itself. One with accounts also ends the
 /// sessions of those that the user has linked and empties their passwords.
-const GRANTS: [(&str, &str); 8] = [
+const GRANTS: [(&str, &str); 9] = [
     // The password goes first, so that nobody signs in with it while the rest is being ended.
     (
         "게임 계정의 비밀번호",
@@ -29,6 +29,10 @@ const GRANTS: [(&str, &str); 8] = [
         "iidx 비밀번호로 들어온 로그인",
         "DELETE site_session FROM site_session JOIN iidx_account ON iidx_account.id = site_session.account_id
          WHERE site_session.site = 'iidx' AND iidx_account.user_id = ?",
+    ),
+    (
+        "여행의 API 토큰",
+        "UPDATE trip_developer_api_token SET revoked_at = CURRENT_TIMESTAMP(3) WHERE user_id = ? AND revoked_at IS NULL",
     ),
     ("사이트의 로그인", "DELETE FROM site_session WHERE user_id = ?"),
     ("hub 의 로그인", "DELETE FROM session WHERE user_id = ?"),
@@ -147,6 +151,27 @@ mod tests {
              UNION ALL SELECT token_hash FROM site_session WHERE account_id IS NOT NULL ORDER BY 1";
         let working: Vec<String> = query_scalar(working).fetch_all(&server.database).await.unwrap();
         assert_eq!(working, ["elsewhere", "other", "other", "other"]);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn ends_what_programs_did_with_trips() {
+        let server = TestServer::start("revoke_trip_token").await;
+        let tokens = "
+            INSERT INTO trip_profile (user_id, name) VALUES ('compare-user-normal', ''), ('compare-user-admin', '');
+            INSERT INTO trip_developer_api_token (id, user_id, token_hash, token_prefix, token_last4, label, scopes, revoked_at) VALUES
+                ('working', 'compare-user-normal', 'a', '', '', '', '[]', NULL),
+                ('revoked', 'compare-user-normal', 'b', '', '', '', '[]', '2026-01-01'),
+                ('other', 'compare-user-admin', 'c', '', '', '', '[]', NULL);";
+        raw_sql(tokens).execute(&server.database).await.unwrap();
+        let mut output = Vec::new();
+        revoke_access(server.database_url.as_str(), "compare-user-normal", &mut output)
+            .await
+            .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("여행의 API 토큰 1개를 끊었습니다."), "{output}");
+        let working = query_scalar!("SELECT id FROM trip_developer_api_token WHERE revoked_at IS NULL");
+        assert_eq!(working.fetch_all(&server.database).await.unwrap(), ["other"]);
         server.stop().await;
     }
 }

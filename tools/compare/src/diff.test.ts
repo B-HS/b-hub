@@ -65,6 +65,15 @@ describe('실패 응답 비교', () => {
         expect(findFields(envelope, createResponse({ status: 404, body: '{"error":{"code":"OTHER","message":"없음"}}' }))).toEqual(['error.code'])
     })
 
+    test('입력 오류의 문구는 원본이 문구의 이름을 줄 때만 비교한다', () => {
+        const refuse = (message: string, code = 'VALIDATION_ERROR') =>
+            createResponse({ status: 400, body: JSON.stringify({ success: false, error: { code, message } }) })
+        expect(findFields(refuse('error.idempotencyKeyConflict'), refuse('error.confirmationRequired'))).toEqual(['error.message'])
+        expect(findFields(refuse('error.invalidPagination'), refuse('error.invalidPagination'))).toEqual([])
+        expect(findFields(refuse('Invalid input: expected string'), refuse('error.invalidInput'))).toEqual([])
+        expect(findFields(refuse('Invalid input: expected string'), refuse('error.invalidInput', 'OTHER'))).toEqual(['error.code'])
+    })
+
     test('원본이 봉투가 아니면 Rust 가 봉투를 쓰는지만 본다', () => {
         const plainText = createResponse({ status: 404, headers: [['content-type', 'text/plain']], body: '404 Not Found' })
         expect(findFields(plainText, envelope)).toEqual([])

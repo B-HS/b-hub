@@ -14,6 +14,10 @@ HUB_FOLDER=/path/to/hub
 30 5 * * * bash "$HUB_FOLDER/run-job.sh" auth/purge-expired 2>&1 | logger -t hub-job
 # Draws are on Saturdays at 11:35 UTC. The result is not there at once, so this asks a few times.
 10,40 13-16 * * 6 bash "$HUB_FOLDER/run-job.sh" luck/fill-draws 2>&1 | logger -t hub-job
+0 18 * * * bash "$HUB_FOLDER/run-job.sh" iidx/sync-catalog 2>&1 | logger -t hub-job
+* * * * * bash "$HUB_FOLDER/run-job.sh" trip/run-ai-jobs 2>&1 | logger -t hub-job
+10 5 * * * bash "$HUB_FOLDER/run-job.sh" trip/purge-keys 2>&1 | logger -t hub-job
+15 5 * * * bash "$HUB_FOLDER/run-job.sh" trip/purge-pictures 2>&1 | logger -t hub-job
 # Notices jobs that did not succeed, so it comes last.
 40 5 * * * bash "$HUB_FOLDER/run-job.sh" api/review-jobs 2>&1 | logger -t hub-job
 

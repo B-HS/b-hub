@@ -51,9 +51,15 @@ pub enum AppError {
     #[error("허용되지 않는 메서드입니다")]
     #[strum(props(status = 405))]
     MethodNotAllowed,
+    #[error("그사이 다른 곳에서 내용이 바뀌었습니다")]
+    #[strum(props(status = 412))]
+    PreconditionFailed,
     #[error("요청 본문이 허용 크기를 초과했습니다")]
     #[strum(props(status = 413))]
     PayloadTooLarge,
+    #[error("바꾸려는 내용의 ETag 를 If-Match 로 보내야 합니다")]
+    #[strum(props(status = 428))]
+    PreconditionRequired,
     #[error("요청 한도를 초과했습니다")]
     #[strum(props(status = 429))]
     RateLimitExceeded,

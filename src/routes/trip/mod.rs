@@ -1,11 +1,14 @@
+mod ai;
 mod capabilities;
 mod community;
+mod developer_api;
 mod me;
 mod profile;
 mod report;
 mod request;
 #[cfg(test)]
 mod tests;
+mod tokens;
 mod trips;
 mod upload;
 mod user_state;
@@ -17,19 +20,45 @@ use axum::{
     routing::{delete, get, patch, post, put},
 };
 
+use chrono::TimeDelta;
+use futures_util::FutureExt;
+
 use super::site_auth;
 use crate::{
     AppState,
+    domain::Domain,
     error::AppError,
-    jobs::Job,
-    trip::{Change, Trip, answer},
+    jobs::{DAILY, Job, to_result},
+    trip::{Change, Trip, answer, count_expired_keys, remove_expired_keys},
 };
 
 /// Whether every address is there. Until then the application cannot be switched on, because clients take a missing one for an answer.
 pub const IS_COMPLETE: bool = true;
 
 /// Work that is started at certain times.
-pub const JOBS: [Job; 0] = [];
+pub const JOBS: [Job; 3] = [
+    Job {
+        domain: Domain::Trip,
+        name: "run-ai-jobs",
+        overdue_after: Some(TimeDelta::hours(1)),
+        run: |state| async move { to_result(state.apps.trip.run_waiting_ai_jobs().await?) }.boxed(),
+        preview: |state| async move { to_result(state.apps.trip.count_waiting_ai_jobs().await?) }.boxed(),
+    },
+    Job {
+        domain: Domain::Trip,
+        name: "purge-keys",
+        overdue_after: DAILY,
+        run: |state| async move { to_result(remove_expired_keys(&state.app_databases.jobs).await?) }.boxed(),
+        preview: |state| async move { to_result(count_expired_keys(&state.app_databases.jobs).await?) }.boxed(),
+    },
+    Job {
+        domain: Domain::Trip,
+        name: "purge-pictures",
+        overdue_after: DAILY,
+        run: |state| async move { to_result(state.apps.trip.purge_pictures().await?) }.boxed(),
+        preview: |state| async move { to_result(state.apps.trip.preview_picture_purge().await?) }.boxed(),
+    },
+];
 
 pub fn router(_state: &AppState) -> Router<AppState> {
     Router::new()
@@ -106,6 +135,18 @@ pub fn router(_state: &AppState) -> Router<AppState> {
         .route("/trips/{id}/days/{day_id}/memo", put(user_state::save_memo))
         .route("/shared/{slug}", get(trips::shared))
         .route("/explore", get(trips::explore))
+        .route("/ai/keys", get(ai::keys))
+        .route("/ai/keys/{provider}", put(ai::save_key).delete(ai::remove_key))
+        .route("/ai/models", get(ai::models))
+        .route("/ai/conversations/{id}", get(ai::conversation))
+        .route("/ai/jobs", post(ai::create_job))
+        .route("/ai/jobs/{id}/retry", post(ai::retry_job))
+        .route("/ai/proposals/{id}/decision", post(ai::decide_proposal))
+        .route("/ai/proposals/{id}/apply", post(ai::apply_proposal))
+        .route("/developer-tokens", get(tokens::list).post(tokens::create))
+        .route("/developer-tokens/{id}", delete(tokens::revoke))
         .fallback(async || answer(AppError::NotFound))
         .method_not_allowed_fallback(async || answer(AppError::MethodNotAllowed))
+        // Programs prove who they are with a token, which no browser sends on its own.
+        .nest("/v1", developer_api::router())
 }
