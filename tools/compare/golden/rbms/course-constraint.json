@@ -1,0 +1,15 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/service/domain/course-catalog/constraint-tokens.ts"},
+    "cases": [
+        {"input":[],"output":{"tokens":[],"lntype":0}},
+        {"input":["GRADE_MIRROR","gauge_lr2","LN"],"output":{"tokens":["grade_mirror","gauge_lr2","ln"],"lntype":0}},
+        {"input":["CLASS","MIRROR","RANDOM"],"output":{"tokens":["grade"],"lntype":0}},
+        {"input":["ln","HCN","no_great","no_good","NO_SPEED","grade_random"],"output":{"tokens":["grade_random","no_speed","no_great","ln"],"lntype":0}},
+        {"input":["GAUGE_5KEYS","gauge_7k"],"output":{"tokens":["gauge_5k"],"lntype":0}},
+        {"input":["gauge_24KEYS"],"output":{"tokens":["gauge_24k"],"lntype":0}},
+        {"input":["gauge_9k","unknown",""],"output":{"tokens":["gauge_9k"],"lntype":0}},
+        {"input":["gauge_5K","hcn"],"output":{"tokens":["hcn"],"lntype":2}},
+        {"input":["cn","cn"],"output":{"tokens":["cn"],"lntype":1}},
+        {"input":[" ln"],"output":{"tokens":[],"lntype":0}}
+    ]
+}

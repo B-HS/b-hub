@@ -78,7 +78,7 @@ pub use database::AppDatabases;
 pub use luck::{ResultSource, copy_results};
 pub use migration::{MigrationCommand, MigrationError, migrate, unapplied_migrations};
 pub use public_url::PublicUrl;
-pub use rbms::change_account_link;
+pub use rbms::{award_dans_again, change_account_link, store_bundled_courses};
 pub use revoke_access::revoke_access;
 pub use routes::router;
 pub use state::{AppState, StartError, UploadServer};

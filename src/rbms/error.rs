@@ -248,6 +248,12 @@ impl RbmsError {
         self.details.as_ref()?.field.as_deref()
     }
 
+    /// Why it is refused.
+    #[cfg(test)]
+    pub fn reason(&self) -> Option<&str> {
+        self.details.as_ref()?.reason.as_deref()
+    }
+
     pub fn code(&self) -> Code {
         self.code
     }
