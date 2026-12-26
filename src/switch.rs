@@ -15,8 +15,9 @@ use crate::{domain::Domain, error::AppError, routes};
 
 /// How long what was read counts. Tests change the switches and look at once.
 const LIFETIME: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
-/// Requests do not wait longer for the switches, because the last ones that were read still count.
-const READ_TIMEOUT: Duration = Duration::from_secs(1);
+/// Requests do not wait longer for the switches, because the last ones that were read still count. A server that has just started has
+/// none, so tests, which are all such servers, wait even when the machine is busy.
+const READ_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 1 });
 /// When clients may ask again.
 const RETRY_AFTER: Duration = Duration::from_mins(1);
 

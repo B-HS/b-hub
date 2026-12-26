@@ -164,6 +164,9 @@ pub enum Code {
     #[error("게임 비밀번호를 먼저 정해 주세요.")]
     #[strum(props(status = 409))]
     GamePasswordRequired,
+    #[error("다른 계정으로 로그인되어 있어 저장하지 않았습니다.")]
+    #[strum(props(status = 409))]
+    ViewerChanged,
 }
 
 /// A failure as this application answers it. The game deletes its token after a 401 and gives up a record after any other 4xx, so what
@@ -408,13 +411,14 @@ mod tests {
     use crate::{extract::Reason, golden, rbms::testing::read, testing::local_database_url};
 
     /// What only this server answers with.
-    const ADDED: [Code; 6] = [
+    const ADDED: [Code; 7] = [
         Code::MethodNotAllowed,
         Code::ServiceUnavailable,
         Code::SessionNotFresh,
         Code::GameAccountRequired,
         Code::GameAccountLinked,
         Code::GamePasswordRequired,
+        Code::ViewerChanged,
     ];
 
     #[test]

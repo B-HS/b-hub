@@ -21,6 +21,7 @@ use crate::{
     access::{Action, Resource, allows},
     auth::User,
     extract::{Actor, SiteAccount as SignedInAccount, ValidQuery, parse_json},
+    site::Site,
     site_session::Visitor,
     time::Timestamp,
 };
@@ -46,7 +47,8 @@ pub struct AdminSession(pub User);
 /// do not count here.
 pub struct AdminToken(pub User);
 
-/// Somebody who is signed in to the pages through the hub, even without a game account.
+/// Somebody who is signed in to the pages through the hub, even without a game account. Their page may say which user of the hub it was
+/// shown to.
 pub struct HubSession(pub Visitor);
 
 /// A JSON body that was read and passed its rules.
@@ -141,8 +143,12 @@ impl FromRequestParts<AppState> for HubSession {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         let found = signed_in(parts, state).await?;
-        let visitor = found.signed_in.into_visitor();
-        visitor.map(Self).ok_or_else(|| RbmsError::from(Code::Forbidden).into_response())
+        let refuse = |code: Code| RbmsError::from(code).into_response();
+        let visitor = found.signed_in.into_visitor().ok_or_else(|| refuse(Code::Forbidden))?;
+        if visitor.is_replaced(Site::Rbms, &parts.headers) {
+            return Err(refuse(Code::ViewerChanged));
+        }
+        Ok(Self(visitor))
     }
 }
 
