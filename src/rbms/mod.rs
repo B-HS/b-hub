@@ -2,6 +2,8 @@
 
 mod account;
 mod ai;
+#[allow(dead_code, reason = "the routes that use these are not written yet")]
+mod analysis;
 mod browse;
 mod build;
 mod chart;
