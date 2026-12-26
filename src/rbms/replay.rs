@@ -198,10 +198,7 @@ const fn default_limit() -> u32 {
 #[allow(clippy::ref_option, reason = "garde passes fields like this")]
 fn check_build(hash: &Option<String>, (): &()) -> garde::Result {
     check_length(hash.as_deref(), HASH_LENGTH)?;
-    if hash
-        .as_deref()
-        .is_some_and(|hash| crate::javascript::text::length(hash) < HASH_LENGTH)
-    {
+    if hash.as_deref().is_some_and(|hash| hash.chars().count() < HASH_LENGTH) {
         return Err(Reason::TooShort.with_limit(HASH_LENGTH));
     }
     Ok(())

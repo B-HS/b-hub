@@ -4,13 +4,13 @@ mod account;
 pub mod ai;
 #[allow(dead_code, reason = "the routes that use these are not written yet")]
 mod analysis;
-mod browse;
+pub mod browse;
 pub mod build;
 pub mod chart;
 mod config;
 pub mod course;
 pub mod dan;
-mod dashboard;
+pub mod dashboard;
 mod error;
 pub mod extract;
 pub mod folder;
@@ -18,7 +18,7 @@ pub mod limits;
 mod number;
 mod origin;
 mod player;
-mod rating;
+pub mod rating;
 pub mod replay;
 mod response;
 pub mod rival;
@@ -38,6 +38,7 @@ mod training;
 use std::sync::Arc;
 
 use ai::Ai;
+use browse::leaderboard::Leaderboard;
 use limits::Limits;
 use rating::Ratings;
 use room::Room;
@@ -53,7 +54,6 @@ pub use course::{award_dans_again, store_bundled_courses};
 pub use error::{Code, RbmsError, Result, answer};
 pub use origin::{address, check_origin, require_json, require_own_page};
 pub use player::PlayerProfile;
-#[allow(unused_imports, reason = "the routes that answer with lists are not written yet")]
 pub use response::Paged;
 pub use table::{TableInput, TableRecords, TableSummary};
 pub use ticket::{Ticket, TicketSigner, Unavailable};
@@ -78,6 +78,7 @@ pub struct Rbms {
     pub tickets: Arc<Result<TicketSigner, Unavailable>>,
     tables: Tables,
     ratings: Ratings,
+    leaderboard: Leaderboard,
 }
 
 /// What the game asks for every few seconds to find out whether the server is there.
@@ -130,6 +131,7 @@ impl Rbms {
             room: Arc::default(),
             tables: Tables::default(),
             ratings: Ratings::default(),
+            leaderboard: Leaderboard::default(),
         }
     }
 

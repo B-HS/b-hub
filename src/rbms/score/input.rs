@@ -13,10 +13,7 @@ use super::{
 };
 use crate::{
     extract::Reason,
-    javascript::{
-        number::{deserialize_integer, integer},
-        text::length,
-    },
+    javascript::number::{deserialize_integer, integer},
 };
 
 const MAX_LEVEL: i64 = 1000;
@@ -216,9 +213,9 @@ fn deserialize_level<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Optio
     Ok(level.and_then(|level| level.try_into().ok()))
 }
 
-/// Refuses a text that JavaScript takes for longer than this.
+/// Refuses a text with more characters than this. Like the original server, this counts an emoji once.
 pub fn check_length(text: Option<&str>, max: usize) -> garde::Result {
-    if text.is_some_and(|text| length(text) > max) {
+    if text.is_some_and(|text| text.chars().count() > max) {
         Err(Reason::TooLong.with_limit(max))
     } else {
         Ok(())
