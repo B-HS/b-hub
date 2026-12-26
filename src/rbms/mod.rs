@@ -53,6 +53,7 @@ pub use origin::{address, check_origin, require_json, require_own_page};
 pub use player::PlayerProfile;
 #[allow(unused_imports, reason = "the routes that answer with lists are not written yet")]
 pub use response::Paged;
+pub use table::{TableInput, TableRecords, TableSummary};
 pub use ticket::{Ticket, TicketSigner, Unavailable};
 
 const SERVER_NAME: &str = "rbms-ir";
@@ -72,9 +73,7 @@ pub struct Rbms {
     pub accounts: Accounts,
     /// Or why nobody gets tickets into the match server.
     pub tickets: Arc<Result<TicketSigner, Unavailable>>,
-    #[allow(dead_code, reason = "bundle S3 keeps the tables here")]
     tables: Tables,
-    #[allow(dead_code, reason = "bundle S3 keeps the points here")]
     ratings: Ratings,
 }
 
