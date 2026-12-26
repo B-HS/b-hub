@@ -1,0 +1,10 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/service/domain/training/training.service.ts"},
+    "cases": [
+        {"input":[{"focus_key":"warmup","intent":"몸풀기"},{"focus_key":"tag:trill","intent":"트릴 연습"},{"focus_key":"tag:jack","intent":"잭"},{"focus_key":"tag:trill","intent":"다시"}],"output":{"note":"tag:trill, tag:jack · 트릴 연습","focus_keys":["tag:trill","tag:jack"]}},
+        {"input":[{"focus_key":"warmup","intent":"몸풀기"},{"focus_key":"cooldown","intent":"끝"}],"output":{"note":"","focus_keys":[]}},
+        {"input":[{"focus_key":"tag:trill","intent":""},{"focus_key":"tag:jack","intent":"둘째"}],"output":{"note":"tag:trill, tag:jack","focus_keys":["tag:trill","tag:jack"]}},
+        {"input":[{"focus_key":"fatigue","intent":"  가\t나  "}],"output":{"note":"fatigue ·   가나","focus_keys":["fatigue"]}},
+        {"input":[{"focus_key":"combo:jack+trill","intent":"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"},{"focus_key":"cooldown","intent":""}],"output":{"note":"combo:jack+trill · 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀","focus_keys":["combo:jack+trill"]}}
+    ]
+}

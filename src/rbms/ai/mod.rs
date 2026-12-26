@@ -13,6 +13,8 @@ mod record;
 mod secret_box;
 mod setting;
 mod shape;
+#[cfg(test)]
+mod shared_tests;
 #[allow(dead_code, reason = "the features are not written yet")]
 mod table_progress;
 #[cfg(test)]
@@ -28,7 +30,7 @@ use sqlx::MySqlPool;
 use super::RbmsConfig;
 use crate::{background::Background, outbound::Outbound, services::Services};
 
-pub use credential::{Credential, forget_all};
+pub use credential::{Credential, forget_all, not_found as no_credential};
 #[allow(unused_imports, reason = "the features are not written yet")]
 pub use feature::{Effort, Feature, Interpretation, Output, Subject, hash_input, not_enough_data};
 #[allow(unused_imports, reason = "the features are not written yet")]
@@ -41,7 +43,7 @@ pub use shape::Shape;
 pub use table_progress::{ChartTags, LevelProgress, LevelSummary};
 pub use usage::Summary;
 #[allow(unused_imports, reason = "the features are not written yet")]
-pub use weakness_profile::CurrentProfile;
+pub use weakness_profile::{CurrentProfile, profile_digest};
 
 use secret_box::{NoKeys, SecretBox};
 
