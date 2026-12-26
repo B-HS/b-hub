@@ -201,7 +201,7 @@ mod tests {
     const EXAMPLE: &str = include_str!("../.env.example");
     const TEST_SERVER: &str = include_str!("../deploy/compose.yml");
     /// What the test server may set for itself. Nothing here may change or sign anything that production uses.
-    const SHARED: [&str; 28] = [
+    const SHARED: [&str; 31] = [
         "AI_ENCRYPTION_KEY",
         "BETTER_AUTH_SECRET",
         "CALDAV_PUBLIC_URL",
@@ -213,6 +213,7 @@ mod tests {
         "GOOGLE_CLIENT_ID",
         "GOOGLE_CLIENT_SECRET",
         "HUB_DOMAINS_OFF",
+        "IIDX_EXTENSION_ORIGINS",
         "IIDX_PUBLIC_URL",
         "KMA_API_KEY",
         "LAZY_PUBLIC_URL",
@@ -229,6 +230,8 @@ mod tests {
         "SPOTIFY_CLIENT_SECRET",
         "TRENDER_WEBHOOK_SECRET",
         "TRIP_PUBLIC_URL",
+        "TRIP_R2_BUCKET",
+        "TRIP_R2_PUBLIC_BASE_URL",
         "TRUSTED_ORIGINS",
     ];
 
