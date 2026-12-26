@@ -1,7 +1,19 @@
+import type { SQL } from 'bun'
 import type { Endpoint } from '../endpoints'
+import type { Visitor } from '../roles'
 
 /** The roles that a permission can be given to. */
 export type StaffRole = 'admin' | 'editor' | 'operator'
+
+/** How the visitors of an application show who they are, where that is not the cookie of the hub and a site that the hub trusts. */
+export type AppVisitors = {
+    /** The site of the application. Its own pages send this with every request. */
+    origin: string
+    /** What a request of somebody has who signed in, such as a cookie or a token. Nobody asks for the headers of `nobody`. */
+    createHeaders: (visitor: Exclude<Visitor, 'nobody'>) => Record<string, string>
+    /** Stores the sessions that these headers name. It runs before every request, because endpoints may end them. */
+    restoreSessions?: (sql: SQL) => Promise<unknown>
+}
 
 /** An endpoint that the original does not have, with what its tests need to know. */
 export type HubEndpoint = Endpoint & {
@@ -16,6 +28,8 @@ export type HubEndpoint = Endpoint & {
      * what belongs to anybody.
      */
     foreign?: ForeignRequest | 'none'
+    /** Missing for endpoints of the hub itself, and for those that look at nobody. */
+    visitors?: AppVisitors
     /** The tests have no MongoDB. Whoever may use an endpoint that needs it hears of a failure of the server instead. */
     needsMongo?: boolean
 }

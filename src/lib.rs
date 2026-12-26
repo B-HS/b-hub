@@ -22,6 +22,7 @@ mod google;
 mod heavy;
 mod iidx;
 mod image_type;
+mod jobs;
 mod lazy;
 mod like;
 mod listing;

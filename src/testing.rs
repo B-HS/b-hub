@@ -35,6 +35,8 @@ const LOCAL_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 const UNREACHABLE: &str = "http://127.0.0.1:1";
 /// What the collector signs its requests with.
 pub const WEBHOOK_SECRET: &str = "test-secret";
+/// What scheduled jobs are started with.
+pub const CRON_SECRET: &str = "test-cron-secret";
 
 /// Who sends a request.
 #[derive(Clone, Copy, Debug)]
@@ -49,6 +51,9 @@ pub enum Actor {
 pub struct Answer {
     pub status: StatusCode,
     pub headers: HeaderMap,
+    /// What was sent, whatever it is.
+    pub bytes: Vec<u8>,
+    /// The same as JSON, or null when it is something else or nothing at all.
     pub body: Value,
 }
 
@@ -79,6 +84,11 @@ impl TestServer {
     }
 
     pub async fn start_with(name: &str, webhook_secret: Option<&str>) -> Self {
+        Self::start_configured(name, |config| config.trender_webhook_secret = webhook_secret.map(str::to_owned)).await
+    }
+
+    /// Starts a server whose settings differ from the usual ones.
+    pub async fn start_configured(name: &str, change: impl FnOnce(&mut Config)) -> Self {
         let database_url = create_empty_database(name).await;
         migrate(database_url.as_str(), MigrationCommand::Apply, io::sink()).await.unwrap();
         let mut connection = MySqlConnection::connect(database_url.as_str()).await.unwrap();
@@ -88,7 +98,7 @@ impl TestServer {
         connection.close().await.unwrap();
 
         let mut config = config(database_url.to_string());
-        config.trender_webhook_secret = webhook_secret.map(str::to_owned);
+        change(&mut config);
         let state = AppState::new(config).await.unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -115,7 +125,12 @@ impl TestServer {
     }
 
     pub async fn request(&self, method: Method, actor: Actor, path: &str) -> Answer {
-        let mut request = self.client.request(method, self.url(path));
+        self.request_with(method, actor, path, HeaderMap::new(), Vec::new()).await
+    }
+
+    /// Sends a request with everything that it can have. Those of an application bring its own way to sign in among the headers.
+    pub async fn request_with(&self, method: Method, actor: Actor, path: &str, headers: HeaderMap, body: Vec<u8>) -> Answer {
+        let mut request = self.client.request(method, self.url(path)).headers(headers).body(body);
         if let Some(token) = actor.session_token() {
             let cookie = self.state.auth.session_cookie(token);
             request = request.header(COOKIE, cookie.to_str().unwrap().split(';').next().unwrap());
@@ -130,7 +145,7 @@ impl TestServer {
     }
 
     pub async fn post(&self, path: &str, headers: HeaderMap, body: Vec<u8>) -> Answer {
-        Self::send(self.client.post(self.url(path)).headers(headers).body(body)).await
+        self.request_with(Method::POST, Actor::Nobody, path, headers, body).await
     }
 
     fn url(&self, path: &str) -> String {
@@ -139,10 +154,13 @@ impl TestServer {
 
     async fn send(request: reqwest::RequestBuilder) -> Answer {
         let response = request.send().await.unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let bytes = response.bytes().await.unwrap().to_vec();
         Answer {
-            status: response.status(),
-            headers: response.headers().clone(),
-            body: response.json().await.unwrap(),
+            status,
+            headers,
+            body: serde_json::from_slice(&bytes).unwrap_or_default(),
+            bytes,
         }
     }
 
@@ -227,6 +245,7 @@ pub fn config(database_url: String) -> Config {
         spotify: None,
         ai_encryption_key: None,
         mail_encryption_key: None,
+        cron_secret: Some(CRON_SECRET.to_owned()),
         upload_server_secret: None,
         upload_server_url: UNREACHABLE.to_owned(),
         max_upload_bytes: 0,
@@ -242,5 +261,37 @@ pub fn config(database_url: String) -> Config {
         stand_in: Some(UNREACHABLE.parse().unwrap()),
         domains_off: Vec::new(),
         apps: AppConfigs::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{
+        HeaderValue,
+        header::{CONTENT_TYPE, ORIGIN},
+    };
+    use serde_json::json;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn sends_and_reads_whatever_there_is() {
+        let origin = "https://site.example.test";
+        let server = TestServer::start_configured("testing", |config| config.trusted_origins = vec![origin.parse().unwrap()]).await;
+        let headers = HeaderMap::from_iter([
+            (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (ORIGIN, HeaderValue::from_static(origin)),
+        ]);
+        let body = json!({ "name": "test", "color": "#123456" }).to_string().into_bytes();
+        for (actor, status) in [(Actor::Nobody, 401), (Actor::User, 201)] {
+            let answer = server
+                .request_with(Method::POST, actor, "/api/calendar/groups", headers.clone(), body.clone())
+                .await;
+            assert_eq!(answer.status, status, "{actor:?}: {}", answer.body);
+        }
+        let page = server.get(Actor::Nobody, "/policy").await;
+        assert_eq!(page.body, Value::Null);
+        assert!(String::from_utf8(page.bytes).unwrap().starts_with("<!DOCTYPE html>"));
+        server.stop().await;
     }
 }

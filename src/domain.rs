@@ -57,7 +57,7 @@ impl Domain {
             "spotify" => Self::Spotify,
             "trender" => Self::Trender,
             "weather" => Self::Weather,
-            "admin" | "health" | "logs" | "me" | "metrics" => Self::Api,
+            "admin" | "health" | "jobs" | "logs" | "me" | "metrics" => Self::Api,
             _ => return None,
         })
     }
@@ -94,7 +94,7 @@ mod tests {
     use super::*;
 
     /// What applications may use. Everything else in `lib.rs` belongs to one part of the hub, or to another application.
-    const SHARED: [&str; 25] = [
+    const SHARED: &[&str] = &[
         "auth",
         "background",
         "cipher",
@@ -105,6 +105,7 @@ mod tests {
         "filename",
         "heavy",
         "image_type",
+        "jobs",
         "like",
         "listing",
         "logs",
@@ -121,8 +122,10 @@ mod tests {
         "token",
         "uri",
     ];
+    /// The only table of the hub that applications may read and refer to, but not change.
+    const USERS: &str = "user";
     /// Where the applications are put together.
-    const ASSEMBLY: [&str; 4] = ["lib.rs", "config.rs", "state.rs", "routes/mod.rs"];
+    const ASSEMBLY: &[&str] = &["lib.rs", "config.rs", "state.rs", "routes/mod.rs", "routes/jobs.rs"];
 
     #[test]
     fn names_the_part_that_answers_a_path() {
@@ -237,9 +240,16 @@ mod tests {
         let words: BTreeSet<_> = word.find_iter(&code).map(|word| word.as_str()).collect();
         let statement = Regex::new(r"(?i)\b(?:from|join|into|update|table)\s+`?(\w+)").unwrap();
         let in_statements: BTreeSet<_> = statement.captures_iter(&code).map(|found| found.extract::<1>().1[0]).collect();
+        let change = Regex::new(&format!(
+            r"(?i)\b(?:(?:delete(?:\s+from)?|into|update|table)\s+`?{USERS}\b|set\s+`?{USERS}`?\.)"
+        ))
+        .unwrap();
+        // Tests make the users that they need.
+        let served = code.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let changes_users = !path.ends_with("tests.rs") && change.is_match(served);
         let foreign_tables = tables
             .iter()
-            .filter(|table| !table.starts_with(&prefix))
+            .filter(|table| !table.starts_with(&prefix) && (**table != USERS || changes_users))
             .filter(|table| {
                 in_statements.contains(**table) || words.contains(**table) && other_prefixes.iter().any(|other| table.starts_with(other))
             })
@@ -273,7 +283,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let modules = captures(r"(?m)^(?:pub )?mod (\w+);", include_str!("lib.rs"));
         for shared in SHARED {
-            assert!(modules.contains(&shared), "{shared} is no module");
+            assert!(modules.contains(shared), "{shared} is no module");
         }
         let migrations = read_folder("database/migrations");
         let tables = captures(r"CREATE TABLE `(\w+)`", &migrations);
@@ -306,7 +316,8 @@ mod tests {
                 if name.split('_').nth(1) == Some(app.name()) {
                     let sql = fs::read_to_string(&file).unwrap();
                     for table in captures(r"(?i)REFERENCES\s+`?(\w+)", &sql) {
-                        assert!(table.starts_with(&format!("{}_", app.name())), "{name} refers to {table}");
+                        let is_known = table == USERS || table.starts_with(&format!("{}_", app.name()));
+                        assert!(is_known, "{name} refers to {table}");
                     }
                 }
             }
@@ -316,7 +327,7 @@ mod tests {
     #[test]
     fn notices_what_belongs_to_somebody_else() {
         let modules = ["blog", "error", "routes", "trip", "rbms", "middleware"];
-        let tables = ["user", "trip_day", "rbms_score", "domain_switch"];
+        let tables = ["user", "session", "trip_day", "rbms_score", "domain_switch"];
         let found = |path: &str, code: &str| trespasses(Domain::Rbms, Path::new(path), code, &modules, &tables).len();
         for code in [
             "use crate::trip::Trip;",
@@ -327,9 +338,15 @@ mod tests {
             "use crate::routes::rbms;",
             "use crate::middleware::cors;",
             r#"query!("SELECT * FROM trip_day")"#,
-            r#"query!("SELECT * FROM rbms_score JOIN user ON TRUE")"#,
+            r#"query!("SELECT * FROM rbms_score JOIN session ON TRUE")"#,
             r#"query!("SELECT * FROM rbms_score, trip_day")"#,
             r#"query!("UPDATE `domain_switch` SET mode = 'on'")"#,
+            r#"query!("UPDATE user SET role = 'admin' WHERE id = ?")"#,
+            r#"query!("UPDATE rbms_score JOIN user ON TRUE SET user.role = 'admin'")"#,
+            r#"query!("INSERT INTO `user` (id) VALUES (?)")"#,
+            r#"query!("DELETE FROM user WHERE id = ?")"#,
+            r#"query!("DELETE user FROM user JOIN rbms_score ON TRUE")"#,
+            r#"query!("TRUNCATE TABLE user")"#,
         ] {
             assert_eq!(found("rbms/score.rs", code), 1, "{code}");
         }
@@ -338,10 +355,16 @@ mod tests {
             "use super::score::Score;",
             "/// Reads from trip_day.",
             r#"query!("SELECT * FROM rbms_score FOR UPDATE")"#,
+            r#"query!("SELECT * FROM rbms_score JOIN user ON TRUE")"#,
+            r#"query!("DELETE FROM rbms_score WHERE user_id IN (SELECT id FROM user)")"#,
             "let (user, blog) = (1, 2);",
         ] {
             assert_eq!(found("rbms/score.rs", code), 0, "{code}");
         }
+        let change = r#"query!("DELETE FROM user")"#;
+        assert_eq!(found("routes/rbms/tests.rs", change), 0);
+        assert_eq!(found("rbms/score.rs", &format!("#[cfg(test)]\nmod tests {{ {change} }}")), 0);
+        assert_eq!(found("rbms/score.rs", &format!("{change}\n#[cfg(test)]\nmod tests {{}}")), 1);
         assert_eq!(found("routes/rbms/mod.rs", "use super::trip;"), 1);
         assert_eq!(found("routes/rbms/score.rs", "use super::guard; use crate::rbms::Rbms;"), 0);
     }

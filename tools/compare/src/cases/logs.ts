@@ -1,12 +1,12 @@
 import { CRON_SECRET } from '../config'
-import type { CompareCase, CompareSuite } from '../types'
+import { JOB_STATEMENTS, type CompareCase, type CompareSuite } from '../types'
 
 const GENERIC_BODY_LIMIT = { status: 413, reason: '본문 크기 초과는 공통 코드 PAYLOAD_TOO_LARGE' }
 const GUARD_FIRST = { status: 401, reason: '가드가 입력 검증보다 먼저' }
 /** The new hub keeps requests to the API as well, so it also deletes the old ones. */
 const PURGES_REQUESTS = {
     additions: ['body.data.requestLogDeleted'],
-    extraStatements: { count: 1, reason: '오래된 요청 기록도 지운다' },
+    extraStatements: { count: 1 + JOB_STATEMENTS.count, reason: `오래된 요청 기록도 지운다. ${JOB_STATEMENTS.reason}` },
 }
 const event = { service: 'firmware', errorCode: 'BOOT' }
 const device = { 'x-device-key': 'device-key-named', 'x-forwarded-for': '203.0.113.7' }

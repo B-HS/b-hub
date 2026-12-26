@@ -41,7 +41,7 @@ impl Senders {
             ["api", "blog", ..] if method.is_safe() => Self::Readers(&["blog"]),
             ["api", "health", "ready"] => Self::Readers(&[]),
             ["api", "resume", "web"] if method == Method::PATCH => Self::Managers(&["resume"]),
-            ["api", "admin" | "logs", ..]
+            ["api", "admin" | "jobs" | "logs", ..]
             | ["api", _, "admin", ..]
             | ["api", "metrics", "tokens" | "devices" | "logs" | "series", ..]
             | ["api", "trender", "sources", "status"]
@@ -88,6 +88,7 @@ mod tests {
             "/api/admin/users",
             "/api/calendar/admin/events",
             "/api/mail/admin",
+            "/api/jobs",
             "/api/logs",
             "/api/logs/1/resolve",
             "/api/logs/device-keys",

@@ -51,6 +51,9 @@ export type UpstreamFixture = {
     isCarriedOut?: boolean
 }
 
+/** The new hub takes a turn for each scheduled job, gives it back, and records how the job went. */
+export const JOB_STATEMENTS = { count: 6, reason: '한 번에 하나만 돌게 하고 결과를 기록한다' }
+
 export type MongoSeed = Record<string, Record<string, unknown>[]>
 
 export type MailboxSeed = {

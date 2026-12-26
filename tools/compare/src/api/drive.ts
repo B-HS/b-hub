@@ -20,6 +20,8 @@ export const GOOGLE_TOKEN: UpstreamFixture = {
 export const GOOGLE_DRIVE: UpstreamFixture[] = [
     GOOGLE_TOKEN,
     { match: /^GET .*files\/gd-\w+\?alt=media/, body: 'google content', headers: { 'content-type': 'application/octet-stream' } },
+    // Files that tests add have this size unless they say otherwise.
+    { match: /^GET .*files\/gd-\w+\?fields=size,trashed/, body: JSON.stringify({ size: '1', trashed: false }) },
     { match: /^DELETE .*files\/gd-/, body: '' },
 ]
 

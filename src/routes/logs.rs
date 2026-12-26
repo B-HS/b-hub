@@ -1,20 +1,29 @@
+use std::{ops::Not, time::Duration};
+
 use axum::{
     Router,
     extract::{DefaultBodyLimit, State},
     routing::{delete, get, patch, post},
 };
+use futures_util::FutureExt;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use tokio::time::Instant;
 
 use crate::{
     AppState,
     access::{action, resource},
+    domain::Domain,
     error::{AppError, InvalidField, Result},
-    extract::{DeviceKey, ForwardedFor, Id, Permitted, Reason, Scheduler, ValidJson, ValidQuery},
+    extract::{DeviceKey, ForwardedFor, Id, Permitted, PreviousScheduler, Reason, ValidJson, ValidQuery},
+    jobs::{DAILY, Job, to_result},
     listing::Until,
-    logs::{DeviceKeySummary, EventCount, EventFilter, EventGroup, LogEvent, Logs, NewLogEvent, PurgedEvents, PurgedRecords, Severity},
+    logs::{
+        DeviceKeySummary, EventCount, EventFilter, EventGroup, LogEvent, Logs, NewLogEvent, Purge, PurgedEvents, PurgedRecords, Severity,
+    },
     response::{Page, Success},
+    routes::jobs::run_for_previous_address,
     time::Timestamp,
 };
 
@@ -23,6 +32,20 @@ const MAX_BATCH_EVENTS: usize = 50;
 const MAX_RESOLVED_EVENTS: usize = 200;
 const DEVICE_SOURCE: &str = "device";
 const DEFAULT_LIST_LIMIT: u32 = 100;
+/// How long the job may delete, which is less than whoever starts it waits.
+const PURGE_TIME: Duration = Duration::from_secs(200);
+/// How long somebody who purges by hand waits at most.
+const MANUAL_PURGE_TIME: Duration = Duration::from_secs(30);
+
+pub const JOBS: [Job; 1] = [PURGE];
+
+const PURGE: Job = Job {
+    domain: Domain::Api,
+    name: "purge-logs",
+    overdue_after: DAILY,
+    run: |state| purge_all(state, delete_for(PURGE_TIME)).boxed(),
+    preview: |state| purge_all(state, Purge::Count).boxed(),
+};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -357,22 +380,41 @@ async fn reopen(_: Permitted<resource::Log, action::Write>, State(logs): State<L
     Ok(Success(Resolved { resolved: false }))
 }
 
+fn delete_for(time: Duration) -> Purge {
+    Purge::Delete {
+        until: Instant::now() + time,
+    }
+}
+
 async fn purge(_: Permitted<resource::Log, action::Delete>, State(logs): State<Logs>) -> Result<Success<PurgedEvents>> {
-    Ok(Success(logs.purge_events().await?))
+    Ok(Success(logs.purge_events(delete_for(MANUAL_PURGE_TIME)).await?))
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Purged {
     #[serde(flatten)]
     events: PurgedEvents,
     #[serde(flatten)]
     records: PurgedRecords,
+    /// The next run goes on with what is left.
+    #[serde(skip_serializing_if = "Not::not")]
+    is_unfinished: bool,
 }
 
-async fn purge_on_schedule(_: Scheduler, State(logs): State<Logs>) -> Result<Success<Purged>> {
-    let events = logs.purge_events().await?;
-    let records = logs.purge_records().await?;
-    Ok(Success(Purged { events, records }))
+async fn purge_all(state: AppState, purge: Purge) -> Result<Value> {
+    let logs = state.logs.with_database(state.app_databases.jobs.clone());
+    let events = logs.purge_events(purge).await?;
+    let records = logs.purge_records(purge).await?;
+    to_result(Purged {
+        events,
+        records,
+        is_unfinished: purge.is_out_of_time(),
+    })
+}
+
+async fn purge_on_schedule(_: PreviousScheduler, State(state): State<AppState>) -> Result<Success<Value>> {
+    run_for_previous_address(&PURGE, &state, &["isUnfinished"]).await
 }
 
 #[derive(Deserialize, Validate)]

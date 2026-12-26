@@ -9,6 +9,7 @@ mod connection;
 mod drive;
 mod health;
 mod iidx;
+pub mod jobs;
 mod lazy;
 mod logs;
 mod luck;
@@ -45,6 +46,18 @@ pub use caldav::discovery as caldav_discovery;
 const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
 const REVALIDATE: HeaderValue = HeaderValue::from_static("public, max-age=0, must-revalidate");
 
+/// Whether an application can be switched on.
+pub const fn is_complete(app: Domain) -> bool {
+    match app {
+        Domain::Luck => luck::IS_COMPLETE,
+        Domain::Lazy => lazy::IS_COMPLETE,
+        Domain::Iidx => iidx::IS_COMPLETE,
+        Domain::Trip => trip::IS_COMPLETE,
+        Domain::Rbms => rbms::IS_COMPLETE,
+        _ => true,
+    }
+}
+
 pub fn router(state: AppState) -> Router {
     let guarded = Router::new()
         .route("/health", get(health::check))
@@ -60,6 +73,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/blog", blog::router(state.clone()))
         .nest("/calendar", calendar::router())
         .nest("/drive", drive::router())
+        .nest("/jobs", jobs::router())
         .nest("/logs", logs::router())
         .nest("/mail", mail::router(&state))
         .nest("/me", me::router())

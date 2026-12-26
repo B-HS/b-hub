@@ -1,5 +1,5 @@
 import { CRON_SECRET } from '../config'
-import type { CompareCase, CompareSuite } from '../types'
+import { JOB_STATEMENTS, type CompareCase, type CompareSuite } from '../types'
 
 const ADMIN = { authorization: 'Bearer metrics-admin' }
 const CLIENT = { authorization: 'Bearer metrics-client' }
@@ -98,7 +98,15 @@ export const metricsSuite: CompareSuite = {
         { name: '토큰 폐기', request: { method: 'DELETE', path: '/api/metrics/tokens/2', headers: ADMIN } },
         { name: '없는 토큰 폐기', request: { method: 'DELETE', path: '/api/metrics/tokens/999', headers: ADMIN } },
         { name: '보관 시크릿 없음', request: { path: '/api/metrics/archive' } },
-        { name: '보관', request: { path: '/api/metrics/archive', headers: { authorization: `Bearer ${CRON_SECRET}` } } },
-        { name: '보관할 것이 없음', request: { method: 'POST', path: '/api/metrics/archive', headers: { authorization: `Bearer ${CRON_SECRET}` } } },
+        {
+            name: '보관',
+            request: { path: '/api/metrics/archive', headers: { authorization: `Bearer ${CRON_SECRET}` } },
+            extraStatements: JOB_STATEMENTS,
+        },
+        {
+            name: '보관할 것이 없음',
+            request: { method: 'POST', path: '/api/metrics/archive', headers: { authorization: `Bearer ${CRON_SECRET}` } },
+            extraStatements: JOB_STATEMENTS,
+        },
     ],
 }
