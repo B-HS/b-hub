@@ -13,7 +13,7 @@ use self::sheet::{ParseError, read_charts, read_updated_on};
 use super::Iidx;
 use crate::time::Timestamp;
 
-pub use sync::Syncing;
+pub use sync::{SyncError, Syncing};
 
 /// The only row that says where the charts are from.
 const SOURCE_ID: &str = "primary";
@@ -85,7 +85,7 @@ impl Iidx {
                 normal_personal AS "normal_personal: bool", hard_personal AS "hard_personal: bool"
             FROM iidx_chart
             WHERE is_active
-            ORDER BY id
+            ORDER BY FIELD(difficulty, 'H', 'A', 'L'), id
             "#
         )
         .fetch_all(&mut *transaction)
@@ -172,7 +172,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::golden;
+    use crate::{golden, iidx::testing::IidxServer};
 
     const SHEETS: [(&str, &str); 3] = [
         ("normal", include_str!("../../../tools/compare/golden/iidx/catalog-normal.html")),
@@ -205,6 +205,19 @@ mod tests {
                 Err(error) => assert_eq!(output["error"], error.to_string(), "{name}"),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn lists_the_charts_of_a_song_from_the_easiest() {
+        let server = IidxServer::start("iidx_catalog_order").await;
+        let catalog = server.iidx().catalog().await.unwrap();
+        let ids: Vec<_> = catalog
+            .charts
+            .iter()
+            .map(|chart| (chart.difficulty.as_str(), &chart.id[6..7]))
+            .collect();
+        assert_eq!(ids, [("H", "3"), ("A", "0"), ("A", "2"), ("L", "1")]);
+        server.stop().await;
     }
 
     #[test]

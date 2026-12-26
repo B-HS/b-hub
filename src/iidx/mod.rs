@@ -1,37 +1,82 @@
+//! The server of the site for records of beatmania IIDX. `docs/memory/iidx.md` tells how accounts and guards work.
+
+mod account;
+mod block;
+mod board;
 mod catalog;
 mod chart_title;
 mod config;
 mod error;
+pub mod extract;
+mod file;
+mod import;
+pub mod limits;
+mod page;
+mod preference;
+mod profile;
+mod record;
+pub mod sign_in;
+mod site;
+mod sitemap;
+#[cfg(test)]
+pub mod testing;
+mod text;
 
 use std::sync::Arc;
 
-use self::catalog::Syncing;
-use crate::{services::Services, user_cleanup::UserCleanup};
+use tokio::sync::Semaphore;
 
-pub use catalog::Catalog;
-pub use config::IidxConfig;
-pub use error::{IidxError, answer};
+use self::{catalog::Syncing, limits::Limits};
+use crate::{services::Services, storage::Storage};
+
+pub use account::{Account, Accounts, LinkedAccount, Verified, input, manage_accounts};
+pub use block::BlockList;
+pub use board::{Activity, Comment, CommentList, Edit, MAX_POST_BYTES, NewComment, NewPost, Post, PostList, check_id};
+pub use catalog::{Catalog, CatalogSource};
+pub use config::{ExtensionOrigins, IidxConfig};
+pub use error::{IidxError, Result, answer};
+pub use file::{MAX_UPLOAD_BYTES, Purpose, Upload, UploadedFile, read_key};
+pub use import::{Import, ImportStatus, Imported, MAX_IMPORT_BYTES};
+pub use page::read_page;
+pub use preference::{Display, Preferences};
+pub use profile::{Identity, MyProfile, Profile, ProfileInput, ProfileRecords, UserList};
+pub use record::{Checker, Record, RecordInput};
+pub use site::SessionUser;
+pub use sitemap::Sitemap;
 
 #[derive(Clone)]
 pub struct Iidx {
     #[allow(dead_code, reason = "the routes that use this are not written yet")]
     services: Services,
-    #[allow(dead_code, reason = "the routes that use this are not written yet")]
-    config: Arc<IidxConfig>,
+    /// Where the uploaded pictures are.
+    storage: Storage,
+    /// As many files as may arrive at once.
+    uploads: Arc<Semaphore>,
+    pub limits: Arc<Limits>,
+    pub accounts: Accounts,
+    extension_origins: ExtensionOrigins,
     catalog_sync: Syncing,
 }
 
 impl Iidx {
     pub fn new(services: Services, config: IidxConfig) -> Self {
+        let limits = Arc::<Limits>::default();
         Self {
+            storage: Storage::new(config.storage, String::new(), services.outbound.clone()),
+            uploads: Arc::new(Semaphore::new(file::MAX_CONCURRENT_UPLOADS)),
+            accounts: Accounts::new(services.database.clone(), limits.clone()),
+            extension_origins: config.extension_origins,
             services,
-            config: Arc::new(config),
+            limits,
             catalog_sync: Syncing::default(),
         }
     }
-}
 
-impl UserCleanup for Iidx {}
+    /// Finds out who an account is, and gives it a profile if it has none.
+    pub async fn identify(&self, account: &Account) -> Result<Identity> {
+        profile::identify(&self.services.database, &account.id).await
+    }
+}
 
 #[cfg(test)]
 mod tests {

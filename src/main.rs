@@ -28,9 +28,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => start_server(),
-        // These two show names that must not reach the logs or Sentry, so neither of them is started.
+        // These show names that must not reach the logs or Sentry, so none of them is started.
         ["trender-link"] => Runtime::new()?.block_on(link_previous_users()),
         ["rbms-account", change, login_id, user_id] => Runtime::new()?.block_on(change_account_link(change, login_id, user_id)),
+        ["iidx-account", ref arguments @ ..] => Runtime::new()?.block_on(manage_iidx_accounts(arguments)),
         ["migrate"] => migrate(MigrationCommand::Apply),
         ["migrate", "--check"] => migrate(MigrationCommand::Check),
         ["revoke-access", user_id] => revoke_access(user_id),
@@ -41,7 +42,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         ["migrate", "--baseline", version] => migrate(MigrationCommand::Baseline(version.parse()?)),
         _ => Err(
             "the commands are migrate [--check | --baseline <version>], domain [<app> on|read_only|off], revoke-access <user id>, \
-                   rbms-account link|move <game id> <hub id>, luck-copy [--check] and trender-link; without one, the server starts"
+                   rbms-account link|move <game id> <hub id>, \
+                   iidx-account audit|delete|sign-out <handle or address>, iidx-account link|move <handle or address> <hub id>, luck-copy [--check] and trender-link; without one, the server starts"
                 .into(),
         ),
     }
@@ -79,6 +81,11 @@ async fn link_previous_users() -> Result<(), Box<dyn Error>> {
 async fn change_account_link(change: &str, login_id: &str, user_id: &str) -> Result<(), Box<dyn Error>> {
     let database = MySqlPool::connect(&hub::database_url()?).await?;
     hub::change_account_link(database, change, login_id, user_id, io::stdin().lock(), io::stdout().lock()).await
+}
+
+async fn manage_iidx_accounts(arguments: &[&str]) -> Result<(), Box<dyn Error>> {
+    let database = MySqlPool::connect(&hub::database_url()?).await?;
+    hub::manage_iidx_accounts(database, arguments, io::stdin().lock(), io::stdout().lock()).await
 }
 
 /// Sentry has to be ready before the runtime starts its threads, so this function is not asynchronous.
