@@ -25,7 +25,12 @@ const MAX_CORRELATION_ID_LENGTH: usize = 36;
 const MASK: &str = "[REDACTED]";
 const CALENDAR_PREFIX: &str = "/api/calendar/";
 const CALENDAR_RESOURCES: [&str; 4] = ["admin", "events", "groups", "subscription"];
-const TOKEN_PREFIXES: [&str; 3] = ["/api/spotify/playing/", "/api/rbms/training/", "/caldav/"];
+const TOKEN_PREFIXES: [&str; 4] = [
+    "/api/spotify/playing/",
+    "/api/rbms/training/",
+    "/api/rbms/fe/me/ai/training-charts/",
+    "/caldav/",
+];
 
 /// Records every failed request in `log_events`. Whatever is logged meanwhile names the part of the server and the number of the
 /// request, which the answer has as well.
@@ -186,6 +191,14 @@ mod tests {
         assert_eq!(
             mask_token("/api/rbms/training/secret/chart.zip"),
             "/api/rbms/training/[REDACTED]/chart.zip"
+        );
+        for rest in ["", "/removal"] {
+            let path = |id: &str| format!("/api/rbms/fe/me/ai/training-charts/{id}{rest}");
+            assert_eq!(mask_token(&path("secret")), path(MASK));
+        }
+        assert_eq!(
+            mask_token("/api/rbms/fe/me/ai/training-charts"),
+            "/api/rbms/fe/me/ai/training-charts"
         );
         assert_eq!(mask_token("/api/calendar/secret.ics"), "/api/calendar/[REDACTED]");
         assert_eq!(mask_token("/api/calendar/events/1"), "/api/calendar/events/1");

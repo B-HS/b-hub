@@ -1,0 +1,31 @@
+{
+    "origin": {"revision":"5404662","file":"src/server/service/domain/ai/training-plan.service.ts"},
+    "cases": [
+        {"input":{"focus_key":"auto","intensity":"push"},"output":"train:auto:push"},
+        {"input":{"focus_key":"tag:trill","intensity":"push"},"output":"train:tag:trill:push"},
+        {"input":{"focus_key":"combo:jack+trill","intensity":"push"},"output":"train:combo:jack+trill:push"},
+        {"input":{"focus_key":"combo:trill+jack","intensity":"push"},"output":null},
+        {"input":{"focus_key":"fatigue","intensity":"push"},"output":"train:fatigue:push"},
+        {"input":{"focus_key":"density:limit","intensity":"push"},"output":"train:density:limit:push"},
+        {"input":{"focus_key":"weird:trill","intensity":"push"},"output":null},
+        {"input":{"focus_key":"tag:nope","intensity":"push"},"output":null},
+        {"input":{"focus_key":"Auto","intensity":"push"},"output":null},
+        {"input":{"focus_key":" auto","intensity":"push"},"output":null},
+        {"input":{"focus_key":"","intensity":"push"},"output":null},
+        {"input":{"focus_key":"tag:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","intensity":"push"},"output":null},
+        {"input":{"focus_key":"auto","intensity":"build"},"output":"train:auto:build"},
+        {"input":{"focus_key":"auto","intensity":"over"},"output":"train:auto:over"},
+        {"input":{"focus_key":"auto","intensity":"max"},"output":null},
+        {"input":{"focus_key":"auto","intensity":"PUSH"},"output":null},
+        {"input":{"focus_key":"auto","intensity":null},"output":null},
+        {"input":{"focus_key":"auto","intensity":1},"output":null},
+        {"input":{"focus_key":"auto","intensity":"push","extra":1},"output":null},
+        {"input":{"focus_key":"auto"},"output":null},
+        {"input":{"intensity":"push"},"output":null},
+        {"input":{"focus_key":null,"intensity":"push"},"output":null},
+        {"input":{"focus_key":["auto"],"intensity":"push"},"output":null},
+        {"input":["auto","push"],"output":null},
+        {"input":null,"output":null},
+        {"input":"auto","output":null}
+    ]
+}

@@ -182,7 +182,7 @@ const keepPictures = async (name: string, origin: RunResult, rust: RunResult) =>
 }
 
 const findDifferences = (
-    { intended, pictureTolerance = 0, normalize = [], additions = [], extraStatements, ignoredTables = [], ignoredRequests }: AppCase,
+    { intended, pictureTolerance = 0, normalize = [], additions = [], extraStatements, ignoredTables = [], ignoredRequests, ignoredFields }: AppCase,
     origin: RunResult,
     rust: RunResult,
     areStatementsCounted: boolean,
@@ -202,9 +202,12 @@ const findDifferences = (
         : compareResponses(origin.response, rust.response, normalize, origin.method, pictureTolerance)
     return [
         ...statementDifference,
-        ...(app.areNumberFormsCompared ? compareNumberForms(origin.response.body, rust.response.body) : []),
+        ...(app.areNumberFormsCompared ? compareNumberForms(origin.response.body, rust.response.body) : []).filter(
+            ({ field }) => !ignoredFields?.test(field),
+        ),
         ...responseDifferences.filter(
             (difference) =>
+                !ignoredFields?.test(difference.field) &&
                 !(difference.origin === MISSING && additions.includes(difference.field)) &&
                 !(isPersonal(rust.spec, rust.response) && isKeptPrivate(difference)) &&
                 !isOwnOrigin(rust.spec, difference) &&
