@@ -3,6 +3,7 @@ import { BLOG_ENDPOINTS } from './endpoints/blog'
 import { CALENDAR_ENDPOINTS } from './endpoints/calendar'
 import { DRIVE_ENDPOINTS } from './endpoints/drive'
 import { EXTRA_ENDPOINTS } from './endpoints/extra'
+import { LUCK_ENDPOINTS } from './endpoints/luck'
 import { MAIL_ENDPOINTS } from './endpoints/mail'
 import { RESUME_ENDPOINTS } from './endpoints/resume'
 import type { HubEndpoint } from './endpoints/types'
@@ -20,6 +21,7 @@ export const HUB_ENDPOINTS: HubEndpoint[] = [
     ...CALENDAR_ENDPOINTS,
     ...DRIVE_ENDPOINTS,
     ...EXTRA_ENDPOINTS,
+    ...LUCK_ENDPOINTS,
     ...MAIL_ENDPOINTS,
     ...RESUME_ENDPOINTS,
 ]

@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{error::Error, iter, sync::Arc, time::Duration};
 
 use axum::body::Bytes;
 use futures_util::TryStreamExt;
@@ -91,6 +91,13 @@ fn redirect(stand_in: &Url, url: &Url) -> Url {
     redirected
 }
 
+/// Tells why a request failed, down to the first cause. The address is left out, because it may contain a secret.
+pub fn describe(error: reqwest::Error) -> String {
+    let error = error.without_url();
+    let causes = iter::successors(Some(&error as &dyn Error), |&error| error.source());
+    causes.map(ToString::to_string).collect::<Vec<_>>().join(": ")
+}
+
 /// Reads the content of a successful answer, unless it is larger than expected.
 pub async fn read(response: Response, max_bytes: usize) -> Option<Bytes> {
     let is_larger = |length: u64| length > max_bytes as u64;
@@ -146,6 +153,28 @@ mod tests {
             ),
         ] {
             assert_eq!(read_from(answer).await.as_deref(), expected.map(str::as_bytes), "{answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn tells_why_a_request_failed_but_not_its_address() {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let talkative = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let without_tls = talkative.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut connection, _) = talkative.accept().await.unwrap();
+            connection.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await.unwrap();
+        });
+        for (address, reason) in [
+            ("http://127.0.0.1:1".to_owned(), "Connection refused"),
+            (format!("http://{}", silent.local_addr().unwrap()), "timed out"),
+            (format!("https://{without_tls}"), "corrupt message"),
+        ] {
+            let request = Client::new().get(format!("{address}/path?key=secret"));
+            let error = request.timeout(Duration::from_millis(500)).send().await.unwrap_err();
+            let description = describe(error);
+            assert!(description.contains(reason), "{description}");
+            assert!(!description.contains("secret") && !description.contains("path"), "{description}");
         }
     }
 
