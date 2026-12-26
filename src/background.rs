@@ -8,7 +8,11 @@ use std::{
 
 use futures_util::FutureExt;
 use sentry::{Hub, SentryFutureExt};
-use tokio::{task::JoinHandle, time::timeout};
+use tokio::{
+    sync::SetOnce,
+    task::JoinHandle,
+    time::{Instant, timeout},
+};
 use tokio_util::task::TaskTracker;
 use tracing::Instrument;
 
@@ -19,6 +23,7 @@ use crate::panic;
 pub struct Background {
     tasks: TaskTracker,
     running: Running,
+    closed_at: Arc<SetOnce<Instant>>,
 }
 
 /// How often each kind of work is running.
@@ -99,6 +104,13 @@ impl Background {
     /// Says that the server is about to end. What takes long should not begin anymore.
     pub fn close(&self) {
         self.tasks.close();
+        // The first time counts.
+        drop(self.closed_at.set(Instant::now()));
+    }
+
+    /// Waits until the server is about to end, and tells since when.
+    pub async fn closed_at(&self) -> Instant {
+        *self.closed_at.wait().await
     }
 
     pub fn is_closing(&self) -> bool {

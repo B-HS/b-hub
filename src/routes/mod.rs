@@ -22,6 +22,7 @@ mod site_auth;
 mod spotify;
 mod trender;
 mod trip;
+mod uploads;
 mod weather;
 
 use axum::{
@@ -140,9 +141,18 @@ pub fn router(state: AppState) -> Router {
         .nest("/rbms", rbms::router(&state).layer(from_fn_with_state(rbms_app, isolate)))
         .layer(from_fn_with_state(state.clone(), request_log));
     let api = Router::new().merge(hub).merge(apps);
+    // These have places of their own for their bodies, on the disk.
+    let files = Router::new()
+        .merge(uploads::router())
+        .layer(from_fn_with_state(state.auth.clone(), origin_guard))
+        .layer(from_fn(catch_panics))
+        .layer(from_fn_with_state(state.auth.clone(), private_cache))
+        .layer(from_fn_with_state(state.clone(), request_log))
+        .layer(cors(state.console.clone()));
 
     Router::new()
         .nest("/api", api)
+        .merge(files)
         .merge(caldav::router().layer(bodies.clone()))
         .merge(pages::router().layer(bodies))
         .layer(from_fn(catch_panics))

@@ -74,6 +74,7 @@ export const createEnvironment = ({ port, upstreamPort, databaseUrl, mongoUri }:
     AI_ENCRYPTION_KEY: 'compare-only-ai-encryption-key-00000',
     UPLOAD_SERVER_SECRET: CRON_SECRET,
     UPLOAD_SERVER_URL: 'https://upload.example.test',
+    UPLOAD_DIRECTORY: resolve(CACHE_DIR, 'uploads'),
     GITHUB_CLIENT_ID: 'compare-github-id',
     GITHUB_CLIENT_SECRET: 'compare-github-secret',
     GOOGLE_CLIENT_ID: 'compare-google-id',

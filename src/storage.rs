@@ -13,7 +13,12 @@ use tokio::{
 };
 use url::Url;
 
-use crate::{filename, outbound::Outbound, uri::COMPONENT};
+use crate::{
+    filename,
+    outbound::{self, Outbound, SendError},
+    spool::SpooledFile,
+    uri::COMPONENT,
+};
 
 /// How long the signature of a request the server itself makes stays valid.
 const REQUEST_SIGNATURE_LIFETIME: Duration = Duration::from_secs(300);
@@ -49,6 +54,8 @@ pub enum StorageError {
     Request(#[source] reqwest::Error),
     #[error("object storage answered {0}")]
     Status(StatusCode),
+    #[error("object storage did not take a file")]
+    Stalled,
     #[error("object storage sent an unreadable list")]
     InvalidList,
     #[error("object storage did not finish a copy")]
@@ -62,6 +69,15 @@ impl From<reqwest::Error> for StorageError {
     /// Leaves out the address, because failures are logged and its signature opens the object to everybody who reads that.
     fn from(error: reqwest::Error) -> Self {
         Self::Request(error.without_url())
+    }
+}
+
+impl From<SendError> for StorageError {
+    fn from(error: SendError) -> Self {
+        match error {
+            SendError::Request(error) => error.into(),
+            SendError::Stalled => Self::Stalled,
+        }
     }
 }
 
@@ -156,11 +172,28 @@ impl Storage {
         Ok(())
     }
 
+    /// Stores a file that has arrived here, without reading all of it into memory.
+    pub async fn upload_file(&self, key: &str, file: &SpooledFile, content_type: &str) -> Result<(), StorageError> {
+        let (content, progress) = file.stream();
+        let request = self.outbound.request_to_send(Method::PUT, self.address_to_put(key)?);
+        let request = describe(request, content_type)
+            .header(CONTENT_LENGTH, file.size())
+            .body(Body::wrap_stream(content));
+        match outbound::send(request, &progress).await? {
+            (status, _) if status.is_success() => Ok(()),
+            (status, _) => Err(StorageError::Status(status)),
+        }
+    }
+
     /// Begins to store an object.
     fn put(&self, key: &str, content_type: &str) -> Result<RequestBuilder, StorageError> {
-        let Access { bucket, credentials } = self.access()?;
-        let url = bucket.put_object(Some(credentials), key).sign(REQUEST_SIGNATURE_LIFETIME);
+        let url = self.address_to_put(key)?;
         Ok(describe(self.outbound.request_patiently(Method::PUT, url), content_type))
+    }
+
+    fn address_to_put(&self, key: &str) -> Result<Url, StorageError> {
+        let Access { bucket, credentials } = self.access()?;
+        Ok(bucket.put_object(Some(credentials), key).sign(REQUEST_SIGNATURE_LIFETIME))
     }
 
     /// Makes sure that browsers treat an object as what it is recorded as. Another server stored it with a type that was sent to

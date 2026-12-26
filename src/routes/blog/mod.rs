@@ -1,7 +1,7 @@
 mod admin;
 mod categories;
 mod comments;
-mod images;
+pub mod images;
 mod lifecycle;
 mod messages;
 mod posts;

@@ -5,6 +5,7 @@ mod google_drive;
 mod item;
 mod kind;
 mod lifecycle;
+mod receive;
 mod status;
 mod tiers;
 mod upload;
@@ -23,6 +24,7 @@ pub use asset::{Asset, AssetChanges, AssetDetail, AssetFilter, DownloadUrl};
 pub use folder::{Folder, FolderChanges, FolderContent, FolderDetail, NewFolder};
 pub use google_drive::{DriveAccess, GoogleDrive};
 pub use item::{Outcome, Selection, Target, VisibilityChange};
+pub use tiers::Tiers;
 pub use upload::{CompletedUpload, FinishedUpload, NewUpload, PreparedUpload, StartedUpload, UploadedFile};
 pub use usage::{KindUsage, Quota};
 

@@ -42,6 +42,10 @@ maud = { version = "0.28.0", features = ["axum"] }
 md-5 = "0.11.0"
 mongodb = "3.11.0"
 moka = { version = "0.12.16", features = ["future", "sync"] }
+# Photos of phones carry a color profile, which gets lost when they are converted.
+moxcms = "0.8.2"
+# Tells how much of the disk is free.
+nix = { version = "0.31.4", default-features = false, features = ["fs"] }
 percent-encoding = "2.3.2"
 regex = "1.13.2"
 reqwest = { version = "0.13.5", features = ["form", "json", "query", "stream"] }

@@ -5,7 +5,7 @@ use futures_util::TryStreamExt;
 use reqwest::{Client, ClientBuilder, IntoUrl, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
 use url::Url;
 
-use crate::public_host::PublicResolver;
+use crate::{public_host::PublicResolver, spool::Progress};
 
 const LOCAL_HOST: &str = "127.0.0.1";
 /// How long an answer may take, up to its last byte. Requests that need another limit set their own.
@@ -18,12 +18,23 @@ const UNREAD_ANSWER: u32 = 256 * 1024;
 /// others, which would never arrive otherwise.
 const UNREAD_ANSWERS: u32 = 64 * UNREAD_ANSWER;
 
+/// Why something large could not be sent.
+#[derive(Debug, thiserror::Error)]
+pub enum SendError {
+    #[error("{0}")]
+    Request(#[from] reqwest::Error),
+    #[error("the other side did not take anything for minutes")]
+    Stalled,
+}
+
 /// The client for every request to an external service.
 #[derive(Clone)]
 pub struct Outbound {
     client: Client,
     /// For answers that nobody knows the length of. It only gives up when nothing arrives anymore.
     patient: Client,
+    /// For content that takes long to send. It never gives up by itself, because it would count the time of sending as silence.
+    sending: Client,
     /// For addresses that came from a request. It neither follows redirects nor connects to internal hosts.
     guarded: Client,
     /// Receives all requests instead of the real services when set, so that tests never leave the machine.
@@ -35,6 +46,7 @@ impl Outbound {
         Self {
             client: Client::new(),
             patient: patient().build().expect("the settings are valid"),
+            sending: Client::builder().connect_timeout(TIMEOUT).build().expect("the settings are valid"),
             guarded: Client::builder()
                 .dns_resolver(Arc::new(PublicResolver))
                 .redirect(Policy::none())
@@ -52,6 +64,11 @@ impl Outbound {
     /// Asks for something that may take long as a whole, such as a large file or an answer that is being written.
     pub fn request_patiently(&self, method: Method, url: impl IntoUrl) -> RequestBuilder {
         self.request_with(&self.patient, method, url)
+    }
+
+    /// Prepares to send something that may take hours, for [`send`].
+    pub fn request_to_send(&self, method: Method, url: impl IntoUrl) -> RequestBuilder {
+        self.request_with(&self.sending, method, url)
     }
 
     fn request_with(&self, client: &Client, method: Method, url: impl IntoUrl) -> RequestBuilder {
@@ -110,6 +127,18 @@ pub fn describe(error: reqwest::Error) -> String {
     let error = error.without_url();
     let causes = iter::successors(Some(&error as &dyn Error), |&error| error.source());
     causes.map(ToString::to_string).collect::<Vec<_>>().join(": ")
+}
+
+/// Sends a request with a file in it, as long as the other side takes some of it now and then. The answer has to be short.
+pub async fn send(request: RequestBuilder, progress: &Progress) -> Result<(StatusCode, Bytes), SendError> {
+    let answer = async {
+        let response = request.send().await?;
+        Ok((response.status(), response.bytes().await?))
+    };
+    tokio::select! {
+        answer = answer => answer,
+        () = progress.stalled() => Err(SendError::Stalled),
+    }
 }
 
 /// Reads the content of a successful answer, unless it is larger than expected.
