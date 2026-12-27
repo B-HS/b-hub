@@ -15,8 +15,8 @@ use crate::{
 };
 
 /// The versions of the documents that the site shows. Nobody gets a profile while the pages name others.
-pub const TERMS_VERSION: &str = "2026-09-12";
-pub const PRIVACY_VERSION: &str = "2026-09-12";
+pub const TERMS_VERSION: &str = "2026-12-27";
+pub const PRIVACY_VERSION: &str = "2026-12-27";
 
 /// Names at the hub can be longer than the column.
 const MAX_NAME_LENGTH: usize = 255;
