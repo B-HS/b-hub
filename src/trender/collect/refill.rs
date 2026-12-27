@@ -1,12 +1,14 @@
-//! Reads articles again whose text was missing when they were collected. The collector itself never changes what it has stored.
+//! Reads articles again whose text was missing when they were collected. The collector does so for a few that are still in the list of
+//! their source, and a command for all of them.
 
 use std::{error::Error, io::Write, time::Duration};
 
-use sqlx::MySqlPool;
+use chrono::TimeDelta;
+use sqlx::{MySqlPool, QueryBuilder};
 use tokio::time::sleep;
 
-use super::{Failure, Found, MAX_CONTENT_BYTES, PROVIDERS, Provider};
-use crate::{background::Background, outbound::Outbound, trender::Trender};
+use super::{Body, Failure, Found, MAX_CONTENT_BYTES, PROVIDERS, Provider, Visit};
+use crate::{background::Background, outbound::Outbound, time::Timestamp, trender::Trender};
 
 /// Whatever is shorter may be only what the feed says about an article.
 const MAX_SUMMARY_LENGTH: u32 = 400;
@@ -14,12 +16,23 @@ const MAX_SUMMARY_LENGTH: u32 = 400;
 const PAUSE: Duration = Duration::from_secs(1);
 /// After so many failures in a row, the site does not want to be asked anymore.
 const MAX_FAILURES: u32 = 10;
+/// How many pages the collector reads again at once.
+const MAX_AGAIN: usize = 3;
+/// Pages that had no text for so long will hardly get one.
+const MAX_AGAIN_AGE: TimeDelta = TimeDelta::days(2);
 const SHOWN_EVERY: usize = 50;
 
 struct Short {
     id: i64,
     url: String,
     length: i64,
+}
+
+/// A stored article of which there may be more than what the list of its source says.
+pub struct Incomplete<'a> {
+    id: i64,
+    stored: Option<String>,
+    listed: &'a Found,
 }
 
 /// What became of the articles that were read again.
@@ -55,6 +68,60 @@ pub async fn refill_articles(database: MySqlPool, provider_id: &str, is_check: b
 }
 
 impl Trender {
+    /// The newest first.
+    pub(super) async fn incomplete<'a>(&self, provider: &Provider, found: &'a [Found]) -> sqlx::Result<Vec<Incomplete<'a>>> {
+        if found.is_empty() || matches!(provider.body, Body::Listed) {
+            return Ok(Vec::new());
+        }
+        let mut query = QueryBuilder::new("SELECT id, url, content_original FROM trender_articles WHERE (content_original IS NULL OR ");
+        query.push("CHAR_LENGTH(content_original) < ").push_bind(MAX_SUMMARY_LENGTH);
+        query.push(") AND url IN (");
+        let mut list = query.separated(", ");
+        for article in found {
+            list.push_bind(article.url.trim());
+        }
+        query.push(") ORDER BY id DESC");
+        let stored: Vec<(i64, String, Option<String>)> = query.build_query_as().fetch_all(&self.database).await?;
+        let incomplete = stored.into_iter().filter_map(|(id, url, stored)| {
+            let listed = found.iter().find(|article| article.url.trim() == url)?;
+            (stored.is_none() || stored.as_ref() == listed.description()).then_some(Incomplete { id, stored, listed })
+        });
+        Ok(incomplete.collect())
+    }
+
+    /// Reads a few articles again. The others get at least what the list says. Tells how many have more text than before.
+    pub(super) async fn complete(&self, visit: &mut Visit<'_>, articles: Vec<Incomplete<'_>>) -> sqlx::Result<usize> {
+        let oldest = Timestamp::now() - MAX_AGAIN_AGE;
+        let mut asked = 0;
+        let mut filled = 0;
+        for article in articles {
+            let is_recent = article.listed.published_at.is_some_and(|published_at| published_at >= oldest);
+            let read = if is_recent && asked < MAX_AGAIN {
+                asked += 1;
+                visit.content(article.listed).await.ok()
+            } else {
+                None
+            };
+            let length = article.stored.as_ref().map_or(0, |stored| stored.chars().count());
+            let is_longer = |content: &String| content.chars().count() > length && content.len() <= MAX_CONTENT_BYTES;
+            let content = read
+                .filter(is_longer)
+                .or_else(|| article.listed.description().cloned().filter(is_longer));
+            if let Some(content) = content {
+                self.fill(article.id, &content).await?;
+                filled += 1;
+            }
+        }
+        Ok(filled)
+    }
+
+    async fn fill(&self, id: i64, content: &str) -> sqlx::Result<()> {
+        sqlx::query!("UPDATE trender_articles SET content_original = ? WHERE id = ?", content, id)
+            .execute(&self.database)
+            .await?;
+        Ok(())
+    }
+
     async fn refill(
         &self,
         provider: &Provider,
@@ -117,12 +184,10 @@ impl Trender {
             Err(failure) => return Ok(Err(failure)),
         };
         let is_longer = |content: &String| i64::try_from(content.chars().count()).is_ok_and(|length| length > article.length);
-        let Some(content) = content.filter(|content| is_longer(content) && content.len() <= MAX_CONTENT_BYTES) else {
+        if !is_longer(&content) || content.len() > MAX_CONTENT_BYTES {
             return Ok(Ok(false));
-        };
-        sqlx::query!("UPDATE trender_articles SET content_original = ? WHERE id = ?", content, article.id)
-            .execute(&self.database)
-            .await?;
+        }
+        self.fill(article.id, &content).await?;
         Ok(Ok(true))
     }
 }
@@ -144,6 +209,7 @@ mod tests {
             page("news.test/summary", format!("<article><p>{long}</p></article>")),
             page("news.test/short", "<article>Short</article>"),
             page("news.test/long", "<article>Other</article>"),
+            page("news.test/refused", "<main>Are you a person?</main>"),
         ]);
         pages.insert("/news.test/gone".to_owned(), (StatusCode::GONE, "text/html", Vec::new()));
         let server = start("trender_refill", pages).await;
@@ -156,6 +222,7 @@ mod tests {
             ("summary", Some("Whole in short")),
             ("short", Some("Short")),
             ("gone", None),
+            ("refused", None),
             ("long", Some(long.as_str())),
         ] {
             let added = "INSERT INTO trender_articles (source_id, url, lang, title_original, content_original, sort_at) VALUES (?, ?, 'ko', ?, ?, NOW(3))";
@@ -182,15 +249,15 @@ mod tests {
                 .unwrap()
         };
         let checked = refill(true).await;
-        assert_eq!((checked.found, checked.filled), (4, 0));
+        assert_eq!((checked.found, checked.filled), (5, 0));
         assert_eq!(stored().await, before);
 
         let refilled = refill(false).await;
         let expected = Refilled {
-            found: 4,
+            found: 5,
             filled: 2,
             unchanged: 1,
-            failed: 1,
+            failed: 2,
             has_given_up: false,
         };
         assert_eq!(refilled, expected);
@@ -199,6 +266,7 @@ mod tests {
             ("summary", Some(format!("<p>{long}</p>"))),
             ("short", Some("Short".to_owned())),
             ("gone", None),
+            ("refused", None),
             ("long", Some(long)),
         ];
         assert_eq!(stored().await, expected.map(|(name, content)| (name.to_owned(), content)));
