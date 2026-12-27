@@ -237,9 +237,6 @@ pub enum AppError {
     #[error("같은 위치에 동일한 이름의 폴더가 존재합니다")]
     #[strum(props(status = 409))]
     DriveFolderNameDuplicate,
-    #[error("Google Drive 파일 업로드에 실패했습니다")]
-    #[strum(props(status = 500))]
-    DriveL3UploadFailed,
     #[error("Google Drive 파일 다운로드에 실패했습니다")]
     #[strum(props(status = 502))]
     DriveL3DownloadFailed,

@@ -16,7 +16,7 @@ use crate::{
     console::Console,
     database::{self, AppDatabases},
     domain::Domain,
-    drive::{Drive, GoogleDrive, UploadConfig},
+    drive::{Drive, GoogleDrive},
     iidx::Iidx,
     jobs::Jobs,
     lazy::Lazy,
@@ -114,7 +114,7 @@ macro_rules! from_state {
 
 from_state!(luck: Luck, lazy: Lazy, iidx: Iidx, trip: Trip, rbms: Rbms);
 
-/// What receives large files from browsers. That is this server, unless the settings name another one.
+/// What the addresses that take files from browsers need to know.
 pub struct UploadServer {
     /// Where images for the blog go.
     pub url: String,
@@ -123,7 +123,8 @@ pub struct UploadServer {
     pub expected_images: ExpectedImages,
 }
 
-const UPLOAD_PATH: &str = "/upload-blog-image";
+const UPLOAD_PATH: &str = "/upload";
+const IMAGE_UPLOAD_PATH: &str = "/upload-blog-image";
 
 impl AppState {
     #[allow(clippy::too_many_lines, reason = "every part of the server is made here, once")]
@@ -192,7 +193,7 @@ impl AppState {
             background.clone(),
             logs.clone(),
             switches.clone(),
-            config.cron_secret.or_else(|| config.upload_server_secret.clone()),
+            config.cron_secret,
         );
         let auth_config = AuthConfig {
             base_url: config.base_url,
@@ -207,17 +208,15 @@ impl AppState {
             user_cleanups: user_cleanups.clone(),
         };
         let auth = Auth::new(auth_config, database.clone(), outbound.clone());
-        let upload_url = if config.upload_server_url.is_empty() {
-            public_url.to(UPLOAD_PATH)
-        } else {
-            config.upload_server_url
-        };
-        let uploads = UploadConfig {
-            server_url: &upload_url,
+        let drive = Drive::new(
+            database.clone(),
+            background.clone(),
+            storage.clone(),
+            google_drive,
+            public_url.to(UPLOAD_PATH),
             // What does not fit on the disk cannot be passed on.
-            max_bytes: config.max_upload_bytes.min(config.upload_disk_bytes),
-        };
-        let drive = Drive::new(database.clone(), background.clone(), storage.clone(), google_drive, &uploads);
+            config.max_upload_bytes.min(config.upload_disk_bytes),
+        );
         Ok(Self {
             metrics: Arc::new(Metrics::new(database.clone(), storage.clone(), background.clone())),
             kma: Arc::new(Kma::new(config.kma_api_key.unwrap_or_default(), outbound.clone())),
@@ -232,7 +231,7 @@ impl AppState {
             ai,
             mail,
             upload_server: Arc::new(UploadServer {
-                url: upload_url,
+                url: public_url.to(IMAGE_UPLOAD_PATH),
                 secret: config.upload_server_secret,
                 expected_images: ExpectedImages::default(),
             }),

@@ -1,19 +1,13 @@
-use axum::{Router, extract::State, routing::get};
 use chrono::TimeDelta;
 use futures_util::FutureExt;
 use serde::Serialize;
-use serde_json::Value;
 use sqlx::MySqlPool;
 
 use super::images::delete_image;
 use crate::{
-    AppState,
     domain::Domain,
     error::{AppError, Result},
-    extract::PreviousScheduler,
     jobs::{Job, to_result},
-    response::Success,
-    routes::jobs::run_for_previous_address,
     storage::Storage,
     time::Timestamp,
 };
@@ -31,10 +25,6 @@ const PURGE_MESSAGES: Job = Job {
     run: |state| async move { to_result(purge(&state.app_databases.jobs, &state.storage).await?) }.boxed(),
     preview: |state| async move { to_result(preview(&state.app_databases.jobs).await?) }.boxed(),
 };
-
-pub fn router() -> Router<AppState> {
-    Router::new().route("/purge-messages", get(purge_messages).post(purge_messages))
-}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,8 +94,4 @@ async fn preview(database: &MySqlPool) -> Result<Purged> {
         messages_deleted: messages.unsigned_abs(),
         images_deleted: images.unsigned_abs(),
     })
-}
-
-async fn purge_messages(_: PreviousScheduler, State(state): State<AppState>) -> Result<Success<Value>> {
-    run_for_previous_address(&PURGE_MESSAGES, &state, &[]).await
 }

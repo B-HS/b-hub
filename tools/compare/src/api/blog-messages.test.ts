@@ -267,12 +267,11 @@ describe('두 번 만들지 않기', () => {
     })
 })
 
-const PURGE = '/lifecycle/purge-messages'
-const SECRET = { headers: { authorization: `Bearer ${CRON_SECRET}` } }
+const PURGE = '/api/jobs/blog/purge-messages'
+const SECRET = { authorization: `Bearer ${CRON_SECRET}` }
 
 const usePurge = (options?: Parameters<typeof useHub>[0]) => {
     const getHub = useHub(options)
-    const { send } = createBlogClient(getHub)
     /** Adds a message that was deleted some time ago, with images of its own. */
     const add = async (id: string, age: string, images: string[] = []) => {
         const { sql } = getHub()
@@ -291,18 +290,23 @@ const usePurge = (options?: Parameters<typeof useHub>[0]) => {
         const rows: { id: string }[] = await getHub().sql.unsafe(`SELECT id FROM ${table} WHERE id LIKE 'old%' ORDER BY id`)
         return rows.map(({ id }) => id)
     }
-    return { getHub, send, add, readIds, purge: async (method = 'POST') => send(method, PURGE, SECRET) }
+    const purge = async () => {
+        const { status, json } = await getHub().request(PURGE, { method: 'POST', headers: SECRET })
+        expect(status).toBe(200)
+        return (json as { data: { result: unknown } }).data.result
+    }
+    return { getHub, add, readIds, purge }
 }
 
 describe('영구 삭제', () => {
-    const { getHub, send, add, readIds, purge } = usePurge()
+    const { getHub, add, readIds, purge } = usePurge()
 
     test('비밀 값이 없으면 401 이다', async () => {
         await add('old-guarded', '31 DAY')
         for (const options of [{}, { actor: 'admin' as const }, { headers: { authorization: 'Bearer nope' } }])
-            for (const method of ['GET', 'POST']) expect((await send(method, PURGE, options)).status).toBe(401)
+            expect((await getHub().request(PURGE, { method: 'POST', ...options })).status).toBe(401)
         expect(await readIds('messages')).toEqual(['old-guarded'])
-        expect(await purge('GET')).toMatchObject({ status: 200, data: { messagesDeleted: 2, imagesDeleted: 0 } })
+        expect(await purge()).toEqual({ messagesDeleted: 2, imagesDeleted: 0 })
         expect(await readIds('messages')).toEqual([])
     })
 
@@ -316,11 +320,11 @@ describe('영구 삭제', () => {
         await getHub().sql`UPDATE post_drafts SET description = '![](https://img.test/old-image-draft.webp)' WHERE post_id = 2`
         getHub().takeUpstreamRequests()
 
-        expect(await purge()).toMatchObject({ status: 200, data: { messagesDeleted: 2, imagesDeleted: 1 } })
+        expect(await purge()).toEqual({ messagesDeleted: 2, imagesDeleted: 1 })
         expect(await readIds('messages')).toEqual(['old-29', 'old-restored'])
         expect(await readIds('image_assets')).toEqual(['old-image-29', 'old-image-draft', 'old-image-post', 'old-image-restored', 'old-image-shared'])
         expect(getHub().takeUpstreamRequests()).toEqual(['DELETE /r2/compare-bucket/old-image-31.webp'])
-        expect((await purge()).data).toEqual({ messagesDeleted: 0, imagesDeleted: 0 })
+        expect(await purge()).toEqual({ messagesDeleted: 0, imagesDeleted: 0 })
     })
 
     test('글의 주소에 인코딩되어 들어간 키의 그림도 남긴다', async () => {
@@ -330,7 +334,7 @@ describe('영구 삭제', () => {
         await sql`UPDATE image_assets SET r2_key = 'old/내 그림.webp' WHERE id = 'old-image-unused'`
         await sql`UPDATE posts SET description = ${`![](${encodeURI('https://img.test/old/내 사진.webp')})`} WHERE postId = 6`
         getHub().takeUpstreamRequests()
-        expect((await purge()).data).toEqual({ messagesDeleted: 1, imagesDeleted: 1 })
+        expect(await purge()).toEqual({ messagesDeleted: 1, imagesDeleted: 1 })
         expect(await readIds('image_assets')).toContain('old-image-escaped')
         expect(getHub().takeUpstreamRequests()).toEqual([`DELETE /r2/compare-bucket/${encodeURI('old/내 그림.webp')}`])
     })
@@ -340,7 +344,7 @@ describe('영구 삭제', () => {
         await add('old-after', '30 DAY')
         await getHub().sql`UPDATE messages SET deleted_at = deleted_at - INTERVAL 1 MINUTE WHERE id = 'old-after'`
         await getHub().sql`UPDATE messages SET deleted_at = deleted_at + INTERVAL 2 MINUTE WHERE id = 'old-before'`
-        expect((await purge()).data).toEqual({ messagesDeleted: 1, imagesDeleted: 0 })
+        expect(await purge()).toEqual({ messagesDeleted: 1, imagesDeleted: 0 })
         expect(await readIds('messages')).toContain('old-before')
     })
 })
@@ -350,7 +354,7 @@ describe('영구 삭제에서 저장소가 실패할 때', () => {
 
     test('지우지 못한 그림의 행만 남기고 나머지를 이어서 지운다', async () => {
         await add('old-31', '31 DAY', ['old-a-stuck', 'old-b'])
-        expect(await purge()).toMatchObject({ status: 200, data: { messagesDeleted: 2, imagesDeleted: 1 } })
+        expect(await purge()).toEqual({ messagesDeleted: 2, imagesDeleted: 1 })
         expect([await readIds('messages'), await readIds('image_assets')]).toEqual([[], ['old-a-stuck']])
         expect(getHub().takeUpstreamRequests().toSorted()).toEqual([
             'DELETE /r2/compare-bucket/old-a-stuck.webp',

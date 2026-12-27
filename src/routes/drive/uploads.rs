@@ -2,35 +2,13 @@ use axum::{
     body::Bytes,
     extract::{Multipart, State, multipart::MultipartError},
 };
-use garde::Validate;
-use serde::Deserialize;
 
 use crate::{
-    drive::{CompletedUpload, Drive, DriveAccess, FinishedUpload, NewUpload, PreparedUpload, StartedUpload, UploadedFile},
+    drive::{Drive, NewUpload, PreparedUpload, UploadedFile},
     error::{AppError, Result},
-    extract::{CurrentUser, FormData, FromUploadServer, Id, Reason, ValidJson},
+    extract::{CurrentUser, FormData, Reason, ValidJson},
     response::Success,
 };
-
-const UPLOADING: &str = "uploading";
-
-#[derive(Deserialize, Validate)]
-#[serde(rename_all = "camelCase")]
-#[garde(allow_unvalidated)]
-pub struct StatusChange {
-    #[serde(default)]
-    upload_token: String,
-    #[serde(default)]
-    status: String,
-}
-
-#[derive(Deserialize, Validate)]
-#[serde(rename_all = "camelCase")]
-#[garde(allow_unvalidated)]
-pub struct AccessRequest {
-    #[serde(default)]
-    upload_token: String,
-}
 
 #[derive(Default)]
 struct Form {
@@ -77,34 +55,4 @@ pub async fn prepare(
     ValidJson(upload): ValidJson<NewUpload>,
 ) -> Result<Success<PreparedUpload>> {
     drive.prepare_upload(&user.id, upload).await.map(Success)
-}
-
-pub async fn start(
-    _: FromUploadServer,
-    State(drive): State<Drive>,
-    Id(id): Id,
-    ValidJson(change): ValidJson<StatusChange>,
-) -> Result<Success<StartedUpload>> {
-    if change.status != UPLOADING {
-        return Err(AppError::invalid_field("status", Reason::InvalidValue));
-    }
-    drive.start_upload(id, &change.upload_token).await.map(Success)
-}
-
-pub async fn google_drive_token(
-    _: FromUploadServer,
-    State(drive): State<Drive>,
-    Id(id): Id,
-    ValidJson(request): ValidJson<AccessRequest>,
-) -> Result<Success<DriveAccess>> {
-    drive.upload_access(id, &request.upload_token).await.map(Success)
-}
-
-pub async fn complete(
-    _: FromUploadServer,
-    State(drive): State<Drive>,
-    Id(id): Id,
-    ValidJson(completed): ValidJson<CompletedUpload>,
-) -> Result<Success<FinishedUpload>> {
-    drive.finish_upload(id, completed).await.map(Success)
 }

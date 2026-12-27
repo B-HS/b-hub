@@ -4,7 +4,6 @@ import {
     OWNER,
     PUBLIC_STORAGE,
     STORAGE_URL,
-    UPLOAD_SERVER,
     addFile,
     addFolder,
     change,
@@ -21,7 +20,8 @@ import {
     readFile,
     readOutcome,
     readParent,
-    report,
+    runJob,
+    sendFile,
     setQuota,
     share,
     storeObject,
@@ -39,6 +39,12 @@ const LARGEST_COPY = 100 * 1024 * 1024
 const MOVES = 'storage_lifecycle_logs'
 /** Shorter than the hub waits before it tries again. */
 const HICCUP_MS = 100
+/** Google finds no folder, creates every one, and takes every file. */
+const GOOGLE_UPLOADS: UpstreamFixture[] = [
+    { match: /^GET .*\/drive\/v3\/files\?/, body: JSON.stringify({ files: [] }) },
+    { match: /^POST .*\/upload\/drive\/v3\/files/, body: JSON.stringify({ id: 'gd-refused' }) },
+    { match: /^POST .*\/drive\/v3\/files/, body: JSON.stringify({ id: 'gd-folder' }) },
+]
 
 describe('공개 링크', () => {
     const getHub = useHub({ upstream: GOOGLE_DRIVE, environment: PUBLIC_STORAGE })
@@ -169,7 +175,7 @@ describe('공개 링크', () => {
             { id: 741, isPublic: false },
         ].map((file) => ({ ...file, tiers: 'L1,L3', googleId: `gd-${file.id}`, minutesAgo: MONTH_MINUTES }))
         for (const file of [kept, evicted]) if (file) await storeObject(await addFile(getHub(), file), 'content')
-        await getHub().request('/api/drive/lifecycle/evict-r2', { method: 'POST', headers: UPLOAD_SERVER })
+        await runJob(getHub(), 'evict-r2')
         const [open, closed] = [await readFile(getHub(), 740), await readFile(getHub(), 741)]
         expect([open.storage_tiers, closed.storage_tiers]).toEqual(['L1,L3', 'L3'])
         expect((await openObject(open.s3_key)).status).toBe(200)
@@ -195,13 +201,14 @@ describe('스크립트가 들 수 있는 파일', () => {
         ['text/plain', null],
         ['application/pdf', null],
     ])('%s 를 올려서 공개하면 저장만 되는지 확인한다', async (mimeType, disposition) => {
-        const answer = await prepare(getHub(), { originalName: 'a.bin', mimeType, fileHash: mimeType, sizeBytes: SCRIPT.length })
+        // The same content twice would be the same file.
+        const text = `${SCRIPT}<!-- ${mimeType} -->`
+        const answer = await prepare(getHub(), { originalName: 'a.bin', mimeType, fileHash: mimeType, sizeBytes: text.length })
         const prepared = readData<Prepared>(answer)
-        await storeObject(prepared.s3Key, SCRIPT, mimeType)
-        expect((await report(getHub(), prepared, 'complete', { fileHash: mimeType, storageTiers: 'L1' })).status).toBe(200)
+        expect((await sendFile(getHub(), prepared, text)).status).toBe(200)
         // Whoever has uploaded a file knows its key, so it must not even open before it is public.
         expect((await openObject(prepared.s3Key)).disposition).toBe(disposition)
-        expect(await publish(prepared.assetId)).toEqual({ status: 200, text: SCRIPT, contentType: mimeType, disposition })
+        expect(await publish(prepared.assetId)).toEqual({ status: 200, text, contentType: mimeType, disposition })
     })
 
     test.each([
@@ -209,15 +216,8 @@ describe('스크립트가 들 수 있는 파일', () => {
         ['text/plain', 'image/svg+xml', null],
         ['application/octet-stream', 'application/xhtml+xml', null],
         ['image/svg+xml', 'text/html', 'attachment'],
-    ])('%s 라고 하고 %s 로 저장한 파일은 처음 말한 형식으로 열린다', async (mimeType, storedType, disposition) => {
-        const fileHash = `${mimeType} ${storedType}`
+    ])('전에 %s 라고 하고 %s 로 저장한 파일은 처음 말한 형식으로 열린다', async (mimeType, storedType, disposition) => {
         const expected = { status: 200, text: SCRIPT, contentType: mimeType, disposition }
-        const prepared = readData<Prepared>(await prepare(getHub(), { originalName: 'a.bin', mimeType, fileHash, sizeBytes: SCRIPT.length }))
-        await storeObject(prepared.s3Key, SCRIPT, storedType)
-        expect((await report(getHub(), prepared, 'complete', { fileHash, storageTiers: 'L1' })).status).toBe(200)
-        expect(await openObject(prepared.s3Key)).toEqual(expected)
-
-        // Files from before this was looked at.
         const [last = 0] = (await listIds(getHub())).slice(-1)
         const [closed, opened] = [last + 1, last + 2]
         await storeObject(await addFile(getHub(), { id: closed, mimeType }), SCRIPT, storedType)
@@ -230,18 +230,16 @@ describe('스크립트가 들 수 있는 파일', () => {
     test('형식이 맞게 저장된 파일은 다시 복사하지 않는다', async () => {
         const mimeType = 'text/plain'
         await setQuota(getHub(), 1_000_000)
-        const prepared = readData<Prepared>(await prepare(getHub(), { originalName: 'a.txt', mimeType, fileHash: 'plain' }))
-        await storeObject(prepared.s3Key, 'content', mimeType)
+        const content = 'plain'
+        const changes = { originalName: 'a.txt', mimeType, fileHash: content, sizeBytes: content.length }
+        const prepared = readData<Prepared>(await prepare(getHub(), changes))
         getHub().takeUpstreamRequests()
-        expect((await report(getHub(), prepared, 'complete', { fileHash: 'plain', storageTiers: 'L1' })).status).toBe(200)
+        expect((await sendFile(getHub(), prepared, content)).status).toBe(200)
         expect((await share(getHub(), prepared.assetId, true)).status).toBe(200)
-        expect(
-            new Set(
-                getHub()
-                    .takeUpstreamRequests()
-                    .map((request) => request.split(' ')[0]),
-            ),
-        ).toEqual(new Set(['HEAD']))
+        const requests = getHub()
+            .takeUpstreamRequests()
+            .filter((request) => request.includes('/r2/'))
+        expect(requests.map((request) => request.split(' ')[0])).toEqual(['PUT', 'HEAD', 'HEAD'])
     })
 
     test('전에 올린 파일, 옮긴 파일, 직접 올린 파일도 저장만 된다', async () => {
@@ -259,10 +257,10 @@ describe('스크립트가 들 수 있는 파일', () => {
 
     test('올리기 전에 공개해 둔 파일도 저장만 된다', async () => {
         const mimeType = 'image/svg+xml'
-        const prepared = readData<Prepared>(await prepare(getHub(), { originalName: 'a.svg', mimeType, fileHash: 'early' }))
+        const changes = { originalName: 'a.svg', mimeType, fileHash: 'early', sizeBytes: SCRIPT.length }
+        const prepared = readData<Prepared>(await prepare(getHub(), changes))
         expect((await share(getHub(), prepared.assetId, true)).status).toBe(200)
-        await storeObject(prepared.s3Key, SCRIPT, mimeType)
-        await report(getHub(), prepared, 'complete', { fileHash: 'early', storageTiers: 'L1' })
+        expect((await sendFile(getHub(), prepared, SCRIPT)).status).toBe(200)
         const { publicUrl } = readData<Item>(await getHub().request(`${ASSETS}/${prepared.assetId}`, { actor: 'user' }))
         expect(await open(publicUrl ?? '')).toMatchObject({ status: 200, disposition: 'attachment' })
     })
@@ -361,8 +359,7 @@ describe('저장소가 실패할 때', () => {
         const lost = await addFile(getHub(), { ...file, id: 813, key: 'lost/813', googleId: 'gd-813' })
         for (const key of [kept, lost]) await storeObject(key, 'content')
         const before = await readFile(getHub(), 812)
-        const evicted = await getHub().request('/api/drive/lifecycle/evict-r2', { method: 'POST', headers: UPLOAD_SERVER })
-        expect(readData<unknown>(evicted)).toEqual({ evicted: 1 })
+        expect(await runJob(getHub(), 'evict-r2')).toEqual({ evicted: 1, missingOnGoogleDrive: 0 })
         expect(await readFile(getHub(), 812)).toEqual(before)
         expect((await readFile(getHub(), 813)).storage_tiers).toBe('L3')
         const moves: unknown[] = await getHub().sql.unsafe(`SELECT asset_id FROM ${MOVES} WHERE action = 'evict_l1'`)
@@ -377,9 +374,9 @@ describe('저장소가 실패할 때', () => {
             { match: /^DELETE \/r2\/compare-bucket\/outage/, status: 503, body: '', isCarriedOut: true },
             { match: /^GET \/r2\/compare-bucket\/outage/, status: 503, body: '' },
         )
-        const evicted = await getHub().request('/api/drive/lifecycle/evict-r2', { method: 'POST', headers: UPLOAD_SERVER })
+        const evicted = await runJob(getHub(), 'evict-r2')
         upstream.splice(0, 2)
-        expect(readData<unknown>(evicted)).toEqual({ evicted: 1 })
+        expect(evicted).toEqual({ evicted: 1, missingOnGoogleDrive: 0 })
         const row = await readFile(getHub(), 816)
         expect([row.storage_tiers, row.s3_key === key]).toEqual(['L3', false])
         const { publicUrl } = readData<Item>(await share(getHub(), 816, true))
@@ -388,40 +385,40 @@ describe('저장소가 실패할 때', () => {
 
     test('끝낼 때 형식을 바꾸지 못하면 모두 지우고, 같은 파일을 바로 다시 올릴 수 있다', async () => {
         const deletion = 'DELETE /www.googleapis.com/drive/v3/files/gd-refused?supportsAllDrives=true'
-        const complete = { storageTiers: 'L1,L3', gdriveFileId: 'gd-refused' }
-        const begin = async (fileHash: string) => {
-            const changes = { originalName: 'refused.svg', mimeType: 'image/svg+xml', fileHash }
-            const prepared = readData<Prepared>(await prepare(getHub(), changes))
-            await storeObject(prepared.s3Key, '<svg/>', 'image/svg+xml')
-            return prepared
+        const content = '<svg/>'
+        const begin = async () => {
+            const changes = { originalName: 'refused.svg', mimeType: 'image/svg+xml', fileHash: 'refused', sizeBytes: content.length }
+            return readData<Prepared>(await prepare(getHub(), changes))
         }
         const finishDuring = async (prepared: Prepared, methods: string) => {
             upstream.unshift({ match: new RegExp(`^(?:${methods}) /r2/compare-bucket/users/.*/refused.svg`), status: 503, body: '' })
             getHub().takeUpstreamRequests()
-            const answer = await report(getHub(), prepared, 'complete', complete)
+            const answer = await sendFile(getHub(), prepared, content)
             upstream.shift()
-            expect([answer.status, readError(answer).code]).toEqual([500, 'INTERNAL_ERROR'])
+            expect(answer).toEqual({ status: 500, code: 'INTERNAL_ERROR' })
             expect(getHub().takeUpstreamRequests()).toContain(deletion)
             expect(await readFile(getHub(), prepared.assetId)).toMatchObject({ upload_status: 'failed', upload_token: null, storage_tiers: '' })
         }
-        const first = await begin('refused')
-        await finishDuring(first, 'PUT')
+        upstream.unshift(...GOOGLE_UPLOADS)
+        const first = await begin()
+        await finishDuring(first, 'HEAD')
         expect((await openObject(first.s3Key)).status).toBe(404)
 
-        const second = await begin('refused')
-        await finishDuring(second, 'PUT|DELETE')
+        const second = await begin()
+        await finishDuring(second, 'HEAD|DELETE')
         expect((await openObject(second.s3Key)).status).toBe(200)
         await makeOld(getHub(), second.assetId)
-        await getHub().request('/api/drive/lifecycle/clean-uploads', { method: 'POST', headers: UPLOAD_SERVER })
+        await runJob(getHub(), 'clean-uploads')
         expect(getHub().takeUpstreamRequests()).toContain(deletion)
         expect([(await openObject(second.s3Key)).status, (await listIds(getHub())).includes(second.assetId)]).toEqual([404, false])
 
-        const third = await begin('refused')
-        upstream.unshift({ match: /^PUT .*\/refused.svg/, status: 503, body: '' })
-        const finishing = report(getHub(), third, 'complete', complete)
+        const third = await begin()
+        upstream.unshift({ match: /^HEAD .*\/refused.svg/, status: 503, body: '' })
+        const finishing = sendFile(getHub(), third, content)
         await Bun.sleep(HICCUP_MS)
         upstream.shift()
         expect((await finishing).status).toBe(200)
+        upstream.splice(0, GOOGLE_UPLOADS.length)
         expect(await openObject(third.s3Key)).toMatchObject({ status: 200, disposition: 'attachment' })
     })
 

@@ -1,6 +1,6 @@
 # 엔드포인트별 접근 권한
 
-`tools/compare` 에서 `bun run src/permissions.ts --write-docs` 로 만든 표다. 직접 고치지 않는다. 역할 정의는 `src/access.rs` 에 있다.
+`tools/compare` 에서 `bun run src/permissions.ts --write-docs` 로 만들었다. 원본이 있어야 돌아가므로 지금은 주소가 바뀌면 손으로 고친다. 새 주소는 `bun run api` 의 목록(`src/endpoints`)에 있다. 역할 정의는 `src/access.rs` 에 있다.
 
 | 엔드포인트 | 누가 쓸 수 있나 |
 | --- | --- |
@@ -115,7 +115,6 @@
 | `GET /api/blog/comments` | 공개 |
 | `GET /api/blog/images` | admin, editor |
 | `GET /api/blog/images/:id` | admin, editor |
-| `GET /api/blog/lifecycle/purge-messages` | 키·토큰 |
 | `GET /api/blog/messages` | 공개 |
 | `GET /api/blog/messages/user/:userId` | 공개 |
 | `GET /api/blog/messages/user/:userId/profile` | 공개 |
@@ -149,10 +148,6 @@
 | `GET /api/drive/assets/:assetId/download-url` | 로그인 |
 | `GET /api/drive/folders` | 로그인 |
 | `GET /api/drive/folders/:folderId` | 로그인 |
-| `GET /api/drive/lifecycle/auto-promote` | 키·토큰 |
-| `GET /api/drive/lifecycle/clean-uploads` | 키·토큰 |
-| `GET /api/drive/lifecycle/evict-local` | 키·토큰 |
-| `GET /api/drive/lifecycle/evict-r2` | 키·토큰 |
 | `GET /api/drive/quota` | 로그인 |
 | `GET /api/drive/usage` | 로그인 |
 | `GET /api/health` | 공개 |
@@ -187,7 +182,6 @@
 | `GET /api/logs` | admin, operator |
 | `GET /api/logs/:id` | admin, operator |
 | `GET /api/logs/device-keys` | admin, operator |
-| `GET /api/logs/purge` | 키·토큰 |
 | `GET /api/logs/stats` | admin, operator |
 | `GET /api/luck/episodes` | 공개 |
 | `GET /api/luck/results/:episode` | 공개 |
@@ -214,7 +208,6 @@
 | `GET /api/mail/sync/status` | 로그인 |
 | `GET /api/mail/uploads` | 로그인 |
 | `GET /api/me/overview` | 로그인 |
-| `GET /api/metrics/archive` | 키·토큰 |
 | `GET /api/metrics/devices` | admin, operator |
 | `GET /api/metrics/logs` | admin, operator |
 | `GET /api/metrics/series` | admin, operator |
@@ -445,9 +438,7 @@
 | `POST /api/blog/admin/messages/:id/restore` | admin, editor |
 | `POST /api/blog/categories` | admin, editor |
 | `POST /api/blog/comments` | 로그인 |
-| `POST /api/blog/images/complete` | 공개 |
 | `POST /api/blog/images/prepare` | admin, editor |
-| `POST /api/blog/lifecycle/purge-messages` | 키·토큰 |
 | `POST /api/blog/messages` | admin, editor |
 | `POST /api/blog/posts` | admin, editor |
 | `POST /api/blog/posts/:id/publish` | admin, editor |
@@ -461,18 +452,11 @@
 | `POST /api/calendar/subscription/regenerate` | 로그인 |
 | `POST /api/calendar/subscription/regenerate-ics` | 로그인 |
 | `POST /api/drive/assets` | 로그인 |
-| `POST /api/drive/assets/:assetId/complete` | 키·토큰 |
-| `POST /api/drive/assets/:assetId/gdrive-token` | 키·토큰 |
-| `POST /api/drive/assets/:assetId/status` | 키·토큰 |
 | `POST /api/drive/assets/prepare` | 로그인 |
 | `POST /api/drive/folders` | 로그인 |
 | `POST /api/drive/items/delete` | 로그인 |
 | `POST /api/drive/items/move` | 로그인 |
 | `POST /api/drive/items/visibility` | 로그인 |
-| `POST /api/drive/lifecycle/auto-promote` | 키·토큰 |
-| `POST /api/drive/lifecycle/clean-uploads` | 키·토큰 |
-| `POST /api/drive/lifecycle/evict-local` | 키·토큰 |
-| `POST /api/drive/lifecycle/evict-r2` | 키·토큰 |
 | `POST /api/iidx/account` | 로그인 |
 | `POST /api/iidx/account/link` | 로그인 |
 | `POST /api/iidx/auth/sign-in/email` | 공개 |
@@ -508,7 +492,6 @@
 | `POST /api/mail/sync` | 로그인 |
 | `POST /api/mail/sync/historical` | 로그인 |
 | `POST /api/mail/uploads` | 로그인 |
-| `POST /api/metrics/archive` | 키·토큰 |
 | `POST /api/metrics/ingest` | 키·토큰 |
 | `POST /api/metrics/ingest/batch` | 키·토큰 |
 | `POST /api/metrics/tokens` | admin, operator |

@@ -472,8 +472,8 @@ impl Drive {
 
     /// Deletes the record of a file. Returns `false` when it has changed and needs another look.
     ///
-    /// A file that is still on its way arrives after this. So its record stays, although nobody sees it, until the upload server
-    /// tells where the file went. Without that, nothing would know what is left to delete.
+    /// A file that is still on its way arrives after this. So its record stays, although nobody sees it, until it is known
+    /// where the file went. Without that, nothing would know what is left to delete.
     async fn forget(&self, file: &StoredFile) -> sqlx::Result<bool> {
         let forgotten = if file.upload_token.is_some() {
             sqlx::query!(

@@ -2,7 +2,7 @@ use std::marker::PhantomData;
 
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, FromRequestParts, State},
+    extract::{DefaultBodyLimit, FromRequestParts},
     http::{HeaderMap, request::Parts},
     routing::{delete, get, post},
 };
@@ -17,11 +17,10 @@ use crate::{
     access::{Action, Stands, action, resource},
     domain::Domain,
     error::{AppError, Result},
-    extract::{Id, Permitted, PreviousScheduler, Reason, ValidJson, ValidQuery, bearer_token, header},
+    extract::{Id, Permitted, Reason, ValidJson, ValidQuery, bearer_token, header},
     jobs::{DAILY, Job, to_result},
     metrics::{Device, LogFilter, LogRecord, MetricsToken, NewMetricsToken, Point, Report, Scope, SeriesQuery, TokenSummary},
     response::{Page, Success},
-    routes::jobs::run_for_previous_address,
     state::SharedMetrics,
     time::Timestamp,
 };
@@ -55,7 +54,6 @@ pub fn router() -> Router<AppState> {
         .route("/devices", get(list_devices))
         .route("/logs", get(list_logs))
         .route("/series", get(series))
-        .route("/archive", get(archive).post(archive))
 }
 
 /// An agent whose token has quota left.
@@ -300,10 +298,6 @@ async fn revoke_token(Operator { metrics, .. }: Operator<action::Delete>, Id(id)
         return Err(AppError::MetricsTokenNotFound);
     }
     Ok(Success(Revoked { revoked: true }))
-}
-
-async fn archive(_: PreviousScheduler, State(state): State<AppState>) -> Result<Success<Value>> {
-    run_for_previous_address(&ARCHIVE, &state, &[]).await
 }
 
 #[cfg(test)]

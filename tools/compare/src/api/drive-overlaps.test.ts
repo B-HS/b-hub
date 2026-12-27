@@ -4,7 +4,6 @@ import {
     GOOGLE_DRIVE,
     OWNER,
     PUBLIC_STORAGE,
-    UPLOAD_SERVER,
     addFile,
     addFolder,
     files,
@@ -19,7 +18,8 @@ import {
     readFile,
     readOutcome,
     readParent,
-    report,
+    runJob,
+    sendFile,
     setQuota,
     share,
     storeObject,
@@ -52,7 +52,7 @@ const getHub = useHub({
 
 const remove = async (path: string) => getHub().request(path, { method: 'DELETE', actor: 'user' })
 const patch = async (path: string, json: unknown) => getHub().request(path, { method: 'PATCH', actor: 'user', json })
-const evict = async () => getHub().request('/api/drive/lifecycle/evict-r2', { method: 'POST', headers: UPLOAD_SERVER })
+const evict = async () => runJob(getHub(), 'evict-r2')
 
 /** Sends a second request while the first one waits for the storage. */
 const overtake = async (first: () => Promise<ApiResponse>, second: () => Promise<ApiResponse>) => {
@@ -109,21 +109,14 @@ describe('지우는 동안 바뀐 파일', () => {
 
     test('저장만 되게 바꾸는 중이어도 되살아나지 않는다', async () => {
         const mimeType = 'image/svg+xml'
-        const file = { name: 'slow-copy.svg', mimeType }
-        const stored = await addFile(getHub(), { ...file, id: 3005 })
-        const uploaded = await addFile(getHub(), { ...file, id: 3006, status: 'uploading', tiers: '', token: 'token-3006' })
-        for (const key of [stored, uploaded]) await storeObject(key, '<svg/>', mimeType)
-        const upload = { assetId: 3006, uploadToken: 'token-3006', s3Key: uploaded, uploadStatus: '', uploadUrl: '' }
-        const changes = [
-            [3005, () => share(getHub(), 3005, true), 404],
-            [3006, () => report(getHub(), upload, 'complete', { storageTiers: 'L1' }), 500],
-        ] as const
-        for (const [id, change, status] of changes) {
-            const [changed, deleted] = await overtake(change, () => remove(`${ASSETS}/${id}`))
-            expect([id, deleted.status, changed.status]).toEqual([id, 200, status])
-        }
-        for (const key of [stored, uploaded]) expect([key, (await openObject(key)).status]).toEqual([key, 404])
-        expect(await listIds(getHub())).not.toContain(3006)
+        const key = await addFile(getHub(), { name: 'slow-copy.svg', mimeType, id: 3005 })
+        await storeObject(key, '<svg/>', mimeType)
+        const [changed, deleted] = await overtake(
+            () => share(getHub(), 3005, true),
+            () => remove(`${ASSETS}/3005`),
+        )
+        expect([deleted.status, changed.status]).toEqual([200, 404])
+        expect((await openObject(key)).status).toBe(404)
     })
 
     test('동시에 지우면 모두 성공한다', async () => {
@@ -142,7 +135,7 @@ describe('저장소에서 내리는 동안 공개한 파일', () => {
         const running = evict()
         await Bun.sleep(HEAD_START_MS)
         const shared = await Promise.all([3010, 3011].map((id) => share(getHub(), id, true)))
-        expect(readData<unknown>(await running)).toEqual({ evicted: 2 })
+        expect(await running).toEqual({ evicted: 2, missingOnGoogleDrive: 0 })
         for (const answer of shared) expect(await open(readData<Item>(answer).publicUrl ?? '')).toMatchObject({ status: 200, text: 'google content' })
         for (const id of [3010, 3011]) expect(await readFile(getHub(), id)).toMatchObject({ is_public: 1, storage_tiers: 'L1,L3' })
         expect((await openObject(slow)).status).toBe(404)
@@ -160,7 +153,7 @@ describe('저장소에서 내리는 동안 연 파일', () => {
         const running = evict()
         await Bun.sleep(HEAD_START_MS)
         const { url } = readData<{ url: string }>(await getHub().request(`${ASSETS}/3110/download-url`, { actor: 'user' }))
-        expect(readData<unknown>(await running)).toEqual({ evicted: CONCURRENT_FILES })
+        expect(await running).toEqual({ evicted: CONCURRENT_FILES, missingOnGoogleDrive: 0 })
         expect(await open(url)).toMatchObject({ status: 200, text: 'content' })
         expect(await readFile(getHub(), 3110)).toMatchObject({ s3_key: key, storage_tiers: 'L1,L3' })
     })
@@ -310,11 +303,10 @@ describe('동시에 올리는 파일', () => {
 
     test('같은 업로드는 한 번만 시작한다', async () => {
         for (let round = 0; round < PAIRS; round += 1) {
-            const prepared = readData<Prepared>(await prepare(getHub(), { fileHash: `once-${round}` }))
-            const answers = await Promise.all([1, 2, 3].map(() => report(getHub(), prepared, 'status', { status: 'uploading' })))
-            expect(answers.map(({ status }) => status).toSorted()).toEqual([200, 500, 500])
-            const codes = answers.filter(({ status }) => status !== 200).map((answer) => readError(answer).code)
-            expect(new Set(codes)).toEqual(new Set(['DRIVE_UPLOAD_EVENT_FAILED']))
+            const content = `once-${round}`
+            const prepared = readData<Prepared>(await prepare(getHub(), { fileHash: content, sizeBytes: content.length }))
+            const answers = await Promise.all([1, 2, 3].map(() => sendFile(getHub(), prepared, content)))
+            expect(answers.map(({ status }) => status).toSorted()).toEqual([200, 401, 401])
         }
     })
 })

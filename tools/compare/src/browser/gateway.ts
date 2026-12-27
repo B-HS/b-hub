@@ -29,7 +29,8 @@ export const startGateway = (side: Side, { certificate, key }: { certificate: st
         [API_HOST, `http://127.0.0.1:${port}`],
         [IMAGE_HOST, `http://127.0.0.1:${upstreamPort}/r2/compare-bucket`],
         [STORAGE_HOST, `http://127.0.0.1:${upstreamPort}/r2`],
-        [new URL(UPLOAD_URL).host, `http://127.0.0.1:${UPLOAD_PORT}`],
+        // The new hub receives files itself.
+        [new URL(UPLOAD_URL).host, `http://127.0.0.1:${side === 'origin' ? UPLOAD_PORT : port}`],
         ...APP_NAMES.map((name) => [getApp(name).host, `http://127.0.0.1:${getApp(name).port}`] as const),
     ])
 

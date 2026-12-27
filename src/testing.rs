@@ -356,7 +356,6 @@ pub fn config(database_url: String) -> Config {
         mail_encryption_key: None,
         cron_secret: Some(CRON_SECRET.to_owned()),
         upload_server_secret: None,
-        upload_server_url: UNREACHABLE.to_owned(),
         max_upload_bytes: 0,
         upload_directory: env::temp_dir().join("hub-test-uploads"),
         upload_disk_bytes: 64 * 1024 * 1024,

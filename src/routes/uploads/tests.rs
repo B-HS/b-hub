@@ -62,6 +62,8 @@ struct Kept {
     drive: Vec<Value>,
     /// The types and contents of the files there.
     contents: Vec<(String, Bytes)>,
+    /// The numbers of the files there that were deleted.
+    deleted: Vec<String>,
     /// How many uploads are still going to fail there.
     failing_objects: usize,
     failing_files: usize,
@@ -156,7 +158,10 @@ impl Cloud {
                 kept.contents.push(file);
                 json!({ "id": number.to_string() })
             }
-            (Method::DELETE, _) => return StatusCode::NO_CONTENT.into_response(),
+            (Method::DELETE, path) => {
+                kept.deleted.push(path.rsplit('/').next().unwrap().to_owned());
+                return StatusCode::NO_CONTENT.into_response();
+            }
             (method, path) => panic!("nobody expected {method} {path}"),
         };
         axum::Json(answer).into_response()
@@ -313,7 +318,6 @@ impl Site {
             });
             config.google_drive_root_folder_id = "root-folder".to_owned();
             config.upload_server_secret = Some("test-upload-secret".to_owned());
-            config.upload_server_url = String::new();
             config.max_upload_bytes = MAX_BYTES as u64;
             config.upload_disk_bytes = 200 * MIB as u64;
             config.upload_directory = upload_directory;
@@ -697,6 +701,95 @@ async fn stores_files_whose_sender_has_left() {
     site.cloud.is_stalled.send_replace(false);
     site.wait_for(async || site.status(&ticket).await, "ready".to_owned()).await;
     assert_eq!(site.record(&ticket).await.1, "L1,L3");
+    site.stop().await;
+}
+
+#[tokio::test]
+async fn keeps_nothing_of_a_file_that_is_gone() {
+    let site = Site::start("uploads_gone").await;
+    let ticket = site.prepare("a.txt", "text/plain", 3).await;
+    site.cloud.is_stalled.send_replace(true);
+    let body = form(&ticket, "text/plain", b"abc");
+    let deletion = async {
+        site.wait_for(async || site.cloud.paths().len(), 4).await;
+        let path = format!("/api/drive/assets/{}", ticket.asset_id);
+        let answer = site.server.request(Method::DELETE, Actor::User, &path).await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        // The same file can be sent again while the first one is still on its way.
+        let again = site.prepare("a.txt", "text/plain", 3).await;
+        site.cloud.is_stalled.send_replace(false);
+        again
+    };
+    let (answer, again) = tokio::join!(site.send(body), deletion);
+    assert_eq!(
+        (answer.status.as_u16(), &answer.body["code"]),
+        (404, &json!("DRIVE_ASSET_NOT_FOUND"))
+    );
+    assert!(site.cloud.objects().is_empty());
+    assert_eq!(site.cloud.kept.lock().unwrap().deleted, ["3"]);
+    let left: i64 = query_scalar("SELECT COUNT(*) FROM cloud_assets WHERE id = ?")
+        .bind(&ticket.asset_id)
+        .fetch_one(&site.server.database)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(site.send(form(&again, "text/plain", b"abc")).await.status, 200);
+    site.stop().await;
+}
+
+#[tokio::test]
+async fn keeps_the_space_of_a_file_for_a_day_only() {
+    let site = Site::start("uploads_late").await;
+    let used = "SELECT CAST(SUM(size_bytes) AS SIGNED) FROM cloud_assets
+        WHERE user_id = ? AND (upload_status = 'ready' OR (upload_status IN ('preparing', 'uploading') AND updated_at > NOW() - INTERVAL 1 DAY))";
+    let (late, lost) = (
+        site.prepare("a.txt", "text/plain", 3).await,
+        site.prepare("b.txt", "text/plain", 3).await,
+    );
+    let grow_old = "UPDATE cloud_assets SET created_at = created_at - INTERVAL 25 HOUR, updated_at = updated_at - INTERVAL 25 HOUR
+        WHERE id IN (?, ?)";
+    let database = &site.server.database;
+    sqlx::query(grow_old)
+        .bind(&late.asset_id)
+        .bind(&lost.asset_id)
+        .execute(database)
+        .await
+        .unwrap();
+    let owner: String = query_scalar("SELECT user_id FROM cloud_assets WHERE id = ?")
+        .bind(&late.asset_id)
+        .fetch_one(database)
+        .await
+        .unwrap();
+    let used: i64 = query_scalar(used).bind(&owner).fetch_one(database).await.unwrap();
+    let limit = "UPDATE user SET storage_quota_bytes = ? WHERE id = ?";
+    sqlx::query(limit).bind(used + 2).bind(&owner).execute(database).await.unwrap();
+
+    let answer = site.send(form(&late, "text/plain", b"abc")).await;
+    assert_eq!(
+        (answer.status.as_u16(), &answer.body["code"]),
+        (413, &json!("DRIVE_QUOTA_EXCEEDED"))
+    );
+    assert_eq!(site.status(&late).await, "failed");
+    assert!(site.cloud.objects().is_empty());
+    // What was not stored needs no space.
+    site.cloud.fail(2, 2);
+    let answer = site.send(form(&lost, "text/plain", b"xyz")).await;
+    assert_eq!(failure(&answer), (500, "All storage tiers failed"));
+    assert_eq!(site.status(&lost).await, "failed");
+    site.stop().await;
+}
+
+#[tokio::test]
+async fn stores_a_file_once_however_often_it_is_sent() {
+    let site = Site::start("uploads_twice").await;
+    let ticket = site.prepare("a.txt", "text/plain", 3).await;
+    let send = || site.send(form(&ticket, "text/plain", b"abc"));
+    let (first, second, third) = tokio::join!(send(), send(), send());
+    let mut statuses = [first, second, third].map(|answer| answer.status.as_u16());
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 401, 401]);
+    assert_eq!(site.record(&ticket).await.1, "L1,L3");
+    assert_eq!(site.cloud.kept.lock().unwrap().contents.len(), 1);
     site.stop().await;
 }
 

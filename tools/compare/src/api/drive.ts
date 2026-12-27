@@ -10,7 +10,6 @@ const STORAGE_ORIGIN = `http://127.0.0.1:${19220 + Number(process.env.HUB_API_SL
 /** The fake storage. As the public address, it lets tests open what everybody can open. */
 export const STORAGE_URL = `${STORAGE_ORIGIN}/r2/compare-bucket`
 export const PUBLIC_STORAGE = { R2_CUSTOM_DOMAIN: STORAGE_URL }
-export const UPLOAD_SERVER = { authorization: `Bearer ${CRON_SECRET}` }
 export const OWNER = 'compare-user-normal'
 
 export const GOOGLE_TOKEN: UpstreamFixture = {
@@ -126,9 +125,26 @@ export const prepare = async (hub: Hub, changes: Record<string, unknown> = {}) =
         json: { originalName: '새 파일.pdf', mimeType: 'application/pdf', sizeBytes: 1, folderId: null, fileHash: 'new', ...changes },
     })
 
-/** Tells the hub how far an upload has come, like the upload server. */
-export const report = async (hub: Hub, { assetId, uploadToken }: Prepared, step: string, changes: Record<string, unknown> = {}) =>
-    hub.request(`/api/drive/assets/${assetId}/${step}`, { method: 'POST', headers: UPLOAD_SERVER, json: { uploadToken, ...changes } })
+/** Sends the content of a prepared file, like a browser. The code says why it was refused, if there is one for that. */
+export const sendFile = async (
+    { baseUrl }: Hub,
+    { assetId, s3Key, uploadToken }: Pick<Prepared, 'assetId' | 's3Key' | 'uploadToken'>,
+    content: string,
+) => {
+    const form = new FormData()
+    for (const [name, value] of Object.entries({ assetId: String(assetId), s3Key, uploadToken })) form.append(name, value)
+    form.append('file', new File([content], 'file.bin'))
+    const response = await fetch(`${baseUrl}/upload`, { method: 'POST', body: form })
+    const { code } = (await response.json()) as { code?: string }
+    return { status: response.status, code }
+}
+
+/** Runs a scheduled job of the drive and returns what it did. */
+export const runJob = async (hub: Hub, name: string) => {
+    const response = await hub.request(`/api/jobs/drive/${name}`, { method: 'POST', headers: { authorization: `Bearer ${CRON_SECRET}` } })
+    expect([name, response.status]).toEqual([name, 200])
+    return readData<{ result: unknown }>(response).result
+}
 
 /** Sends a small file to the hub itself. */
 export const uploadDirectly = async ({ baseUrl }: Hub, file: File, folderId?: string) => {

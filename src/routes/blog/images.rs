@@ -5,9 +5,8 @@ use axum::{
     extract::State,
     routing::{get, post},
 };
-use garde::Validate;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sqlx::{FromRow, MySqlConnection, MySqlPool, types::Json};
 use uuid::Uuid;
 
@@ -16,7 +15,7 @@ use crate::{
     access::{action, resource},
     blog::{UploadToken, UploadTokens, image_key},
     error::{AppError, Result},
-    extract::{CurrentUser, Id, Permitted, ValidJson},
+    extract::{CurrentUser, Id, Permitted},
     response::Success,
     storage::Storage,
     time::Timestamp,
@@ -48,7 +47,6 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/images", get(list))
         .route("/images/prepare", post(prepare))
-        .route("/images/complete", post(complete))
         .route("/images/{id}", get(show).delete(remove))
 }
 
@@ -112,22 +110,6 @@ pub struct Upload {
     #[serde(flatten)]
     token: UploadToken,
     upload_url: String,
-}
-
-/// What the upload server stored, reported by the browser that uploaded it.
-#[derive(Deserialize, Validate)]
-#[serde(rename_all = "camelCase")]
-#[garde(allow_unvalidated)]
-pub struct CompletedUpload {
-    asset_id: Uuid,
-    s3_key: String,
-    upload_token: String,
-    #[garde(range(min = 1))]
-    size_bytes: i32,
-    #[garde(inner(range(min = 0)))]
-    width: Option<i32>,
-    #[garde(inner(range(min = 0)))]
-    height: Option<i32>,
 }
 
 /// An image that nothing is recorded about yet.
@@ -273,28 +255,6 @@ pub async fn prepare(
         token,
         upload_url: upload_server.url.clone(),
     }))
-}
-
-/// Records an image that the upload server has stored. The token proves that an administrator started the upload.
-pub async fn complete(
-    State(database): State<MySqlPool>,
-    State(storage): State<Storage>,
-    State(upload_server): State<Arc<UploadServer>>,
-    ValidJson(upload): ValidJson<CompletedUpload>,
-) -> Result<Success<StoredImage>> {
-    let uploaded_by = UploadTokens::new(upload_server.secret.as_deref())?.verify(&upload.upload_token, upload.asset_id)?;
-    if upload.s3_key != image_key(upload.asset_id) {
-        return Err(AppError::Unauthorized);
-    }
-    let known = |length: Option<i32>| length.filter(|length| *length > 0);
-    let image = NewImage {
-        id: upload.asset_id,
-        uploaded_by,
-        size_bytes: upload.size_bytes,
-        width: known(upload.width),
-        height: known(upload.height),
-    };
-    record(&database, &storage, image).await.map(Success)
 }
 
 pub async fn exists(database: &MySqlPool, id: Uuid) -> Result<bool> {

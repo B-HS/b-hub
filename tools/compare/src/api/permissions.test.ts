@@ -12,7 +12,6 @@ const KNOWN_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: '/api/blog/categories', access: 'public' },
     { method: 'GET', path: '/api/calendar/groups', access: 'login' },
     { method: 'POST', path: '/api/calendar/groups', access: 'login' },
-    { method: 'GET', path: '/api/logs/purge', access: 'key' },
     { method: 'GET', path: '/api/blog/admin/users', access: ['admin'] },
     { method: 'DELETE', path: '/api/blog/admin/users/:id', access: ['admin'] },
     { method: 'DELETE', path: '/api/blog/admin/posts/:id', access: ['admin', 'editor'], sites: ['blog'] },
@@ -33,13 +32,18 @@ const KNOWN_LIST: HubEndpoint = { method: 'GET', path: '/api/blog/posts', access
 const READING_ENDPOINTS = [KNOWN_LIST, ...HUB_ENDPOINTS]
     .filter(({ method, access }) => method === 'GET' && access !== 'key')
     .map((endpoint) => [`GET ${endpoint.path}`, endpoint] as const)
+/** Lists that begin after a number of entries instead of at a page. */
+const OFFSET_LISTS = ['/api/metrics/logs']
 /** No list shows as many at once. */
 const TOO_MANY = 1_000_000
 const PRIVATE_ENDPOINTS = ENDPOINTS.filter(([, { isCacheable = false }]) => !isCacheable)
 const WRITING_ENDPOINTS = ENDPOINTS.filter(([, endpoint]) => endpoint.method !== 'GET' && endpoint.access !== 'key' && usesCookies(endpoint))
 
-/** Routes that the original hides behind a wildcard or a file server, so that the document does not have them. All of them are public. */
-const UNDOCUMENTED = new Set(['GET /api/auth/callback/:', 'GET /api/image', 'GET /icon/:', 'POST /manage/login/logout'])
+/** Routes that the document does not have. All of them are public. Those without `/api` serve files or lead to the pages of the console. */
+const UNDOCUMENTED = new Set([
+    ...['GET /api/auth/callback/:', 'GET /api/image', 'GET /icon/:'],
+    ...['GET /', 'GET /policy', 'GET /admin', 'GET /admin/*', 'GET /manage', 'GET /manage/*'],
+])
 const FIRST_SERVER_ERROR = 500
 const METHOD_NOT_ALLOWED = 405
 
@@ -145,7 +149,7 @@ test.each(READING_ENDPOINTS)('목록이면 없는 쪽과 너무 많은 개수를
     const isPaged = isList((await read(address, endpoint)).json)
     if (path === KNOWN_LIST.path) expect(isPaged).toBe(true)
     if (!isPaged) return
-    for (const query of ['page=0', 'limit=0', `limit=${TOO_MANY}`]) {
+    for (const query of [...(OFFSET_LISTS.includes(path) ? [] : ['page=0']), 'limit=0', `limit=${TOO_MANY}`]) {
         const { status } = await read(`${address}${address.includes('?') ? '&' : '?'}${query}`, endpoint)
         expect([query, status]).toEqual([query, 400])
     }

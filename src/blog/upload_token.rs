@@ -17,7 +17,7 @@ use crate::{
 
 const LIFETIME: Duration = Duration::from_mins(10);
 
-/// Permits the upload server to store one image on behalf of a user.
+/// Permits to store one image on behalf of a user.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadToken {
@@ -56,7 +56,7 @@ impl ExpectedImages {
     }
 }
 
-/// Creates and checks the tokens that this server and the upload server agree on.
+/// Creates and checks these tokens.
 pub struct UploadTokens<'a> {
     secret: &'a str,
 }
@@ -102,7 +102,7 @@ impl<'a> UploadTokens<'a> {
     }
 }
 
-/// The upload server converts every image to WebP.
+/// Every image is converted to WebP.
 pub fn image_key(asset_id: Uuid) -> String {
     format!("{asset_id}.webp")
 }

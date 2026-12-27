@@ -48,6 +48,7 @@ export const SIDE_CONFIG = {
 
 export const PUBLIC_BASE_URL = 'https://api.gumyo.net'
 export const AUTH_SECRET = 'compare-only-auth-secret-8f1b6f0d3a7c4e52'
+/** The original took the secret of the upload server for scheduled work as well. */
 export const CRON_SECRET = 'compare-only-cron-secret'
 
 type ServerAddresses = { port: number; upstreamPort: number; databaseUrl: string }
@@ -64,8 +65,8 @@ export const createEnvironment = ({ port, upstreamPort, databaseUrl }: ServerAdd
     BETTER_AUTH_SECRET: AUTH_SECRET,
     MAIL_ENCRYPTION_KEY: 'compare-only-mail-encryption-key-000',
     AI_ENCRYPTION_KEY: 'compare-only-ai-encryption-key-00000',
+    CRON_SECRET,
     UPLOAD_SERVER_SECRET: CRON_SECRET,
-    UPLOAD_SERVER_URL: 'https://upload.example.test',
     UPLOAD_DIRECTORY: resolve(CACHE_DIR, 'uploads'),
     GITHUB_CLIENT_ID: 'compare-github-id',
     GITHUB_CLIENT_SECRET: 'compare-github-secret',
@@ -90,6 +91,7 @@ export const createServerEnv = (side: Side) => {
             databaseUrl: `mysql://${database}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${database}`,
         }),
         NODE_ENV: 'production',
+        ...(side === 'origin' ? { UPLOAD_SERVER_URL: 'https://upload.example.test' } : {}),
         REDIS_URL: `redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`,
     }
 }

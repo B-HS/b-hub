@@ -8,19 +8,19 @@ hub 가 스스로 돌지 않는 이유: 같은 이미지가 시험 서버와 운
 
 시각은 UTC 다. 20:00~20:30 에는 작업을 두지 않는다. `deploy/crontab` 이 이 시간을 피하고 모든 작업을 담는지 `cargo test` 가 확인한다.
 
-| 시각 | 작업 | 하는 일 | 한 번에 하는 양 | 옛 주소 |
-| --- | --- | --- | --- | --- |
-| 03:00 | `drive/evict-r2` | 30일 동안 열지 않았고 Google Drive 에도 있는 비공개 파일을 R2 에서 지운다 | 약 500개 | `/api/drive/lifecycle/evict-r2` |
-| 04:20 | `api/archive-metrics` | 7일이 지난 측정 기록을 R2 로 옮긴다 | 3일치 | `/api/metrics/archive` |
-| 04:40 | `api/purge-logs` | 보관 기한이 지난 로그, 요청 기록, 날씨와 메일 동기화의 기록을 지운다 | 200초 | `GET /api/logs/purge` |
-| 05:00 | `drive/auto-promote` | 최근 30일 안에 열었고 모두 5번 이상 연 파일을 R2 로 복사한다 | 50개 | `/api/drive/lifecycle/auto-promote` |
-| 05:20 | `drive/clean-uploads` | 하루가 지나도 끝나지 않은 업로드를 지운다 | 500개 | `/api/drive/lifecycle/clean-uploads` |
-| 05:25 | `iidx/purge-pictures` | 7일이 지났고 프로필과 글이 보여 주지 않는 그림을 저장소와 함께 지운다. 켜기 전에 미리 보기의 목록을 본다 | 100개 | 없음 |
-| 05:30 | `auth/purge-expired` | 끝난 지 하루가 지난 세션과 로그인 시도를 지운다 | 표마다 50,000행 | 없음 |
-| 매시 05분(20시는 35분) | `trender/collect` | 뉴스 사이트와 기업 블로그 20곳에서 새 글을 저장한다. 한 곳이 실패해도 성공이고, 모두 실패하면 실패다(`trender-operations.md` 5절) | 소스마다 15개 | 없음 |
-| 15:00 | `rbms/refresh-tables` | 다른 사이트의 난이도표 둘을 받아 두고 그 코스와 단위를 맞춘다. 표 하나가 실패해도 성공이다(`rbms.md` 15절) | 표 2개 | 없음 |
-| 05:40 | `api/review-jobs` | 제때 성공하지 못한 작업을 알리고, 90일이 지난 실행 기록을 지운다 | 10,000행 | 없음 |
-| 켜지 않음 | `blog/purge-messages` | 지운 지 30일이 지난 메시지와 그림을 완전히 지운다 | **제한 없음** | `/api/blog/lifecycle/purge-messages` |
+| 시각 | 작업 | 하는 일 | 한 번에 하는 양 |
+| --- | --- | --- | --- |
+| 03:00 | `drive/evict-r2` | 30일 동안 열지 않았고 Google Drive 에도 있는 비공개 파일을 R2 에서 지운다 | 약 500개 |
+| 04:20 | `api/archive-metrics` | 7일이 지난 측정 기록을 R2 로 옮긴다 | 3일치 |
+| 04:40 | `api/purge-logs` | 보관 기한이 지난 로그, 요청 기록, 날씨와 메일 동기화의 기록을 지운다 | 200초 |
+| 05:00 | `drive/auto-promote` | 최근 30일 안에 열었고 모두 5번 이상 연 파일을 R2 로 복사한다 | 50개 |
+| 05:20 | `drive/clean-uploads` | 하루가 지나도 끝나지 않은 업로드를 지운다 | 500개 |
+| 05:25 | `iidx/purge-pictures` | 7일이 지났고 프로필과 글이 보여 주지 않는 그림을 저장소와 함께 지운다. 켜기 전에 미리 보기의 목록을 본다 | 100개 |
+| 05:30 | `auth/purge-expired` | 끝난 지 하루가 지난 세션과 로그인 시도를 지운다 | 표마다 50,000행 |
+| 매시 05분(20시는 35분) | `trender/collect` | 뉴스 사이트와 기업 블로그 20곳에서 새 글을 저장한다. 한 곳이 실패해도 성공이고, 모두 실패하면 실패다(`trender-operations.md` 5절) | 소스마다 15개 |
+| 15:00 | `rbms/refresh-tables` | 다른 사이트의 난이도표 둘을 받아 두고 그 코스와 단위를 맞춘다. 표 하나가 실패해도 성공이다(`rbms.md` 15절) | 표 2개 |
+| 05:40 | `api/review-jobs` | 제때 성공하지 못한 작업을 알리고, 90일이 지난 실행 기록을 지운다 | 10,000행 |
+| 켜지 않음 | `blog/purge-messages` | 지운 지 30일이 지난 메시지와 그림을 완전히 지운다 | **제한 없음** |
 
 **`drive/evict-r2` 는 다른 사본이 있는 파일만 지운다.** Google Drive 에 연결되지 않은 서버에서는 `SERVICE_NOT_CONFIGURED` 로 실패한다. 파일마다 지우기 전에 Drive 에 같은 크기로 있고 휴지통에 없는지 물어본다. 없으면 R2 에 남기고 `missingOnGoogleDrive` 로 센다. 이 수가 0 이 아니면 서버 로그에 파일의 번호가 있다. R2 의 사본이 마지막일 수 있으므로 Drive 에 다시 올리거나 원인을 찾는다. Google 이 답하지 않은 파일은 남기고 다음에 다시 본다.
 
@@ -36,15 +36,15 @@ hub 가 스스로 돌지 않는 이유: 같은 이미지가 시험 서버와 운
 | `POST /api/jobs/<부분>/<작업>?dryRun=true` | 아무것도 바꾸지 않고, 실행을 되풀이하면 모두 몇 건을 처리하게 될지 알려 준다. 실행 기록도 남기지 않는다 |
 | `GET /api/jobs` | 작업마다의 마지막 실행과 마지막 성공. 로그 조회 권한(admin, operator)이 있는 사람이 본다 |
 
-- 실행은 `Authorization: Bearer <CRON_SECRET>` 이 있어야 한다. `CRON_SECRET` 이 비어 있으면 `UPLOAD_SERVER_SECRET` 과 견준다. 둘 다 비면 모두 거절한다.
+- 실행은 `Authorization: Bearer <CRON_SECRET>` 이 있어야 한다. 비어 있으면 모두 거절한다.
 - `dryRun` 의 답은 실제로 실행한 답과 모양이 같다. 다만 한 번에 하는 양의 제한 없이 센다. `drive/evict-r2` 는 이때도 모든 파일을 Google Drive 에 물어보므로 파일이 많으면 몇 분이 걸리고, Google 이 답하지 않는 파일이 있으면 수를 내지 않고 실패한다. `blog/purge-messages` 의 그림은 다른 글에서 쓰는 것까지 세므로 실제보다 많을 수 있다.
 - 모르는 옵션은 400 이다. `dryrun=true` 처럼 잘못 적은 요청이 실제로 지우지 않게 한다.
-- 옛 주소도 같은 방식으로 돌고 기록된다. 답은 전과 같고(`missingOnGoogleDrive`, `isUnfinished` 는 빠진다) 두 비밀 값을 모두 받는다. `dryRun` 은 모르므로 **옛 주소에 붙이면 실제로 실행된다.** 부르는 곳이 모두 옮겨 간 뒤에 지운다. 원본에서 부르던 것은 Vercel 의 cron 넷뿐이고 원본의 배포를 부르므로, hub 앞의 nginx 는 `/api/jobs/<부분>/<작업>` 과 옛 주소를 모두 밖에 열지 않는다. 관리자가 쓰는 `GET /api/jobs` 와 `POST /api/logs/purge` 는 연다. 뒤의 것은 옛 주소와 경로가 같으므로 `GET` 만 막는다.
+- 작업마다 따로 있던 옛 주소(`/api/drive/lifecycle/*`, `/api/blog/lifecycle/purge-messages`, `/api/metrics/archive`, `GET /api/logs/purge`)는 2026-12-28 에 지웠다. hub 앞의 nginx 는 `/api/jobs/<부분>/<작업>` 을 밖에 열지 않는다. 관리자가 쓰는 `GET /api/jobs` 와 `POST /api/logs/purge` 는 연다.
 - 관리자가 화면에서 부르는 `POST /api/logs/purge` 는 정기 작업이 아니다. 전과 같이 로그만 지운다.
 
 ### 실행하지 않는 경우
 
-답은 200 이고 `result` 대신 이유가 있다. 옛 주소도 이때만 `{ "skipped": "…" }` 를 준다.
+답은 200 이고 `result` 대신 이유가 있다.
 
 | `skipped` | 이유 |
 | --- | --- |
@@ -55,7 +55,7 @@ hub 가 스스로 돌지 않는 이유: 같은 이미지가 시험 서버와 운
 
 밀린 것이 한꺼번에 지워지지 않게, 작업마다 먼저 수를 확인한다.
 
-1. `CRON_SECRET` 을 정해 hub 의 환경변수에 넣는다. `openssl rand -hex 32` 로 만든다. 업로드 서버의 값과 다르게 한다.
+1. `CRON_SECRET` 을 정해 hub 의 환경변수에 넣는다. `openssl rand -hex 32` 로 만든다. `UPLOAD_SERVER_SECRET` 과 다르게 한다.
 2. 서버의 hub 폴더에 `deploy/run-job.sh` 를 두고 `cron.conf` 를 만든다. 비밀 값이 명령줄에 나오면 프로세스 목록에 보이므로 파일로 준다. `chmod 600 cron.conf` 로 소유자만 읽게 한다. 두 파일은 배포할 때 저절로 옮겨지지 않는다.
 
     ```

@@ -486,15 +486,6 @@ describe('요청 기록', () => {
             expect(await readFailure(`/api/admin/requests?${query}`)).toEqual([400, 'VALIDATION_ERROR', [{ path, reason: 'out_of_range', limit }]])
     })
 
-    test('hub 의 옛 화면에도 나온다', async () => {
-        await getHub().request('/api/nowhere/on-the-page', { actor: 'user' })
-        await findStored('/api/nowhere/on-the-page')
-        for (const path of ['/admin', '/admin/api/logs?path=on-the-page', '/admin/api/logs?status=404']) {
-            const page = await getHub().request(path, { actor: 'operator' })
-            expect([path, page.status, page.text.includes('/api/nowhere/on-the-page')]).toEqual([path, 200, true])
-        }
-    })
-
     test('90일이 지난 기록만 정기 정리로 지운다', async () => {
         for (const [id, days] of [
             [910001, 89.9],
@@ -504,8 +495,9 @@ describe('요청 기록', () => {
             await getHub().sql`
                 INSERT INTO api_request_log (id, method, path, status_code, created_at)
                 VALUES (${id}, 'GET', '/api/purged', 200, ${new Date(Date.now() - days * DAY_MS)})`
-        const purged = await getHub().request('/api/logs/purge', { headers: { authorization: `Bearer ${CRON_SECRET}` } })
-        expect([purged.status, purged.json]).toMatchObject([200, { data: { requestLogDeleted: 2, weatherApiLogDeleted: 1 } }])
+        const headers = { authorization: `Bearer ${CRON_SECRET}` }
+        const purged = await getHub().request('/api/jobs/api/purge-logs', { method: 'POST', headers })
+        expect([purged.status, purged.json]).toMatchObject([200, { data: { result: { requestLogDeleted: 2, weatherApiLogDeleted: 1 } } }])
         const rows: { id: number }[] = await getHub().sql`SELECT id FROM api_request_log WHERE path = '/api/purged'`
         expect(rows).toEqual([{ id: 910001 }])
     })

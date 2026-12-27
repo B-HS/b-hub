@@ -129,7 +129,6 @@ mod tests {
             mail_encryption_key: None,
             cron_secret: None,
             upload_server_secret: None,
-            upload_server_url: String::new(),
             max_upload_bytes: 0,
             upload_directory: "/dev/null".into(),
             upload_disk_bytes: 0,

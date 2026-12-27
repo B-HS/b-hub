@@ -15,17 +15,16 @@ mod visibility;
 use std::sync::Arc;
 
 use sqlx::{Encode, MySql, MySqlPool, QueryBuilder, Transaction, Type};
-use url::Url;
 
 use crate::{background::Background, storage::Storage};
 
 pub use admin::{AnyAsset, AnyAssetFilter, AnyFolder, AnyFolderFilter, Move, MoveFilter};
 pub use asset::{Asset, AssetChanges, AssetDetail, AssetFilter, DownloadUrl};
 pub use folder::{Folder, FolderChanges, FolderContent, FolderDetail, NewFolder};
-pub use google_drive::{DriveAccess, GoogleDrive};
+pub use google_drive::GoogleDrive;
 pub use item::{Outcome, Selection, Target, VisibilityChange};
 pub use tiers::Tiers;
-pub use upload::{CompletedUpload, FinishedUpload, NewUpload, PreparedUpload, StartedUpload, UploadedFile};
+pub use upload::{NewUpload, PreparedUpload, UploadedFile};
 pub use usage::{KindUsage, Quota};
 
 /// Clients ask for what is outside of any folder by this name.
@@ -38,16 +37,9 @@ pub struct Drive {
     background: Background,
     storage: Storage,
     google_drive: GoogleDrive,
-    /// Where browsers send files. Missing when there is no upload server.
-    upload_url: Option<Arc<str>>,
+    /// Where browsers send files.
+    upload_url: Arc<str>,
     max_upload_bytes: i64,
-}
-
-/// The server that receives files from browsers.
-pub struct UploadConfig<'a> {
-    /// Any address of the server. Images for the blog have one of their own there.
-    pub server_url: &'a str,
-    pub max_bytes: u64,
 }
 
 impl Drive {
@@ -56,15 +48,16 @@ impl Drive {
         background: Background,
         storage: Storage,
         google_drive: GoogleDrive,
-        uploads: &UploadConfig<'_>,
+        upload_url: String,
+        max_upload_bytes: u64,
     ) -> Self {
         Self {
             database,
             background,
             storage,
             google_drive,
-            upload_url: upload_url(uploads.server_url).map(Into::into),
-            max_upload_bytes: i64::try_from(uploads.max_bytes).unwrap_or(i64::MAX),
+            upload_url: upload_url.into(),
+            max_upload_bytes: i64::try_from(max_upload_bytes).unwrap_or(i64::MAX),
         }
     }
 
@@ -92,30 +85,4 @@ fn push_list<'a, T: 'a + Encode<'a, MySql> + Type<MySql>>(query: &mut QueryBuild
         list.push_bind(value);
     }
     query.push(")");
-}
-
-fn upload_url(server_url: &str) -> Option<String> {
-    let server = Url::parse(server_url).ok()?;
-    server.join("/upload").ok().map(Into::into)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_where_to_send_files() {
-        for server in [
-            "https://upload.example.test",
-            "https://upload.example.test/",
-            "https://upload.example.test/upload-blog-image",
-        ] {
-            assert_eq!(
-                upload_url(server).as_deref(),
-                Some("https://upload.example.test/upload"),
-                "{server}"
-            );
-        }
-        assert_eq!(upload_url(""), None);
-    }
 }

@@ -1,4 +1,3 @@
-use base64::{Engine, prelude::BASE64_STANDARD};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -37,7 +36,7 @@ pub(super) const BLOCKED_EXTENSIONS: [&str; 17] = [
     "exe", "bat", "cmd", "scr", "msi", "pif", "vbs", "js", "ps1", "sh", "com", "jar", "dll", "wsf", "hta", "cpl", "reg",
 ];
 
-/// A file that the browser is about to send to the upload server.
+/// A file that the browser is about to send.
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
@@ -62,46 +61,17 @@ pub struct PreparedUpload {
     s3_key: String,
     upload_token: String,
     upload_status: UploadStatus,
-    upload_url: Option<String>,
+    upload_url: String,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StartedUpload {
-    id: i32,
-    upload_status: UploadStatus,
-    s3_key: String,
-}
-
-/// Where the upload server stored a file. An empty list of tiers means that it could not.
-#[derive(Clone, Default, Deserialize, Validate)]
-#[serde(rename_all = "camelCase", default)]
-#[garde(allow_unvalidated)]
-pub struct CompletedUpload {
-    pub upload_token: Option<String>,
-    pub(super) file_hash: Option<String>,
-    pub(super) storage_tiers: Option<String>,
-    pub(super) gdrive_file_id: Option<String>,
-    pub(super) local_path: Option<String>,
-    pub(super) thumbnail_base64: Option<String>,
-    pub(super) size_bytes: Option<i64>,
-}
-
-impl CompletedUpload {
-    /// An upload of which nothing was stored.
-    pub(super) fn of_nothing(token: &str) -> Self {
-        Self {
-            upload_token: Some(token.to_owned()),
-            ..Self::default()
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FinishedUpload {
-    id: i32,
-    upload_status: UploadStatus,
+/// Where a file was stored. The default is nowhere.
+#[derive(Clone, Default)]
+pub(super) struct StoredUpload {
+    pub tiers: Tiers,
+    pub google_drive_id: Option<String>,
+    pub preview: Option<Vec<u8>>,
+    /// Missing when the file was not even read.
+    pub file_hash: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -177,7 +147,7 @@ pub(super) fn new_key(user_id: &str, name: &str) -> String {
 }
 
 impl Drive {
-    /// Reserves space for a file and permits the upload server to store it.
+    /// Reserves space for a file and permits to send it.
     pub async fn prepare_upload(&self, user_id: &str, upload: NewUpload) -> Result<PreparedUpload> {
         let name = filename::sanitize(&upload.original_name);
         let mime_type = if upload.mime_type.is_empty() {
@@ -237,18 +207,17 @@ impl Drive {
             s3_key,
             upload_token,
             upload_status: UploadStatus::Preparing,
-            upload_url: self.upload_url.as_deref().map(str::to_owned),
+            upload_url: self.upload_url.to_string(),
         })
     }
 
-    pub async fn start_upload(&self, id: i32, token: &str) -> Result<StartedUpload> {
-        let upload = self.pending_upload(id, token).await?;
+    pub(super) async fn start_upload(&self, upload: &PendingUpload) -> Result<()> {
         // Only one of several requests may begin, because each one that does stores the file.
         let started = sqlx::query!(
             "UPDATE cloud_assets SET upload_status = ?, updated_at = ? WHERE id = ? AND upload_token = ? AND upload_status = ?",
             UploadStatus::Uploading,
             Timestamp::now(),
-            id,
+            upload.id,
             upload.token,
             UploadStatus::Preparing
         )
@@ -257,28 +226,14 @@ impl Drive {
         if started.rows_affected() == 0 {
             return Err(AppError::DriveUploadEventFailed);
         }
-        Ok(StartedUpload {
-            id,
-            upload_status: UploadStatus::Uploading,
-            s3_key: upload.s3_key,
-        })
+        Ok(())
     }
 
-    /// Lets the upload server access Google Drive while an upload is running.
-    pub async fn upload_access(&self, id: i32, token: &str) -> Result<super::DriveAccess> {
-        match self.pending_upload(id, token).await {
-            Ok(upload) if matches!(upload.status, UploadStatus::Preparing | UploadStatus::Uploading) => self.google_drive.access().await,
-            Ok(_) | Err(AppError::DriveAssetNotFound) => Err(AppError::Unauthorized),
-            Err(error) => Err(error),
-        }
-    }
-
-    /// Records where a file was stored. Files that turn out too large, already present or deleted meanwhile are deleted again,
-    /// because the upload server does not ask a second time.
-    pub async fn finish_upload(&self, id: i32, completed: CompletedUpload) -> Result<FinishedUpload> {
-        let storage_tiers = completed.storage_tiers.unwrap_or_default();
-        let google_drive_id = completed.gdrive_file_id.as_deref();
-        let upload = match self.pending_upload(id, completed.upload_token.as_deref().unwrap_or_default()).await {
+    /// Records where a file was stored. Files that turn out already present or deleted meanwhile, or that have no room any more, are
+    /// deleted again, because nobody sends them a second time.
+    pub(super) async fn finish_upload(&self, id: i32, token: &str, stored: &StoredUpload) -> Result<()> {
+        let google_drive_id = stored.google_drive_id.as_deref();
+        let upload = match self.pending_upload(id, token).await {
             Err(error @ (AppError::DriveAssetNotFound | AppError::Unauthorized)) => {
                 self.discard_upload(id, None, google_drive_id).await?;
                 return Err(error);
@@ -288,7 +243,7 @@ impl Drive {
         if !matches!(upload.status, UploadStatus::Preparing | UploadStatus::Uploading) {
             return Err(AppError::DriveUploadEventFailed);
         }
-        if Tiers::parse(&storage_tiers).object_storage {
+        if stored.tiers.object_storage {
             let corrected = persist(|| self.storage.correct_type(&upload.s3_key, &upload.mime_type)).await;
             if let Err(error) = corrected {
                 self.reject_upload(&upload, google_drive_id).await?;
@@ -296,37 +251,32 @@ impl Drive {
             }
         }
 
-        let upload_status = if storage_tiers.is_empty() {
-            UploadStatus::Failed
-        } else {
-            UploadStatus::Ready
-        };
-        let size_bytes = completed.size_bytes.filter(|size| *size > 0).unwrap_or(upload.size_bytes);
+        let is_stored = stored.tiers != Tiers::default();
+        let upload_status = if is_stored { UploadStatus::Ready } else { UploadStatus::Failed };
         let mut transaction = self.begin_change(&upload.user_id).await?;
-        // The space that was reserved for the file is given up after a day, so there may be too little even for the expected size.
-        let needs_space = upload_status == UploadStatus::Ready || size_bytes != upload.size_bytes;
-        if needs_space && !space(&mut *transaction, &upload.user_id, Some(id)).await?.has_room_for(size_bytes) {
+        // The space that was reserved for the file is given up after a day.
+        if is_stored
+            && !space(&mut *transaction, &upload.user_id, Some(id))
+                .await?
+                .has_room_for(upload.size_bytes)
+        {
             transaction.rollback().await?;
             self.reject_upload(&upload, google_drive_id).await?;
             return Err(AppError::DriveQuotaExceeded);
         }
 
-        let thumbnail = completed.thumbnail_base64.and_then(|image| BASE64_STANDARD.decode(image).ok());
-        let file_hash = completed.file_hash.filter(|hash| !hash.is_empty());
         let updated = sqlx::query!(
             "
             UPDATE cloud_assets
-            SET upload_status = ?, upload_token = NULL, storage_tiers = ?, gdrive_file_id = ?, local_path = ?, thumbnail_blob = ?,
-                size_bytes = ?, file_hash = COALESCE(?, file_hash), updated_at = ?
+            SET upload_status = ?, upload_token = NULL, storage_tiers = ?, gdrive_file_id = ?, thumbnail_blob = ?,
+                file_hash = COALESCE(?, file_hash), updated_at = ?
             WHERE id = ? AND upload_token = ?
             ",
             upload_status,
-            storage_tiers,
+            stored.tiers.to_string(),
             google_drive_id,
-            completed.local_path,
-            thumbnail,
-            size_bytes,
-            file_hash,
+            stored.preview,
+            stored.file_hash,
             Timestamp::now(),
             id,
             upload.token
@@ -336,7 +286,7 @@ impl Drive {
         match updated {
             Ok(updated) if updated.rows_affected() > 0 => {
                 transaction.commit().await?;
-                Ok(FinishedUpload { id, upload_status })
+                Ok(())
             }
             // The upload was finished, given up or deleted a moment ago.
             Ok(_) => {
@@ -350,7 +300,7 @@ impl Drive {
                     self.reject_upload(&upload, google_drive_id).await?;
                 }
                 Err(self
-                    .explain_duplicate(error, &upload.user_id, file_hash.as_deref().unwrap_or_default())
+                    .explain_duplicate(error, &upload.user_id, stored.file_hash.as_deref().unwrap_or_default())
                     .await)
             }
         }
@@ -471,7 +421,7 @@ impl Drive {
         self.discard_upload(id, Some(&upload.s3_key), google_drive_id).await
     }
 
-    /// Deletes what the upload server has stored for an upload that cannot finish any more, unless another request has finished it.
+    /// Deletes what was stored for an upload that cannot finish any more, unless another request has finished it.
     /// Without a record, only the caller can know the key in object storage.
     async fn discard_upload(&self, id: i32, s3_key: Option<&str>, google_drive_id: Option<&str>) -> Result<()> {
         let record = sqlx::query!(

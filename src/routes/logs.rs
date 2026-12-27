@@ -16,14 +16,13 @@ use crate::{
     access::{action, resource},
     domain::Domain,
     error::{AppError, InvalidField, Result},
-    extract::{DeviceKey, ForwardedFor, Id, Permitted, PreviousScheduler, Reason, ValidJson, ValidQuery},
+    extract::{DeviceKey, ForwardedFor, Id, Permitted, Reason, ValidJson, ValidQuery},
     jobs::{DAILY, Job, to_result},
     listing::Until,
     logs::{
         DeviceKeySummary, EventCount, EventFilter, EventGroup, LogEvent, Logs, NewLogEvent, Purge, PurgedEvents, PurgedRecords, Severity,
     },
     response::{Page, Success},
-    routes::jobs::run_for_previous_address,
     time::Timestamp,
 };
 
@@ -51,7 +50,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(ingest))
         .route("/batch", post(ingest_batch))
-        .route("/purge", get(purge_on_schedule).post(purge))
+        .route("/purge", post(purge))
         .route("/stats", get(count))
         .route("/resolve", post(resolve_all))
         .route("/{id}", get(event))
@@ -411,10 +410,6 @@ async fn purge_all(state: AppState, purge: Purge) -> Result<Value> {
         records,
         is_unfinished: purge.is_out_of_time(),
     })
-}
-
-async fn purge_on_schedule(_: PreviousScheduler, State(state): State<AppState>) -> Result<Success<Value>> {
-    run_for_previous_address(&PURGE, &state, &["isUnfinished"]).await
 }
 
 #[derive(Deserialize, Validate)]

@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import { CRON_SECRET } from '../config'
 import { BLOG_ORIGIN, CONSOLE_ORIGIN, FOREIGN_ORIGIN } from './request'
 import { useHub } from './server'
 
@@ -16,7 +15,6 @@ const RESERVED = [
     '/api/mail/admin',
     '/api/spotify/admin',
     '/api/ai/admin',
-    '/api/blog/lifecycle',
     '/api/blog/admin/nothing',
 ]
 const VISITOR = { 'x-forwarded-for': '203.0.113.50' }
@@ -199,12 +197,6 @@ describe('검증 오류의 위치', () => {
         const mail = { accountId: 7, to: [{ address: 'a@example.test' }], subject: '제목\r\nBcc: b@example.test', bodyText: '본문' }
         expect(await send('POST', '/api/mail/messages/send', mail)).toEqual([{ path: 'subject', reason: 'invalid_format' }])
 
-        const status = await getHub().request('/api/drive/assets/4/status', {
-            method: 'POST',
-            headers: { 'x-upload-server-secret': CRON_SECRET },
-            json: { uploadToken: 'token-4', status: 'done' },
-        })
-        expect([status.status, (status.json as Failure).error.fields]).toEqual([400, [{ path: 'status', reason: 'invalid_value' }]])
         const series = await getHub().request('/api/metrics/series?deviceId=a&field=cpu..load', {
             headers: { authorization: 'Bearer metrics-admin' },
         })

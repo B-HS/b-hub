@@ -24,5 +24,4 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(site::router())
         .merge(tags::router())
         .nest("/admin", admin::router())
-        .nest("/lifecycle", lifecycle::router())
 }

@@ -16,6 +16,7 @@ const IN_POST = '11111111-1111-4111-8111-111111111111'
 const IN_POST_WITH_PREFIX = '22222222-2222-4222-8222-222222222222'
 const IN_MESSAGE = '33333333-3333-4333-8333-333333333333'
 const UNKNOWN = '99999999-9999-4999-8999-999999999999'
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 
 const addImage = async ({ sql }: Hub, id: string, key = `${id}.webp`) => {
     await sql`
@@ -26,7 +27,7 @@ const addImage = async ({ sql }: Hub, id: string, key = `${id}.webp`) => {
 
 const useImages = (options?: Parameters<typeof useHub>[0]) => {
     const getHub = useHub(options)
-    const { asEditor, send } = createBlogClient(getHub)
+    const { asEditor } = createBlogClient(getHub)
     const list = async (query = '') => {
         const { status, data, pagination } = await asEditor<Image[]>('GET', `/admin/images${query}`)
         expect(status).toBe(200)
@@ -34,7 +35,7 @@ const useImages = (options?: Parameters<typeof useHub>[0]) => {
     }
     const remove = async (id: string, query = '') => asEditor<{ id: string }>('DELETE', `/admin/images/${id}${query}`)
     const find = async (id: string) => (await list('?limit=100')).images.find((image) => image.id === id)
-    return { getHub, asEditor, send, list, remove, find }
+    return { getHub, asEditor, list, remove, find }
 }
 
 describe('이미지 목록', () => {
@@ -134,7 +135,7 @@ describe('이미지 목록', () => {
 })
 
 describe('이미지 한 건', () => {
-    const { asEditor, send } = useImages()
+    const { getHub, asEditor } = useImages()
 
     test('목록의 항목과 같고, 메시지에 붙은 그림도 준다', async () => {
         const { data } = await asEditor<{ images: { id: string }[] }>('GET', '/images')
@@ -147,8 +148,11 @@ describe('이미지 한 건', () => {
         const { data } = await asEditor<{ assetId: string; s3Key: string; uploadToken: string }>('POST', '/images/prepare')
         const { assetId, s3Key, uploadToken } = data
         expect((await asEditor('GET', `/images/${assetId}`)).status).toBe(404)
-        await send('POST', '/images/complete', { json: { assetId, s3Key, uploadToken, sizeBytes: 5, width: 3, height: 4 } })
-        expect((await asEditor('GET', `/images/${assetId}`)).data).toMatchObject({ id: assetId, sizeBytes: 5, width: 3, height: 4 })
+        const form = new FormData()
+        for (const [name, value] of Object.entries({ assetId, s3Key, uploadToken })) form.append(name, value)
+        form.append('file', new File([PIXEL], 'a.png', { type: 'image/png' }))
+        expect((await fetch(`${getHub().baseUrl}/upload-blog-image`, { method: 'POST', body: form })).status).toBe(200)
+        expect((await asEditor('GET', `/images/${assetId}`)).data).toMatchObject({ id: assetId, mimeType: 'image/webp', width: 1, height: 1 })
     })
 })
 

@@ -1,15 +1,14 @@
-//! Takes files from browsers and stores them in object storage and on Google Drive, which a server of its own did before.
+//! Takes files from browsers and stores them in object storage and on Google Drive.
 
 use std::time::Duration;
 
-use base64::{Engine, prelude::BASE64_STANDARD};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::{
-    CompletedUpload, Drive,
+    Drive,
     status::UploadStatus,
     tiers::{MAX_OBJECT_BYTES, Tiers},
-    upload::PendingUpload,
+    upload::{PendingUpload, StoredUpload},
 };
 use crate::{
     domain::Domain,
@@ -83,10 +82,10 @@ impl Drive {
     async fn store_upload(&self, upload: PendingUpload, file: SpooledFile) -> Result<Tiers> {
         if file.size() != upload.size_bytes.unsigned_abs() {
             tracing::warn!(id = upload.id, size = file.size(), "a file has another size than was announced");
-            self.finish_upload(upload.id, CompletedUpload::of_nothing(&upload.token)).await?;
+            self.finish_upload(upload.id, &upload.token, &StoredUpload::default()).await?;
             return Err(AppError::invalid("the file has another size than was announced"));
         }
-        self.start_upload(upload.id, &upload.token).await?;
+        self.start_upload(&upload).await?;
 
         let preview = self.preview(&upload, &file).await;
         let google_drive_id = self.unless_closing(self.store_on_google_drive(&upload, &file)).await.flatten();
@@ -96,27 +95,30 @@ impl Drive {
             object_storage: has_object,
             google_drive: google_drive_id.is_some(),
         };
-        let completed = CompletedUpload {
-            storage_tiers: Some(tiers.to_string()),
-            gdrive_file_id: google_drive_id,
-            thumbnail_base64: preview.map(|preview| BASE64_STANDARD.encode(preview)),
-            size_bytes: Some(upload.size_bytes),
+        let stored = StoredUpload {
+            tiers,
+            google_drive_id,
+            preview,
             file_hash: Some(file.hash().to_owned()),
-            ..CompletedUpload::of_nothing(&upload.token)
         };
-        self.record_upload(upload.id, completed).await?;
+        self.record_upload(&upload, &stored).await?;
         Ok(tiers)
     }
 
-    async fn record_upload(&self, id: i32, completed: CompletedUpload) -> Result<()> {
+    async fn record_upload(&self, PendingUpload { id, token, .. }: &PendingUpload, stored: &StoredUpload) -> Result<()> {
         for _ in 1..RECORD_ATTEMPTS {
-            match self.finish_upload(id, completed.clone()).await {
-                Err(AppError::InternalError(error)) => tracing::warn!(%error, id, "the outcome of an upload could not be written down yet"),
-                finished => return finished.map(drop),
+            let finished = self.finish_upload(*id, token, stored).await;
+            let Err(AppError::InternalError(error)) = finished else {
+                return finished;
+            };
+            // What was given up stays so, and its token is gone.
+            if let Err(AppError::Unauthorized | AppError::DriveAssetNotFound) = self.pending_upload(*id, token).await {
+                return Err(AppError::InternalError(error));
             }
+            tracing::warn!(%error, id, "the outcome of an upload could not be written down yet");
             sleep(RECORD_PAUSE).await;
         }
-        self.finish_upload(id, completed).await.map(drop)
+        self.finish_upload(*id, token, stored).await
     }
 
     /// Google Drive keeps every file. Without it, only object storage does.

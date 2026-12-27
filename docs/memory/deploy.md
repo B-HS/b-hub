@@ -96,7 +96,7 @@ gh workflow run deploy.yml --ref prod
 
 - `database.env` 의 계정과 DB 가 모두 `hub_test` 가 아니면 `activate.sh` 가 멈춘다. 전에 만든 `hub_test` 는 지우고 스크립트를 다시 실행한다.
 - 복사한 뒤 한 번은 `bash activate.sh migrate --baseline 20261226000000` 을 실행한다. 이유는 `docs/PROCESS.md` 의 "배포 전에 운영 DB 에 넣을 스키마 변경" 에 있다.
-- 크론은 넣지 않는다. `CRON_SECRET` 과 `UPLOAD_SERVER_SECRET` 이 모두 비어 있어 작업의 요청은 거절된다.
+- 크론은 넣지 않는다. `CRON_SECRET` 이 비어 있어 작업의 요청은 거절된다.
 
 ## 5. 확인
 

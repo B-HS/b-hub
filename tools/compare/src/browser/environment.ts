@@ -22,9 +22,9 @@ const UPLOAD_DIR = resolve(CACHE_DIR, 'apps/upload-server')
 const START_TIMEOUT_MS = 10_000
 const START_POLL_MS = 100
 
-/** Runs the program that receives files in production. It asks the hub for permission and stores the files in the stand-in. */
-const startUploadServer = async (side: Side) => {
-    const { port, upstreamPort } = SIDE_CONFIG[side]
+/** Runs the program that received files for the original hub. It asks the hub for permission and stores the files in the stand-in. */
+const startUploadServer = async () => {
+    const { port, upstreamPort } = SIDE_CONFIG.origin
     await mkdir(UPLOAD_DIR, { recursive: true })
     const archive = resolve(CACHE_DIR, 'apps/upload-server.tar')
     await run(['git', '-C', ORIGIN_DIR, 'archive', '--output', archive, `HEAD:${UPLOAD_SOURCE}`])
@@ -112,9 +112,10 @@ export const startEnvironment = async (side: Side, names: AppName[]) => {
             createUpstreamServer(side, [...(authSuite.upstream ?? []), ...MAIL_UPSTREAM, ...AI_UPSTREAM, ...(weatherSuite.upstream ?? [])]),
         )
         keep(createSmtpServer(side, upstream.record))
-        const hub = keep(await startServer(side, side, { environment: { UPLOAD_SERVER_URL: `${UPLOAD_URL}/upload-blog-image` }, runner: LOCAL_ONLY }))
+        const environment = side === 'origin' ? { UPLOAD_SERVER_URL: `${UPLOAD_URL}/upload-blog-image` } : undefined
+        const hub = keep(await startServer(side, side, { environment, runner: LOCAL_ONLY }))
         const gateway = keep(startGateway(side, files))
-        keep(await startUploadServer(side))
+        if (side === 'origin') keep(await startUploadServer())
         for (const name of names) keep(await startFrontend(name, files.certificate))
         return { hub, upstream, gateway, stop }
     } catch (error) {

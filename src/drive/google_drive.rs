@@ -7,7 +7,7 @@ use reqwest::{
     Body, Method, Response, StatusCode,
     header::{CONTENT_LENGTH, CONTENT_TYPE},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 use sqlx::MySqlPool;
 use tokio::{sync::Mutex, time::Instant};
@@ -94,14 +94,6 @@ fn download_failed(error: &reqwest::Error) -> AppError {
     AppError::DriveL3DownloadFailed
 }
 
-/// What the upload server needs to store a file on Google Drive itself.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DriveAccess {
-    access_token: String,
-    root_folder_id: String,
-}
-
 /// Lists the folders on the way to one, such as `a` and `a/b` for `a/b`.
 fn paths(path: &str) -> impl Iterator<Item = &str> {
     path.match_indices('/').map(|(end, _)| &path[..end]).chain([path])
@@ -137,20 +129,6 @@ impl GoogleDrive {
     pub async fn is_readable(&self) -> Result<bool> {
         let token = self.access_token().await.map_err(|error| download_failed(&error))?;
         Ok(token.is_some())
-    }
-
-    pub async fn access(&self) -> Result<DriveAccess> {
-        match self.access_token().await {
-            Ok(Some(access_token)) => Ok(DriveAccess {
-                access_token,
-                root_folder_id: self.root_folder_id.to_string(),
-            }),
-            Ok(None) => Err(AppError::DriveL3UploadFailed),
-            Err(error) => {
-                tracing::error!(%error, "Google did not renew the access to the drive");
-                Err(AppError::DriveL3UploadFailed)
-            }
-        }
     }
 
     /// Stores a file below the root folder, in folders like those of its key in object storage. Returns the number of the file.

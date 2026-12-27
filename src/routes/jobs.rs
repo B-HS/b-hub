@@ -200,20 +200,6 @@ async fn start(
     Ok(Success(started).into_response())
 }
 
-/// Runs a job for an address from before all jobs had one in common, and answers as it did then, without what was added to the result.
-pub async fn run_for_previous_address(job: &Job, state: &AppState, added: &[&str]) -> Result<Success<Value>> {
-    match state.jobs.run(job, state).await? {
-        Run::Finished(mut result) => {
-            if let Some(result) = result.as_object_mut() {
-                result.retain(|name, _| !added.contains(&name.as_str()));
-            }
-            Ok(Success(result))
-        }
-        Run::Failed(error) => Err(error),
-        Run::Skipped(reason) => Ok(Success(json!({ "skipped": reason }))),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -222,10 +208,9 @@ mod tests {
     use sqlx::{MySqlPool, raw_sql};
 
     use super::*;
-    use crate::testing::{Actor, Answer, CRON_SECRET, TestServer, config};
+    use crate::testing::{Actor, Answer, CRON_SECRET, TestServer};
 
     const CRONTAB: &str = include_str!("../../deploy/crontab");
-    const UPLOAD_SECRET: &str = "test-upload-secret";
     /// Rows that every deletion finds something in, and one of each kind that has to stay.
     const OLD_ROWS: &str = "
         DELETE FROM log_events;
@@ -340,21 +325,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn previous_addresses_also_take_the_secret_of_the_upload_server() {
-        let mut server = TestServer::start("jobs_secrets").await;
-        let mut config = config(server.database_url.to_string());
-        config.upload_server_secret = Some(UPLOAD_SECRET.to_owned());
-        let state = AppState::new(config).unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        server.address = listener.local_addr().unwrap();
-        tokio::spawn(axum::serve(listener, crate::router(state)).into_future());
+    async fn starts_only_for_the_scheduler_and_only_at_one_address() {
+        let server = TestServer::start("jobs_secrets").await;
         for (path, secret, status) in [
             ("/api/jobs/drive/auto-promote", CRON_SECRET, 200),
-            ("/api/jobs/drive/auto-promote", UPLOAD_SECRET, 401),
             ("/api/jobs/drive/auto-promote", "nope", 401),
-            ("/api/drive/lifecycle/auto-promote", CRON_SECRET, 200),
-            ("/api/drive/lifecycle/auto-promote", UPLOAD_SECRET, 200),
-            ("/api/drive/lifecycle/auto-promote", "nope", 401),
+            ("/api/drive/lifecycle/auto-promote", CRON_SECRET, 404),
+            ("/api/blog/lifecycle/purge-messages", CRON_SECRET, 404),
+            ("/api/metrics/archive", CRON_SECRET, 404),
         ] {
             assert_eq!(ask(&server, path, secret).await.status, status, "{path} {secret}");
         }

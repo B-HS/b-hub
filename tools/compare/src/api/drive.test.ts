@@ -5,7 +5,6 @@ import {
     OWNER,
     PUBLIC_STORAGE,
     STORAGE_URL,
-    UPLOAD_SERVER,
     addFile,
     open,
     openObject,
@@ -14,6 +13,7 @@ import {
     readFile,
     prepare,
     readTotal,
+    runJob,
     setQuota,
     storeObject,
     uploadDirectly,
@@ -65,10 +65,8 @@ describe('파일의 수정 시각', () => {
         const key = await addFile(getHub(), { id: 100, tiers: 'L1,L3', googleId: 'gd-100', minutesAgo: 60 * 24 * 31 })
         await storeObject(key, 'old')
         const [unused, popular] = [await readFile(getHub(), 100), await readFile(getHub(), VIDEO)]
-        const evicted = await getHub().request('/api/drive/lifecycle/evict-r2', { method: 'POST', headers: UPLOAD_SERVER })
-        expect(readData(evicted)).toEqual({ evicted: 1 })
-        const promoted = await getHub().request('/api/drive/lifecycle/auto-promote', { method: 'POST', headers: UPLOAD_SERVER })
-        expect(readData(promoted)).toEqual({ promoted: 1 })
+        expect(await runJob(getHub(), 'evict-r2')).toEqual({ evicted: 1, missingOnGoogleDrive: 0 })
+        expect(await runJob(getHub(), 'auto-promote')).toEqual({ promoted: 1 })
         const { s3_key: newKey } = await readFile(getHub(), 100)
         expect(newKey).not.toBe(key)
         expect(await readFile(getHub(), 100)).toEqual({ ...unused, s3_key: newKey, storage_tiers: 'L3' })
@@ -94,7 +92,7 @@ describe('자주 여는 파일 올리기', () => {
             { id: 156, views: 5, status: 'failed' },
         ]
         for (const file of files) await addFile(getHub(), { tiers: 'L3', ...file, googleId: `gd-${file.id}` })
-        expect((await getHub().request('/api/drive/lifecycle/auto-promote', { method: 'POST', headers: UPLOAD_SERVER })).status).toBe(200)
+        await runJob(getHub(), 'auto-promote')
         const rows = await Promise.all(files.map(({ id }) => readFile(getHub(), id)))
         expect(rows.map(({ storage_tiers: tiers }) => tiers)).toEqual(['L1,L3', 'L3', 'L1,L3', 'L3', 'L1,L3', 'L3', 'L3'])
     })

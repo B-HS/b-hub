@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
+import { PUBLIC_BASE_URL } from '../config'
 import {
     GOOGLE_DRIVE,
     OWNER,
-    UPLOAD_SERVER,
     addFile,
     addFolder,
     listIds,
@@ -14,7 +14,8 @@ import {
     readFile,
     readOutcome,
     readTotal,
-    report,
+    runJob,
+    sendFile,
     setQuota,
     storeObject,
     uploadDirectly,
@@ -25,7 +26,7 @@ import { CONSOLE_ORIGIN } from './request'
 import { useHub, type Hub } from './server'
 
 const ASSETS = '/api/drive/assets'
-const CLEAN = '/api/drive/lifecycle/clean-uploads'
+const CLEAN = '/api/jobs/drive/clean-uploads'
 const DAY_MINUTES = 24 * 60
 const MEGABYTE = 1024 * 1024
 /** What the sample data of the user takes up. Uploads that never finished are not part of it. */
@@ -104,39 +105,32 @@ describe('사용량', () => {
         expect([fits.status, (await readQuota(getHub())).remaining]).toEqual([200, 0])
     })
 
-    test('실제 크기가 다르면 그 파일을 빼고 다시 센다', async () => {
-        await setQuota(getHub(), (await readQuota(getHub())).used + 20)
-        const fits = readData<Prepared>(await prepare(getHub(), { sizeBytes: 5, fileHash: 'grows' }))
-        const finish = { fileHash: 'grows', storageTiers: 'L1' }
-        expect((await report(getHub(), fits, 'complete', { ...finish, sizeBytes: 20 })).status).toBe(200)
-        await setQuota(getHub(), (await readQuota(getHub())).used + 20)
-        const grows = readData<Prepared>(await prepare(getHub(), { sizeBytes: 5, fileHash: 'too large' }))
-        const refused = await report(getHub(), grows, 'complete', { ...finish, fileHash: 'too large', sizeBytes: 21 })
-        expect([refused.status, readError(refused).code]).toEqual([413, 'DRIVE_QUOTA_EXCEEDED'])
+    test('알린 크기와 다른 파일은 저장하지 않고 자리를 돌려준다', async () => {
+        const { used } = await readQuota(getHub())
+        await setQuota(getHub(), used + 20)
+        const grows = readData<Prepared>(await prepare(getHub(), { sizeBytes: 5, fileHash: 'grows' }))
+        expect((await sendFile(getHub(), grows, 'longer')).status).toBe(400)
         expect(await readFile(getHub(), grows.assetId)).toMatchObject({ upload_status: 'failed', upload_token: null })
+        expect([(await readQuota(getHub())).used, (await openObject(grows.s3Key)).status]).toEqual([used, 404])
     })
 })
 
 describe('하루가 지나 자리를 잃은 업로드', () => {
-    const getHub = useHub()
+    const getHub = useHub({ upstream: [{ match: /^PUT \/r2\/.*\/lost\.pdf/, status: 500, body: '' }] })
     const SIZE = 3930
-    const prepareLate = async (fileHash: string) => {
-        const prepared = readData<Prepared>(await prepare(getHub(), { fileHash, sizeBytes: SIZE }))
+    const prepareLate = async (fileHash: string, originalName = 'late.pdf') => {
+        const prepared = readData<Prepared>(await prepare(getHub(), { originalName, fileHash, sizeBytes: SIZE }))
         await makeOld(getHub(), prepared.assetId)
         return prepared
     }
-    const finish = async (prepared: Prepared, fileHash: string) => {
-        await storeObject(prepared.s3Key, 'content')
-        return report(getHub(), prepared, 'complete', { fileHash, storageTiers: 'L1', sizeBytes: SIZE })
-    }
+    const finish = async (prepared: Prepared, text: string) => sendFile(getHub(), prepared, text.padEnd(SIZE))
 
     test('다른 파일이 자리를 채웠으면 끝낼 수 없다', async () => {
         const late = await prepareLate('late')
         expect((await readQuota(getHub())).used).toBe(SAMPLE_BYTES)
         const next = readData<Prepared>(await prepare(getHub(), { fileHash: 'next', sizeBytes: SIZE }))
         expect((await finish(next, 'next')).status).toBe(200)
-        const refused = await finish(late, 'late')
-        expect([refused.status, readError(refused).code]).toEqual([413, 'DRIVE_QUOTA_EXCEEDED'])
+        expect(await finish(late, 'late')).toEqual({ status: 413, code: 'DRIVE_QUOTA_EXCEEDED' })
         expect((await readQuota(getHub())).remaining).toBeGreaterThanOrEqual(0)
         expect((await openObject(late.s3Key)).status).toBe(404)
         await getHub().request(`${ASSETS}/${next.assetId}`, { method: 'DELETE', actor: 'user' })
@@ -145,19 +139,21 @@ describe('하루가 지나 자리를 잃은 업로드', () => {
     test('자리가 있으면 끝낼 수 있고, 동시에 끝내도 한도를 넘지 않는다', async () => {
         const names = ['one', 'two', 'three']
         const uploads: Prepared[] = []
-        // Each one reserves almost everything that is left until it is old.
+        // Each one reserves almost everything that is left until it is old, and again as soon as it is sent.
         for (const name of names) uploads.push(await prepareLate(name))
         const answers = await Promise.all(uploads.map((prepared, index) => finish(prepared, names[index] ?? '')))
-        expect(answers.map(({ status }) => status).toSorted()).toEqual([200, 413, 413])
-        expect((await readQuota(getHub())).used).toBe(SAMPLE_BYTES + SIZE)
+        const stored = answers.filter(({ status }) => status === 200).length
+        expect(stored).toBeLessThanOrEqual(1)
+        expect((await readQuota(getHub())).used).toBe(SAMPLE_BYTES + stored * SIZE)
+        if (stored === 0) expect((await finish(await prepareLate('four'), 'four')).status).toBe(200)
     })
 
     test('저장하지 못한 업로드는 자리가 없어도 실패로 끝난다', async () => {
         await setQuota(getHub(), 1_000_000)
-        const prepared = await prepareLate('failed')
+        const prepared = await prepareLate('failed', 'lost.pdf')
         await setQuota(getHub(), 1)
-        const answer = await report(getHub(), prepared, 'complete', { fileHash: 'failed', storageTiers: '' })
-        expect([answer.status, readData<{ uploadStatus: string }>(answer).uploadStatus]).toEqual([200, 'failed'])
+        expect((await finish(prepared, 'failed')).status).toBe(500)
+        expect((await readFile(getHub(), prepared.assetId)).upload_status).toBe('failed')
     })
 })
 
@@ -190,20 +186,17 @@ describe('올리는 동안 지운 파일', () => {
         upstream: [{ match: /^DELETE \/r2\/compare-bucket\/stuck/, status: 500, body: '' }, ...GOOGLE_DRIVE],
     })
     const remove = async (id: number) => getHub().request(`${ASSETS}/${id}`, { method: 'DELETE', actor: 'user' })
-    const begin = async (fileHash: string) => {
-        const prepared = readData<Prepared>(await prepare(getHub(), { fileHash }))
-        expect((await report(getHub(), prepared, 'status', { status: 'uploading' })).status).toBe(200)
-        return prepared
+    const begin = async (id: number, changes: Partial<Parameters<typeof addFile>[1]> = {}) => {
+        const key = await addFile(getHub(), { id, status: 'uploading', tiers: '', token: `token-${id}`, ...changes })
+        await storeObject(key, 'half')
+        return key
     }
-    const takeDeletions = () =>
-        getHub()
-            .takeUpstreamRequests()
-            .flatMap((request) => /^DELETE .*files\/([\w-]+)/.exec(request)?.[1] ?? [])
 
-    test('바로 사라지고, 다 올라오면 저장소와 Google Drive 에서도 지운다', async () => {
+    // What has arrived by then is deleted when the upload ends. The tests of the server itself show that.
+    test('바로 사라지고, 같은 파일을 다시 올릴 수 있다', async () => {
         const { used } = await readQuota(getHub())
-        const upload = await begin('cancelled')
-        const { assetId } = upload
+        const assetId = 630
+        await begin(assetId, { hash: 'cancelled' })
         const steps = [
             () => remove(assetId),
             () => getHub().request(`${ASSETS}/${assetId}`, { actor: 'user' }),
@@ -223,60 +216,24 @@ describe('올리는 동안 지운 파일', () => {
         const everything = await getHub().request('/api/drive/admin/assets?limit=100', { actor: 'admin', origin: CONSOLE_ORIGIN })
         expect([...listed, ...readData<Item[]>(everything)].map(({ id }) => id)).not.toContain(assetId)
         expect((await readQuota(getHub())).used).toBe(used)
-        const again = await prepare(getHub(), { fileHash: 'cancelled' })
-        expect(again.status).toBe(200)
-
-        await storeObject(upload.s3Key, 'content')
-        expect((await report(getHub(), upload, 'gdrive-token')).status).toBe(401)
-        getHub().takeUpstreamRequests()
-        const refused = await report(getHub(), upload, 'complete', { storageTiers: 'L1,L3', gdriveFileId: 'gd-cancelled' })
-        expect([refused.status, readError(refused).code]).toEqual([404, 'DRIVE_ASSET_NOT_FOUND'])
-        expect([(await openObject(upload.s3Key)).status, takeDeletions()]).toEqual([404, ['gd-cancelled']])
-        expect(await listIds(getHub())).not.toContain(assetId)
-        expect((await report(getHub(), readData<Prepared>(again), 'complete', { storageTiers: 'L1' })).status).toBe(200)
+        expect((await prepare(getHub(), { fileHash: 'cancelled' })).status).toBe(200)
     })
 
-    test('폴더와 함께 지워도 같다', async () => {
+    test('끝나지 않으면 하루 뒤에 정리하고, 지우지 못한 것은 남긴다', async () => {
         await addFolder(getHub(), 'cancelled')
-        const key = await addFile(getHub(), { id: 640, status: 'uploading', tiers: '', token: 'token-640', folderId: 'cancelled' })
+        const keys = [await begin(898), await begin(899, { folderId: 'cancelled' }), await begin(900, { key: 'stuck/900' })]
+        for (const id of [898, 900]) expect((await remove(id)).status).toBe(200)
         expect((await getHub().request('/api/drive/folders/cancelled', { method: 'DELETE', actor: 'user' })).status).toBe(200)
-        await storeObject(key, 'content')
-        const upload = { assetId: 640, uploadToken: 'token-640', s3Key: key, uploadStatus: '', uploadUrl: '' }
-        expect((await report(getHub(), upload, 'complete', { storageTiers: 'L1' })).status).toBe(404)
-        expect([(await openObject(key)).status, (await listIds(getHub())).includes(640)]).toEqual([404, false])
-    })
-
-    test('끝났다는 연락이 없거나 지우지 못하면 하루 뒤에 정리한다', async () => {
-        const silent = await begin('silent')
-        const token = 'token-900'
-        const stuck = await addFile(getHub(), { id: 900, key: 'stuck/900', status: 'uploading', tiers: '', token })
-        for (const id of [silent.assetId, 900]) expect((await remove(id)).status).toBe(200)
-        await storeObject(silent.s3Key, 'content')
-        const upload = { assetId: 900, uploadToken: token, s3Key: stuck, uploadStatus: '', uploadUrl: '' }
-        expect((await report(getHub(), upload, 'complete', { storageTiers: 'L1' })).status).toBe(404)
-        await getHub().request(CLEAN, { headers: UPLOAD_SERVER })
-        const left = [silent.assetId, 900]
-        expect((await listIds(getHub())).filter((id) => left.includes(id)).toSorted()).toEqual(left.toSorted())
-        expect((await openObject(silent.s3Key)).status).toBe(200)
+        // The rest arrives after that.
+        for (const key of keys) await storeObject(key, 'content')
+        const left = [898, 899, 900]
+        const readLeft = async () => (await listIds(getHub())).filter((id) => left.includes(id))
+        const readStatuses = async () => Promise.all(keys.map(async (key) => (await openObject(key)).status))
+        await runJob(getHub(), 'clean-uploads')
+        expect([await readLeft(), await readStatuses()]).toEqual([left, [200, 200, 200]])
         for (const id of left) await makeOld(getHub(), id)
-        await getHub().request(CLEAN, { headers: UPLOAD_SERVER })
-        expect((await listIds(getHub())).filter((id) => left.includes(id))).toEqual([900])
-        expect((await openObject(silent.s3Key)).status).toBe(404)
-    })
-
-    test('기록에 없는 Google Drive 의 파일만 지운다', async () => {
-        await addFile(getHub(), { id: 901, tiers: 'L3', googleId: 'gd-kept' })
-        const upload = { assetId: 9999, uploadToken: 'token', s3Key: '', uploadStatus: '', uploadUrl: '' }
-        getHub().takeUpstreamRequests()
-        for (const [assetId, gdriveFileId, status] of [
-            [9999, 'gd-lost', 404],
-            [901, 'gd-other', 401],
-            [901, 'gd-kept', 401],
-            [9999, 'gd-kept', 404],
-        ] as const)
-            expect((await report(getHub(), { ...upload, assetId }, 'complete', { storageTiers: 'L3', gdriveFileId })).status).toBe(status)
-        expect(takeDeletions()).toEqual(['gd-lost', 'gd-other'])
-        expect((await readFile(getHub(), 901)).storage_tiers).toBe('L3')
+        await runJob(getHub(), 'clean-uploads')
+        expect([await readLeft(), await readStatuses()]).toEqual([[900], [404, 404, 200]])
     })
 })
 
@@ -286,9 +243,8 @@ describe('끊긴 업로드 정리', () => {
     })
 
     test('비밀 값이 없으면 401 이다', async () => {
-        for (const method of ['GET', 'POST'])
-            for (const headers of [undefined, { authorization: 'Bearer wrong' }])
-                expect((await getHub().request(CLEAN, { method, actor: 'admin', headers })).status).toBe(401)
+        for (const headers of [undefined, { authorization: 'Bearer wrong' }])
+            expect((await getHub().request(CLEAN, { method: 'POST', actor: 'admin', headers })).status).toBe(401)
     })
 
     test('하루가 지난 것만 저장소의 파일과 함께 지운다', async () => {
@@ -304,22 +260,21 @@ describe('끊긴 업로드 정리', () => {
         await storeObject(broken, 'half')
         getHub().takeUpstreamRequests()
 
-        const cleaned = await getHub().request(CLEAN, { method: 'POST', headers: UPLOAD_SERVER })
         // Two uploads of the sample data broke off as well.
-        expect([cleaned.status, readData<unknown>(cleaned)]).toEqual([200, { cleaned: 5 }])
+        expect(await runJob(getHub(), 'clean-uploads')).toEqual({ cleaned: 5 })
         expect(await listIds(getHub())).toEqual([...before.filter((id) => ![4, 8].includes(id)), 603, 604, 605, 606])
         expect((await openObject(broken)).status).toBe(404)
         expect(getHub().takeUpstreamRequests()).toContain('DELETE /www.googleapis.com/drive/v3/files/gd-602?supportsAllDrives=true')
         expect(await readFile(getHub(), 603)).toMatchObject({ upload_token: 'token-603' })
-        const again = await getHub().request(CLEAN, { headers: UPLOAD_SERVER })
-        expect(readData<unknown>(again)).toEqual({ cleaned: 0 })
+        expect(await runJob(getHub(), 'clean-uploads')).toEqual({ cleaned: 0 })
     })
 
     test('지우지 못해 남은 업로드도 끝낼 수 없다', async () => {
-        const late = { assetId: 606, uploadToken: 'token-606', s3Key: '', uploadStatus: '', uploadUrl: '' }
-        expect((await report(getHub(), late, 'complete', { storageTiers: 'L1' })).status).toBe(401)
-        const running = { ...late, assetId: 603, uploadToken: 'token-603' }
-        expect((await report(getHub(), running, 'complete', { storageTiers: 'L1' })).status).toBe(200)
+        const send = async (assetId: number) => {
+            const { s3_key: s3Key } = await readFile(getHub(), assetId)
+            return (await sendFile(getHub(), { assetId, s3Key, uploadToken: `token-${assetId}` }, '1')).status
+        }
+        expect([await send(606), await send(604)]).toEqual([401, 200])
     })
 
     test('하루가 지난 전송은 목록에서 빠지고 같은 파일을 다시 올릴 수 있다', async () => {
@@ -331,7 +286,7 @@ describe('끊긴 업로드 정리', () => {
         const key = (await readFile(getHub(), 610)).s3_key
         await storeObject(key, 'half')
         const listed = readData<Item[]>(await getHub().request(`${ASSETS}?uploadStatus=uploading`, { actor: 'user' }))
-        expect(listed.map(({ id }) => id)).toEqual([611])
+        expect(listed.map(({ id }) => id)).toEqual([603, 611])
 
         expect((await prepare(getHub(), { fileHash: 'gone' })).status).toBe(200)
         expect(await listIds(getHub())).not.toContain(610)
@@ -343,7 +298,7 @@ describe('끊긴 업로드 정리', () => {
 
 describe('업로드 준비', () => {
     const getHub = useHub({
-        environment: { MAX_UPLOAD_SIZE_BYTES: '5000', UPLOAD_SERVER_URL: 'https://upload.example.test/upload-blog-image' },
+        environment: { MAX_UPLOAD_SIZE_BYTES: '5000' },
     })
 
     test('한도와 받지 않는 확장자를 알린다', async () => {
@@ -354,7 +309,7 @@ describe('업로드 준비', () => {
     test('상한과 같은 크기는 되고 1바이트 크면 413 이다', async () => {
         await setQuota(getHub(), 1_000_000)
         const prepared = await prepare(getHub(), { sizeBytes: 5000, fileHash: 'largest' })
-        expect(readData<Prepared>(prepared)).toMatchObject({ uploadStatus: 'preparing', uploadUrl: 'https://upload.example.test/upload' })
+        expect(readData<Prepared>(prepared)).toMatchObject({ uploadStatus: 'preparing', uploadUrl: `${PUBLIC_BASE_URL}/upload` })
         const large = await prepare(getHub(), { sizeBytes: 5001, fileHash: 'too large' })
         expect([large.status, readError(large).code]).toEqual([413, 'DRIVE_FILE_TOO_LARGE'])
         expect((await prepare(getHub(), { sizeBytes: 0 })).status).toBe(400)
@@ -402,13 +357,13 @@ describe('업로드 준비', () => {
     })
 
     test('올린 뒤에 같은 파일로 밝혀져도 알린다', async () => {
-        const prepared = readData<Prepared>(await prepare(getHub(), { fileHash: '' }))
-        const response = await report(getHub(), prepared, 'complete', { fileHash: 'hash-2', storageTiers: 'L1' })
-        expect([response.status, readError(response).existing]).toEqual([
-            409,
-            { assetId: 2, originalName: 'photo.png', folderId: 'compare-folder-photos' },
-        ])
-        expect((await openObject(prepared.s3Key)).status).toBe(404)
+        const content = 'the same'
+        const send = async (prepared: Prepared) => sendFile(getHub(), prepared, content)
+        const begin = async () => readData<Prepared>(await prepare(getHub(), { fileHash: '', sizeBytes: content.length }))
+        const [first, second] = [await begin(), await begin()]
+        expect((await send(first)).status).toBe(200)
+        expect(await send(second)).toEqual({ status: 409, code: 'DRIVE_DUPLICATE_FILE' })
+        expect((await openObject(second.s3Key)).status).toBe(404)
     })
 
     test('서버로 바로 올려도 알린다', async () => {
@@ -434,16 +389,6 @@ describe('업로드 준비', () => {
         expect(new Set(answers.filter(({ status }) => status === 409).map((answer) => readError(answer).code)).size).toBeLessThanOrEqual(1)
         const rows: unknown[] = await getHub().sql`SELECT id FROM cloud_assets WHERE file_hash = 'at once'`
         expect(rows.length).toBe(1)
-    })
-
-    test('끝내는 요청이 겹치면 한 번만 끝난다', async () => {
-        const prepared = readData<Prepared>(await prepare(getHub(), { fileHash: 'twice' }))
-        await storeObject(prepared.s3Key, 'content')
-        const finish = async () => report(getHub(), prepared, 'complete', { fileHash: 'twice', storageTiers: 'L1' })
-        const answers = await Promise.all([finish(), finish(), finish()])
-        expect(answers.filter(({ status }) => status === 200).length).toBe(1)
-        expect(await readFile(getHub(), prepared.assetId)).toMatchObject({ upload_status: 'ready', storage_tiers: 'L1' })
-        expect((await openObject(prepared.s3Key)).status).toBe(200)
     })
 })
 

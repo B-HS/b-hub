@@ -50,12 +50,10 @@ pub struct Config {
     pub ai_encryption_key: Option<String>,
     /// Encrypts the passwords of mail accounts.
     pub mail_encryption_key: Option<String>,
-    /// Shared with whatever starts the scheduled jobs. Without one, the secret of the upload server counts.
+    /// Shared with whatever starts the scheduled jobs. Without one, no job starts.
     pub cron_secret: Option<String>,
-    /// Signs what permits browsers to send files. The previous upload server knows it as well. Without it, no files are taken.
+    /// Signs what permits browsers to send files. Without it, no files are taken.
     pub upload_server_secret: Option<String>,
-    /// Where browsers send files if not here, which was a server of its own before.
-    pub upload_server_url: String,
     /// The largest file that somebody can send.
     pub max_upload_bytes: u64,
     /// Where files wait until they are stored.
@@ -129,7 +127,6 @@ impl Config {
             spotify: provider("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", &[])?,
             cron_secret: optional("CRON_SECRET")?,
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
-            upload_server_url: optional("UPLOAD_SERVER_URL")?.unwrap_or_default(),
             max_upload_bytes: optional("MAX_UPLOAD_SIZE_BYTES")?.unwrap_or(DEFAULT_MAX_UPLOAD_BYTES),
             upload_directory: optional("UPLOAD_DIRECTORY")?.unwrap_or_else(|| DEFAULT_UPLOAD_DIRECTORY.into()),
             upload_disk_bytes: optional("UPLOAD_DISK_BYTES")?.unwrap_or(DEFAULT_UPLOAD_DISK_BYTES),
