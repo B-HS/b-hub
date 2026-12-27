@@ -153,7 +153,7 @@ mod tests {
             // Reports are only collected on this thread.
             let runtime = runtime::Builder::new_current_thread().enable_all().build().unwrap();
             runtime.block_on(async {
-                let state = AppState::new(config("mysql://root@127.0.0.1:1/none".to_owned())).await.unwrap();
+                let state = AppState::new(config("mysql://root@127.0.0.1:1/none".to_owned())).unwrap();
                 let handler = async || {
                     tokio::task::yield_now().await;
                     capture_message("trouble", Level::Error);

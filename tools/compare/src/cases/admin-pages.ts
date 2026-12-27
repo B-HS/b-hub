@@ -68,6 +68,5 @@ const OBSERVABILITY = [
 
 export const adminPagesSuite: CompareSuite = {
     name: 'admin-pages',
-    mongo: {},
     cases: [...OBSERVABILITY, ...IDENTITY].map((page) => ({ ...page, normalize: [...(page.normalize ?? []), ...MORE_ROLES] })),
 }

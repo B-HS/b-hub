@@ -166,7 +166,7 @@ mod tests {
         config.stand_in = Some(lottery.address());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}/api/luck/results/latest", listener.local_addr().unwrap());
-        tokio::spawn(axum::serve(listener, router(AppState::new(config).await.unwrap())).into_future());
+        tokio::spawn(axum::serve(listener, router(AppState::new(config).unwrap())).into_future());
         let body: Value = reqwest::get(address).await.unwrap().json().await.unwrap();
         assert_eq!(body["data"]["result"]["episodeId"], latest);
 

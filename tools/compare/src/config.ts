@@ -33,7 +33,6 @@ export const SIDE_CONFIG = {
         upstreamPort: inSlot(19201),
         database: 'hub_origin',
         redisIndex: 1,
-        mongoPort: readPort('COMPARE_MONGO_PORT', 27117),
         imapPort: readPort('COMPARE_IMAP_PORT', 23143),
         smtpPort: inSlot(19301),
     },
@@ -42,25 +41,19 @@ export const SIDE_CONFIG = {
         upstreamPort: inSlot(19202),
         database: 'hub_rust',
         redisIndex: 2,
-        mongoPort: readPort('COMPARE_MONGO_RUST_PORT', 27118),
         imapPort: readPort('COMPARE_IMAP_RUST_PORT', 23144),
         smtpPort: inSlot(19302),
     },
-} as const satisfies Record<
-    Side,
-    { port: number; upstreamPort: number; database: string; redisIndex: number; mongoPort: number; imapPort: number; smtpPort: number }
->
-
-export const getMongoUri = (side: Side) => `mongodb://127.0.0.1:${SIDE_CONFIG[side].mongoPort}`
+} as const satisfies Record<Side, { port: number; upstreamPort: number; database: string; redisIndex: number; imapPort: number; smtpPort: number }>
 
 export const PUBLIC_BASE_URL = 'https://api.gumyo.net'
 export const AUTH_SECRET = 'compare-only-auth-secret-8f1b6f0d3a7c4e52'
 export const CRON_SECRET = 'compare-only-cron-secret'
 
-type ServerAddresses = { port: number; upstreamPort: number; databaseUrl: string; mongoUri: string }
+type ServerAddresses = { port: number; upstreamPort: number; databaseUrl: string }
 
 /** Everything a server needs to run on this machine without reaching a real service. */
-export const createEnvironment = ({ port, upstreamPort, databaseUrl, mongoUri }: ServerAddresses) => ({
+export const createEnvironment = ({ port, upstreamPort, databaseUrl }: ServerAddresses) => ({
     PATH: process.env.PATH ?? '',
     HOME: CACHE_DIR,
     TZ: 'UTC',
@@ -68,7 +61,6 @@ export const createEnvironment = ({ port, upstreamPort, databaseUrl, mongoUri }:
     BASE_URL: PUBLIC_BASE_URL,
     COOKIE_DOMAIN: '.gumyo.net',
     DATABASE_URL: databaseUrl,
-    MONGODB_URI: mongoUri,
     BETTER_AUTH_SECRET: AUTH_SECRET,
     MAIL_ENCRYPTION_KEY: 'compare-only-mail-encryption-key-000',
     AI_ENCRYPTION_KEY: 'compare-only-ai-encryption-key-00000',
@@ -96,7 +88,6 @@ export const createServerEnv = (side: Side) => {
             port,
             upstreamPort,
             databaseUrl: `mysql://${database}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${database}`,
-            mongoUri: getMongoUri(side),
         }),
         NODE_ENV: 'production',
         REDIS_URL: `redis://127.0.0.1:${REDIS_PORT}/${redisIndex}`,

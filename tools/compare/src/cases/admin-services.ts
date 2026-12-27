@@ -85,6 +85,5 @@ const DRIVE = [
 
 export const adminServicesSuite: CompareSuite = {
     name: 'admin-services',
-    mongo: {},
     cases: [...MAIL, ...SPOTIFY, ...AI, ...RESUMES, ...CALENDAR, ...DRIVE],
 }

@@ -80,7 +80,6 @@ const SYNC = [
 
 export const manageMailSuite: CompareSuite = {
     name: 'manage-mail',
-    mongo: {},
     upstream: MAIL_UPSTREAM,
     mailbox: MAILBOX,
     cases: [...ACCOUNTS, ...MESSAGES, ...SYNC],

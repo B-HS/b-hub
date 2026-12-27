@@ -181,23 +181,15 @@ fn new_token_form(page: &Page) -> Html {
 
 async fn tokens(
     AdminPage(mut page, ..): AdminPage<resource::Metrics, action::Read>,
-    State(metrics): State<Option<SharedMetrics>>,
+    State(metrics): State<SharedMetrics>,
 ) -> Result<Response> {
     let secret = page.take_revealed(TOKENS);
-    let tokens = match &metrics {
-        Some(metrics) => metrics.tokens().await?,
-        None => Vec::new(),
-    };
+    let tokens = metrics.tokens().await?;
     let content = html! {
-        @if metrics.is_none() {
-            div.card {
-                p.text-muted { "MONGODB_URI 가 설정되지 않아 metrics 도메인이 비활성 상태입니다." }
-            }
-        }
         @if let Some(secret) = secret {
             (revealed("발급된 metrics 토큰", &secret, "이 토큰은 다시 표시되지 않습니다. 안전한 곳에 보관해 주세요."))
         }
-        @if metrics.is_some() { (new_token_form(&page)) }
+        (new_token_form(&page))
         (table(
             &[
                 column("Alias"),
@@ -239,12 +231,9 @@ async fn tokens(
 
 async fn create_token(
     _: AdminPage<resource::Metrics, action::Write>,
-    State(metrics): State<Option<SharedMetrics>>,
+    State(metrics): State<SharedMetrics>,
     form: Form,
 ) -> Result<Response> {
-    let Some(metrics) = metrics else {
-        return Ok(finish(TOKENS, Err(Problem::NotConfigured)));
-    };
     let Some(alias) = form.text("alias").filter(|alias| alias.chars().count() <= MAX_ALIAS_CHARS) else {
         return Ok(finish(TOKENS, Err(Problem::Validation)));
     };
@@ -264,13 +253,10 @@ async fn create_token(
 
 async fn revoke_token(
     _: AdminPage<resource::Metrics, action::Delete>,
-    State(metrics): State<Option<SharedMetrics>>,
+    State(metrics): State<SharedMetrics>,
     Id(id): Id,
     _: Form,
 ) -> Result<Response> {
-    let Some(metrics) = metrics else {
-        return Ok(finish(TOKENS, Err(Problem::NotConfigured)));
-    };
     metrics.revoke_token(id).await?;
     Ok(finish(TOKENS, Ok(())))
 }

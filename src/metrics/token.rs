@@ -1,8 +1,7 @@
 use chrono::TimeDelta;
-use mongodb::bson::doc;
 use serde::{Deserialize, Serialize};
 
-use super::{Metrics, log::to_bson_date};
+use super::Metrics;
 use crate::{
     error::{AppError, Result},
     time::Timestamp,
@@ -86,13 +85,15 @@ impl Metrics {
 
     /// Fails when the token has already sent as many reports as it may in a day.
     pub async fn check_quota(&self, token: &MetricsToken) -> Result<()> {
-        let since = to_bson_date(Timestamp::now() - QUOTA_WINDOW);
-        let limit = u64::try_from(token.daily_limit).unwrap_or_default();
-        let sent = self
-            .logs
-            .count_documents(doc! { "tokenId": token.id, "receivedAt": { "$gte": since } })
-            .limit(limit.max(1))
-            .await?;
+        let limit = i64::from(token.daily_limit).max(0);
+        let sent = sqlx::query_scalar!(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM metrics_log WHERE token_id = ? AND received_at >= ? LIMIT ?) AS sent",
+            token.id,
+            Timestamp::now() - QUOTA_WINDOW,
+            limit
+        )
+        .fetch_one(&self.database)
+        .await?;
         if sent >= limit {
             return Err(AppError::MetricsTokenRateLimit);
         }

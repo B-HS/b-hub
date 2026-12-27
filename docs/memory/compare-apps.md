@@ -79,11 +79,11 @@ luck 은 공개 주소가 단일 앱에 남는다. 그래서 hub 가 주는 자�
 ```sh
 export COMPOSE_FILE=compose.yml:tools/compare/compose.ports.yml COMPOSE_PROJECT_NAME=<작업마다 다른 이름>
 export COMPARE_MYSQL_PORT=24106 COMPARE_REDIS_PORT=24179 COMPARE_SERVER_SLOT=5
-export COMPARE_MONGO_PORT=24117 COMPARE_MONGO_RUST_PORT=24118 COMPARE_IMAP_PORT=24143 COMPARE_IMAP_RUST_PORT=24144
+export COMPARE_IMAP_PORT=24143 COMPARE_IMAP_RUST_PORT=24144
 docker compose up -d --wait
 ```
 
-앱의 비교는 MySQL 만 쓰고, 새 hub 와 견줄 때는 Redis 도 쓴다. hub 의 비교는 여섯 컨테이너를 모두 쓴다. `consumers` 와 `browser` 의 일부 포트는 고정돼 있어 동시에 돌릴 수 없다.
+앱의 비교는 MySQL 만 쓰고, 새 hub 와 견줄 때는 Redis 도 쓴다. hub 의 비교는 네 컨테이너를 모두 쓴다. `consumers` 와 `browser` 의 일부 포트는 고정돼 있어 동시에 돌릴 수 없다.
 
 ## 권한
 

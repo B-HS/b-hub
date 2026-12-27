@@ -1,34 +1,15 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
-use futures_util::{TryStreamExt, future::try_join_all};
-use mongodb::bson::{Bson, DateTime, Document, doc};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use sqlx::MySqlConnection;
 
-use super::{
-    Metrics, MetricsToken,
-    log::{Report, from_bson_date, to_bson_date},
-};
+use super::{Metrics, MetricsToken, log::Report};
 use crate::time::Timestamp;
 
 const DEFAULT_INTERVAL_SECONDS: i32 = 60;
 const MISSED_REPORTS_UNTIL_OFFLINE: i32 = 3;
 const MIN_SILENCE_UNTIL_OFFLINE: TimeDelta = TimeDelta::minutes(5);
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceDocument {
-    device_id: String,
-    token_id: i32,
-    token_alias: String,
-    hostname: Option<String>,
-    os: Option<String>,
-    arch: Option<String>,
-    agent_version: Option<String>,
-    interval_sec: Option<i32>,
-    first_seen_at: DateTime,
-    last_seen_at: DateTime,
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,105 +27,95 @@ pub struct Device {
     online: bool,
 }
 
-impl Device {
-    fn from_document(document: DeviceDocument, now: Timestamp) -> Self {
-        let last_seen_at = from_bson_date(document.last_seen_at);
-        let interval = document.interval_sec.unwrap_or(DEFAULT_INTERVAL_SECONDS);
-        let tolerated_silence = TimeDelta::seconds(i64::from(interval) * i64::from(MISSED_REPORTS_UNTIL_OFFLINE));
-        Self {
-            online: now - last_seen_at < tolerated_silence.max(MIN_SILENCE_UNTIL_OFFLINE),
-            first_seen_at: from_bson_date(document.first_seen_at),
-            last_seen_at,
-            device_id: document.device_id,
-            token_id: document.token_id,
-            token_alias: document.token_alias,
-            hostname: document.hostname,
-            os: document.os,
-            arch: document.arch,
-            agent_version: document.agent_version,
-            interval_sec: document.interval_sec,
-        }
-    }
+/// Whether a device that reports this often is still expected to be running.
+fn is_online(interval_sec: Option<i32>, silence: TimeDelta) -> bool {
+    let interval = interval_sec.unwrap_or(DEFAULT_INTERVAL_SECONDS);
+    let tolerated = TimeDelta::seconds(i64::from(interval) * i64::from(MISSED_REPORTS_UNTIL_OFFLINE));
+    silence < tolerated.max(MIN_SILENCE_UNTIL_OFFLINE)
 }
 
 impl Metrics {
-    pub async fn devices(&self) -> mongodb::error::Result<Vec<Device>> {
+    pub async fn devices(&self) -> sqlx::Result<Vec<Device>> {
         let now = Timestamp::now();
-        let documents: Vec<DeviceDocument> = self
-            .devices
-            .find(doc! {})
-            .sort(doc! { "lastSeenAt": -1 })
-            .await?
-            .try_collect()
-            .await?;
-        Ok(documents.into_iter().map(|document| Device::from_document(document, now)).collect())
-    }
-
-    pub async fn has_device(&self, device_id: &str) -> mongodb::error::Result<bool> {
-        Ok(self.devices.count_documents(doc! { "deviceId": device_id }).limit(1).await? > 0)
-    }
-
-    /// Updates what is known about the devices that sent the reports. Details a report leaves out are kept.
-    pub(super) async fn update_devices(&self, token: &MetricsToken, reports: &[Report], seen_at: Timestamp) -> mongodb::error::Result<()> {
-        let latest: HashMap<_, _> = reports.iter().map(|report| (report.device_id.as_str(), report)).collect();
-        let updates = latest.into_iter().map(|(device_id, report)| {
-            self.devices
-                .update_one(doc! { "deviceId": device_id }, device_update(token, report, seen_at))
-                .upsert(true)
-                .into_future()
+        let devices = sqlx::query!(
+            "SELECT device_id, token_id, token_alias, hostname, os, arch, agent_version, interval_sec, first_seen_at, last_seen_at
+             FROM metrics_device ORDER BY last_seen_at DESC, device_id"
+        )
+        .fetch_all(&self.database)
+        .await?;
+        let devices = devices.into_iter().map(|device| Device {
+            online: is_online(device.interval_sec, now - device.last_seen_at),
+            device_id: device.device_id,
+            token_id: device.token_id,
+            token_alias: device.token_alias,
+            hostname: device.hostname,
+            os: device.os,
+            arch: device.arch,
+            agent_version: device.agent_version,
+            interval_sec: device.interval_sec,
+            first_seen_at: device.first_seen_at,
+            last_seen_at: device.last_seen_at,
         });
-        try_join_all(updates).await?;
-        Ok(())
+        Ok(devices.collect())
+    }
+
+    pub async fn has_device(&self, device_id: &str) -> sqlx::Result<bool> {
+        let found = sqlx::query_scalar!("SELECT EXISTS (SELECT 1 FROM metrics_device WHERE device_id = ?)", device_id)
+            .fetch_one(&self.database)
+            .await?;
+        Ok(found != 0)
     }
 }
 
-fn device_update(token: &MetricsToken, report: &Report, seen_at: Timestamp) -> Document {
-    let seen_at = to_bson_date(seen_at);
-    let mut changes = doc! { "tokenId": token.id, "tokenAlias": &token.alias, "lastSeenAt": seen_at };
-    let mut initial = doc! { "deviceId": &report.device_id, "firstSeenAt": seen_at };
-    let details = [
-        ("hostname", report.hostname.clone().map(Bson::from)),
-        ("os", report.os.clone().map(Bson::from)),
-        ("arch", report.arch.clone().map(Bson::from)),
-        ("agentVersion", report.agent_version.clone().map(Bson::from)),
-        ("intervalSec", report.interval_seconds.map(Bson::from)),
-    ];
-    for (name, value) in details {
-        match value {
-            Some(value) => changes.insert(name, value),
-            None => initial.insert(name, Bson::Null),
-        };
+/// Updates what is known about the devices that sent the reports. Details a report leaves out are kept.
+pub(super) async fn update_devices(
+    connection: &mut MySqlConnection,
+    token: &MetricsToken,
+    reports: &[Report],
+    seen_at: Timestamp,
+) -> sqlx::Result<()> {
+    // The order is always the same, so that two batches with the same devices never wait for each other.
+    let latest: BTreeMap<_, _> = reports.iter().map(|report| (report.device_id.as_str(), report)).collect();
+    for report in latest.into_values() {
+        sqlx::query!(
+            "INSERT INTO metrics_device
+                (device_id, token_id, token_alias, hostname, os, arch, agent_version, interval_sec, first_seen_at, last_seen_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS new
+             ON DUPLICATE KEY UPDATE
+                token_id = new.token_id,
+                token_alias = new.token_alias,
+                hostname = COALESCE(new.hostname, metrics_device.hostname),
+                os = COALESCE(new.os, metrics_device.os),
+                arch = COALESCE(new.arch, metrics_device.arch),
+                agent_version = COALESCE(new.agent_version, metrics_device.agent_version),
+                interval_sec = COALESCE(new.interval_sec, metrics_device.interval_sec),
+                last_seen_at = new.last_seen_at",
+            report.device_id,
+            token.id,
+            token.alias,
+            report.hostname,
+            report.os,
+            report.arch,
+            report.agent_version,
+            report.interval_seconds,
+            seen_at,
+            seen_at
+        )
+        .execute(&mut *connection)
+        .await?;
     }
-    doc! { "$set": changes, "$setOnInsert": initial }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn device(interval_sec: Option<i32>, silence: TimeDelta) -> Device {
-        let now = Timestamp::now();
-        let seen_at = to_bson_date(now - silence);
-        let document = DeviceDocument {
-            device_id: "a".to_owned(),
-            token_id: 1,
-            token_alias: "t".to_owned(),
-            hostname: None,
-            os: None,
-            arch: None,
-            agent_version: None,
-            interval_sec,
-            first_seen_at: seen_at,
-            last_seen_at: seen_at,
-        };
-        Device::from_document(document, now)
-    }
-
     #[test]
     fn goes_offline_after_missing_reports() {
-        assert!(device(None, TimeDelta::minutes(4)).online);
-        assert!(!device(None, TimeDelta::minutes(5)).online);
-        assert!(device(Some(600), TimeDelta::minutes(29)).online);
-        assert!(!device(Some(600), TimeDelta::minutes(30)).online);
+        assert!(is_online(None, TimeDelta::minutes(4)));
+        assert!(!is_online(None, TimeDelta::minutes(5)));
+        assert!(is_online(Some(600), TimeDelta::minutes(29)));
+        assert!(!is_online(Some(600), TimeDelta::minutes(30)));
     }
 }

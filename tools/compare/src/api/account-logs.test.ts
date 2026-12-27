@@ -333,17 +333,6 @@ describe('metrics 관리', () => {
             expect(describeAnswer(ingest)).toEqual([401, 'METRICS_TOKEN_INVALID'])
         })
     })
-
-    describe('수집 저장소가 없으면', () => {
-        const getHub = useHub({ environment: { MONGODB_URI: '' } })
-        const { ask } = createConsole(getHub)
-
-        test('누가 불러도 503 이다', async () => {
-            for (const actor of ['admin', 'user', 'expired'] as const)
-                expect(describeAnswer(await ask('/api/metrics/tokens', { actor }))).toEqual([503, 'SERVICE_NOT_CONFIGURED'])
-            expect(describeAnswer(await getHub().request('/api/metrics/tokens', { headers: TOKEN }))).toEqual([503, 'SERVICE_NOT_CONFIGURED'])
-        })
-    })
 })
 
 describe('요청 기록', () => {

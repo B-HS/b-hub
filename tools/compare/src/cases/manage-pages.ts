@@ -172,7 +172,6 @@ const DRIVE = [
 
 export const managePagesSuite: CompareSuite = {
     name: 'manage-pages',
-    mongo: {},
     upstream: AI_UPSTREAM,
     cases: [...ACCOUNT, ...AI, ...SPOTIFY, ...RESUMES, ...CALENDAR, ...DRIVE].map((page) => ({
         ...page,

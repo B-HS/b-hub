@@ -134,7 +134,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     let listener = hub::listen(config.port)?;
     tracing::info!(address = %listener.local_addr()?, "listening");
 
-    let state = AppState::new(config).await?;
+    let state = AppState::new(config)?;
     match hub::unapplied_migrations(&state.database).await {
         Ok(missing) if missing.is_empty() => {}
         Ok(missing) => return Err(format!("/hub migrate has to run first, the database lacks {}", missing.join(", ")).into()),

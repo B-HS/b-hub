@@ -648,7 +648,7 @@ impl From<StorageError> for AppError {
     }
 }
 
-internal!(AuthError, mongodb::error::Error, serde_json::Error, sqlx::Error, std::io::Error);
+internal!(AuthError, serde_json::Error, sqlx::Error, std::io::Error);
 
 #[cfg(test)]
 mod tests {

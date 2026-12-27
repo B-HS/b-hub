@@ -269,7 +269,7 @@ mod tests {
         let mut config = config(server.database_url.to_string());
         config.apps.rbms = Err(ConfigError::Invalid("RBMS_PUBLIC_URL"));
         config.domains_off = vec!["iidx".to_owned(), "nothing".to_owned()];
-        let address = serve(crate::router(AppState::new(config).await.unwrap())).await;
+        let address = serve(crate::router(AppState::new(config).unwrap())).await;
         for (path, status, code) in [
             ("/api/rbms/nothing", 503, "SERVICE_NOT_CONFIGURED"),
             ("/api/iidx/nothing", 503, "SERVICE_UNAVAILABLE"),

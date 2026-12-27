@@ -7,8 +7,7 @@ HUB_ORIGIN=https://hub.example.com
 HUB_FOLDER=/path/to/hub
 
 0 3 * * * bash "$HUB_FOLDER/run-job.sh" drive/evict-r2 2>&1 | logger -t hub-job
-# Starts again once the reports are in MySQL. Without a MongoDB it only fails.
-# 20 4 * * * bash "$HUB_FOLDER/run-job.sh" api/archive-metrics 2>&1 | logger -t hub-job
+20 4 * * * bash "$HUB_FOLDER/run-job.sh" api/archive-metrics 2>&1 | logger -t hub-job
 40 4 * * * bash "$HUB_FOLDER/run-job.sh" api/purge-logs 2>&1 | logger -t hub-job
 0 5 * * * bash "$HUB_FOLDER/run-job.sh" drive/auto-promote 2>&1 | logger -t hub-job
 20 5 * * * bash "$HUB_FOLDER/run-job.sh" drive/clean-uploads 2>&1 | logger -t hub-job

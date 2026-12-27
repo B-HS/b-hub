@@ -138,7 +138,6 @@ mod tests {
             discord_webhook_url: None,
             kma_api_key: None,
             sentry_dsn: None,
-            mongodb_uri: None,
             storage: None,
             storage_public_url: String::new(),
             font_directory: None,
@@ -148,7 +147,7 @@ mod tests {
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}/api", listener.local_addr().unwrap());
-        let router = crate::router(AppState::new(config).await.unwrap());
+        let router = crate::router(AppState::new(config).unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
         address
     }

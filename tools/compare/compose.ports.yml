@@ -4,12 +4,6 @@ services:
     mysql:
         ports: !override
             - '127.0.0.1:${COMPARE_MYSQL_PORT}:3306'
-    mongo:
-        ports: !override
-            - '127.0.0.1:${COMPARE_MONGO_PORT}:27017'
-    mongo-rust:
-        ports: !override
-            - '127.0.0.1:${COMPARE_MONGO_RUST_PORT}:27017'
     redis:
         ports: !override
             - '127.0.0.1:${COMPARE_REDIS_PORT}:6379'

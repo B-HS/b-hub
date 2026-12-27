@@ -205,11 +205,11 @@ impl TestServer {
         }
         connection.close().await.unwrap();
 
-        let mut config = config(database_url.to_string());
-        change(&mut config);
-        let state = Box::pin(AppState::new(config)).await.unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let mut config = config(database_url.to_string());
+        change(&mut config);
+        let state = AppState::new(config).unwrap();
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
         Self {
             database: state.database.clone(),
@@ -365,7 +365,6 @@ pub fn config(database_url: String) -> Config {
         discord_webhook_url: None,
         kma_api_key: None,
         sentry_dsn: None,
-        mongodb_uri: None,
         storage: None,
         storage_public_url: UNREACHABLE.to_owned(),
         font_directory: None,

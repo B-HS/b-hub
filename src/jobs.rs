@@ -381,7 +381,7 @@ mod tests {
     async fn runs_a_job_once_at_a_time_on_all_servers() {
         let server = TestServer::start("jobs_overlap").await;
         let state = server.state.clone();
-        let other = AppState::new(config(server.database_url.to_string())).await.unwrap();
+        let other = AppState::new(config(server.database_url.to_string())).unwrap();
         let other_job = quick(Domain::Drive, SLOW.name);
         let (first, second, third, unrelated) = tokio::join!(
             state.jobs.run(&SLOW, &state),

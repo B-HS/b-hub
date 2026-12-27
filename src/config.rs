@@ -69,7 +69,6 @@ pub struct Config {
     pub kma_api_key: Option<String>,
     /// Receives the errors that this server did not expect.
     pub sentry_dsn: Option<Dsn>,
-    pub mongodb_uri: Option<String>,
     pub storage: Option<StorageConfig>,
     pub storage_public_url: String,
     /// Keeps the fonts that badges needed between restarts.
@@ -139,7 +138,6 @@ impl Config {
             discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
             kma_api_key: optional("KMA_API_KEY")?,
             sentry_dsn: optional("SENTRY_DSN")?,
-            mongodb_uri: optional("MONGODB_URI")?,
             storage: storage()?,
             storage_public_url: optional("R2_CUSTOM_DOMAIN")?
                 .or(optional("R2_CUSTOME_DOMAIN")?)

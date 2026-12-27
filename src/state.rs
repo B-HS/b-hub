@@ -54,8 +54,6 @@ pub type SharedMetrics = Arc<Metrics>;
 pub enum StartError {
     #[error("the database address is invalid")]
     Database(#[from] sqlx::Error),
-    #[error("the metrics database address is invalid")]
-    MetricsDatabase(#[from] mongodb::error::Error),
 }
 
 #[derive(Clone, FromRef)]
@@ -93,8 +91,7 @@ pub struct AppState {
     pub api_tokens: ApiTokens,
     pub resumes: Resumes,
     pub storage: Storage,
-    /// Missing when no metrics database is configured.
-    pub metrics: Option<SharedMetrics>,
+    pub metrics: SharedMetrics,
 }
 
 /// The applications that share this server. Their handlers ask for theirs, as in `State<Rbms>`.
@@ -132,7 +129,7 @@ const UPLOAD_PATH: &str = "/upload-blog-image";
 
 impl AppState {
     #[allow(clippy::too_many_lines, reason = "every part of the server is made here, once")]
-    pub async fn new(config: Config) -> Result<Self, StartError> {
+    pub fn new(config: Config) -> Result<Self, StartError> {
         let database = database::core(&config.database_url)?;
         let app_databases = AppDatabases::new(&config.database_url)?;
         let background = Background::default();
@@ -224,13 +221,8 @@ impl AppState {
             max_bytes: config.max_upload_bytes.min(config.upload_disk_bytes),
         };
         let drive = Drive::new(database.clone(), background.clone(), storage.clone(), google_drive, &uploads);
-        let mut metrics = None;
-        if let Some(uri) = &config.mongodb_uri {
-            let connected = Metrics::connect(uri, database.clone(), storage.clone(), background.clone()).await?;
-            metrics = Some(Arc::new(connected));
-        }
         Ok(Self {
-            metrics,
+            metrics: Arc::new(Metrics::new(database.clone(), storage.clone(), background.clone())),
             kma: Arc::new(Kma::new(config.kma_api_key.unwrap_or_default(), outbound.clone())),
             weather_keys: WeatherKeys::new(database.clone(), background.clone()),
             api_tokens: ApiTokens::new(database.clone()),

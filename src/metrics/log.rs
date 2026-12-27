@@ -1,9 +1,9 @@
 use futures_util::TryStreamExt;
-use mongodb::bson::{self, Bson, DateTime, Document, doc};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
+use sqlx::{FromRow, MySql, QueryBuilder, types::Json};
 
-use super::{Metrics, MetricsToken};
+use super::{Metrics, MetricsToken, device::update_devices};
 use crate::time::Timestamp;
 
 /// What an agent reports about its device.
@@ -17,32 +17,18 @@ pub struct Report {
     pub payload: Map<String, Value>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LogDocument {
-    token_id: i32,
-    token_alias: String,
-    device_id: String,
-    hostname: Option<String>,
-    os: Option<String>,
-    arch: Option<String>,
-    agent_version: Option<String>,
-    payload: Document,
-    received_at: DateTime,
-}
-
-#[derive(Debug, Serialize)]
+#[derive(Debug, FromRow, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogRecord {
-    token_id: i32,
-    token_alias: String,
-    device_id: String,
-    hostname: Option<String>,
-    os: Option<String>,
-    arch: Option<String>,
-    agent_version: Option<String>,
-    payload: Value,
-    received_at: Timestamp,
+    pub(super) token_id: i32,
+    pub(super) token_alias: String,
+    pub(super) device_id: String,
+    pub(super) hostname: Option<String>,
+    pub(super) os: Option<String>,
+    pub(super) arch: Option<String>,
+    pub(super) agent_version: Option<String>,
+    pub(super) payload: Json<Value>,
+    pub(super) received_at: Timestamp,
 }
 
 #[derive(Debug, Default)]
@@ -69,177 +55,183 @@ pub struct Point {
     v: f64,
 }
 
-#[derive(Deserialize)]
-struct PointDocument {
-    t: DateTime,
-    v: f64,
-}
-
-impl From<LogDocument> for LogRecord {
-    fn from(document: LogDocument) -> Self {
-        Self {
-            token_id: document.token_id,
-            token_alias: document.token_alias,
-            device_id: document.device_id,
-            hostname: document.hostname,
-            os: document.os,
-            arch: document.arch,
-            agent_version: document.agent_version,
-            payload: Bson::Document(document.payload).into_relaxed_extjson(),
-            received_at: from_bson_date(document.received_at),
-        }
-    }
+/// A field of the payload, up to where the database can read it.
+struct Field<'a> {
+    /// The path of an object inside of others, as the database writes it.
+    path: String,
+    /// What comes after that. The first of these is an index in arrays and a key in objects, which no path of the database can say.
+    rest: Vec<&'a str>,
 }
 
 impl LogFilter {
-    fn to_document(&self) -> Document {
-        let mut filter = Document::new();
+    fn push_to(&self, query: &mut QueryBuilder<MySql>) {
+        query.push(" WHERE TRUE");
         if let Some(device_id) = self.device_id.as_ref().filter(|id| !id.is_empty()) {
-            filter.insert("deviceId", device_id);
+            query.push(" AND device_id = ").push_bind(device_id.clone());
         }
         if let Some(token_id) = self.token_id {
-            filter.insert("tokenId", token_id);
+            query.push(" AND token_id = ").push_bind(token_id);
         }
-        if let Some(period) = period(self.from, self.to) {
-            filter.insert("receivedAt", period);
+        push_period(query, self.from, self.to);
+    }
+}
+
+impl<'a> Field<'a> {
+    /// The segments only have letters, digits, `_` and `-`.
+    fn new(field: &'a str) -> Self {
+        let segments: Vec<_> = field.split('.').collect();
+        // The payload itself is always an object.
+        let keys = 1 + segments[1..].iter().take_while(|segment| index(segment).is_none()).count();
+        Self {
+            path: segments[..keys]
+                .iter()
+                .fold("$".to_owned(), |path, key| format!("{path}.\"{key}\"")),
+            rest: segments[keys..].to_vec(),
         }
-        filter
+    }
+
+    /// Reads the number out of what the database has found at the path.
+    fn number(&self, found: &Value) -> Option<f64> {
+        let place = self.rest.iter().try_fold(found, |value, segment| match value {
+            Value::Array(items) => items.get(index(segment)?),
+            Value::Object(fields) => fields.get(*segment),
+            _ => None,
+        });
+        place?.as_f64()
     }
 }
 
 impl Metrics {
     /// Stores reports and returns how many there were.
-    pub async fn ingest(&self, token: &MetricsToken, reports: Vec<Report>) -> mongodb::error::Result<usize> {
+    pub async fn ingest(&self, token: &MetricsToken, reports: Vec<Report>) -> sqlx::Result<usize> {
         let received_at = Timestamp::now();
-        let documents = reports
-            .iter()
-            .map(|report| {
-                Ok(LogDocument {
-                    token_id: token.id,
-                    token_alias: token.alias.clone(),
-                    device_id: report.device_id.clone(),
-                    hostname: report.hostname.clone(),
-                    os: report.os.clone(),
-                    arch: report.arch.clone(),
-                    agent_version: report.agent_version.clone(),
-                    payload: bson::to_document(&report.payload)?,
-                    received_at: to_bson_date(received_at),
-                })
-            })
-            .collect::<Result<Vec<_>, bson::ser::Error>>()?;
+        let mut query = QueryBuilder::new(
+            "INSERT INTO metrics_log (token_id, token_alias, device_id, hostname, os, arch, agent_version, payload, received_at) ",
+        );
+        query.push_values(&reports, |mut row, report| {
+            row.push_bind(token.id)
+                .push_bind(&token.alias)
+                .push_bind(&report.device_id)
+                .push_bind(&report.hostname)
+                .push_bind(&report.os)
+                .push_bind(&report.arch)
+                .push_bind(&report.agent_version)
+                .push_bind(Json(&report.payload))
+                .push_bind(received_at);
+        });
 
-        let (inserted, ()) = tokio::try_join!(
-            self.logs.insert_many(&documents).into_future(),
-            self.update_devices(token, &reports, received_at)
-        )?;
-        Ok(inserted.inserted_ids.len())
+        let mut transaction = self.database.begin().await?;
+        query.build().execute(&mut *transaction).await?;
+        update_devices(&mut transaction, token, &reports, received_at).await?;
+        transaction.commit().await?;
+        Ok(reports.len())
     }
 
-    pub async fn list(&self, filter: &LogFilter, limit: u32, offset: u32) -> mongodb::error::Result<(Vec<LogRecord>, u64)> {
-        let filter = filter.to_document();
-        let rows = async {
-            let rows = self
-                .logs
-                .find(filter.clone())
-                .sort(doc! { "receivedAt": -1 })
-                .skip(u64::from(offset))
-                .limit(i64::from(limit))
-                .await?;
-            rows.map_ok(LogRecord::from).try_collect().await
-        };
-        tokio::try_join!(rows, self.logs.count_documents(filter.clone()).into_future())
+    pub async fn list(&self, filter: &LogFilter, limit: u32, offset: u32) -> sqlx::Result<(Vec<LogRecord>, i64)> {
+        let mut rows = QueryBuilder::new(
+            "SELECT token_id, token_alias, device_id, hostname, os, arch, agent_version, payload, received_at FROM metrics_log",
+        );
+        filter.push_to(&mut rows);
+        rows.push(" ORDER BY received_at DESC, id DESC LIMIT ")
+            .push_bind(limit)
+            .push(" OFFSET ")
+            .push_bind(offset);
+
+        let mut total = QueryBuilder::new("SELECT COUNT(*) FROM metrics_log");
+        filter.push_to(&mut total);
+
+        tokio::try_join!(
+            rows.build_query_as().fetch_all(&self.database),
+            total.build_query_scalar().fetch_one(&self.database)
+        )
     }
 
-    /// Returns the latest points in chronological order.
-    pub async fn series(&self, query: &SeriesQuery) -> mongodb::error::Result<Vec<Point>> {
-        let documents = self.logs.aggregate(series_pipeline(query)).with_type::<PointDocument>().await?;
-        let mut points: Vec<_> = documents
-            .map_ok(|point| Point {
-                t: from_bson_date(point.t),
-                v: point.v,
-            })
-            .try_collect()
-            .await?;
+    /// Returns the latest points in chronological order. Reports without a number in the field are left out.
+    pub async fn series(&self, query: &SeriesQuery) -> sqlx::Result<Vec<Point>> {
+        let field = Field::new(&query.field);
+        let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
+
+        let mut found = QueryBuilder::new("SELECT received_at, JSON_EXTRACT(payload, ");
+        found
+            .push_bind(field.path.clone())
+            .push(") AS found FROM metrics_log WHERE device_id = ");
+        found.push_bind(query.device_id.clone());
+        push_period(&mut found, query.from, query.to);
+        found.push(" HAVING found IS NOT NULL ORDER BY received_at DESC, id DESC");
+
+        let mut found = found.build_query_as::<(Timestamp, Json<Value>)>().fetch(&self.database);
+        let mut points = Vec::new();
+        while points.len() < limit {
+            let Some((t, Json(value))) = found.try_next().await? else { break };
+            points.extend(field.number(&value).map(|v| Point { t, v }));
+        }
         points.reverse();
         Ok(points)
     }
 }
 
-fn series_pipeline(query: &SeriesQuery) -> Vec<Document> {
-    let mut filter = doc! { "deviceId": &query.device_id, format!("payload.{}", query.field): { "$type": "number" } };
-    if let Some(period) = period(query.from, query.to) {
-        filter.insert("receivedAt", period);
-    }
-    let segments: Vec<_> = query.field.split('.').collect();
-    vec![
-        doc! { "$match": filter },
-        doc! { "$sort": { "receivedAt": -1 } },
-        doc! { "$limit": i64::from(query.limit) },
-        doc! { "$project": { "_id": 0, "t": "$receivedAt", "v": { "$toDouble": value_at("$payload", &segments, 0) } } },
-    ]
+/// The number that a segment stands for in an array.
+fn index(segment: &str) -> Option<usize> {
+    segment.parse::<usize>().ok().filter(|index| index.to_string() == segment)
 }
 
-/// Builds an expression for the value at a path. A numeric segment is an index in arrays and a key in objects.
-fn value_at(base: &str, segments: &[&str], depth: usize) -> Bson {
-    let is_index = |segment: &&str| segment.parse::<i32>().is_ok_and(|index| index.to_string() == *segment);
-    let Some(position) = segments.iter().position(is_index) else {
-        return join(base, segments).into();
-    };
-    let parent = join(base, &segments[..position]);
-    let index: i32 = segments[position].parse().unwrap_or_default();
-    let element = format!("e{depth}");
-    let rest = value_at(&format!("$${element}"), &segments[position + 1..], depth + 1);
-    let selected = doc! { "$cond": [
-        { "$isArray": &parent },
-        { "$arrayElemAt": [&parent, index] },
-        format!("{parent}.{index}"),
-    ] };
-    doc! { "$let": { "vars": { element: selected }, "in": rest } }.into()
-}
-
-fn join(base: &str, segments: &[&str]) -> String {
-    segments.iter().fold(base.to_owned(), |path, segment| format!("{path}.{segment}"))
-}
-
-fn period(from: Option<Timestamp>, to: Option<Timestamp>) -> Option<Document> {
-    let mut period = Document::new();
+fn push_period(query: &mut QueryBuilder<MySql>, from: Option<Timestamp>, to: Option<Timestamp>) {
     if let Some(from) = from {
-        period.insert("$gte", to_bson_date(from));
+        query.push(" AND received_at >= ").push_bind(from);
     }
     if let Some(to) = to {
-        period.insert("$lte", to_bson_date(to));
+        query.push(" AND received_at <= ").push_bind(to);
     }
-    (!period.is_empty()).then_some(period)
-}
-
-pub(super) fn to_bson_date(timestamp: Timestamp) -> DateTime {
-    DateTime::from_millis(timestamp.millis())
-}
-
-pub(super) fn from_bson_date(date: DateTime) -> Timestamp {
-    Timestamp::from_millis(date.timestamp_millis()).expect("stored dates are written by this server")
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
+    fn read(field: &str, payload: &Value) -> Option<f64> {
+        let field = Field::new(field);
+        let found = field
+            .path
+            .split('.')
+            .skip(1)
+            .try_fold(payload, |value, key| value.get(key.trim_matches('"')))?;
+        field.number(found)
+    }
+
     #[test]
-    fn reads_plain_paths_directly() {
-        assert_eq!(value_at("$payload", &["cpu", "usage"], 0), Bson::from("$payload.cpu.usage"));
+    fn leaves_plain_paths_to_the_database() {
+        let field = Field::new("cpu.load-1.per_core");
+        assert_eq!(field.path, r#"$."cpu"."load-1"."per_core""#);
+        assert_eq!(field.rest, Vec::<&str>::new());
+        let field = Field::new("disks.1.used.0");
+        assert_eq!((field.path.as_str(), field.rest), (r#"$."disks""#, vec!["1", "used", "0"]));
+        assert_eq!(Field::new("0.1").path, r#"$."0""#);
     }
 
     #[test]
     fn reads_numeric_segments_from_arrays_or_objects() {
-        let expected = doc! { "$let": {
-            "vars": { "e0": { "$cond": [
-                { "$isArray": "$payload.disks" },
-                { "$arrayElemAt": ["$payload.disks", 1] },
-                "$payload.disks.1",
-            ] } },
-            "in": "$$e0.used",
-        } };
-        assert_eq!(value_at("$payload", &["disks", "1", "used"], 0), Bson::from(expected));
-        assert_eq!(value_at("$payload", &["disks", "01"], 0), Bson::from("$payload.disks.01"));
+        let payload = json!({
+            "cpu": { "usage": 12.5, "name": "M4", "none": null },
+            "disks": [{ "used": 1 }, { "used": [7, 8] }],
+            "fans": { "0": { "rpm": 1200 }, "01": 3 },
+        });
+        for (field, number) in [
+            ("cpu.usage", Some(12.5)),
+            ("cpu.name", None),
+            ("cpu.none", None),
+            ("cpu", None),
+            ("disks.0.used", Some(1.0)),
+            ("disks.1.used.1", Some(8.0)),
+            ("disks.1.used", None),
+            ("disks.2.used", None),
+            ("disks.01.used", None),
+            ("disks.used", None),
+            ("fans.0.rpm", Some(1200.0)),
+            ("fans.01", Some(3.0)),
+        ] {
+            assert_eq!(read(field, &payload), number, "{field}");
+        }
     }
 }

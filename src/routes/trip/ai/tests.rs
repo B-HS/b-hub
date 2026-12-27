@@ -133,10 +133,10 @@ impl Site {
     }
 
     /// Another server on the same database, as while one is replaced by the next.
-    async fn second_server(&self) -> AppState {
+    fn second_server(&self) -> AppState {
         let mut config = config(self.server.database_url.to_string());
         configure(&mut config, &self.stand_in, ENCRYPTION_KEY);
-        AppState::new(config).await.unwrap()
+        AppState::new(config).unwrap()
     }
 
     async fn run(&self, sql: &str) {
@@ -582,7 +582,7 @@ async fn runs_nothing_without_the_key_of_the_server() {
 #[tokio::test]
 async fn asks_once_even_with_two_servers() {
     let site = Site::start("two_servers").await;
-    let second = site.second_server().await;
+    let second = site.second_server();
     let ids = site.queue(9).await;
     let (first, other) = (site.trip(), &second.apps.trip);
     // Every server that hears of a job goes for it, more than once if it hears of it again.
@@ -863,7 +863,7 @@ async fn begins_nothing_that_it_cannot_end() {
     site.server.state.background.close();
     assert_eq!(trip.run_ai_job(&ids[2]).await, JobOutcome::Busy);
     assert_eq!(site.state_of(&ids[2]).await, "queued queued 0 0");
-    let second = site.second_server().await;
+    let second = site.second_server();
     assert_eq!(second.apps.trip.run_ai_job(&ids[2]).await, JobOutcome::Done);
     site.stop().await;
 }

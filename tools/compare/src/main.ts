@@ -5,7 +5,6 @@ import { isAppName, type CompareApp } from './apps/types'
 import { REQUEST_LOG_TABLE, connectMailAccounts, type DatabaseReader } from './database'
 import { createIdentifierLabels, findSharedIdentifiers, type IdentifierLabels } from './identifiers'
 import { readMailbox, resetMailboxes } from './mailbox'
-import { createMongoReader } from './mongo'
 import {
     FIRST_ERROR_STATUS,
     MISSING,
@@ -133,16 +132,14 @@ const readSaved = (save: AppCase['save'], response: CapturedResponse, implementa
 
 const createSideContext = async (side: Side, suite: CompareSuite<string>) => {
     const upstream = createUpstreamServer(side, suite.upstream ?? [])
-    const mongo = suite.mongo ? await createMongoReader(side, suite.mongo) : undefined
     const server = await app.startServer(IMPLEMENTATIONS[side], side)
     const reader = app.createReader(IMPLEMENTATIONS[side], side)
     const smtp = suite.mailbox ? createSmtpServer(side, upstream.record) : undefined
-    const readAllTables = async () =>
-        new Map([...(await reader.readTables()), ...((await mongo?.readCollections()) ?? []), ...(suite.mailbox ? await readMailbox(side) : [])])
+    const readAllTables = async () => new Map([...(await reader.readTables()), ...(suite.mailbox ? await readMailbox(side) : [])])
     const stop = async () => {
         await server.stop()
         smtp?.stop()
-        await Promise.all([reader.close(), mongo?.close(), upstream.stop()])
+        await Promise.all([reader.close(), upstream.stop()])
     }
 
     const readInitialState = async () => {

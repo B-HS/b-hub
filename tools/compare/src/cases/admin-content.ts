@@ -101,6 +101,5 @@ const WEATHER = [
 
 export const adminContentSuite: CompareSuite = {
     name: 'admin-content',
-    mongo: {},
     cases: [...BLOG, ...TOOLS, ...MESSAGES, ...WEATHER],
 }

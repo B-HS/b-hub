@@ -11,7 +11,7 @@ hub 가 스스로 돌지 않는 이유: 같은 이미지가 시험 서버와 운
 | 시각 | 작업 | 하는 일 | 한 번에 하는 양 | 옛 주소 |
 | --- | --- | --- | --- | --- |
 | 03:00 | `drive/evict-r2` | 30일 동안 열지 않았고 Google Drive 에도 있는 비공개 파일을 R2 에서 지운다 | 약 500개 | `/api/drive/lifecycle/evict-r2` |
-| 꺼 둠 | `api/archive-metrics` | 7일이 지난 측정 기록을 R2 로 옮긴다 | 3일치 | `/api/metrics/archive` |
+| 04:20 | `api/archive-metrics` | 7일이 지난 측정 기록을 R2 로 옮긴다 | 3일치 | `/api/metrics/archive` |
 | 04:40 | `api/purge-logs` | 보관 기한이 지난 로그, 요청 기록, 날씨와 메일 동기화의 기록을 지운다 | 200초 | `GET /api/logs/purge` |
 | 05:00 | `drive/auto-promote` | 최근 30일 안에 열었고 모두 5번 이상 연 파일을 R2 로 복사한다 | 50개 | `/api/drive/lifecycle/auto-promote` |
 | 05:20 | `drive/clean-uploads` | 하루가 지나도 끝나지 않은 업로드를 지운다 | 500개 | `/api/drive/lifecycle/clean-uploads` |
@@ -24,8 +24,6 @@ hub 가 스스로 돌지 않는 이유: 같은 이미지가 시험 서버와 운
 **`drive/evict-r2` 는 다른 사본이 있는 파일만 지운다.** Google Drive 에 연결되지 않은 서버에서는 `SERVICE_NOT_CONFIGURED` 로 실패한다. 파일마다 지우기 전에 Drive 에 같은 크기로 있고 휴지통에 없는지 물어본다. 없으면 R2 에 남기고 `missingOnGoogleDrive` 로 센다. 이 수가 0 이 아니면 서버 로그에 파일의 번호가 있다. R2 의 사본이 마지막일 수 있으므로 Drive 에 다시 올리거나 원인을 찾는다. Google 이 답하지 않은 파일은 남기고 다음에 다시 본다.
 
 `api/purge-logs` 가 시간 안에 다 지우지 못하면 결과에 `isUnfinished: true` 가 있고 다음 실행이 이어서 지운다. 날마다 이러면 쌓이는 것이 지우는 것보다 많다는 뜻이다.
-
-`api/archive-metrics` 는 기기 상태 기록을 MySQL 로 옮길 때까지 돌리지 않는다. MongoDB 가 없으면 실패하기만 한다. 옮긴 뒤에 crontab 의 주석을 풀고 `overdue_after` 를 `DAILY` 로 되돌린다.
 
 `blog/purge-messages` 는 정기로 돌리지 않는다(사용자 결정, 2026-12-27). 전에도 주소만 있고 부르는 cron 이 없었다.
 

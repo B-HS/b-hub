@@ -33,7 +33,7 @@ export type HubEndpoint = Endpoint & {
     foreign?: ForeignRequest | 'none'
     /** Missing for endpoints of the hub itself, and for those that look at nobody. */
     visitors?: AppVisitors
-    /** Needs something that the tests do not have, such as MongoDB. Whoever may use it hears of a failure of the server instead. */
+    /** Needs something that the tests do not have, such as a storage of its own. Whoever may use it hears of a failure of the server instead. */
     isUnavailable?: boolean
     /** Answers everybody alike and may stay in shared caches, whoever asks. */
     isCacheable?: boolean

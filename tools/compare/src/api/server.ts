@@ -18,8 +18,6 @@ const MYSQL_PORT = Number(process.env.HUB_API_MYSQL_PORT ?? 23326)
 const DATABASE = `hub_api_${SLOT}`
 const PORT = 19120 + SLOT
 const UPSTREAM_PORT = 19220 + SLOT
-/** Nothing listens here. Tokens for metrics can still be managed, because those are in MySQL. */
-const MONGO_URI = 'mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200&connectTimeoutMS=200'
 const START_TIMEOUT_MS = 20_000
 /** Creating the database takes longer while other tests run on the same machine. */
 export const HOOK_TIMEOUT_MS = 60_000
@@ -70,7 +68,6 @@ export const startHub = async ({ environment = {}, upstream = [] }: HubOptions =
                 port: PORT,
                 upstreamPort: UPSTREAM_PORT,
                 databaseUrl: `mysql://${DATABASE}:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}/${DATABASE}`,
-                mongoUri: MONGO_URI,
             }),
             ...APP_ENVIRONMENT,
             ...environment,

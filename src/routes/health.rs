@@ -185,7 +185,7 @@ mod tests {
 
     #[tokio::test]
     async fn is_not_ready_without_a_database() {
-        let state = AppState::new(config("mysql://root@127.0.0.1:1/none".to_owned())).await.unwrap();
+        let state = AppState::new(config("mysql://root@127.0.0.1:1/none".to_owned())).unwrap();
         let started_at = Instant::now();
         let response = readiness(Ok(None), State(state)).await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);

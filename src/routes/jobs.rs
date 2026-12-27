@@ -344,7 +344,7 @@ mod tests {
         let mut server = TestServer::start("jobs_secrets").await;
         let mut config = config(server.database_url.to_string());
         config.upload_server_secret = Some(UPLOAD_SECRET.to_owned());
-        let state = AppState::new(config).await.unwrap();
+        let state = AppState::new(config).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         server.address = listener.local_addr().unwrap();
         tokio::spawn(axum::serve(listener, crate::router(state)).into_future());
@@ -364,8 +364,8 @@ mod tests {
     #[tokio::test]
     async fn a_failure_is_recorded_once_and_a_late_job_is_noticed() {
         let server = TestServer::start("jobs_review").await;
-        // Tests have no database for metrics.
-        let answer = ask(&server, "/api/jobs/api/archive-metrics", CRON_SECRET).await;
+        // Tests have no Google Drive.
+        let answer = ask(&server, "/api/jobs/drive/evict-r2", CRON_SECRET).await;
         assert_eq!(answer.status, 503);
         assert_eq!(answer.body["error"]["code"], "SERVICE_NOT_CONFIGURED");
         let first = "INSERT INTO job_run (domain, name, status, started_at) VALUES ('blog', 'first', 'succeeded', NOW() - INTERVAL 2 DAY)";
@@ -377,6 +377,7 @@ mod tests {
         let overdue = json!([
             "drive/evict-r2",
             "drive/clean-uploads",
+            "api/archive-metrics",
             "api/purge-logs",
             "trender/collect",
             "auth/purge-expired"
@@ -394,8 +395,7 @@ mod tests {
         assert_eq!(jobs.as_array().unwrap().len(), all().count());
         assert_eq!(find("auto-promote")["isOverdue"], false);
         assert_eq!(find("auto-promote")["lastRun"]["result"], json!({ "promoted": 0 }));
-        assert_eq!(find("archive-metrics")["lastRun"]["errorCode"], "SERVICE_NOT_CONFIGURED");
-        assert_eq!(find("archive-metrics")["isOverdue"], false);
+        assert_eq!(find("evict-r2")["lastRun"]["errorCode"], "SERVICE_NOT_CONFIGURED");
         assert_eq!(find("purge-messages")["isOverdue"], false);
 
         server.settle().await;
