@@ -565,11 +565,9 @@ docker exec hub /hub trender-refill geeknews
 docker exec -it hub /hub trender-link
 ```
 
-`hub` 는 시험 서버의 컨테이너 이름이다. 운영에서는 서버에 둔 명령으로 실행한다.
+`hub` 는 컨테이너 이름이다. 운영에서는 서버에 둔 명령으로 실행한다.
 
 `-it` 를 빼면 목록만 보이고 끝난다. 첫 줄의 DB 이름이 의도한 DB 인지 먼저 본다.
-
-아직 배포 이미지에서 실행해 보지 않았다. macOS 에서 만든 실행 파일로만 확인했다. 시험 서버에 배포한 뒤 목록부터 열어 본다.
 
 ### 연결하는 예시
 

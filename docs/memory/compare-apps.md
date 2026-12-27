@@ -2,6 +2,8 @@
 
 `tools/compare` 는 원본과 새 hub 에 같은 요청을 보내 응답, 바뀐 행, 외부 요청을 견준다. 원본이 따로 있는 앱(`luck`, `lazy`, `iidx`, `trip`, `rbms`)은 `src/apps/<앱>` 의 설정으로 돌린다. hub 자신은 `src/apps/hub.ts` 이고 쓰는 법이 전과 같다.
 
+2026-12-27 에 운영을 옮긴 뒤로 원본과 견주는 명령(`compare`, `routes`, `permissions`, `ownership`, `consumers`, `browser`)은 돌리지 않는다. 원본은 이 레포의 커밋 `cedf001` 이고 `ORIGIN_DIR` 로 알려 준다. 2026-12-28 에 옛 업로드 서버와 옛 정기 작업의 주소를 지우면서 `drive` 와 `logs` 묶음에서 그 항목을 뺐고, 뺀 뒤에는 돌려 보지 않았다. 새로 고친 것은 원본이 필요 없는 `bun run api` 와 `cargo test` 로 본다.
+
 ## 명령
 
 `tools/compare` 에서 실행한다.

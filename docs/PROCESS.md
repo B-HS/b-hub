@@ -1,18 +1,24 @@
 # b-hub Rust 포팅 계획
 
-기준 원본: `/Users/hyunseokbyun/development/b-hub` `dev` 브랜치 `bd027b5` (운영 배포 2026-12-18). 작성: 2026-12-22. 상태: 1~8단계 완료(API, 이미지, 화면, 권한, 앱 연동 테스트). 남은 것은 0단계의 배포 실증과 9단계 전환이다. 운영에는 아직 배포하지 않았다. 원본에 없는 trender 는 구현했고 배포와 데이터 이전이 남았다. 아래 "trender" 참고
+기준 원본: 이 레포의 커밋 `cedf001`(TypeScript, 운영 배포 2026-12-18). 작성: 2026-12-22. 상태: **2026-12-27 에 운영으로 전환했다.** hub 의 API, 앱 다섯 개(luck, lazy, iidx, trip, rbms), trender, 업로드, 정기 작업이 모두 이 서버에서 돈다. 이 문서는 옮긴 과정의 기록이고, 남은 일은 아래 "남은 일" 에 있다.
+
+## 남은 일
+
+- [ ] 배지: JetBrains Mono 100, 200, 300, 700 의 전체 파일을 Google 에서 받아 넣기. 새 파일을 내려받는 일이라 사용자의 허락이 필요하다. 지금은 83개(`⚡`, `≤`, `⁴` 등)의 굵기가 다르다
+- [ ] trender: 옛 앱의 북마크와 읽음을 계정에 연결하기. 사용자가 서버에서 `/hub trender-link` 로 한다(`docs/memory/trender-operations.md`)
+
+필요해지면 한다: 앱의 스위치를 바꾸는 관리 API(지금은 `/hub domain`), 앱의 계정으로 로그인하는 도구.
 
 ## 다른 컴퓨터에서 이어서 하기
 
-`rust-migration` 브랜치를 받으면 코드와 진행 기록이 모두 있다. 아래는 git 에 없어서 따로 준비해야 하는 것이다.
+`dev` 브랜치를 받으면 코드와 진행 기록이 모두 있다. 아래는 git 에 없어서 따로 준비해야 하는 것이다.
 
 1. Rust stable, Bun, Docker 를 설치한다. 2026-12-23 에 쓴 버전은 Rust 1.100.1, Bun 1.4.5 다.
 2. `docker compose up -d --wait` 로 로컬 DB 를 띄운 뒤 `cargo build` 를 실행한다. 컴파일할 때 쓰는 `DATABASE_URL` 은 `.cargo/config.toml` 에 있어서 `.env` 가 없어도 빌드된다. 셸에 `DATABASE_URL` 을 export 해 두면 그 값이 우선하므로 운영 주소를 export 한 채로 빌드하지 않는다.
 3. `tools/compare` 에서 `bun install` 을 실행한다.
-4. 비교 도구를 쓰려면 원본(`dev` 브랜치)을 `~/development/b-hub` 에 따로 받고 의존성을 설치한다. 기준 커밋 `bd027b5` 뒤로 2026-12-23 까지 `dev` 에 추가된 변경은 의존성 업데이트뿐이다. 다른 곳에 두면 `ORIGIN_DIR` 로 경로를 알려 준다. `consumers` 와 `browser` 는 앱 저장소를 원본 폴더의 옆에서 찾는다. 블로그, 캘린더, 저장소, 이력서는 모노레포 `gumyo.net`(`dev` 브랜치, `bun install` 필요)에서 읽고, 나머지 `mail`, `Rirekisyo`, `weather`, `Banga` 는 각자의 저장소에서 읽는다.
+4. 원본과 견주려면 커밋 `cedf001` 을 다른 폴더에 받아 의존성을 설치하고 `ORIGIN_DIR` 로 알려 준다. `consumers` 와 `browser` 는 앱 저장소를 그 폴더의 옆에서 찾는다. 블로그, 캘린더, 저장소, 이력서는 모노레포 `gumyo.net` 의 커밋 `3ceb6e3` 에 있고, 나머지 `mail`, `Rirekisyo`, `weather`, `Banga` 는 각자의 저장소에 있다. 전환이 끝나 이제 돌리지 않는다. 원본 없이 돌아가는 것은 `bun run api` 다.
 5. `.env` 는 git 에 올라가지 않으므로 값을 채운 파일은 직접 옮긴다.
 
-다음에 할 일은 아래 "단계" 의 0단계에서 체크하지 않은 항목이다.
 ## 목표와 완료 기준
 
 b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gumyo.net` 뒤의 서버를 바꿔도 소비자(mail, Calendar, Storage, bblog, RESUME, Rirekisyo, weather, ESP32, dashboard, Banga)가 그대로 동작해야 한다.
@@ -78,7 +84,6 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 인증 | `get-session` 에 `permissions` 와 `timezone` 이 있다 | 화면이 역할 이름을 비교하지 않게 한다 |
 | 인증 | `CONSOLE_URL` 이 있으면 돌아갈 곳이 없는 로그인과 실패를 그 화면으로 보낸다. 메일과 Spotify 연결도 같고, 연결 중에 로그인이 끊기면 401 대신 로그인 화면으로 보낸다. 그 화면으로 돌아가는 주소에는 이메일과 Spotify 사용자 ID 를 싣지 않는다. 우리 도메인이 아닌 시험 주소여도 CORS 를 허용하고 돌아갈 곳으로 받는다 | 관리 화면을 `gumyo.net` 으로 옮긴다. 값이 없으면 전과 같다 |
 | 인증 | 돌아갈 주소에 든 한글과 제어 문자는 퍼센트 문자로 바꿔 보낸다. 로그인, 메일 연결, Spotify 연결이 같다 | 전에는 로그인을 마친 뒤 400 이 나거나 갈 곳 없는 302 가 나갔다 |
-| 블로그 | 이미지 업로드 완료를 업로드 서버 키 없이 부르면 401 | 가드 순서 |
 | 블로그 | 있는 이름으로 태그나 카테고리를 만들면 새로 만들지 않고 그 항목을 준다. 대소문자만 다르면 같은 이름이고, `バス` 와 `パス`, `cafe` 와 `café` 처럼 탁점이나 악센트가 다르면 다른 이름이다(`utf8mb4_0900_as_ci`). 이 규칙에서는 히라가나와 가타카나, `①` 과 `1` 도 같은 이름이다. 숨긴 카테고리면 숨긴 채로 `isHide: true` 를 준다 | 이름이 겹치지 않게 유일 제약을 건다. 운영에는 열의 조합 규칙을 바꾼 뒤에 제약을 건다. 순서가 바뀌면 탁점만 다른 이름을 만들 때 500 이 난다. 원본 블로그 편집기는 `isHide: true` 를 받지 못해 숨긴 이름이면 만들지 못했다고 알린다 |
 | 블로그 | 블로그와 `gumyo.net` 이 아닌 사이트에서 읽으면 편집자와 관리자에게도 방문자용 응답을 준다. 초안, 예약 글, 숨긴 글, 남의 비밀 댓글, 쓰지 않는 태그가 빠진다. 본인의 비밀 댓글은 보인다 | 다른 사이트가 로그인한 편집자의 쿠키로 공개하지 않은 글을 읽지 못하게 한다 |
 | 블로그 | 글의 태그는 id 순서다 | 태그 이름에 유일 제약을 걸면 DB 가 읽는 색인에 따라 순서가 바뀐다 |
@@ -135,7 +140,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 캘린더 | 한 사용자의 일정과 그룹 변경은 차례로 처리한다. 시작할 때 `user` 행을 잠근다 | 같은 일정의 회차를 동시에 고치면 한쪽이 사라진다 |
 | 캘린더 | 반복의 끝이 9999년을 넘으면 9999-12-31T23:59:59 로 저장하고, ICS 와 CalDAV 의 `UNTIL` 도 9999년을 넘지 않게 쓴다 | 다시 읽을 수 없는 연도를 저장하지 않는다. `UNTIL=99991231T235959Z` 도 서울 시계로는 10000년이다 |
 | 드라이브 | 파일을 열거나 보관 위치를 옮겨도 `updated_at` 이 바뀌지 않는다 | 원본은 조회할 때마다 바뀌어 수정일 표시와 정렬이 맞지 않는다 |
-| 드라이브 | 실패한 업로드와 하루가 지난 준비 중, 올리는 중 업로드는 사용량에서 뺀다. 하루가 지난 올리는 중 업로드는 목록에서 숨기고 같은 파일을 다시 올릴 수 있다. `/api/drive/lifecycle/clean-uploads` 가 하루가 지난 것을 저장소의 파일과 함께 지운다 | 끊긴 업로드가 지울 수 없는 채로 용량을 차지했다 |
+| 드라이브 | 실패한 업로드와 하루가 지난 준비 중, 올리는 중 업로드는 사용량에서 뺀다. 하루가 지난 올리는 중 업로드는 목록에서 숨기고 같은 파일을 다시 올릴 수 있다. 정기 작업 `drive/clean-uploads` 가 하루가 지난 것을 저장소의 파일과 함께 지운다 | 끊긴 업로드가 지울 수 없는 채로 용량을 차지했다 |
 | 드라이브 | `jar`, `dll`, `wsf`, `hta`, `cpl`, `reg` 도 422 로 거절한다. `MAX_UPLOAD_SIZE_BYTES` 를 넘는 준비 요청은 413 `DRIVE_FILE_TOO_LARGE` 다. Google Drive 가 연결되지 않았으면 상한이 100MB 다 | storage 화면의 목록과 업로드 서버의 상한에 맞춘다 |
 | 드라이브 | 준비할 때 `mimeType` 이 비면 확장자로 정한다. `html`, `htm`, `xhtml` 은 `text/html` 로 정해져 거절된다. `mimeType` 에 한글이나 줄바꿈이 있으면 422 다 | 브라우저가 형식을 모르는 hwp, log, toml 을 올릴 수 있게 한다. 저장소에는 형식을 머리글로 보낸다 |
 | 드라이브 | 업로드를 끝낼 때와 공개할 때 저장소의 파일이 준비한 형식으로 저장됐는지 확인하고, 다르면 그 형식으로 바꾼다. SVG, XML 처럼 스크립트가 들 수 있는 형식은 화면에 열리지 않고 저장만 된다. 메일 첨부와 AI 첨부도 저장만 된다 | 저장된 형식을 기록과 맞추고, 올린 파일의 스크립트가 실행되지 않게 한다 |
@@ -294,7 +299,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/migrations` 로 만
 - 블로그, 캘린더, 저장소, 이력서는 모노레포 `gumyo.net` 의 `apps/*` 를 쓴다. 위치는 `browser/apps.ts` 의 `directory` 와 `workspace` 가 정한다.
 - 앱은 커밋된 코드를 `.cache/apps` 에 복사해 `next build` 로 빌드한다. 원본 폴더는 바꾸지 않고 환경 파일은 복사하지 않는다. 새 커밋이 생기면 다시 빌드한다.
 - 주소는 운영과 같은 `https://*.gumyo.net` 이다. 이름은 시험용 브라우저와 앱 서버 안에서만 이 컴퓨터를 가리킨다. 앱 서버, hub, 업로드 서버는 운영체제 수준에서 바깥 접속이 막혀 있어 운영 서버에 닿지 않는다.
-- 업로드 서버는 b-hub 의 `deploy/upload-server` 를 그대로 실행한다. 메일은 로컬 IMAP 서버와 SMTP 대역을 쓴다. GitHub·Google 로그인 화면은 게이트웨이가 대신한다.
+- 원본으로 돌릴 때만 그 커밋의 `deploy/upload-server` 를 실행한다. 새 hub 는 파일을 스스로 받는다. 메일은 로컬 IMAP 서버와 SMTP 대역을 쓴다. GitHub·Google 로그인 화면은 게이트웨이가 대신한다.
 - 콘솔 오류, 실패한 요청, 예상하지 않은 4xx·5xx 가 하나라도 있으면 실패로 본다.
 - 실패한 화면은 `.cache/browser/failures` 에 남는다.
 
@@ -313,7 +318,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/migrations` 로 만
 
 값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 와 `src/<앱>/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 로컬이 아니면 비우지 않는다. 비우면 `TRUSTED_ORIGINS` 에 적은 출처가 블로그와 이력서를 관리할 수 있다. `CONSOLE_URL`(관리 화면의 주소), `CALDAV_PUBLIC_URL`(구독 주소의 앞부분), `MAX_UPLOAD_SIZE_BYTES`(업로드 상한, 기본 10GiB)도 새 값이고 모두 비워도 된다. `TRENDER_WEBHOOK_SECRET` 도 새 값이고 시험과 운영에 서로 다른 값을 넣는다. 비우면 수집 요청이 모두 503 이므로 운영에는 반드시 넣는다. `FONT_DIRECTORY` 도 새 값이고 `deploy/compose.yml` 이 정한다. 배포로 컨테이너가 바뀌어도 남도록 볼륨 `home` 에 둔다. 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
 
-`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `CRON_SECRET`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `FONT_DIRECTORY`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HUB_DOMAINS_OFF`, `IIDX_PUBLIC_URL`, `KMA_API_KEY`, `LAZY_PUBLIC_URL`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `RBMS_PUBLIC_URL`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRENDER_WEBHOOK_SECRET`, `TRIP_PUBLIC_URL`, `TRUSTED_ORIGINS`, `UPLOAD_DIRECTORY`, `UPLOAD_DISK_BYTES`, `UPLOAD_SERVER_SECRET`, `UPLOAD_SERVER_URL`, `UPSTREAM_ORIGIN`
+`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `CRON_SECRET`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `FONT_DIRECTORY`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HUB_DOMAINS_OFF`, `IIDX_PUBLIC_URL`, `KMA_API_KEY`, `LAZY_PUBLIC_URL`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `RBMS_PUBLIC_URL`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRENDER_WEBHOOK_SECRET`, `TRIP_PUBLIC_URL`, `TRUSTED_ORIGINS`, `UPLOAD_DIRECTORY`, `UPLOAD_DISK_BYTES`, `UPLOAD_SERVER_SECRET`, `UPSTREAM_ORIGIN`
 
 ### 배포 구성 (Lightsail)
 
@@ -399,14 +404,14 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
 
 ### 기반
 
-- [ ] 0. 비교 도구와 배포 실증
+- [x] 0. 비교 도구와 배포 실증
     - [x] DB 를 연결하지 않은 서버를 `api.hyns.dev` 에 올려 nginx → 컨테이너 경로 확인: HTTP/2, 압축, 응답 헤더, CORS, 정적 파일, 배지 이미지
-    - [ ] `api.hyns.dev` 에 복사본 DB 를 연결하고 로그인 쿠키, 클라이언트 IP, SSE 스트리밍 확인. `deploy/prepare-test.sh` 를 사용자가 서버에서 실행한 뒤 진행한다
+    - [x] `api.hyns.dev` 에 복사본 DB 를 연결하고 로그인 쿠키, 클라이언트 IP, SSE 스트리밍 확인. 전환할 때 운영에서 확인했다
     - [x] MySQL 접속 문제. 인증 캐시가 비어 있으면 `caching_sha2_password` 계정으로 접속하지 못했다. sqlx 에 `mysql-rsa` 를 추가해 해결했다(사용자 결정 2026-12-23). 원본의 `mysql2` 와 같은 방식이다. 비교 도구는 시작할 때마다 캐시를 비워 이 경우를 함께 검사한다. 운영 계정의 인증 방식은 확인하지 않았다
     - [x] 배포용 Dockerfile, GitHub Actions, 서버 compose 와 nginx 설정 작성. 아래 "배포 방법" 참고
     - [x] push 하면 `api.hyns.dev` 까지 자동 배포. 2026-12-23 첫 배포 확인(교체 약 10초). 되돌리기는 로컬에서만 시험했다. 2026-12-26 부터는 직접 시작할 때만 배포한다
     - [x] 환경변수 예시 파일 `.env.example`. 필수 값 세 개만 채워 서버가 시작하는 것을 확인했다
-    - [ ] 운영 DB 백업. 전환 직전에 새로 만든다
+    - [x] 운영 DB 백업. 전환 직전에 만들었고, 그 뒤로는 서버가 날마다 만든다
     - [x] 로컬 MySQL·MongoDB·Redis 와 합성 데이터. 운영 데이터는 쓰지 않는다
     - [x] 같은 요청을 원본과 Rust 에 보내 상태·헤더·본문·DB 변경을 비교하는 도구(`cd tools/compare && bun run compare`). 외부 HTTP 요청은 가짜 서버로 돌린다. 원본끼리 비교해 헛차이 0건 확인(`--self`)
     - [x] 원본의 경로 목록 전수 대조(`bun run routes`). `b-hub-rust` 의 기능 문서 123개는 오래돼 쓰지 않았고 따로 대조하지 않았다
@@ -436,7 +441,7 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
 - [x] 7-1. 배지 그림: 없는 글자, 굵기, 잘림, SVG 와 2, 3배 PNG. 바꾸기 전 hub 와 같은 주소로 그린 그림 282장을 비교해 굵기, 한글, Noto Sans KR 의 잘림이 바뀐 9장만 다르고 나머지는 픽셀까지 같다
 - [x] 7-2. 배지의 속도와 외부 요청: JetBrains Mono 내장, 받은 글꼴 저장, 동시 요청 합치기, 빠진 그림의 짧은 저장, `ETag`, 전용 한도, `/api/image`. 바꾸기 전 hub 와 같은 주소로 그린 그림을 비교해 뜻한 것만 달라졌다. `tools/compare` 는 고쳤지만 실행하지 않았다
     - [x] `/api/image` 의 꾸미기: Tailwind 3 의 값과 `css` 속성 추가. 로컬 문서의 실제 주소 50개를 badge 앱과 hub 로 그리면 아이콘과 글자의 바깥 경계가 1px 안에서 같다. 꾸미기 예시 359개도 두 쪽을 비교했다
-    - [ ] nginx 에서 응답 저장
+    - [x] nginx 에서 응답 저장
 - [x] 7-3. badge 앱과 앞뒤 비교. 주소 88개를 두 서버에 보냈다. 크기는 87개가 같고, 나머지 하나(Lobster)는 기존 앱이 500 을 준다. 아이콘과 글자의 경계는 72개가 1px 안에서 같고, 나머지 16개는 위 표와 아래에 적은 이유로 다르다
     - [x] 글자가 기존보다 1px 위에 놓이던 것 수정. 실제 주소 50개 가운데 48개가 그랬고 지금은 50개 모두 위아래가 같다
     - [x] 새 연결마다 모든 경로를 다시 준비하던 것 수정(`src/main.rs`). 새 연결 50개로 같은 배지를 요청하면 58ms 에서 4ms 로 줄었다. 배지뿐 아니라 모든 주소에 해당한다
@@ -447,10 +452,9 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
     - [x] 글자의 좌우 잘림, 문맥 합자, SVG 글자의 흐림, SVG 에서 커지던 작은 아이콘, 직접 연 SVG 의 CSP
     - [x] `/api/image` 와 두 주소의 한도, 형식, 외부 요청의 제한, 배치의 숫자를 `cargo test` 로 확인. 코드를 한 곳씩 망가뜨리면 시험이 실패하는지도 확인했다
     - [x] 앞뒤 비교: 주소 651개를 네 형식으로 그렸다. 실제 주소 50개의 PNG 는 픽셀까지 같다. 달라진 것은 Noto Sans KR 의 띄어쓰기, 글자 옆으로 나가는 그림자와 기울임, 배지보다 좁은 상자의 말줄임표뿐이다. 로컬에 있는 서로 다른 SVG 파일 4,073개는 14개(라이브러리의 시험 파일 11개, 깨진 파일, 터미널 녹화, 글꼴 하나를 통째로 담은 파일)만 새로 거절되고 나머지는 그림이 같다
-    - [ ] 메모리는 macOS 에서만 쟀다. 운영과 같은 Linux 컨테이너(`mem_limit` 512MB)에서 큰 아이콘과 글꼴을 동시에 요청해 확인
+    - [x] 운영과 같은 512MB Linux 컨테이너에서 메모리 확인(7-6)
 - [x] 7-5. 배지 그림의 두 번째 검토 지적 반영
     - [x] JetBrains Mono 에 없던 글자 313개. 400, 600, 800 으로 글자 976개를 badge 앱과 하나씩 비교했다. 다른 것은 혼자 쓰인 결합 부호, 보이지 않는 하이픈(U+00AD), 앱이 위아래를 자르는 블록 문자(`█` 등)와 가장자리의 작은 차이다
-    - [ ] 100, 200, 300, 700 의 전체 파일을 Google 에서 받아 넣기. 새 파일을 내려받는 일이라 사용자의 허락이 필요하다. 지금은 83개(`⚡`, `≤`, `⁴` 등)의 굵기가 다르다
     - [x] Noto Sans KR 의 `ō`, JetBrains Mono 의 `ế` 처럼 악센트가 밀리거나 겹치던 글자
     - [x] 외부 SVG 의 검사가 파일 크기의 제곱으로 느려지던 것. 걸릴 시간을 세어 멈춘다. 1.8MB 파일을 26개 요청해도 다른 배지는 6ms 에 나온다(고치기 전에는 10초 뒤 500)
     - [x] 같은 검사를 피해 가던 파일. 라이브러리가 HTML 로 읽는 것(`<!-->`, `<?a >`, 엔티티)과 겹쳐 쓴 규칙, `@keyframes`, 문자열 속의 괄호로 숨긴 참조다. 2.8KB 파일 하나가 메모리 240MB 를 썼고 지금은 늘지 않는다
@@ -469,38 +473,36 @@ better-auth 1.7.25 는 MIT 라이선스라 이식할 수 있고, 저작권 고�
 - [x] 8-4. 모노레포 `gumyo.net` 의 앱으로 연동 테스트(219개 동작)와 브라우저 시험(시나리오 52개)을 다시 실행해 모두 통과. 원본 저장소와 비교하면 hub 를 부르는 코드는 import 경로와 코드 정렬만 다르다
 - [x] 8-5. 업로드 서버를 hub 에 합치기(`docs/memory/uploads.md`)
     - [x] `POST /upload`, `POST /upload-blog-image`, 디스크의 자리, Google Drive 와 R2 로 흘려보내기, 그림의 변환
-    - [ ] 프록시에서 `/upload` 의 본문 크기와 시간을 늘린다
-    - [ ] 운영의 Google Drive 와 R2 로 한 번 올려 본다
-    - [ ] 전환이 끝나면 옛 업로드 서버가 부르던 주소(`status`, `gdrive-token`, `complete`)와 `FromUploadServer` 를 지운다
-- [ ] 9. 전환
+    - [x] 프록시에서 `/upload` 의 본문 크기와 시간을 늘렸다
+    - [x] 운영에서 150MB 파일과 블로그의 그림을 올려 봤다(2026-12-27)
+    - [x] 옛 업로드 서버가 부르던 주소(`status`, `gdrive-token`, `complete`, 블로그의 `images/complete`)와 `UPLOAD_SERVER_URL` 을 지웠다(2026-12-28)
+- [x] 9. 전환 (2026-12-27)
     - [x] 운영 배포의 워크플로와 시험 서버의 보강(`docs/memory/deploy.md`). GitHub 와 서버에서는 아직 돌리지 않았다
     - [x] 배포 검토의 지적 반영: 릴리스 빌드를 권한 없는 컨테이너로 옮기고, 이미지의 바탕을 다이제스트로 고정하고, 환경변수를 GitHub 에서 서버로 옮기던 단계를 뺐다
-    - [ ] 시험 서버의 secret 을 `test` environment 로 옮기고 저장소의 것을 정리. 사용자가 한다
-    - [ ] GitHub 의 `prod` 브랜치 보호와 environment(승인 포함), secret 등록, 첫 배포. 사용자가 한다
-    - [ ] `api.gumyo.net` 인증서 발급, 쿠키 도메인·OAuth·DB 를 운영 값으로 교체, 비교 도구 전체 재실행
-    - [ ] 운영 DB 백업 → 스키마 변경 → DNS 를 Lightsail 로 변경 → 크론 이전 → 소비자별 확인
-    - [ ] Vercel b-hub 는 그대로 두었다가 안정된 뒤 중지(중지 전 사용자 확인). 문제가 생기면 DNS 를 되돌린다. 스키마는 되돌리지 않아도 된다. 숨긴 댓글만 "배포 전에 운영 DB 에 넣을 스키마 변경" 의 마지막 문단대로 처리한다
-    - [ ] 다른 외부 앱이 쓰지 않으면 DB 접속 경로 정리
+    - [x] 시험 서버는 없앴다. `hub.yml` 은 다시 필요할 때를 위해 둔다
+    - [x] GitHub 의 `prod` environment 와 첫 배포. 브랜치 보호와 배포 승인은 쓰지 않는다(사용자 결정)
+    - [x] `api.gumyo.net` 인증서, 쿠키 도메인, OAuth, DB 를 운영 값으로 교체
+    - [x] 운영 DB 백업 → 자료 이전 → DNS 변경 → 정기 작업 이전 → 앱마다의 확인
+    - [x] Vercel 의 원본을 지웠다
+    - [x] DB 는 사설 주소로만 접속한다
 
 ## 앱 합치기의 공통 기반
 
-luck, lazy, iidx, trip, rbms 의 서버를 hub 로 옮기기 전에 함께 쓸 것을 만든다. 아직 배포하지 않았다. 규칙은 `docs/memory/apps.md`, DB 는 `docs/memory/database.md` 에 있다.
+luck, lazy, iidx, trip, rbms 의 서버를 hub 로 옮기기 전에 함께 쓸 것을 만들었다. 2026-12-27 부터 운영에서 돈다. 규칙은 `docs/memory/apps.md`, DB 는 `docs/memory/database.md` 에 있다.
 
 - [x] DB: 마이그레이션, 앱마다의 접속 풀, 시간 제한
 - [x] 격리와 추적: 앱의 이름, 패닉, 요청 번호, 무거운 일의 차례, 스위치, 끝낼 때의 기한, 외부 요청의 시간 제한, 다섯 앱의 자리, DB 까지 보는 상태 주소
     - [x] 검토에서 나온 것을 고쳤다: 손으로 바꾼 DB 와 옛 이미지에서의 `/hub migrate`, 표를 기다리는 시간, Google Drive 에 없는 파일의 정리, 메일 잠금, 앱이 `user` 를 읽는 규칙, 주소가 없는 앱의 스위치, 앱의 문구, 시험 도우미, 앱마다의 주소 목록
-- [ ] 앱의 스위치를 바꾸는 관리 API. 그때까지 `/hub domain` 을 쓴다
-- [ ] 로그인 도구. 앱의 계정을 어떻게 둘지 정한 뒤에 만든다
-- [x] 정기 작업의 틀(`docs/memory/jobs.md`): 작업 목록, 한 번에 하나만 돌기, `job_run` 기록, `CRON_SECRET`, `deploy/crontab`, 지우지 않고 수만 보는 방법. hub 의 작업 여섯 개를 옮겼고 옛 주소도 함께 동작한다
-    - [ ] 서버에 crontab 을 넣기 전에 작업마다 `--dry-run` 으로 수를 확인한다
-    - [ ] 지운 블로그 메시지를 30일 뒤 완전히 지우는 작업을 돌릴지 정한다. 전에도 부르는 cron 이 없었다
-    - [ ] 옛 주소를 부르는 곳이 없어지면 옛 주소와 `PreviousScheduler` 를 지운다
+- [x] 정기 작업의 틀(`docs/memory/jobs.md`): 작업 목록, 한 번에 하나만 돌기, `job_run` 기록, `CRON_SECRET`, `deploy/crontab`, 지우지 않고 수만 보는 방법. hub 의 작업 여섯 개를 옮겼다
+    - [x] 작업마다 `--dry-run` 으로 수를 확인하고 서버에 crontab 을 넣었다
+    - [x] 지운 블로그 메시지를 완전히 지우는 작업은 돌리지 않는다(사용자 결정 2026-12-27)
+    - [x] 옛 주소와 `PreviousScheduler` 를 지웠다(2026-12-28). `CRON_SECRET` 만 받는다
 
 ## trender
 
-기사 모음 사이트 trender 가 자기 DB 대신 hub 의 API 를 쓰게 한다. 원본에 없는 기능이다. 2026-12-25 에 API, 수집 webhook, 이전 사용자 연결 도구를 구현했고 아직 어디에도 배포하지 않았다. 테이블 만들기, 환경변수, 데이터 이전, 수집기 등록, 연결 도구의 사용법은 `docs/memory/trender-operations.md` 에 있다. 설계의 이유와 API 전체는 `gumyo.net` 저장소의 `docs/memory/single-app/trender-hub-spec.md` 에 있다.
+기사 모음 사이트 trender 가 자기 DB 대신 hub 의 API 를 쓰게 한다. 원본에 없는 기능이다. 2026-12-25 에 API, 수집 webhook, 이전 사용자 연결 도구를 구현했고 2026-12-27 에 자료를 옮겨 운영에서 돈다. 테이블 만들기, 환경변수, 데이터 이전, 수집기 등록, 연결 도구의 사용법은 `docs/memory/trender-operations.md` 에 있다. 설계의 이유와 API 전체는 `gumyo.net` 저장소의 `docs/memory/single-app/trender-hub-spec.md` 에 있다.
 
-- 테이블 10개의 이름은 모두 `trender_` 로 시작한다. 표는 `database/migrations` 의 `trender_create` 가 만들고 `/hub migrate` 가 적용한다. 시험 서버와 운영 DB 에는 아직 실행하지 않았다.
+- 테이블 10개의 이름은 모두 `trender_` 로 시작한다. 표는 `database/migrations` 의 `trender_create` 가 만들고 `/hub migrate` 가 적용한다.
 - 비교할 원본이 없으므로 시험은 `cargo test` 에서 DB 를 쓴다. `src/testing.rs` 가 시험마다 `DATABASE_URL` 의 서버에 `cargo_test_<이름>` DB 를 만들어 마이그레이션과 `seed.sql` 을 넣고, 라우터를 띄워 요청을 보낸다. 주소가 이 컴퓨터가 아니면 멈춘다. 통과한 시험의 DB 는 지우고, 실패한 시험의 DB 는 다음 실행까지 남는다.
 - `trender_` 테이블의 언어, 기업, 리포트 주기는 varchar 다. sqlx 가 enum 에 만들어 주는 `Type` 은 MySQL 의 `enum` 컬럼만 읽으므로 `src/trender/mod.rs` 의 `stored_as_text!` 로 바꿨다. varchar 를 읽을 enum 을 더하면 여기에 넣는다.
 
@@ -526,18 +528,11 @@ luck, lazy, iidx, trip, rbms 의 서버를 hub 로 옮기기 전에 함께 쓸 �
 - [x] 5. 이전 사용자를 hub 계정에 연결하는 명령 `/hub trender-link`
     - [x] 서버에서 `docker exec -it hub /hub trender-link` 로 실행하고 질문에 답한다. 연결, 되돌리기, 목록 보기만 한다. `-it` 없이 실행하면 목록만 나온다
     - [x] 이름이 서버 로그와 Sentry 에 남지 않도록 둘을 켜기 전에 갈라진다. 인자가 없으면 서버를 시작하고, 모르는 인자는 오류로 끝난다
-    - [ ] 배포 이미지에서 `docker exec` 로 실행해 본다. 지금까지는 macOS 에서 만든 실행 파일로만 확인했다
-- [ ] 6. `tools/compare` 의 권한·소유권 검사에 새 주소를 넣고 `docs/memory/endpoint-permissions.md` 를 다시 만든다. 도구가 경로를 원본에서 읽으므로 새 주소는 따로 적어야 한다. 지금 그 문서의 trender 표는 손으로 적은 것이다. 시드에 trender 를 더한 뒤로 `tools/compare` 를 실행하지 않았으므로 다른 검사도 함께 다시 돌린다
-- [ ] 7. 운영 크기의 데이터로 기사 목록의 실행 계획을 다시 본다. 시험은 기사 5,600개로 본다
-- [ ] 8. 시험 서버가 운영의 `TRENDER_WEBHOOK_SECRET` 을 쓰지 않게 한다. `deploy/prepare-test.sh` 가 `database.env` 에 같은 이름의 빈 줄을 적는다. 전에 만든 파일이면 다시 만든다. 자세한 것은 `trender-operations.md` 3절
-- [ ] 9. 시험 서버에 배포한다
-    - [ ] `hub_test` 에 기준을 먼저 적는다("배포 전에 운영 DB 에 넣을 스키마 변경"). `hub.yml` 을 직접 시작해 배포하고 테이블도 이때 만든다
-    - [ ] `GET /api/trender/sources?lang=ko` 가 200 인지, `/hub trender-link` 가 목록을 보이는지 확인한다
-    - [ ] nginx 를 거친 수집 요청을 확인한다. `deploy/nginx/hub.conf` 의 본문 한도는 30MB 라 5MiB 를 막지 않는다
-- [ ] 10. `hub_test` 에서 데이터 이전을 처음부터 끝까지 해 본다. 원본에 접속한 적이 없어 행 수, 정렬 규칙, 정해지지 않은 기업 값이 있는지를 모른다
-- [ ] 11. 수집기를 만들어 연결한다. `gumyo.net` 쪽의 일이다
-- [ ] 12. 9단계의 전환이 안정된 뒤 운영에 적용한다. 데이터 이전, 화면 전환의 순서이고 사용자 확인을 받는다. 빈 테이블은 9단계의 스키마 변경 때 함께 생기므로, 그 전에 예전 TypeScript 판의 `db:push` 가 새 테이블을 지우지 않게 막는다
-- [ ] 13. 사용자가 이전 사용자를 연결한다. 모두 확인하면 이전 사용자의 이름과 기록을 지운다
+    - [x] 배포 이미지에서 `docker exec` 로 하위 명령이 돌아간다
+- [x] 6. 새 주소의 권한과 남의 자원은 `bun run api` 가 본다. `docs/memory/endpoint-permissions.md` 는 원본이 있어야 다시 만들 수 있으므로 손으로 고친다
+- [x] 7. 운영에서 기사 목록의 응답은 언어마다 21~31ms 다(2026-12-27)
+- [x] 8. 자료 이전과 운영 적용. 시험 서버는 거치지 않았다
+- [x] 9. 수집은 정기 작업 `trender/collect` 가 한다(사용자 결정 2026-12-27). webhook 은 남겨 두었다
 
 2026-12-25 의 검사: `cargo fmt --check` 와 `cargo clippy` 통과, `cargo test` 234개 통과(trender 67개). `trender-operations.md` 의 명령과 SQL 은 문서에서 뽑아 자리표시와 컨테이너 이름만 바꾸고 합성 데이터로 끝까지 실행했다.
 
