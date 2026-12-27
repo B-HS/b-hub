@@ -255,7 +255,7 @@ impl Iidx {
     }
 
     /// One that is not there anymore is fine as well.
-    async fn delete_stored(&self, key: &str) -> Result<(), FileStorageError> {
+    pub(super) async fn delete_stored(&self, key: &str) -> Result<(), FileStorageError> {
         match persist(|| self.storage.delete(key)).await {
             Err(FileStorageError::Failed(StorageError::Status(StatusCode::NOT_FOUND))) => Ok(()),
             outcome => outcome,

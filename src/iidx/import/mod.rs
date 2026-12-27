@@ -130,6 +130,7 @@ impl Iidx {
             store_history(&mut transaction, account_id, &changes, import_id, now).await?;
             note_change(&mut transaction, account_id, now).await?;
         }
+        forget_unchanged(&mut transaction, account_id, import_id).await?;
         transaction.commit().await?;
         let [received_count, matched_count, changed_count] = counts;
         Ok(Ok(Imported {
@@ -186,6 +187,25 @@ async fn insert_import(
         now
     );
     Ok(inserted.execute(connection).await?.last_insert_id())
+}
+
+/// Deletes the earlier imports that changed nothing, which nothing refers to. The last one that knew the player stays, because the site shows
+/// them from there.
+async fn forget_unchanged(connection: &mut MySqlConnection, account_id: &str, import_id: u64) -> sqlx::Result<()> {
+    let known_id = sqlx::query_scalar!(
+        "SELECT id FROM iidx_import WHERE account_id = ? AND dj_name IS NOT NULL ORDER BY id DESC LIMIT 1",
+        account_id
+    );
+    let known_id = known_id.fetch_optional(&mut *connection).await?;
+    sqlx::query!(
+        "DELETE FROM iidx_import WHERE account_id = ? AND id < ? AND changed_count = 0 AND NOT id <=> ?",
+        account_id,
+        import_id,
+        known_id
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 /// The records are as old as what was seen, so that a file does not replace what was entered after it. Notes stay.

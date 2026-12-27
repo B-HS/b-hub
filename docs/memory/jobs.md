@@ -15,6 +15,7 @@ hub 가 스스로 돌지 않는 이유: 같은 이미지가 시험 서버와 운
 | 04:40 | `api/purge-logs` | 보관 기한이 지난 로그, 요청 기록, 날씨와 메일 동기화의 기록을 지운다 | 200초 | `GET /api/logs/purge` |
 | 05:00 | `drive/auto-promote` | 최근 30일 안에 열었고 모두 5번 이상 연 파일을 R2 로 복사한다 | 50개 | `/api/drive/lifecycle/auto-promote` |
 | 05:20 | `drive/clean-uploads` | 하루가 지나도 끝나지 않은 업로드를 지운다 | 500개 | `/api/drive/lifecycle/clean-uploads` |
+| 05:25 | `iidx/purge-pictures` | 7일이 지났고 프로필과 글이 보여 주지 않는 그림을 저장소와 함께 지운다. 켜기 전에 미리 보기의 목록을 본다 | 100개 | 없음 |
 | 05:30 | `auth/purge-expired` | 끝난 지 하루가 지난 세션과 로그인 시도를 지운다 | 표마다 50,000행 | 없음 |
 | 매시 05분(20시는 35분) | `trender/collect` | 뉴스 사이트와 기업 블로그 20곳에서 새 글을 저장한다. 한 곳이 실패해도 성공이고, 모두 실패하면 실패다(`trender-operations.md` 5절) | 소스마다 15개 | 없음 |
 | 15:00 | `rbms/refresh-tables` | 다른 사이트의 난이도표 둘을 받아 두고 그 코스와 단위를 맞춘다. 표 하나가 실패해도 성공이다(`rbms.md` 15절) | 표 2개 | 없음 |

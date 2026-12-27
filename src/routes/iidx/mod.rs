@@ -14,6 +14,8 @@ mod sitemap;
 #[cfg(test)]
 mod tests;
 
+use std::error::Error;
+
 use axum::{
     Router,
     extract::DefaultBodyLimit,
@@ -21,6 +23,8 @@ use axum::{
 };
 
 use futures_util::FutureExt;
+use serde::Serialize;
+use serde_json::Value;
 
 use crate::{
     AppState,
@@ -34,37 +38,26 @@ use crate::{
 pub const IS_COMPLETE: bool = true;
 
 /// Work that is started at certain times.
-pub const JOBS: [Job; 1] = [Job {
-    domain: Domain::Iidx,
-    name: "sync-catalog",
-    overdue_after: DAILY,
-    run: |state| {
-        async move {
-            to_result(
-                state
-                    .apps
-                    .iidx
-                    .sync_catalog_daily()
-                    .await
-                    .map_err(|error| AppError::InternalError(error.into()))?,
-            )
-        }
-        .boxed()
+pub const JOBS: [Job; 2] = [
+    Job {
+        domain: Domain::Iidx,
+        name: "sync-catalog",
+        overdue_after: DAILY,
+        run: |state| async move { report(state.apps.iidx.sync_catalog_daily().await) }.boxed(),
+        preview: |state| async move { report(state.apps.iidx.preview_catalog_daily().await) }.boxed(),
     },
-    preview: |state| {
-        async move {
-            to_result(
-                state
-                    .apps
-                    .iidx
-                    .preview_catalog_daily()
-                    .await
-                    .map_err(|error| AppError::InternalError(error.into()))?,
-            )
-        }
-        .boxed()
+    Job {
+        domain: Domain::Iidx,
+        name: "purge-pictures",
+        overdue_after: DAILY,
+        run: |state| async move { report(state.apps.iidx.purge_pictures().await) }.boxed(),
+        preview: |state| async move { report(state.apps.iidx.preview_picture_purge().await) }.boxed(),
     },
-}];
+];
+
+fn report(outcome: Result<impl Serialize, impl Into<Box<dyn Error + Send + Sync>>>) -> Result<Value, AppError> {
+    to_result(outcome.map_err(|error| AppError::InternalError(error.into()))?)
+}
 
 /// As much as the original reads where nothing else is said. Routes that need more have a limit of their own.
 const MAX_BODY_BYTES: usize = 4096;

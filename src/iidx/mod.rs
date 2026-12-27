@@ -14,6 +14,7 @@ pub mod limits;
 mod page;
 mod preference;
 mod profile;
+mod purge;
 mod record;
 pub mod sign_in;
 mod site;

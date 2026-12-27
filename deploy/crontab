@@ -18,6 +18,7 @@ HUB_FOLDER=/path/to/hub
 35 20 * * * bash "$HUB_FOLDER/run-job.sh" trender/collect 2>&1 | logger -t hub-job
 0 15 * * * bash "$HUB_FOLDER/run-job.sh" rbms/refresh-tables 2>&1 | logger -t hub-job
 0 18 * * * bash "$HUB_FOLDER/run-job.sh" iidx/sync-catalog 2>&1 | logger -t hub-job
+25 5 * * * bash "$HUB_FOLDER/run-job.sh" iidx/purge-pictures 2>&1 | logger -t hub-job
 * 0-19,21-23 * * * bash "$HUB_FOLDER/run-job.sh" trip/run-ai-jobs 2>&1 | logger -t hub-job
 31-59 20 * * * bash "$HUB_FOLDER/run-job.sh" trip/run-ai-jobs 2>&1 | logger -t hub-job
 10 5 * * * bash "$HUB_FOLDER/run-job.sh" trip/purge-keys 2>&1 | logger -t hub-job

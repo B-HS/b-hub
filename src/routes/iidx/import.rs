@@ -283,6 +283,15 @@ mod tests {
         assert_eq!(latest["player"].to_string(), player().to_string());
         assert_eq!(latest["notesRadar"].to_string(), radar.to_string());
         assert_eq!(status(&server, "hub-admin").await, Value::Null);
+        // Only the last of those that changed nothing stays, next to the one that knew the player.
+        end_cooldown(&server).await;
+        assert_eq!(server.send(&send(&page, body(&[]))).await.status, 200);
+        let before = rows(&server).await[2];
+        for _ in 0..2 {
+            end_cooldown(&server).await;
+            assert_eq!(server.send(&send(&page, body(&[]))).await.status, 200);
+        }
+        assert_eq!(rows(&server).await[2], before);
         for session in ["unknown", "hub-other"] {
             let answer = server.send(&Request::get("/import/status").session(session)).await;
             assert_eq!((answer.status, answer.code()), (401, "AUTH_REQUIRED"));
