@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import { createCsrfToken } from '../page-requests'
 import { ACTOR_SESSION_TOKEN, type Actor } from '../session'
 import { CONSOLE_ORIGIN, type ApiRequest } from './request'
 import { useHub, type Hub } from './server'
@@ -565,11 +564,6 @@ describe('API 토큰의 개수', () => {
         const [row]: { total: number | string }[] = await getHub().sql`SELECT COUNT(*) AS total FROM api_token WHERE user_id = ${OTHER}`
         return Number(row?.total)
     }
-    const submit = async (path: string) => {
-        const form = new URLSearchParams({ _csrf: createCsrfToken('other') }).toString()
-        const headers = { 'content-type': 'application/x-www-form-urlencoded' }
-        return (await getHub().request(path, { method: 'POST', actor: 'other', body: form, headers })).headers.get('location')
-    }
 
     test('동시에 발급해도 사용자마다 20개까지다', async () => {
         for (let index = 0; index < MAX_TOKENS - 2; index += 1) expect(await issue()).toBe('issued')
@@ -596,15 +590,5 @@ describe('API 토큰의 개수', () => {
         const [oldest]: { id: number }[] = await getHub().sql`SELECT id FROM api_token WHERE user_id = ${OTHER} ORDER BY id LIMIT 1`
         expect((await getHub().request(`/api/auth/token/${oldest?.id}`, { method: 'DELETE', actor: 'other' })).status).toBe(200)
         expect(await issue()).toBe('issued')
-    })
-
-    test('hub 의 화면도 한도를 지키고, 없는 것을 지워도 전처럼 끝난다', async () => {
-        expect(await submit('/manage/tokens')).toBe('/manage/tokens?flash=err&code=conflict')
-        expect(await submit('/manage/tokens/987654/delete')).toBe('/manage/tokens?flash=ok')
-        const [oldest]: { id: number }[] = await getHub().sql`SELECT id FROM api_token WHERE user_id = ${OTHER} ORDER BY id LIMIT 1`
-        expect(await submit(`/manage/tokens/${oldest?.id}/delete`)).toBe('/manage/tokens?flash=ok')
-        expect(await countAll()).toBe(MAX_TOKENS - 1)
-        expect(await submit('/manage/tokens')).toBe('/manage/tokens')
-        expect(await countAll()).toBe(MAX_TOKENS)
     })
 })

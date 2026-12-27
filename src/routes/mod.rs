@@ -24,6 +24,7 @@ mod trender;
 mod trip;
 mod uploads;
 mod weather;
+mod website;
 
 use axum::{
     Router,
@@ -46,10 +47,9 @@ use crate::{
     domain::Domain,
     error::AppError,
     middleware::{App, catch_panics, cors, hold_body, isolate, log_capture, origin_guard, private_cache, request_log, security_headers},
-    pages,
 };
 
-pub use caldav::discovery as caldav_discovery;
+use caldav::discovery as caldav_discovery;
 
 const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
 /// Compressing these again gains nothing, and takes away the length that whoever downloads them shows.
@@ -154,7 +154,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api", api)
         .merge(files)
         .merge(caldav::router().layer(bodies.clone()))
-        .merge(pages::router().layer(bodies))
+        .merge(website::router().layer(bodies))
         .layer(from_fn(catch_panics))
         .fallback(async || AppError::NotFound)
         .layer(from_fn_with_state(state.clone(), log_capture))

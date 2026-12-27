@@ -26,7 +26,6 @@ use crate::{
     metrics::Metrics,
     middleware::BodyRoom,
     outbound::Outbound,
-    pages::Csrf,
     public_url::CaldavUrl,
     rate_limit::RateLimits,
     rbms::Rbms,
@@ -74,7 +73,6 @@ pub struct AppState {
     pub spool: Spool,
     pub limits: Arc<RateLimits>,
     pub bodies: BodyRoom,
-    pub csrf: Csrf,
     pub public_url: PublicUrl,
     pub caldav_url: CaldavUrl,
     pub console: Console,
@@ -196,7 +194,6 @@ impl AppState {
             switches.clone(),
             config.cron_secret.or_else(|| config.upload_server_secret.clone()),
         );
-        let csrf = Csrf::new(&config.auth_secret);
         let auth_config = AuthConfig {
             base_url: config.base_url,
             secret: config.auth_secret,
@@ -242,7 +239,6 @@ impl AppState {
             spool: Spool::new(config.upload_directory, config.upload_disk_bytes),
             limits: Arc::default(),
             bodies: BodyRoom::default(),
-            csrf,
             spotify,
             public_url,
             caldav_url,

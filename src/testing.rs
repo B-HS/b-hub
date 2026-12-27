@@ -399,9 +399,9 @@ mod tests {
                 .await;
             assert_eq!(answer.status, status, "{actor:?}: {}", answer.body);
         }
-        let page = server.get(Actor::Nobody, "/policy").await;
-        assert_eq!(page.body, Value::Null);
-        assert!(String::from_utf8(page.bytes).unwrap().starts_with("<!DOCTYPE html>"));
+        let icon = server.get(Actor::Nobody, "/icon/docker.svg").await;
+        assert_eq!(icon.body, Value::Null);
+        assert!(String::from_utf8(icon.bytes).unwrap().contains("<svg"));
         server.stop().await;
     }
 }

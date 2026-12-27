@@ -5,7 +5,6 @@ import { AI_UPSTREAM } from './cases/ai'
 import { resetDatabases, createDatabaseReader } from './database'
 import { findChangedRows } from './diff'
 import { HUB_ENDPOINTS, readEndpoints, type Endpoint } from './endpoints'
-import { createCsrfToken } from './page-requests'
 import { buildOrigin, startServer } from './servers'
 import { createSessionCookie } from './session'
 import { createUpstreamServer } from './upstream'
@@ -15,7 +14,6 @@ const OWNER = 'admin'
 const STRANGER = 'user'
 const FIRST_ERROR_STATUS = 400
 const SHOWN_LENGTH = 200
-const PAGE_PATTERN = /^\/manage\//
 /** Changes to these do not concern anybody's belongings. */
 const IGNORED_TABLES = new Set(['log_events', 'api_request_log', 'session', 'weather_api_log'])
 const SETTLE_MS = 40
@@ -23,7 +21,6 @@ const SETTLE_MS = 40
 type Fields = Record<string, unknown>
 type Belonging = { pattern: RegExp; path: string; body?: Partial<Record<string, Fields>>; ownerIsRefused?: string }
 
-const EVENT_FORM = { summary: '제목', dtstart: '2026-09-01T10:00', dtend: '2026-09-01T11:00' }
 const RECIPIENT = [{ address: 'a@example.test' }]
 const BELONGINGS: Belonging[] = [
     { pattern: /^\/api\/ai\/providers\/:/, path: '/api/ai/providers/4', body: { PATCH: { displayName: '이름' } } },
@@ -66,45 +63,6 @@ const BELONGINGS: Belonging[] = [
     { pattern: /^\/api\/drive\/assets\/:assetId$/, path: '/api/drive/assets/6', body: { PATCH: { originalName: '이름' } } },
     { pattern: /^\/api\/drive\/assets\/:assetId\/download$/, path: '/api/drive/assets/6/download' },
     { pattern: /^\/api\/drive\/folders\/:/, path: '/api/drive/folders/compare-folder-admin', body: { PATCH: { name: '이름' } } },
-    { pattern: /^\/manage\/ai\/providers\/:/, path: '/manage/ai/providers/5/delete' },
-    { pattern: /^\/manage\/tokens\/:/, path: '/manage/tokens/1/delete' },
-    { pattern: /^\/manage\/weather\/keys\/:/, path: '/manage/weather/keys/1/delete' },
-    { pattern: /^\/manage\/mail\/accounts\/:id\/update$/, path: '/manage/mail/accounts/7/update', body: { POST: { displayName: '이름' } } },
-    { pattern: /^\/manage\/mail\/accounts\/:id\/test$/, path: '/manage/mail/accounts/7/test' },
-    { pattern: /^\/manage\/mail\/accounts\/:id\/delete$/, path: '/manage/mail/accounts/7/delete' },
-    { pattern: /^\/manage\/mail\/messages\/:id$/, path: '/manage/mail/messages/7' },
-    { pattern: /^\/manage\/mail\/messages\/:id\/reply$/, path: '/manage/mail/messages/7/reply', body: { POST: { bodyText: '답장' } } },
-    { pattern: /^\/manage\/mail\/messages\/:id\/forward$/, path: '/manage/mail/messages/7/forward', body: { POST: { to: 'a@example.test' } } },
-    { pattern: /^\/manage\/calendar\/events\/:uid$/, path: '/manage/calendar/events/admin-5' },
-    { pattern: /^\/manage\/calendar\/events\/:uid\/update$/, path: '/manage/calendar/events/admin-5/update', body: { POST: EVENT_FORM } },
-    { pattern: /^\/manage\/calendar\/events\/:uid\/delete$/, path: '/manage/calendar/events/admin-5/delete' },
-    {
-        pattern: /^\/manage\/calendar\/groups\/:id\/update$/,
-        path: '/manage/calendar/groups/compare-group-admin/update',
-        body: { POST: { name: '이름', color: 'red' } },
-    },
-    { pattern: /^\/manage\/calendar\/groups\/:id\/delete$/, path: '/manage/calendar/groups/compare-group-admin/delete' },
-    {
-        pattern: /^\/manage\/drive\/folders\/:id\/update$/,
-        path: '/manage/drive/folders/compare-folder-admin/update',
-        body: { POST: { name: '이름' } },
-    },
-    { pattern: /^\/manage\/drive\/folders\/:id\/delete$/, path: '/manage/drive/folders/compare-folder-admin/delete' },
-    { pattern: /^\/manage\/drive\/assets\/:id$/, path: '/manage/drive/assets/6' },
-    { pattern: /^\/manage\/drive\/assets\/:id\/update$/, path: '/manage/drive/assets/6/update', body: { POST: { originalName: '이름' } } },
-    { pattern: /^\/manage\/drive\/assets\/:id\/delete$/, path: '/manage/drive/assets/6/delete' },
-    { pattern: /^\/manage\/resume\/:id$/, path: '/manage/resume/1' },
-    { pattern: /^\/manage\/resume\/:id\/update$/, path: '/manage/resume/1/update', body: { POST: { title: '제목' } } },
-    { pattern: /^\/manage\/resume\/:id\/delete$/, path: '/manage/resume/1/delete' },
-    { pattern: /^\/manage\/spotify\/accounts\/:id\/update$/, path: '/manage/spotify/accounts/5/update', body: { POST: { displayName: '이름' } } },
-    { pattern: /^\/manage\/spotify\/accounts\/:id\/delete$/, path: '/manage/spotify/accounts/5/delete' },
-    { pattern: /^\/manage\/spotify\/keys\/:/, path: '/manage/spotify/keys/3/delete' },
-    {
-        pattern: /^\/manage\/spotify\/widget-tokens\/:id\/toggle$/,
-        path: '/manage/spotify/widget-tokens/2/toggle',
-        body: { POST: { isActive: 'false' } },
-    },
-    { pattern: /^\/manage\/spotify\/widget-tokens\/:id\/delete$/, path: '/manage/spotify/widget-tokens/2/delete' },
 ]
 /** Parameters that do not name something that somebody owns. */
 const NOT_OWNED = [/^\/api\/ai\/:provider\//]
@@ -145,18 +103,6 @@ const HIDDEN_REFERENCES: Attempt[] = [
     ['GET', '/api/drive/folders?parentId=compare-folder-admin'],
     ['GET', '/api/drive/assets?folderId=compare-folder-admin'],
     ['POST', '/api/drive/folders', { name: '이름', parentId: 'compare-folder-admin' }],
-    ['GET', '/manage/mail/messages?accountId=7'],
-    ['GET', '/manage/mail/sync?accountId=7'],
-    ['POST', '/manage/mail/messages/mark-read', { messageId: '7' }],
-    ['POST', '/manage/mail/messages/delete', { messageId: '7' }],
-    ['POST', '/manage/mail/messages/send', { accountId: '7', to: 'a@example.test', ...MAIL }],
-    ['POST', '/manage/mail/messages/uploads/delete', { uploadId: '2' }],
-    ['POST', '/manage/mail/sync', { accountId: '7' }],
-    ['POST', '/manage/spotify/keys', { spotifyAccountId: '5' }],
-    ['POST', '/manage/spotify/widget-tokens', { spotifyAccountId: '5' }],
-    ['GET', '/manage/drive/folders?parentId=compare-folder-admin'],
-    ['GET', '/manage/drive/assets?folderId=compare-folder-admin'],
-    ['POST', '/manage/drive/folders', { name: '이름', parentId: 'compare-folder-admin' }],
 ].map(([method, path, body]) => ({
     name: `${method} ${path}`,
     method: String(method),
@@ -171,24 +117,19 @@ const [origin, server] = await Promise.all([startServer('origin'), startServer('
 const reader = createDatabaseReader('rust')
 
 const send = async ({ method, path, body = {} }: Attempt, actor: typeof OWNER | typeof STRANGER) => {
-    const isPage = PAGE_PATTERN.test(path)
-    const fields = new URLSearchParams({
-        _csrf: createCsrfToken(actor),
-        ...Object.fromEntries(Object.entries(body).map(([key, value]) => [key, String(value)])),
-    })
     const response = await fetch(`${server.baseUrl}${path}`, {
         method,
         redirect: 'manual',
         headers: {
             origin: 'https://gumyo.net',
             cookie: createSessionCookie(actor),
-            'content-type': isPage ? 'application/x-www-form-urlencoded' : 'application/json',
+            'content-type': 'application/json',
         },
-        ...(method === 'GET' ? {} : { body: isPage ? fields.toString() : JSON.stringify(body) }),
+        ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
     })
     const text = await response.text()
     await Bun.sleep(SETTLE_MS)
-    const isRefused = response.status >= FIRST_ERROR_STATUS || (response.headers.get('location') ?? '').includes('flash=err')
+    const isRefused = response.status >= FIRST_ERROR_STATUS
     const location = response.headers.get('location')
     return { status: response.status, isRefused, text, answer: `${response.status} ${location ? decodeURIComponent(location) : text}` }
 }

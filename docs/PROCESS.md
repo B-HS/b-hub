@@ -217,7 +217,6 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | `src/console.rs` | `gumyo.net` 에 있는 관리 화면의 주소와, 계정을 연결한 뒤 돌아갈 곳 |
 | `src/extract` | 가드(`CurrentUser`, `Permitted<자원, 동작>`)와 입력 검증(`ValidJson`). axum extractor 라서 핸들러 인자 순서가 곧 검사 순서다. `flatten` 과 `tag` 를 쓴 형은 틀린 값의 위치를 잃으므로, 두 형을 합친 본문은 `ValidParts`, 종류에 따라 모양이 다른 부분은 `read_part` 로 읽는다 |
 | `src/routes` | 경로와 핸들러. 입력을 읽고 도메인 모듈을 부른 뒤 응답 모양으로 바꾼다 |
-| `src/pages` | 서버가 그리는 화면. 틀·양식·표는 공용이고 `admin/`, `manage/` 에 화면별 파일이 있다 |
 | `src/{ai,blog,calendar,drive,logs,mail,metrics,resume,spotify,trender,weather}` | 도메인 로직과 SQL |
 | `src/{luck,lazy,iidx,trip,rbms}`, `src/routes/<앱>` | 합쳐질 앱의 자리. 규칙은 `docs/memory/apps.md` 에 있다 |
 | `src/{domain,switch,heavy,services}.rs` | 앱의 이름, 스위치, 무거운 일의 차례, 앱에 빌려주는 것 |

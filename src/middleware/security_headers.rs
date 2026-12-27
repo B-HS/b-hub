@@ -13,9 +13,6 @@ use axum::{
 const API_POLICY: HeaderValue = HeaderValue::from_static(
     "default-src 'none'; script-src 'none'; style-src 'none'; img-src 'self' https: data:; connect-src 'self'; frame-ancestors 'none'",
 );
-const PAGE_POLICY: HeaderValue = HeaderValue::from_static(
-    "default-src 'none'; script-src 'sha256-d/h63esA6Zy4JDK7V/PydEU0eF9eucbYR8fZvugUP80='; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-);
 /// Safari does not save a download from a frame that these headers forbid.
 const DOWNLOAD_POLICY: HeaderValue =
     HeaderValue::from_static("default-src 'none'; frame-ancestors https://gumyo.net https://storage.gumyo.net");
@@ -24,9 +21,7 @@ const BADGE_POLICY: HeaderValue =
     HeaderValue::from_static("default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'");
 const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
 
-const EMBEDDABLE_PATHS: [&str; 2] = ["/", "/policy"];
 const EMBEDDABLE_PREFIXES: [&str; 3] = ["/api/spotify/playing", "/caldav/", "/.well-known/caldav"];
-const PAGE_PREFIXES: [&str; 2] = ["/admin", "/manage"];
 const BADGE_PATHS: [&str; 2] = ["/api/badge/image", "/api/image"];
 
 pub async fn security_headers(request: Request, next: Next) -> Response {
@@ -56,8 +51,7 @@ pub async fn security_headers(request: Request, next: Next) -> Response {
 }
 
 fn content_security_policy(path: &str) -> Option<HeaderValue> {
-    let starts_with_any = |prefixes: &[&str]| prefixes.iter().any(|prefix| path.starts_with(prefix));
-    if EMBEDDABLE_PATHS.contains(&path) || starts_with_any(&EMBEDDABLE_PREFIXES) {
+    if EMBEDDABLE_PREFIXES.iter().any(|prefix| path.starts_with(prefix)) {
         return None;
     }
     if is_drive_download(path) {
@@ -66,7 +60,7 @@ fn content_security_policy(path: &str) -> Option<HeaderValue> {
     if BADGE_PATHS.contains(&path) {
         return Some(BADGE_POLICY);
     }
-    Some(if starts_with_any(&PAGE_PREFIXES) { PAGE_POLICY } else { API_POLICY })
+    Some(API_POLICY)
 }
 
 /// The files of the drive, which are always attachments. The sites of the drive open them in a hidden frame.

@@ -5,7 +5,6 @@ import { resetDatabases, runMysql } from './database'
 import { HUB_ENDPOINTS, readEndpoints, toSamplePath, type Endpoint } from './endpoints'
 import { APP_ENVIRONMENT } from './endpoints/app-visitors'
 import type { HubEndpoint } from './endpoints/types'
-import { createCsrfToken } from './page-requests'
 import { ADD_ROLES, ROLE_SESSIONS, VISITORS, expectOutcome, type Outcome, type Visitor } from './roles'
 import { buildOrigin, startServer } from './servers'
 import { ACTOR_SESSION_TOKEN, createSessionCookie } from './session'
@@ -19,12 +18,10 @@ const ORIGINS = { origin: 'https://blog.gumyo.net', rust: 'https://gumyo.net' } 
 const SHARED_ACTORS = ['nobody', 'expired', 'user', 'admin'] as const satisfies Visitor[]
 type Answer = { status: number; outcome: Outcome }
 
-const EDITOR_ENDPOINTS = [/^\/api\/blog\/(?!admin\/users)/, /^\/admin\/blog\//, /^\/admin\/messages/, /^\/admin$/]
-const OPERATOR_ENDPOINTS = [/^\/api\/logs/, /^\/api\/weather\/keys/, /^\/admin\/(?:logs|metrics|weather|api\/logs)/, /^\/admin$/]
+const EDITOR_ENDPOINTS = [/^\/api\/blog\/(?!admin\/users)/]
+const OPERATOR_ENDPOINTS = [/^\/api\/logs/, /^\/api\/weather\/keys/]
 
-const LOGIN_PATTERN = /\/login\?next=/
 const BAD_REQUEST = 400
-const PAGE_PATTERN = /^\/(?:admin|manage)(?:\/|$)/
 const HOSTS_PER_SUBNET = 250
 const LEFT_OUT = new Set(['GET /docs', 'GET /swagger'])
 /** The original meant to serve these, but better-auth answered first. */
@@ -61,17 +58,12 @@ const identify = (side: Side, visitors: HubEndpoint['visitors'], actor: Visitor)
     ...(actor === 'nobody' ? {} : (visitors?.createHeaders(actor) ?? { cookie: createSessionCookie(actor) })),
 })
 
-const createBody = ({ method, path }: Endpoint, actor: Visitor) => {
-    if (method === 'GET' || method === 'HEAD') return {}
-    if (!PAGE_PATTERN.test(path)) return { body: '{}', type: 'application/json' }
-    const isKnown = actor !== 'nobody' && actor !== 'expired'
-    return { body: new URLSearchParams(isKnown ? { _csrf: createCsrfToken(actor) } : {}).toString(), type: 'application/x-www-form-urlencoded' }
-}
+const createBody = ({ method }: Endpoint) => (method === 'GET' || method === 'HEAD' ? {} : { body: '{}', type: 'application/json' })
 
 const ask = async (side: Side, endpoint: Endpoint & Pick<HubEndpoint, 'visitors'>, actor: Visitor, index: number): Promise<Answer> => {
     await restoreSession(side, actor)
     await endpoint.visitors?.restoreSessions?.(databases[side])
-    const { body, type } = createBody(endpoint, actor)
+    const { body, type } = createBody(endpoint)
     const headers = {
         ...identify(side, endpoint.visitors, actor),
         'x-forwarded-for': addressOf(index),
@@ -85,7 +77,7 @@ const ask = async (side: Side, endpoint: Endpoint & Pick<HubEndpoint, 'visitors'
     })
     await response.body?.cancel()
     const { status } = response
-    if (status === 401 || LOGIN_PATTERN.test(response.headers.get('location') ?? '')) return { status, outcome: 'login' }
+    if (status === 401) return { status, outcome: 'login' }
     return { status, outcome: status === 403 ? 'denied' : 'open' }
 }
 

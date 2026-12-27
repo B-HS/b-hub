@@ -46,7 +46,6 @@ pub use admin::{
 pub use draft::{Draft, DraftChanges, NewDraft};
 pub use folder::Folder;
 pub use message::{Message, MessageFilter, MessageSummary, Sender};
-pub use remote::EmailAddress;
 pub use sending::{Forwarding, NewMail, Reply, Sent};
 pub use sync::{HistoricalSync, HistoricalSyncRequest, SyncRequest, SyncStart, SyncSummary};
 pub use sync_log::{LogStatus, OwnLogFilter, SyncLog};

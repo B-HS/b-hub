@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import { createCsrfToken } from '../page-requests'
 import {
     GOOGLE_DRIVE,
     OWNER,
@@ -181,40 +180,5 @@ describe('파일 삭제', () => {
             expect([response.status, readError(response).code]).toEqual([404, 'DRIVE_ASSET_NOT_FOUND'])
         }
         expect(await getHub().readTables()).toEqual(before)
-    })
-})
-
-describe('옛 화면', () => {
-    const submit = async (actor: 'admin' | 'user', path: string, fields: Record<string, string> = {}) => {
-        const body = new URLSearchParams({ _csrf: createCsrfToken(actor), ...fields }).toString()
-        const headers = { 'content-type': 'application/x-www-form-urlencoded' }
-        const response = await getHub().request(path, { method: 'POST', actor, headers, body })
-        return [response.status, response.headers.get('location')]
-    }
-
-    test('관리자가 이미 없는 파일을 지워도 목록으로 돌아간다', async () => {
-        expect(await submit('admin', '/admin/drive/assets/7/delete')).toEqual([303, '/admin/drive/assets?flash=ok'])
-        expect(await submit('admin', '/admin/drive/assets/7/delete')).toEqual([303, '/admin/drive/assets?flash=ok'])
-        expect(await listIds(getHub())).not.toContain(7)
-        for (const page of ['assets', 'folders', 'lifecycle-logs'])
-            expect((await getHub().request(`/admin/drive/${page}`, { actor: 'admin' })).status).toBe(200)
-    })
-
-    test('본인의 파일과 폴더를 보고 바꾼다', async () => {
-        const assets = '/manage/drive/assets'
-        const folders = '/manage/drive/folders'
-        for (const page of [assets, `${assets}/1`, `${assets}?mimeType=image&folderId=compare-folder-photos&sort=name&order=asc`, folders])
-            expect([page, (await getHub().request(page, { actor: 'user' })).status]).toEqual([page, 200])
-        await waitForAccess(getHub(), 1, 3)
-        expect(await submit('user', `${assets}/1/update`, { originalName: '화면.pdf', folderId: 'compare-folder-docs', isPublic: 'true' })).toEqual([
-            303,
-            `${assets}?flash=ok`,
-        ])
-        expect(await readFile(getHub(), 1)).toMatchObject({ original_name: '화면.pdf', folder_id: 'compare-folder-docs', is_public: 1 })
-        expect(await submit('user', folders, { name: ' 화면 ', parentId: '' })).toEqual([303, `${folders}?flash=ok`])
-        expect(await submit('user', folders, { name: '화면', parentId: '' })).toEqual([303, `${folders}?flash=err&code=conflict`])
-        expect(await submit('user', `${folders}/compare-folder-photos/update`, { name: '사진들' })).toEqual([303, `${folders}?flash=ok`])
-        expect(await submit('user', `${folders}/compare-folder-docs/delete`)).toEqual([303, `${folders}?flash=ok`])
-        expect(await listIds(getHub())).not.toContain(1)
     })
 })

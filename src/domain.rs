@@ -23,7 +23,7 @@ pub enum Domain {
     Weather,
     /// What the hub answers itself, such as whether it works.
     Api,
-    /// The pages that this server draws.
+    /// Everything outside of the API, such as icons.
     Web,
 }
 

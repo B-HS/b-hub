@@ -180,16 +180,6 @@ impl<'a> Conditions<'a> {
         }
     }
 
-    /// Keeps the posts with a tag.
-    pub fn has_tag(&mut self, tag_id: Option<i64>) {
-        if let Some(tag_id) = tag_id {
-            self.begin()
-                .push("EXISTS (SELECT 1 FROM post_tags WHERE post_tags.postId = posts.postId AND post_tags.tagId = ")
-                .push_bind(tag_id)
-                .push(")");
-        }
-    }
-
     /// Adds a condition without values.
     pub fn when(&mut self, applies: bool, condition: &str) {
         if applies {

@@ -38,7 +38,6 @@ mod metrics;
 mod middleware;
 mod migration;
 mod outbound;
-mod pages;
 mod painter;
 mod panic;
 mod password;

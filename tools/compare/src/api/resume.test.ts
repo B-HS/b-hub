@@ -1,7 +1,6 @@
 import type { SQL } from 'bun'
 import { describe, expect, test } from 'bun:test'
 import { cv, japaneseResume, webResume } from '../cases/resume'
-import { createCsrfToken } from '../page-requests'
 import type { Actor } from '../session'
 import type { ApiRequest } from './request'
 import { useHub } from './server'
@@ -546,33 +545,5 @@ describe('이력서 관리', () => {
         ] as const)
             await addResume(id, userId, 'cv', updatedAt, { title: `순서 ${id}`, createdAt })
         expect(await listIds(`${ADMIN}?${encodeURI('q=순서')}`, 'admin')).toEqual([61, 63, 62, 60])
-    })
-})
-
-describe('옛 관리 화면', () => {
-    const { getHub, succeed } = useResumes()
-    const read = async () => succeed<Item>('/api/resume/3', { actor: 'user' })
-    const submit = async (fields: Record<string, string>) => {
-        const { headers } = await getHub().request('/manage/resume/3/update', {
-            method: 'POST',
-            actor: 'user',
-            headers: { 'content-type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ _csrf: createCsrfToken('user'), ...fields }).toString(),
-        })
-        return headers.get('location')
-    }
-
-    test('목록과 수정이 그대로 된다', async () => {
-        const before = await read()
-        expect(await submit({ title: '화면에서 고침', isPublic: 'true', data: '' })).toBe('/manage/resume/3?flash=ok')
-        expect(await read()).toMatchObject({ title: '화면에서 고침', isPublic: true, data: { name: '이름' }, updatedAt: before.updatedAt })
-        expect(await submit({ title: '내용까지', data: JSON.stringify(cv) })).toBe('/manage/resume/3?flash=ok')
-        const after = await read()
-        expect(after).toMatchObject({ title: '내용까지', isPublic: false, data: cv })
-        expect(after.updatedAt > before.updatedAt).toBe(true)
-        expect(await submit({ title: '틀린 내용', data: '{"name":1}' })).toContain('flash=err')
-        expect(await read()).toEqual(after)
-        const page = await getHub().request('/manage/resume?type=cv', { actor: 'user' })
-        expect([page.status, page.text.includes('내용까지'), page.text.includes('사용자 웹')]).toEqual([200, true, false])
     })
 })

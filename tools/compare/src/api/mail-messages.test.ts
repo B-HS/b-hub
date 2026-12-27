@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test'
 import { MAIL_UPSTREAM } from '../cases/mail'
-import { createCsrfToken } from '../page-requests'
 import { useImapServer } from './imap-server'
 import { createCalls } from './mail-calls'
 import { useHub, type Hub } from './server'
@@ -22,16 +21,6 @@ const synchronize = async (getHub: () => Hub) => {
     const rows: { id: number; folder_id: number; uid: number }[] = await getHub().sql`SELECT id, folder_id, uid FROM mail_messages`
     const ids = new Map(rows.map(({ id, folder_id: folder, uid }) => [`${folder}:${uid}`, id]))
     return (uid: number, folderId = INBOX) => ids.get(`${folderId}:${uid}`) ?? 0
-}
-/** Submits a form of the old pages and tells what the page will say. */
-const submit = async (getHub: () => Hub, path: string, fields: Record<string, string>) => {
-    const { headers } = await getHub().request(`/manage/mail/messages/${path}`, {
-        method: 'POST',
-        actor: 'user',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ _csrf: createCsrfToken('user'), ...fields }).toString(),
-    })
-    return headers.get('location')
 }
 const readFolders = async (getHub: () => Hub, ids: number[]) => {
     const rows: { id: number; folder_id: number }[] = await getHub().sql`SELECT id, folder_id FROM mail_messages`
@@ -94,14 +83,6 @@ describe('지메일이 응답하지 않을 때', () => {
         const deleted = await post<Outcome>(`${MESSAGES}/delete`, { messageIds: [1, 2] })
         expect(deleted).toMatchObject({ status: 200, data: { deleted: true, updatedIds: [], remoteFailedIds: [1, 2] } })
         expect(await getHub().readTables()).toEqual(before)
-    })
-
-    test('옛 화면은 지우지 못한 메일을 성공으로 알리지 않는다', async () => {
-        const failed = '/manage/mail/messages?flash=err&code=unknown'
-        expect(await submit(getHub, 'delete', { messageId: '1' })).toBe(failed)
-        expect(await readFolders(getHub, [1])).toEqual([4])
-        expect(await submit(getHub, 'move', { messageId: '1', targetFolderId: '1' })).toBe('/manage/mail/messages?flash=ok')
-        expect(await submit(getHub, 'delete', { messageId: '6' })).toBe('/manage/mail/messages?flash=ok')
     })
 
     test('권한이 없다는 답을 받으면 나머지 메일은 묻지 않는다', async () => {
@@ -185,9 +166,6 @@ describe('메일 서버의 여러 건', () => {
             const [moving, sameNumber] = [idOf(4), idOf(4, OTHER)]
             getServer().refuse(new RegExp(`^${command}`))
             const outcome = await post<Outcome>(`${MESSAGES}/move`, { messageIds: [moving], targetFolderId: OTHER })
-            expect(await submit(getHub, 'move', { messageId: String(moving), targetFolderId: String(OTHER) })).toBe(
-                '/manage/mail/messages?flash=err&code=unknown',
-            )
             getServer().refuse()
             expect(outcome.data).toEqual({ updated: true, updatedIds: [], remoteFailedIds: [moving] })
             expect(await readFolders(getHub, [moving, sameNumber])).toEqual([INBOX, OTHER])

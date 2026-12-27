@@ -18,6 +18,9 @@ const CALDAV_TOKEN = 'caldav-token-user'
 
 export type Endpoint = { method: string; path: string }
 
+/** Another application draws the pages of the original now. */
+const PAGE_PATTERN = /^\/(?:$|policy$|(?:admin|manage)(?:\/|$))/
+
 /** Endpoints that the original does not have. */
 export const HUB_ENDPOINTS: HubEndpoint[] = [
     ...ACCOUNT_ENDPOINTS,
@@ -79,7 +82,7 @@ const isAuthWildcard = ({ path }: Endpoint) => path === '/api/auth/*'
 
 export const readEndpoints = async (originUrl: string) => {
     const listed: unknown = await (await fetch(`${originUrl}${ROUTES_PATH}`)).json()
-    const routes = Array.isArray(listed) ? listed.filter(isEndpoint) : []
+    const routes = Array.isArray(listed) ? listed.filter(isEndpoint).filter(({ path }) => !PAGE_PATTERN.test(path)) : []
     const named = routes.filter((route) => route.method !== 'ALL' && !isAuthWildcard(route))
     const unique = new Map([...named, ...AUTH_ENDPOINTS].map((endpoint) => [`${endpoint.method} ${endpoint.path}`, endpoint]))
     return [...unique.values()]
