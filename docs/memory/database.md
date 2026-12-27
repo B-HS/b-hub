@@ -38,6 +38,7 @@
 | `20261227005000_lazy_create` | lazy 의 표 2개 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261227103000_hub_metrics_device` | 기기의 지금 상태 `metrics_device` | 없음 |
 | `20261227103100_hub_metrics_log` | 기기가 보낸 기록 `metrics_log` | 없음 |
+| `20261227111000_hub_mail_folder_count` | `mail_messages` 의 폴더 색인에 읽음 여부를 더한다. 폴더의 메일을 셀 때 본문이 든 행을 읽지 않는다 | 없음 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 
