@@ -13,7 +13,7 @@ use super::*;
 use crate::testing::TestServer;
 
 const FEED: &str = "https://news.test/feed";
-const SOURCES: &[Provider] = &[
+pub const SOURCES: &[Provider] = &[
     Provider {
         id: "news-test",
         lang: Lang::Ko,
@@ -28,7 +28,7 @@ const SOURCES: &[Provider] = &[
     },
 ];
 
-type Pages = BTreeMap<String, (StatusCode, &'static str, Vec<u8>)>;
+pub type Pages = BTreeMap<String, (StatusCode, &'static str, Vec<u8>)>;
 
 /// Answers like the other sites would. Redirects have the address in their content.
 async fn answer(State(pages): State<Arc<Pages>>, uri: Uri) -> Response {
@@ -41,7 +41,7 @@ async fn answer(State(pages): State<Arc<Pages>>, uri: Uri) -> Response {
     (*status, [(CONTENT_TYPE, *kind)], content.clone()).into_response()
 }
 
-async fn start(name: &str, pages: Pages) -> TestServer {
+pub async fn start(name: &str, pages: Pages) -> TestServer {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let router = Router::new().fallback(answer).with_state(Arc::new(pages));
@@ -55,7 +55,7 @@ async fn start(name: &str, pages: Pages) -> TestServer {
     server
 }
 
-fn page(address: &str, content: impl Into<Vec<u8>>) -> (String, (StatusCode, &'static str, Vec<u8>)) {
+pub fn page(address: &str, content: impl Into<Vec<u8>>) -> (String, (StatusCode, &'static str, Vec<u8>)) {
     (format!("/{address}"), (StatusCode::OK, "text/html; charset=utf-8", content.into()))
 }
 

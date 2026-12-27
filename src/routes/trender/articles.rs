@@ -73,7 +73,7 @@ mod tests {
         let server = TestServer::start("article_list").await;
         let answer = list(&server, "lang=ja").await;
         assert_eq!(answer.headers[CACHE_CONTROL], "public, max-age=0, must-revalidate");
-        let article = |id: i64, title: &str, published_at: &str| json!({ "id": id, "title": title, "sourceValue": "zenn:topic:sample", "vendor": null, "publishedAt": published_at });
+        let article = |id: i64, title: &str, published_at: &str| json!({ "id": id, "lang": "ja", "title": title, "sourceValue": "zenn:topic:sample", "vendor": null, "publishedAt": published_at });
         let articles = [
             article(9, "もう一つの記事", "2026-11-07T00:00:00.000Z"),
             article(8, "サンプル記事", "2026-11-06T00:00:00.000Z"),
@@ -259,6 +259,7 @@ mod tests {
         assert_eq!(answer.headers[CACHE_CONTROL], "public, max-age=0, must-revalidate");
         let article = json!({
             "id": 1,
+            "lang": "ko",
             "title": "첫 기사",
             "content": "<p>첫 <b>본문</b></p><script>alert(1)</script>",
             "url": "https://news.example.test/1",

@@ -82,4 +82,4 @@ pub use revoke_access::revoke_access;
 pub use routes::router;
 pub use state::{AppState, StartError, UploadServer};
 pub use switch::switch_app;
-pub use trender::link_previous_users;
+pub use trender::{link_previous_users, refill_articles};

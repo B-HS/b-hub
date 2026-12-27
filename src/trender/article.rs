@@ -3,7 +3,7 @@ use serde::Serialize;
 use sqlx::{FromRow, MySql, QueryBuilder};
 
 use super::{
-    Trender, Vendor,
+    Lang, Trender, Vendor,
     filter::{ArticleFilter, Cursor, Paging},
 };
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
 
 /// Both hints are needed to read articles in the order of an index. Otherwise MySQL starts with the few sources, or
 /// joins them by hashing, and sorts every article of a language.
-const SELECT_ARTICLES: &str = "SELECT /*+ NO_BNL(s) */ a.id, a.title_original AS title, s.value AS source_value, s.vendor, \
+const SELECT_ARTICLES: &str = "SELECT /*+ NO_BNL(s) */ a.id, a.lang, a.title_original AS title, s.value AS source_value, s.vendor, \
      a.published_at, a.sort_at FROM trender_articles AS a STRAIGHT_JOIN trender_sources AS s ON s.id = a.source_id";
 const SUMMARY_DAYS: u8 = 7;
 
@@ -22,6 +22,7 @@ const SUMMARY_DAYS: u8 = 7;
 #[serde(rename_all = "camelCase")]
 pub struct ArticleItem {
     id: i64,
+    lang: Lang,
     title: String,
     source_value: String,
     vendor: Option<Vendor>,
@@ -43,6 +44,7 @@ pub struct ArticlePage {
 #[serde(rename_all = "camelCase")]
 pub struct ArticleDetail {
     id: i64,
+    lang: Lang,
     title: String,
     content: Option<String>,
     url: String,
@@ -117,7 +119,7 @@ impl Trender {
 
     pub async fn article(&self, id: i64) -> Result<ArticleDetail> {
         let article = sqlx::query!(
-            r#"SELECT a.title_original, a.content_original, a.url, s.vendor AS "vendor: Vendor", a.published_at
+            r#"SELECT a.lang AS "lang: Lang", a.title_original, a.content_original, a.url, s.vendor AS "vendor: Vendor", a.published_at
                FROM trender_articles AS a
                JOIN trender_sources AS s ON s.id = a.source_id
                WHERE a.id = ?"#,
@@ -128,6 +130,7 @@ impl Trender {
         let article = article.ok_or(AppError::TrenderArticleNotFound)?;
         Ok(ArticleDetail {
             id,
+            lang: article.lang,
             title: article.title_original,
             content: article.content_original,
             url: article.url,

@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 use crate::{background::Background, outbound::Outbound};
 
 pub use article::{ArticleDetail, ArticlePage, Summary};
+pub use collect::refill_articles;
 pub use filter::{ArticleFilter, Paging};
 pub use ingest::Ingested;
 pub use link::link_previous_users;
@@ -41,7 +42,9 @@ pub struct Trender {
 }
 
 /// The language of an article or a report.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, sqlx::Encode, sqlx::Decode, strum::EnumString, strum::IntoStaticStr)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, sqlx::Encode, sqlx::Decode, strum::EnumString, strum::IntoStaticStr,
+)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]

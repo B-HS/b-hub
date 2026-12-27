@@ -544,6 +544,17 @@ curl -sS "$hub/api/trender/ingest/check" -H 'Content-Type: application/json' \
 
 공개 저장소는 60일 동안 활동이 없으면 GitHub 가 예약 실행을 끈다. 이때도 시각이 멈춘다.
 
+### 본문이 빠진 기사 다시 받기
+
+수집은 저장한 기사를 고치지 않는다. 사이트가 본문을 주지 않던 동안의 기사는 본문이 없거나 피드의 요약뿐이다. 서버에서 이 명령으로 채운다. 서버를 멈추지 않는다.
+
+```bash
+docker exec hub /hub trender-refill geeknews --check
+docker exec hub /hub trender-refill geeknews
+```
+
+본문이 없거나 400자보다 짧은 기사를 최근 것부터 하나씩 연다. 화면의 본문이 저장한 것보다 길 때만 바꾼다. 원래 짧은 글은 그대로 둔다. 1초에 하나씩 열고, 열 번 연달아 읽지 못하면 멈춘다. 다시 실행하면 아직 짧은 기사부터 이어서 한다.
+
 ## 6. 이전 사용자 연결
 
 이전 사용자는 trender 가 자기 DB 를 쓰던 때의 사용자다. 북마크와 읽음 기록이 `trender_legacy_marks` 에 있고, 연결하기 전에는 어떤 화면과 API 에도 나오지 않는다. 4절 8단계의 4번까지 끝난 뒤에 연결한다.

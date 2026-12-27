@@ -353,9 +353,9 @@ mod tests {
         assert_eq!(answer.status, StatusCode::OK);
         assert_eq!(answer.headers[CACHE_CONTROL], "private, no-store");
         let articles = json!([
-            { "id": 11, "title": "A product", "sourceValue": "https://google-blog.example.test/rss.xml", "vendor": "google", "publishedAt": "2026-11-09T00:00:00.000Z" },
-            { "id": 5, "title": "발행 시각이 없는 기사", "sourceValue": "https://news.example.test/rss.xml", "vendor": null, "publishedAt": null },
-            { "id": 1, "title": "첫 기사", "sourceValue": "https://news.example.test/rss.xml", "vendor": null, "publishedAt": "2026-11-01T00:00:00.000Z" },
+            { "id": 11, "lang": "en", "title": "A product", "sourceValue": "https://google-blog.example.test/rss.xml", "vendor": "google", "publishedAt": "2026-11-09T00:00:00.000Z" },
+            { "id": 5, "lang": "ko", "title": "발행 시각이 없는 기사", "sourceValue": "https://news.example.test/rss.xml", "vendor": null, "publishedAt": null },
+            { "id": 1, "lang": "ko", "title": "첫 기사", "sourceValue": "https://news.example.test/rss.xml", "vendor": null, "publishedAt": "2026-11-01T00:00:00.000Z" },
         ]);
         assert_eq!(
             answer.body,

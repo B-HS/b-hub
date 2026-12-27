@@ -3,6 +3,7 @@
 mod feed;
 mod page;
 mod provider;
+mod refill;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +19,8 @@ use serde::Serialize;
 use serde_json::json;
 use strum::IntoStaticStr;
 use url::Url;
+
+pub use self::refill::refill_articles;
 
 use self::provider::{Body, Listing, PROVIDERS, Provider};
 use super::{
