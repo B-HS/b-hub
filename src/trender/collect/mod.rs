@@ -6,10 +6,11 @@ mod provider;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, io::Read, time::Duration};
 
 use chrono::TimeDelta;
 use encoding_rs::{Encoding, UTF_8};
+use flate2::read::GzDecoder;
 use futures_util::{StreamExt, stream};
 use regex::Regex;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, LOCATION, USER_AGENT};
@@ -37,6 +38,8 @@ const ACCEPTED: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,ap
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
+/// How everything starts that was compressed with gzip.
+const GZIP: [u8; 2] = [0x1f, 0x8b];
 /// Where a page names its encoding, unless the server did.
 const HEAD_BYTES: usize = 2048;
 /// Some feeds list everything that was ever published.
@@ -114,6 +117,17 @@ impl SourceReport {
             failure: None,
         }
     }
+}
+
+/// Some servers compress their answer although nobody asked for it.
+fn unpack(content: &[u8]) -> Option<Vec<u8>> {
+    if !content.starts_with(&GZIP) {
+        return Some(content.to_vec());
+    }
+    let mut unpacked = Vec::new();
+    let limit = MAX_PAGE_BYTES as u64 + 1;
+    GzDecoder::new(content).take(limit).read_to_end(&mut unpacked).ok()?;
+    (unpacked.len() <= MAX_PAGE_BYTES).then_some(unpacked)
 }
 
 /// Reads a page in the encoding that it names.
@@ -286,6 +300,7 @@ impl Trender {
             }
             let content_type = header(CONTENT_TYPE);
             let content = outbound::read(response, MAX_PAGE_BYTES).await.ok_or(Failure::Unavailable)?;
+            let content = unpack(&content).ok_or(Failure::Unreadable)?;
             return Ok(decode(&content, content_type.as_deref()));
         }
         Err(Failure::Unavailable)

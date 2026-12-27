@@ -175,3 +175,17 @@ fn reads_pages_in_their_encoding() {
     assert_eq!(decode(text.as_bytes(), Some("text/html; charset=unknown")), text);
     assert_eq!(decode(text.as_bytes(), None), text);
 }
+
+#[test]
+fn unpacks_what_was_compressed_without_asking() {
+    let packed = |content: &[u8]| {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut encoder, content).unwrap();
+        encoder.finish().unwrap()
+    };
+    assert_eq!(unpack(b"<rss/>").unwrap(), b"<rss/>");
+    assert_eq!(unpack(&packed(b"<rss/>")).unwrap(), b"<rss/>");
+    assert_eq!(unpack(&packed(&vec![b' '; MAX_PAGE_BYTES])).unwrap().len(), MAX_PAGE_BYTES);
+    assert_eq!(unpack(&packed(&vec![b' '; MAX_PAGE_BYTES + 1])), None);
+    assert_eq!(unpack(&packed(b"<rss/>")[..8]), None);
+}
