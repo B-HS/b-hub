@@ -26,5 +26,5 @@ HUB_FOLDER=/path/to/hub
 # Notices jobs that did not succeed, so it comes last.
 40 5 * * * bash "$HUB_FOLDER/run-job.sh" api/review-jobs 2>&1 | logger -t hub-job
 
-# Deletes messages for good 30 days after somebody deleted them. It is not decided yet whether it should run.
+# Deletes messages for good 30 days after somebody deleted them. It stays off on purpose.
 # 50 5 * * * bash "$HUB_FOLDER/run-job.sh" blog/purge-messages 2>&1 | logger -t hub-job

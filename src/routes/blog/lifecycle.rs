@@ -26,7 +26,7 @@ pub const JOBS: [Job; 1] = [PURGE_MESSAGES];
 const PURGE_MESSAGES: Job = Job {
     domain: Domain::Blog,
     name: "purge-messages",
-    // Nobody has decided yet to run it regularly.
+    // It does not run regularly on purpose.
     overdue_after: None,
     run: |state| async move { to_result(purge(&state.app_databases.jobs, &state.storage).await?) }.boxed(),
     preview: |state| async move { to_result(preview(&state.app_databases.jobs).await?) }.boxed(),

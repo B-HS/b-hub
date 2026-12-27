@@ -19,7 +19,7 @@ hub 가 스스로 돌지 않는 이유: 같은 이미지가 시험 서버와 운
 | 매시 05분(20시는 35분) | `trender/collect` | 뉴스 사이트와 기업 블로그 20곳에서 새 글을 저장한다. 한 곳이 실패해도 성공이고, 모두 실패하면 실패다(`trender-operations.md` 5절) | 소스마다 15개 | 없음 |
 | 15:00 | `rbms/refresh-tables` | 다른 사이트의 난이도표 둘을 받아 두고 그 코스와 단위를 맞춘다. 표 하나가 실패해도 성공이다(`rbms.md` 15절) | 표 2개 | 없음 |
 | 05:40 | `api/review-jobs` | 제때 성공하지 못한 작업을 알리고, 90일이 지난 실행 기록을 지운다 | 10,000행 | 없음 |
-| 정하지 않음 | `blog/purge-messages` | 지운 지 30일이 지난 메시지와 그림을 완전히 지운다 | **제한 없음** | `/api/blog/lifecycle/purge-messages` |
+| 켜지 않음 | `blog/purge-messages` | 지운 지 30일이 지난 메시지와 그림을 완전히 지운다 | **제한 없음** | `/api/blog/lifecycle/purge-messages` |
 
 **`drive/evict-r2` 는 다른 사본이 있는 파일만 지운다.** Google Drive 에 연결되지 않은 서버에서는 `SERVICE_NOT_CONFIGURED` 로 실패한다. 파일마다 지우기 전에 Drive 에 같은 크기로 있고 휴지통에 없는지 물어본다. 없으면 R2 에 남기고 `missingOnGoogleDrive` 로 센다. 이 수가 0 이 아니면 서버 로그에 파일의 번호가 있다. R2 의 사본이 마지막일 수 있으므로 Drive 에 다시 올리거나 원인을 찾는다. Google 이 답하지 않은 파일은 남기고 다음에 다시 본다.
 
@@ -27,7 +27,7 @@ hub 가 스스로 돌지 않는 이유: 같은 이미지가 시험 서버와 운
 
 `api/archive-metrics` 는 기기 상태 기록을 MySQL 로 옮길 때까지 돌리지 않는다. MongoDB 가 없으면 실패하기만 한다. 옮긴 뒤에 crontab 의 주석을 풀고 `overdue_after` 를 `DAILY` 로 되돌린다.
 
-`blog/purge-messages` 는 전에도 주소만 있고 부르는 cron 이 없었다. 돌릴지 정한 뒤에 crontab 의 주석을 풀고 코드의 `overdue_after` 를 `DAILY` 로 바꾼다.
+`blog/purge-messages` 는 정기로 돌리지 않는다(사용자 결정, 2026-12-27). 전에도 주소만 있고 부르는 cron 이 없었다.
 
 ## 2. 주소
 
