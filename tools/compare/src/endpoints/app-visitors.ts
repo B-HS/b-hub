@@ -1,7 +1,10 @@
 import type { SQL } from 'bun'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import ticket from '../../../../contract/rbms/match/ticket.json'
 import basicChart from '../../../../src/rbms/synthesis/contract/basic-160.spec.json'
 import { SECRET as LAZY_SECRET, createToken } from '../apps/lazy/visitors'
+import { REPOSITORY_DIR } from '../config'
 import { createSessionCookie } from '../session'
 import type { AppVisitors } from './types'
 
@@ -174,11 +177,25 @@ export const TRIP_IDS = {
 }
 const QUESTION_BOARD = '927f0e2b-cc33-4e77-b5c2-a2e5b1420e0f'
 const { admin: OWNER } = USERS
+const WELCOME_SOURCE = readFileSync(resolve(REPOSITORY_DIR, 'src/trip/welcome.rs'), 'utf8')
+/** The versions of the documents that somebody has to have agreed to before writing anything. */
+const DOCUMENTS = [...WELCOME_SOURCE.matchAll(/^pub const (TERMS|PRIVACY)_VERSION: &str = "([^"]+)";$/gm)].map(([, name = '', version = '']) => ({
+    name: name.toLowerCase(),
+    version,
+}))
 const TRIP_BELONGINGS = [
     ...PEOPLE.map(
         (member) => `
             INSERT IGNORE INTO trip_profile (user_id, name, username, display_username, created_at, updated_at)
             VALUES ('${USERS[member]}', '${member}', 't${member}', 't${member}', NOW(), NOW())`,
+    ),
+    ...PEOPLE.flatMap((member) =>
+        DOCUMENTS.map(
+            ({ name, version }) => `
+                INSERT INTO trip_user_consent (id, user_id, document, version)
+                SELECT UUID(), '${USERS[member]}', '${name}', '${version}' FROM DUAL
+                WHERE NOT EXISTS (SELECT 1 FROM trip_user_consent WHERE user_id = '${USERS[member]}' AND document = '${name}' AND version = '${version}')`,
+        ),
     ),
     `INSERT IGNORE INTO trip_trip (id, owner_id, title, destination, start_date, end_date)
      VALUES ('${TRIP_IDS.trip}', '${OWNER}', '관리자 일정', '도쿄', '2026-05-01', '2026-05-01')`,

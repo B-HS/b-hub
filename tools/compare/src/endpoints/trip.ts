@@ -41,6 +41,7 @@ export const TRIP_ENDPOINTS: HubEndpoint[] = [
     show('/me/profile'),
     own('PATCH', '/me/profile'),
     own('PUT', '/me/username'),
+    own('PUT', '/me/consent'),
     own('GET', '/me/blocks'),
     own('PUT', '/me/blocks/:userId'),
     own('DELETE', '/me/blocks/:userId'),
@@ -53,6 +54,7 @@ export const TRIP_ENDPOINTS: HubEndpoint[] = [
     inPost('PATCH', '', { boardId: 'qna', title: '새 제목', body: CONTENT }),
     inPost('DELETE', ''),
     inPost('PUT', '/accepted-comment', { commentId: TRIP_IDS.answer }),
+    guarded('PATCH', '/comments/:id', { path: `/comments/${TRIP_IDS.comment}`, json: { body: '고친 댓글' }, status: 403 }),
     guarded('DELETE', '/comments/:id', { path: `/comments/${TRIP_IDS.comment}`, status: 403 }),
 
     show('/trips'),
@@ -106,6 +108,7 @@ export const TRIP_ENDPOINTS: HubEndpoint[] = [
 
     administrate('GET', '/reports'),
     ...['hide', 'dismiss', 'ban', 'reopen'].map((action) => administrate('POST', `/reports/:id/${action}`)),
+    administrate('GET', '/posts/removed'),
     administrate('POST', '/posts/:id/restore'),
     administrate('PUT', '/users/:userId/ban'),
     administrate('DELETE', '/users/:userId/ban'),

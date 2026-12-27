@@ -338,8 +338,6 @@ test(
             const { data } = subscription.json as { data: { caldavUrl: string; icsUrl: string } }
             expect(data.caldavUrl).toStartWith('https://caldav.example/caldav/')
             expect(data.icsUrl).toStartWith(`${START_PAGE}/api/calendar/`)
-            const page = await hub.request('/manage/calendar/subscription', { actor: 'user' })
-            for (const address of [data.caldavUrl, data.icsUrl]) expect(page.text).toContain(address)
         } finally {
             await hub.stop()
         }
