@@ -51,7 +51,7 @@ pub use ai::{Applied, Conversation, Decided, Decision, KeyStatus, Model, NewJob,
 pub use ai::{JobOutcome, testing::StandIn};
 pub use board::{Board, ListedBoard};
 pub use change::{Change, Saved};
-pub use comment::{Comment, CommentId, DeletedComment, NewComment};
+pub use comment::{Comment, CommentId, CommentPlace, CommentText, NewComment};
 pub use config::TripConfig;
 pub use content::EditedDay;
 pub use day::SavedDay;
@@ -72,14 +72,14 @@ pub use page::{PAGE_SIZE, Paged};
 #[cfg(test)]
 pub use picture::PictureStorageConfig;
 pub use picture::{EMPTY, MAX_PICTURE_BYTES, NewPicture, SavedPicture, TOO_LARGE};
-pub use post::{NewPost, PostContent, PostDetail, PostFilter, PostItem, PostPlace};
+pub use post::{NewPost, PostContent, PostDetail, PostFilter, PostItem, PostPlace, RemovedPost};
 pub use profile::{Author, ProfileSettings, ProfileUpdate, PublicProfile, read_username};
 pub use record::comparable;
-pub use report::{AppliedReport, HandledReport, NewReport, Report, ReportId};
+pub use report::{AppliedReport, HandledReport, NewReport, Report, ReportId, ReportState};
 pub use share::{ShareRequest, ShareSettings};
 pub use template::Template;
 pub use user_state::UserState;
-pub use welcome::{PRIVACY_VERSION, TERMS_VERSION, Welcomed};
+pub use welcome::{Consent, PRIVACY_VERSION, TERMS_VERSION, Welcomed};
 
 use ai::Assistant;
 use picture::PictureStorage;

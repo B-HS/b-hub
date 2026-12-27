@@ -8,6 +8,7 @@ use super::{
     input::{Checked, Fields, INVALID, Input, Issue},
     picture::PictureKind,
     record::push_list,
+    welcome::{PRIVACY_VERSION, TERMS_VERSION},
 };
 use crate::{error::is_duplicate, javascript::text::trim, time::Timestamp};
 
@@ -82,6 +83,8 @@ pub struct Profile {
     pub image: Option<String>,
     /// Banned here, which does not matter to the rest of the hub.
     pub is_banned: bool,
+    /// Whether they have agreed to the documents as they are now.
+    pub has_agreed: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -90,8 +93,13 @@ impl Trip {
     /// Finds the profile of a user. Somebody who has not agreed to the terms yet has none, and the database takes nothing from them.
     pub async fn profile(&self, user_id: &str) -> sqlx::Result<Option<Profile>> {
         let row = sqlx::query!(
-            r#"SELECT name, username, display_username, image, banned AS "is_banned: bool", ban_expires, created_at, updated_at
+            r#"SELECT name, username, display_username, image, banned AS "is_banned: bool", ban_expires, created_at, updated_at,
+                      EXISTS (SELECT 1 FROM trip_user_consent WHERE user_id = trip_profile.user_id AND document = 'terms' AND version = ?)
+                      AND EXISTS (SELECT 1 FROM trip_user_consent WHERE user_id = trip_profile.user_id AND document = 'privacy' AND version = ?)
+                          AS "has_agreed!: bool"
                FROM trip_profile WHERE user_id = ?"#,
+            TERMS_VERSION,
+            PRIVACY_VERSION,
             user_id
         )
         .fetch_optional(self.database())
@@ -103,6 +111,7 @@ impl Trip {
             display_username: row.display_username,
             image: row.image,
             is_banned: row.is_banned && row.ban_expires.is_none_or(|ends_at| ends_at >= now),
+            has_agreed: row.has_agreed,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }))

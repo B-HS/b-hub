@@ -172,6 +172,68 @@ async fn only_brings_back_what_the_same_report_has_hidden() {
 }
 
 #[tokio::test]
+async fn lists_what_can_be_undone() {
+    let site = Site::start("undo").await;
+    let (hidden, deleted) = (
+        site.write_post(Person::Editor, "free", "숨긴 글").await,
+        site.write_post(Person::Editor, "free", "지운 글").await,
+    );
+    let comment = site.comment(Person::Viewer, &hidden, None).await;
+    let handled = async || site.get(Person::Owner, "/admin/reports?status=handled").await.data();
+    let reports = [
+        site.report(Person::Viewer, "post", &hidden).await,
+        site.report(Person::Stranger, "comment", &comment).await,
+        site.report(Person::Viewer, "post", &deleted).await,
+        site.report(Person::Viewer, "user", Person::Editor.id()).await,
+    ];
+    assert_eq!(handled().await["data"], json!([]));
+    site.delete(Person::Editor, &format!("/posts/{deleted}")).await.data();
+    for (report, action) in reports.iter().zip(["hide", "hide", "hide", "dismiss"]) {
+        site.handle(report, action).await.data();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(site.open_reports().await, json!([]));
+    let list = handled().await;
+    assert_eq!(list["pagination"]["total"], 4);
+    assert_eq!(each(&list["data"], "id"), json!([reports[3], reports[2], reports[1], reports[0]]));
+    assert_eq!(each(&list["data"], "status"), json!(["dismissed", "hidden", "hidden", "hidden"]));
+    // What its author has deleted is still not shown.
+    assert_eq!(each(&list["data"], "targetLabel"), json!(["editor", null, "댓글", "숨긴 글"]));
+    assert_eq!(
+        each(&list["data"], "targetState"),
+        json!(["visible", "deleted", "deleted", "deleted"])
+    );
+    assert!(list["data"][0]["handledAt"].is_string());
+    site.handle(&reports[1], "reopen").await.data();
+    assert_eq!(handled().await["pagination"]["total"], 3);
+
+    // Posts that an administrator deleted without a report.
+    let removed = async || site.get(Person::Owner, "/admin/posts/removed").await.data();
+    assert_eq!(removed().await["data"], json!([]));
+    let post = site.write_post(Person::Viewer, "qna", "관리자가 지운 글").await;
+    site.delete(Person::Owner, &format!("/posts/{post}")).await.data();
+    let own = site.write_post(Person::Owner, "free", "관리자의 글").await;
+    site.delete(Person::Owner, &format!("/posts/{own}")).await.data();
+    let list = removed().await;
+    let removed_at = &list["data"][0]["removedAt"];
+    assert!(removed_at.is_string());
+    assert_eq!(
+        list["data"],
+        json!([{
+            "id": post, "title": "관리자가 지운 글", "excerpt": "관리자가 지운 글", "boardKey": "qna", "removedAt": removed_at,
+            "author": { "id": Person::Viewer.id(), "name": "구경꾼", "username": "viewer", "image": null },
+        }])
+    );
+    site.post(Person::Owner, &format!("/admin/posts/{post}/restore"), Value::Null)
+        .await
+        .data();
+    assert_eq!(removed().await["data"], json!([]));
+    site.delete(Person::Viewer, &format!("/posts/{post}")).await.data();
+    assert_eq!(removed().await["data"], json!([]), "the author did it this time");
+    site.stop().await;
+}
+
+#[tokio::test]
 async fn takes_points_back_with_a_hidden_answer() {
     let site = Site::start("hide_answer").await;
     let post = site.write_post(Person::Editor, "qna", "질문").await;

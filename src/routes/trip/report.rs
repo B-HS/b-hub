@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     response::Success,
-    trip::{AppliedReport, HandledReport, NewReport, Paged, Report, ReportId, Result, Trip, TripId},
+    trip::{AppliedReport, HandledReport, NewReport, Paged, RemovedPost, Report, ReportId, ReportState, Result, Trip, TripId},
 };
 
 type Answer<T> = Result<Success<T>>;
@@ -24,7 +24,9 @@ pub async fn submit(State(trip): State<Trip>, user: TripUser, body: Body) -> Ans
 }
 
 pub async fn list(State(trip): State<Trip>, _: TripAdmin, search: Search) -> Answer<Paged<Report>> {
-    trip.open_reports(search.page()).await.map(Success)
+    let is_handled = search.value("status").as_deref() == Some("handled");
+    let state = if is_handled { ReportState::Handled } else { ReportState::Open };
+    trip.reports(state, search.page()).await.map(Success)
 }
 
 pub async fn hide(State(trip): State<Trip>, admin: TripAdmin, Ids(id): Ids<String>) -> Answer<AppliedReport> {
@@ -41,6 +43,10 @@ pub async fn ban_reported(State(trip): State<Trip>, admin: TripAdmin, Ids(id): I
 
 pub async fn reopen(State(trip): State<Trip>, _: TripAdmin, Ids(id): Ids<String>) -> Answer<AppliedReport> {
     trip.reopen_report(&item_id(&id)?).await.map(Success)
+}
+
+pub async fn removed_posts(State(trip): State<Trip>, _: TripAdmin, search: Search) -> Answer<Paged<RemovedPost>> {
+    trip.removed_posts(search.page()).await.map(Success)
 }
 
 pub async fn restore_post(State(trip): State<Trip>, _: TripAdmin, Ids(id): Ids<String>) -> Answer<TripId> {

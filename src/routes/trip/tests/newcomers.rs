@@ -115,6 +115,47 @@ async fn takes_nothing_from_somebody_before_they_agree() {
 }
 
 #[tokio::test]
+async fn asks_again_after_the_documents_changed() {
+    let site = Site::start("consent").await;
+    let trip = site.create(Person::Viewer).await;
+    let agreed = async || {
+        let session = site.session(Person::Viewer).await;
+        (session["user"]["hasProfile"].clone(), session["user"]["hasAgreed"].clone())
+    };
+    assert_eq!(agreed().await, (json!(true), json!(true)));
+    site.run("UPDATE trip_user_consent SET version = '2026-01-01' WHERE document = 'privacy'")
+        .await;
+    assert_eq!(agreed().await, (json!(true), json!(false)));
+    // They still see what is theirs, but cannot store anything.
+    assert_eq!(site.get(Person::Viewer, &format!("/trips/{trip}")).await.status, 200);
+    let refused = site.delete(Person::Viewer, &format!("/trips/{trip}")).await;
+    assert_eq!(refused.failure(), (403, "CONSENT_REQUIRED", "error.forbidden"));
+
+    let mut stale = consent("");
+    stale["termsVersion"] = json!("2026-01-01");
+    let refused = site.put(Person::Viewer, "/me/consent", stale).await;
+    assert_eq!(refused.failure(), (400, "VALIDATION_ERROR", "auth.errors.CONSENT_VERSION_MISMATCH"));
+    let without_profile = site.put(Person::Newcomer, "/me/consent", consent("")).await;
+    assert_eq!(without_profile.failure(), (403, "PROFILE_REQUIRED", "error.forbidden"));
+    assert_eq!(site.put(Person::Nobody, "/me/consent", consent("")).await.status, 401);
+    for _ in 0..2 {
+        let renewed = site.put(Person::Viewer, "/me/consent", consent("")).await;
+        assert_eq!(renewed.data(), json!({ "hasAgreed": true }));
+    }
+    assert_eq!(agreed().await, (json!(true), json!(true)));
+    // What they agreed to before stays on record.
+    let versions: Vec<_> = site
+        .consents(Person::Viewer)
+        .await
+        .into_iter()
+        .map(|(_, version, _)| version)
+        .collect();
+    assert_eq!(versions.len(), 3);
+    assert_eq!(site.delete(Person::Viewer, &format!("/trips/{trip}")).await.status, 200);
+    site.stop().await;
+}
+
+#[tokio::test]
 async fn gives_a_name_to_one_person_only() {
     let site = Site::start("welcome_race").await;
     site.run("DELETE FROM trip_profile WHERE user_id = 'test-user-editor'").await;

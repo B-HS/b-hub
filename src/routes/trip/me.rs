@@ -4,10 +4,16 @@ use serde::Serialize;
 use super::{request::Body, visitor::Visitor};
 use crate::{
     response::Success,
-    trip::{Result, Trip, Welcomed},
+    trip::{Consent, Result, Trip, Welcomed},
 };
 
 type Answer<T> = Result<Success<T>>;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agreement {
+    has_agreed: bool,
+}
 
 #[derive(Serialize)]
 pub struct AcceptedInvites {
@@ -28,6 +34,13 @@ pub async fn welcome(State(trip): State<Trip>, visitor: Visitor, body: Body) -> 
         tracing::warn!(?error, "the invitations of a new user could not be accepted");
     }
     Ok(Success(welcomed))
+}
+
+/// Lets somebody go on who has agreed again after the terms or the policy changed.
+pub async fn renew_consent(State(trip): State<Trip>, visitor: Visitor, body: Body) -> Answer<Agreement> {
+    let consent: Consent = body.read()?;
+    trip.renew_consent(&visitor.id, &consent).await?;
+    Ok(Success(Agreement { has_agreed: true }))
 }
 
 pub async fn accept_invites(State(trip): State<Trip>, visitor: Visitor) -> Answer<AcceptedInvites> {

@@ -14,7 +14,8 @@ use crate::{
     time::Timestamp,
 };
 
-/// The versions of the documents that the site shows. Nobody gets a profile while the pages name others.
+/// The versions of the documents that the site shows. Nobody gets a profile while the pages name others, and whoever has agreed to older
+/// ones can only look until they agree again.
 pub const TERMS_VERSION: &str = "2026-12-27";
 pub const PRIVACY_VERSION: &str = "2026-12-27";
 
@@ -27,25 +28,35 @@ pub struct Welcome {
     username: String,
 }
 
+/// What somebody sends who has agreed to the current documents.
+#[derive(Debug)]
+pub struct Consent;
+
 #[derive(Debug, Serialize)]
 pub struct Welcomed {
     /// Only missing for somebody who had a profile without one before.
     username: Option<String>,
 }
 
-impl Input for Welcome {
+impl Input for Consent {
     fn read(value: &Value) -> Checked<Self> {
         let fields = Fields::of(value)?;
-        let username = read_username(fields)?;
         let version = |name: &str| {
             let version = fields.get(name).and_then(Value::as_str);
             version.filter(|version| !version.is_empty()).ok_or(INVALID)
         };
         if (version("termsVersion")?, version("privacyVersion")?) == (TERMS_VERSION, PRIVACY_VERSION) {
-            Ok(Self { username })
+            Ok(Self)
         } else {
             Err(Issue("auth.errors.CONSENT_VERSION_MISMATCH"))
         }
+    }
+}
+
+impl Input for Welcome {
+    fn read(value: &Value) -> Checked<Self> {
+        let username = read_username(Fields::of(value)?)?;
+        Consent::read(value).map(|Consent| Self { username })
     }
 }
 
@@ -89,6 +100,22 @@ impl Trip {
             record_consent(&mut transaction, user_id, now).await?;
             transaction.commit().await?;
             Ok(Welcomed { username })
+        })
+        .await
+    }
+}
+
+impl Trip {
+    /// Records that somebody with a profile has agreed to the current documents.
+    pub async fn renew_consent(&self, user_id: &str, _: &Consent) -> Result<()> {
+        retry(async || {
+            let mut transaction = self.database().begin().await?;
+            query!("SELECT user_id FROM trip_profile WHERE user_id = ? FOR UPDATE", user_id)
+                .fetch_optional(&mut *transaction)
+                .await?
+                .ok_or_else(TripError::profile_required)?;
+            record_consent(&mut transaction, user_id, Timestamp::now()).await?;
+            Ok(transaction.commit().await?)
         })
         .await
     }

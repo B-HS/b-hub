@@ -4,6 +4,7 @@ use std::{
     iter::successors,
 };
 
+use chrono::TimeDelta;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{FromRow, MySqlConnection, query, query_as, query_scalar};
@@ -44,7 +45,14 @@ pub struct Comment {
     is_accepted: bool,
     is_deleted: bool,
     created_at: Timestamp,
+    /// When the author last changed the text, if they ever did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edited_at: Option<Timestamp>,
 }
+
+/// What an author replaces the text of their comment with.
+#[derive(Debug)]
+pub struct CommentText(String);
 
 #[derive(Debug, Serialize)]
 pub struct CommentId {
@@ -53,7 +61,7 @@ pub struct CommentId {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DeletedComment {
+pub struct CommentPlace {
     id: String,
     post_id: String,
 }
@@ -67,6 +75,8 @@ struct CommentRow {
     is_accepted: bool,
     deleted_at: Option<Timestamp>,
     created_at: Timestamp,
+    /// Only a new text changes this.
+    updated_at: Timestamp,
     /// Whether the visitor has blocked the author.
     is_blocked: bool,
     #[sqlx(flatten)]
@@ -97,18 +107,28 @@ fn comment_not_found() -> TripError {
     TripError::not_found("error.commentNotFound")
 }
 
+fn read_text(fields: Fields<'_>) -> Checked<String> {
+    fields.text_or(
+        "body",
+        1..=MAX_LENGTH,
+        Issue("validation.commentRequired"),
+        Issue("validation.commentTooLong"),
+    )
+}
+
 impl Input for NewComment {
     fn read(value: &Value) -> Checked<Self> {
         let fields = Fields::of(value)?;
         Ok(Self {
             parent_id: fields.optional_uuid("parentId")?.as_deref().map(comparable),
-            body: fields.text_or(
-                "body",
-                1..=MAX_LENGTH,
-                Issue("validation.commentRequired"),
-                Issue("validation.commentTooLong"),
-            )?,
+            body: read_text(fields)?,
         })
+    }
+}
+
+impl Input for CommentText {
+    fn read(value: &Value) -> Checked<Self> {
+        read_text(Fields::of(value)?).map(Self)
     }
 }
 
@@ -118,7 +138,7 @@ impl Trip {
         let post = self.visible_post(post_id, viewer_id).await?;
         let rows = query_as(
             "SELECT comment.id, comment.post_id, comment.parent_id, comment.body, comment.is_accepted, comment.deleted_at, comment.created_at,
-                    comment.author_id IN (SELECT blocked_id FROM trip_user_block WHERE blocker_id = ?) AS is_blocked,
+                    comment.updated_at, comment.author_id IN (SELECT blocked_id FROM trip_user_block WHERE blocker_id = ?) AS is_blocked,
                     author.user_id AS author_id, author.name AS author_name, author.username AS author_username, author.image AS author_image
              FROM trip_comment AS comment JOIN trip_profile AS author ON author.user_id = comment.author_id
              WHERE comment.post_id = ? ORDER BY comment.created_at, comment.id",
@@ -194,8 +214,39 @@ impl Trip {
         Ok(CommentId { id: found.id })
     }
 
+    /// Replaces the text of a comment. Nobody but its author may do that, not even an administrator.
+    pub async fn update_comment(&self, comment_id: &str, user_id: &str, text: &CommentText) -> Result<CommentPlace> {
+        let comment = query!(
+            "SELECT comment.id, comment.post_id, comment.author_id, comment.body, comment.created_at
+             FROM trip_comment AS comment JOIN trip_post AS post ON post.id = comment.post_id
+             WHERE comment.id = ? AND comment.deleted_at IS NULL AND post.deleted_at IS NULL",
+            comment_id
+        );
+        let comment = comment.fetch_optional(self.database()).await?.ok_or_else(comment_not_found)?;
+        if comment.author_id != user_id {
+            return Err(AppError::Forbidden.into());
+        }
+        if comment.body != text.0 {
+            // The time tells that the text is another one, however soon it was changed.
+            let now = Timestamp::now().max(comment.created_at + TimeDelta::milliseconds(1));
+            let updated = query!(
+                "UPDATE trip_comment SET body = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+                text.0,
+                now,
+                comment.id
+            );
+            if updated.execute(self.database()).await?.rows_affected() == 0 {
+                return Err(comment_not_found());
+            }
+        }
+        Ok(CommentPlace {
+            id: comment.id,
+            post_id: comment.post_id,
+        })
+    }
+
     /// Deletes a comment for its author or an administrator.
-    pub async fn delete_comment(&self, comment_id: &str, user_id: &str, is_admin: bool) -> Result<DeletedComment> {
+    pub async fn delete_comment(&self, comment_id: &str, user_id: &str, is_admin: bool) -> Result<CommentPlace> {
         let comment = query!(
             "SELECT id, author_id FROM trip_comment WHERE id = ? AND deleted_at IS NULL",
             comment_id
@@ -212,7 +263,7 @@ impl Trip {
         })
         .await?;
         let removal = removal.filter(|removal| removal.is_new).ok_or_else(comment_not_found)?;
-        Ok(DeletedComment {
+        Ok(CommentPlace {
             id: comment.id,
             post_id: removal.post_id,
         })
@@ -247,6 +298,7 @@ fn project(rows: Vec<CommentRow>) -> Vec<Comment> {
             is_accepted: !is_deleted && row.is_accepted,
             is_deleted,
             created_at: row.created_at,
+            edited_at: Some(row.updated_at).filter(|updated_at| !is_deleted && *updated_at > row.created_at),
         }
     });
     comments.collect()
@@ -388,6 +440,7 @@ mod tests {
             is_accepted: value["isAccepted"].as_bool().unwrap(),
             deleted_at: time(&value["deletedAt"]),
             created_at: time(&value["createdAt"]).unwrap(),
+            updated_at: time(&value["createdAt"]).unwrap(),
             is_blocked: blocked.as_array().unwrap().contains(&author["id"]),
             author: Author {
                 id: text(&author["id"]).unwrap(),

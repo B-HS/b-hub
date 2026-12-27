@@ -8,19 +8,23 @@
 | --- | --- |
 | `Option<Visitor>` | 비로그인도 되는 주소 |
 | `Visitor` | hub 로 로그인한 사람. 프로필이 없어도 된다. 읽기에 쓴다 |
-| `TripUser` | 약관에 동의해 프로필이 있는 사람. 무엇이든 저장하는 주소에 쓴다. 프로필이 없으면 403 `PROFILE_REQUIRED` |
-| `TripAdmin` | hub 에서 trip 을 관리하는 사람. 처리한 사람을 프로필로 적으므로 관리자도 프로필이 있어야 한다. 아니면 403 `FORBIDDEN`, 프로필만 없으면 `PROFILE_REQUIRED` |
+| `TripUser` | 프로필이 있고 지금 버전의 약관과 방침에 동의한 사람. 무엇이든 저장하는 주소에 쓴다. 프로필이 없으면 403 `PROFILE_REQUIRED`, 문서가 바뀐 뒤 동의하지 않았으면 403 `CONSENT_REQUIRED` |
+| `TripAdmin` | hub 에서 trip 을 관리하는 사람. 처리한 사람을 프로필로 적으므로 관리자도 프로필이 있어야 한다. 아니면 403 `FORBIDDEN` 이고, 프로필과 동의는 `TripUser` 와 같다 |
 | `FromOwnPage` | 화면에서 바로 보낸 요청. Origin 이 없으면 거절한다. 올리기에 쓴다 |
 
 - 모두 공용 `SiteVisitor<Trip>` 위에 있다. 쓰기는 Origin 이 trip 의 주소와 같거나 없을 때만 받고(없는 것은 사이트의 서버가 보낸 것이다), 관리자가 남으로 둘러보는 중이면 거절한다. 라우터에 따로 두는 출처 확인은 없다. **추출기를 쓰지 않는 쓰기 주소를 만들면 출처도 확인되지 않는다.**
 - trip 에서 정지된 사람은 trip 에서만 비로그인이다. `get-session` 도 `null` 이다.
-- `get-session` 의 `user` 는 이름, 사진, 만든 때를 프로필에서 읽는다. 프로필이 없으면 hub 의 것이고 `hasProfile` 이 `false` 다.
+- `get-session` 의 `user` 는 이름, 사진, 만든 때를 프로필에서 읽는다. 프로필이 없으면 hub 의 것이고 `hasProfile` 이 `false` 다. `hasAgreed` 는 지금 버전의 두 문서에 모두 동의했는지다.
 
 ### 처음 온 사람
 
 `POST /me/welcome` 이 프로필과 동의를 한 트랜잭션에서 만든다. 이름과 사진의 처음 값은 hub 에서 가져온다. 두 번 보내면 앞의 사용자명을 그대로 돌려준다.
 
 **약관의 버전은 `src/trip/welcome.rs` 와 화면이 같은 값을 가져야 한다.** 다르면 아무도 프로필을 만들지 못한다. 화면은 `GET /capabilities` 의 값과 견줄 수 있다. 문서를 고칠 때는 두 곳을 함께 배포한다.
+
+### 다시 동의받기
+
+버전을 올리면 전에 동의한 사람도 읽기만 할 수 있다. 화면이 `PUT /me/consent` 로 두 문서의 버전을 보내면 `trip_user_consent` 에 한 줄씩 더하고 다시 쓸 수 있다. 전의 동의는 남는다. 토큰으로 부르는 `/v1` 은 막지 않는다. 사람이 앞에 없어 동의할 수 없기 때문이다.
 
 ### 초대
 
@@ -61,7 +65,7 @@ trip 은 자기 버킷(`TRIP_R2_*`)을 쓴다. 값 다섯 가운데 하나라도
 
 ### 여행의 목록
 
-`GET /trips` 와 `GET /trips/favorites` 의 여행에는 `isPublic` 이 있다. 원본에는 없던 것이다. 여행을 지운 뒤 공유 화면을 다시 만들지 화면이 이것으로 정한다. 프로그램이 쓰는 `GET /v1/trips` 와 남에게 보이는 목록에는 넣지 않는다. 앞의 것은 `openapi.json` 이 다른 칸이 없다고 약속한다.
+`GET /trips` 와 `GET /trips/favorites` 의 여행에는 `isPublic` 이 있다. 원본에는 없던 것이다. 여행을 지운 뒤 공유 화면을 다시 만들지 화면이 이것으로 정한다. 프로그램이 쓰는 `GET /v1/trips` 와 남에게 보이는 목록에는 넣지 않는다. 앞의 것은 `openapi.json` 이 다른 칸이 없다고 약속한다. 그래서 답에 칸을 더하면 `openapi.json` 에도 더한다.
 
 ## 3. 커뮤니티
 
@@ -72,13 +76,15 @@ trip 은 자기 버킷(`TRIP_R2_*`)을 쓴다. 값 다섯 가운데 하나라도
 | `GET /boards?preview=`, `/boards/{key}` | 누구나 | `preview` 를 주면 게시판마다 `posts` 가 있다 |
 | `GET /posts?board=&q=&page=` | 누구나 | `{ data, pagination }`. 없는 게시판은 404 |
 | `GET /posts/{id}`, `/comments`, `/like`, `POST /view` | 누구나 | 쓴 사람이 열면 조회 수가 늘지 않는다 |
-| `POST /posts`, `PATCH /posts/{id}` | 프로필이 있는 사람, 쓴 사람 | 관리자도 남의 글을 고치지 못한다 |
-| `DELETE /posts/{id}`, `/comments/{id}` | 쓴 사람, 관리자 | `deleted_at` 만 적는다 |
+| `POST /posts`, `PATCH /posts/{id}` | 프로필이 있는 사람, 쓴 사람 | 관리자도 남의 글을 고치지 못한다. `rating`(1~5)은 후기 게시판에서만 저장하고 다른 게시판에서는 버린다. 비면 지운다. 평점이 없는 글의 답에는 칸이 없다 |
+| `PATCH /comments/{id}` | 쓴 사람 | 관리자도 남의 댓글을 고치지 못한다. 글이 바뀌면 `updated_at` 을 적고 목록에 `editedAt` 이 생긴다. 다른 일은 `updated_at` 을 바꾸지 않는다 |
+| `DELETE /posts/{id}`, `/comments/{id}` | 쓴 사람, 관리자 | `deleted_at` 을 적는다. 글은 지운 사람도 `deleted_by` 에 적는다 |
 | `PUT /posts/{id}/accepted-comment` | 질문한 사람 | 남이 쓴 맨 위 댓글만. 이미 채택한 것이면 403 |
 | `/profiles/{username}`, `/posts`, `/trips`, `/liked-trips` | 누구나 | `isBanned` 는 관리자에게만 있다 |
 | `/me/profile`, `/me/username`, `/me/blocks` | 본인 | 그림의 칸이 없으면 그대로 두고 `null` 이면 지운다 |
 | `POST /reports` | 프로필이 있는 사람 | 같은 대상은 한 번만. 대상이 있는지는 보지 않는다 |
-| `/admin/reports`, `/admin/posts/{id}/restore`, `/admin/users/{id}/ban` | 관리자 | |
+| `/admin/reports`, `/admin/posts/{id}/restore`, `/admin/users/{id}/ban` | 관리자 | `?status=handled` 는 처리한 신고를 처리한 순서로 준다. `handledAt` 이 있다 |
+| `GET /admin/posts/removed` | 관리자 | 관리자가 신고 없이 지운 글. 쓴 사람이 지운 글과 신고로 숨긴 글은 없다 |
 
 - **본문은 저장된 그대로 준다.** 옛 글에서 이제 받지 않는 그림이나 링크를 빼는 일은 화면이 한다. 저장할 때의 규칙은 `src/trip/post.rs` 의 `TEXT_RULES` 다.
 - 볼 수 있는 글은 지우지 않았고 차단한 사람이 쓰지 않은 것이다. 쪽 수가 맞도록 SQL 에서 뺀다. 볼 수 없는 글은 없는 글과 똑같이 404 다.
@@ -100,6 +106,7 @@ trip 은 자기 버킷(`TRIP_R2_*`)을 쓴다. 값 다섯 가운데 하나라도
 ### 신고
 
 - **숨기면 대상의 `deleted_at` 과 신고의 `handled_at` 에 같은 시각을 적는다.** 되돌릴 때 이 둘이 같은 것만 되살린다. 쓴 사람이 지웠거나 다른 신고가 먼저 숨긴 것은 그대로 둔다. 한쪽의 시각만 고치면 되살릴 수 없게 된다.
+- 숨긴 대상의 `targetLabel` 은 그 신고가 숨긴 것일 때만 준다. 무엇을 되살리는지 알아야 하기 때문이다. 쓴 사람이 지운 것은 `null` 이다.
 - 숨김과 되돌리기의 답에 있는 `postId` 는 화면이 다시 만들 글이다. 대상이 바뀌지 않아도 글의 번호가 온다. `null` 은 되돌릴 것이 없었거나 댓글이 없을 때다.
 - 정지는 `trip_profile.banned` 이고 신고를 닫는 것과 한 트랜잭션이다. 자기 자신은 정지할 수 없다(400).
 

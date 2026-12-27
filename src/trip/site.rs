@@ -28,6 +28,8 @@ pub struct SessionUser {
     role: &'static str,
     /// Missing as long as somebody has not agreed to the terms. Until then they can only look.
     has_profile: bool,
+    /// Whether they have agreed to the terms and the policy as they are now. Those who have not can only look as well.
+    has_agreed: bool,
 }
 
 impl SiteApp for Trip {
@@ -57,6 +59,7 @@ impl SiteApp for Trip {
             display_username: None,
             role: signed_in.role_for(Resource::Trip),
             has_profile: false,
+            has_agreed: false,
         };
         Ok(Some(match profile {
             Some(profile) => SessionUser {
@@ -67,6 +70,7 @@ impl SiteApp for Trip {
                 username: profile.username,
                 display_username: profile.display_username,
                 has_profile: true,
+                has_agreed: profile.has_agreed,
                 ..shown
             },
             None => shown,

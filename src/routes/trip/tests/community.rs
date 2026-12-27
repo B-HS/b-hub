@@ -144,6 +144,77 @@ async fn keeps_posts_with_their_authors() {
 }
 
 #[tokio::test]
+async fn rates_only_reviews() {
+    let site = Site::start("ratings").await;
+    let with_rating = |mut post: Value, rating: Value| {
+        post["rating"] = rating;
+        post
+    };
+    for rating in [json!(0), json!(6), json!(4.5), json!("5")] {
+        let refused = site
+            .post(Person::Editor, "/posts", with_rating(new_post("review", "후기"), rating.clone()))
+            .await;
+        assert_eq!(refused.failure(), (400, "VALIDATION_ERROR", "error.invalidInput"), "{rating}");
+    }
+    for (board, expected) in [("review", json!(4)), ("free", Value::Null)] {
+        let new = with_rating(new_post(board, "글"), json!(4));
+        let id = text(&site.post(Person::Editor, "/posts", new).await.data()["id"]);
+        assert_eq!(site.show_post(&id).await["rating"], expected, "{board}");
+        let listed = site.get(Person::Nobody, &format!("/posts?board={board}")).await.data();
+        assert_eq!(listed["data"][0]["rating"], expected, "{board}");
+        for (sent, stored) in [(json!(2), json!(2)), (Value::Null, Value::Null)] {
+            let changed = with_rating(json!({ "title": "글", "body": body("글") }), sent);
+            site.send(Person::Editor, Method::PATCH, &format!("/posts/{id}"), &changed)
+                .await
+                .data();
+            let expected = if board == "review" { stored } else { Value::Null };
+            assert_eq!(site.show_post(&id).await["rating"], expected, "{board}");
+        }
+    }
+    site.stop().await;
+}
+
+#[tokio::test]
+async fn only_authors_change_their_comments() {
+    let site = Site::start("comment_edit").await;
+    let post = site.write_post(Person::Editor, "free", "글").await;
+    let comment = site.comment(Person::Viewer, &post, None).await;
+    let path = format!("/comments/{comment}");
+    let change = async |person: Person, body: Value| site.send(person, Method::PATCH, &path, &json!({ "body": body })).await;
+    let shown = async || site.comments(Person::Nobody, &post).await[0].clone();
+    // Not even an administrator puts words in the mouth of others.
+    for person in [Person::Owner, Person::Editor] {
+        assert_eq!(change(person, json!("남의 말")).await.failure(), FORBIDDEN);
+    }
+    for (body, message) in [
+        (json!(" "), "validation.commentRequired"),
+        (json!("a".repeat(2001)), "validation.commentTooLong"),
+        (Value::Null, "error.invalidInput"),
+    ] {
+        assert_eq!(change(Person::Viewer, body).await.failure(), (400, "VALIDATION_ERROR", message));
+    }
+    let place = json!({ "id": comment, "postId": post });
+    assert_eq!(change(Person::Viewer, json!(" 댓글 ")).await.data(), place);
+    let same = shown().await;
+    assert_eq!((&same["body"], same.get("editedAt")), (&json!("댓글"), None), "nothing has changed");
+    assert_eq!(change(Person::Viewer, json!(" 고친 댓글 ")).await.data(), place);
+    let edited = shown().await;
+    assert_eq!((&edited["body"], &edited["createdAt"]), (&json!("고친 댓글"), &same["createdAt"]));
+    assert!(edited["editedAt"].is_string());
+    assert_eq!(site.show_post(&post).await["commentCount"], 1);
+
+    let missing = (404, "NOT_FOUND", "error.commentNotFound");
+    site.delete(Person::Editor, &format!("/posts/{post}")).await.data();
+    assert_eq!(change(Person::Viewer, json!("늦음")).await.failure(), missing);
+    site.post(Person::Owner, &format!("/admin/posts/{post}/restore"), Value::Null)
+        .await
+        .data();
+    site.delete(Person::Viewer, &path).await.data();
+    assert_eq!(change(Person::Viewer, json!("늦음")).await.failure(), missing);
+    site.stop().await;
+}
+
+#[tokio::test]
 async fn finds_posts_by_their_titles_in_pages() {
     let site = Site::start("post_list").await;
     for index in 0..41 {
@@ -433,13 +504,14 @@ async fn shows_the_first_page_and_the_map_of_the_site() {
 }
 
 /// Every address with which somebody changes something here, and whether it is only for administrators.
-const WRITES: [(Method, &str, bool); 20] = [
+const WRITES: [(Method, &str, bool); 21] = [
     (Method::POST, "/posts", false),
     (Method::PATCH, "/posts/{post}", false),
     (Method::DELETE, "/posts/{post}", false),
     (Method::PUT, "/posts/{post}/like", false),
     (Method::POST, "/posts/{post}/comments", false),
     (Method::PUT, "/posts/{post}/accepted-comment", false),
+    (Method::PATCH, "/comments/{comment}", false),
     (Method::DELETE, "/comments/{comment}", false),
     (Method::PATCH, "/me/profile", false),
     (Method::PUT, "/me/username", false),
@@ -527,6 +599,7 @@ async fn checks_who_may_change_something_in_the_community() {
         (Method::DELETE, "/posts/1"),
         (Method::PUT, "/posts/1/like"),
         (Method::POST, "/posts/1/comments"),
+        (Method::PATCH, "/comments/1"),
         (Method::DELETE, "/comments/1"),
         (Method::POST, "/admin/reports/1/hide"),
         (Method::POST, "/admin/reports/1/dismiss"),
@@ -540,10 +613,12 @@ async fn checks_who_may_change_something_in_the_community() {
             "{path}"
         );
     }
-    for path in ["/me/profile", "/me/blocks", "/admin/reports"] {
+    for path in ["/me/profile", "/me/blocks", "/admin/reports", "/admin/posts/removed"] {
         assert_eq!(site.get(Person::Nobody, path).await.status, 401, "{path}");
     }
-    assert_eq!(site.get(Person::Editor, "/admin/reports").await.failure(), FORBIDDEN);
+    for path in ["/admin/reports", "/admin/posts/removed"] {
+        assert_eq!(site.get(Person::Editor, path).await.failure(), FORBIDDEN, "{path}");
+    }
     assert_eq!(site.get(Person::Newcomer, "/me/profile").await.failure().1, "PROFILE_REQUIRED");
     // An administrator without a profile has nothing under which their decisions could be recorded.
     site.run("DELETE FROM trip_profile WHERE username = 'owner'").await;

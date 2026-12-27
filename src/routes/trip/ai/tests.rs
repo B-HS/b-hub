@@ -12,6 +12,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+use super::super::tests::agree;
 use crate::{
     AppState, Config,
     testing::{TestServer, config},
@@ -108,6 +109,7 @@ impl Site {
             trip_id: String::new(),
         };
         site.run(PEOPLE).await;
+        agree(&site.server.database).await;
         let created = site.send(OWNER, Method::POST, "/trips/from-template", template()).await;
         site.trip_id = text(&created.data()["id"]);
         for ((user_id, _), role) in [(EDITOR, "editor"), (VIEWER, "viewer")] {

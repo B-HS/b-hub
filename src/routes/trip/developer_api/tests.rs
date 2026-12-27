@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, query_scalar, raw_sql};
 use tokio::join;
 
+use super::super::tests::agree;
 use crate::{golden, testing::TestServer, token, trip::etag};
 
 const ORIGIN: &str = "https://trip.gumyo.net";
@@ -65,6 +66,7 @@ impl Api {
         };
         api.run("INSERT INTO trip_profile (user_id, name) VALUES ('compare-user-admin', '주인'), ('compare-user-normal', '남')")
             .await;
+        agree(&api.server.database).await;
         api.add_token("owner", OWNER.0, ALL).await;
         api.add_token("other", OTHER.0, ALL).await;
         api

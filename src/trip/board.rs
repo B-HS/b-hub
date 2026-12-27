@@ -43,7 +43,7 @@ pub struct Board {
     pub id: String,
     pub key: String,
     name: String,
-    kind: BoardKind,
+    pub kind: BoardKind,
     description: Option<String>,
     sort_order: i32,
     pub created_at: Timestamp,

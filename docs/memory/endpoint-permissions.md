@@ -313,6 +313,7 @@
 | `GET /api/spotify/playing/:token/widget` | 공개 |
 | `GET /api/spotify/playlists` | 로그인 |
 | `GET /api/spotify/widget-tokens` | 로그인 |
+| `GET /api/trip/admin/posts/removed` | admin |
 | `GET /api/trip/admin/reports` | admin |
 | `GET /api/trip/ai/conversations/:id` | 로그인 |
 | `GET /api/trip/ai/keys` | 로그인 |
@@ -402,6 +403,7 @@
 | `PATCH /api/spotify/accounts/:accountId` | 로그인 |
 | `PATCH /api/spotify/admin/widget-tokens/:id` | admin |
 | `PATCH /api/spotify/widget-tokens/:id/active` | 로그인 |
+| `PATCH /api/trip/comments/:id` | 로그인 |
 | `PATCH /api/trip/me/profile` | 로그인 |
 | `PATCH /api/trip/posts/:id` | 로그인 |
 | `PATCH /api/trip/trips/:id/members/:userId` | 로그인 |
@@ -613,6 +615,7 @@
 | `PUT /api/trip/admin/users/:userId/ban` | admin |
 | `PUT /api/trip/ai/keys/:provider` | 로그인 |
 | `PUT /api/trip/me/blocks/:userId` | 로그인 |
+| `PUT /api/trip/me/consent` | 로그인 |
 | `PUT /api/trip/me/username` | 로그인 |
 | `PUT /api/trip/posts/:id/accepted-comment` | 로그인 |
 | `PUT /api/trip/posts/:id/like` | 로그인 |

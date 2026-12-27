@@ -1,6 +1,8 @@
+use std::ops::RangeInclusive;
+
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{FromRow, MySql, QueryBuilder, query, query_scalar};
+use sqlx::{FromRow, MySql, QueryBuilder, query, query_as, query_scalar};
 use uuid::Uuid;
 
 use super::{
@@ -27,6 +29,7 @@ use crate::{
 const MAX_BOARD_KEY_LENGTH: usize = 40;
 const MAX_TITLE_LENGTH: usize = 120;
 const MAX_EXCERPT_LENGTH: usize = 300;
+const RATINGS: RangeInclusive<i32> = 1..=5;
 
 pub const TEXT_RULES: Rules = Rules {
     nodes: &[
@@ -47,7 +50,7 @@ pub const TEXT_RULES: Rules = Rules {
     max_image_description: None,
 };
 
-const COLUMNS: &str = "post.id, post.title, post.excerpt, post.trip_id, post.view_count, post.like_count, post.comment_count,
+const COLUMNS: &str = "post.id, post.title, post.excerpt, post.trip_id, post.rating, post.view_count, post.like_count, post.comment_count,
     post.accepted_comment_id IS NOT NULL AS has_accepted_comment, post.created_at, board.`key` AS board_key, board.kind AS board_kind,
     author.user_id AS author_id, author.name AS author_name, author.username AS author_username, author.image AS author_image";
 const POSTS: &str = " FROM trip_post AS post
@@ -66,6 +69,8 @@ pub struct PostItem {
     title: String,
     excerpt: String,
     trip_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rating: Option<i8>,
     view_count: i32,
     like_count: i32,
     comment_count: i32,
@@ -75,6 +80,19 @@ pub struct PostItem {
     author: Author,
     has_accepted_comment: bool,
     created_at: Timestamp,
+}
+
+/// A post that an administrator has deleted.
+#[derive(Debug, Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedPost {
+    id: String,
+    title: String,
+    excerpt: String,
+    board_key: String,
+    #[sqlx(flatten)]
+    author: Author,
+    removed_at: Timestamp,
 }
 
 #[derive(Debug, Serialize)]
@@ -137,6 +155,9 @@ pub struct PostContent {
     title: String,
     body: Value,
     trip_id: Option<String>,
+    /// How many stars a review gives. It is left out of posts on other boards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rating: Option<i32>,
     #[serde(skip)]
     excerpt: String,
 }
@@ -237,6 +258,7 @@ impl Input for PostContent {
         Ok(Self {
             title,
             trip_id: fields.optional_uuid("tripId")?.as_deref().map(comparable),
+            rating: fields.optional_integer("rating", RATINGS)?,
             excerpt: excerpt(&body),
             body,
         })
@@ -379,8 +401,8 @@ impl Trip {
         let board = self.board(board_key).await?;
         let (id, now) = (Uuid::new_v4().to_string(), Timestamp::now());
         query!(
-            "INSERT INTO trip_post (id, board_id, author_id, title, body, excerpt, trip_id, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO trip_post (id, board_id, author_id, title, body, excerpt, trip_id, rating, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             id,
             board.id,
             author_id,
@@ -388,6 +410,7 @@ impl Trip {
             json::to_string(&content.body),
             content.excerpt,
             content.trip_id,
+            content.rating.filter(|_| board.kind == BoardKind::Review),
             now,
             now
         )
@@ -420,12 +443,16 @@ impl Trip {
     pub async fn update_post(&self, post: &PostPlace, user_id: &str, content: &PostContent) -> Result<()> {
         self.authorize_link(content, user_id).await?;
         query!(
-            "UPDATE trip_post SET title = ?, body = ?, excerpt = ?, trip_id = ?, updated_at = ? WHERE id = ?",
+            "UPDATE trip_post SET title = ?, body = ?, excerpt = ?, trip_id = ?, updated_at = ?,
+                 rating = IF((SELECT kind FROM trip_board WHERE id = trip_post.board_id) = ?, ?, NULL)
+             WHERE id = ?",
             content.title,
             json::to_string(&content.body),
             content.excerpt,
             content.trip_id,
             Timestamp::now(),
+            BoardKind::Review,
+            content.rating,
             post.id
         )
         .execute(self.database())
@@ -452,10 +479,11 @@ impl Trip {
         }
     }
 
-    pub async fn delete_post(&self, post: &PostPlace) -> Result<()> {
+    pub async fn delete_post(&self, post: &PostPlace, user_id: &str) -> Result<()> {
         let deleted = query!(
-            "UPDATE trip_post SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+            "UPDATE trip_post SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL",
             Timestamp::now(),
+            user_id,
             post.id
         );
         match deleted.execute(self.database()).await?.rows_affected() {
@@ -464,10 +492,26 @@ impl Trip {
         }
     }
 
+    /// Lists the posts that administrators have deleted themselves, from the latest. What an author deleted is nobody else's business, and
+    /// what a report has hidden is found with the report.
+    pub async fn removed_posts(&self, page: u32) -> Result<Paged<RemovedPost>> {
+        let total = query_scalar!("SELECT COUNT(*) FROM trip_post WHERE deleted_at IS NOT NULL AND deleted_by <> author_id");
+        let place = Place::new(page, total.fetch_one(self.database()).await?);
+        let posts = query_as(
+            "SELECT post.id, post.title, post.excerpt, post.deleted_at AS removed_at, board.`key` AS board_key,
+                    author.user_id AS author_id, author.name AS author_name, author.username AS author_username, author.image AS author_image
+             FROM trip_post AS post JOIN trip_board AS board ON board.id = post.board_id
+             JOIN trip_profile AS author ON author.user_id = post.author_id
+             WHERE post.deleted_at IS NOT NULL AND post.deleted_by <> post.author_id ORDER BY post.deleted_at DESC, post.id LIMIT ? OFFSET ?",
+        );
+        let posts = posts.bind(PAGE_SIZE).bind(place.offset()).fetch_all(self.database()).await?;
+        Ok(place.show(posts))
+    }
+
     /// Brings a deleted post back, whoever deleted it.
     pub async fn restore_post(&self, post_id: &str) -> Result<()> {
         let restored = query!(
-            "UPDATE trip_post SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL",
+            "UPDATE trip_post SET deleted_at = NULL, deleted_by = NULL WHERE id = ? AND deleted_at IS NOT NULL",
             post_id
         );
         match restored.execute(self.database()).await?.rows_affected() {

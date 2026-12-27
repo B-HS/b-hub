@@ -1,9 +1,13 @@
 use axum::http::{Method, header::COOKIE};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, raw_sql};
+use sqlx::{AssertSqlSafe, MySqlPool, raw_sql};
 use tokio::join;
 
-use crate::{Config, golden, testing::TestServer};
+use crate::{
+    Config, golden,
+    testing::TestServer,
+    trip::{PRIVACY_VERSION, TERMS_VERSION},
+};
 
 mod community;
 mod newcomers;
@@ -44,6 +48,14 @@ const WRITES: [(Method, &str); 22] = [
     (Method::DELETE, "/members/somebody"),
     (Method::DELETE, "/invites/{unknown}"),
 ];
+
+/// Lets everybody who has a profile agree to the current documents.
+pub async fn agree(database: &MySqlPool) {
+    for (document, version) in [("terms", TERMS_VERSION), ("privacy", PRIVACY_VERSION)] {
+        let consents = "INSERT INTO trip_user_consent (id, user_id, document, version) SELECT UUID(), user_id, ?, ? FROM trip_profile";
+        sqlx::query(consents).bind(document).bind(version).execute(database).await.unwrap();
+    }
+}
 
 /// Who sends a request. The names say what they are to the trip of the tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +130,7 @@ impl Site {
             client: reqwest::Client::new(),
         };
         site.run(PROFILES).await;
+        agree(&site.server.database).await;
         site
     }
 

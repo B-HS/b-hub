@@ -69,6 +69,13 @@ impl TripError {
         }
     }
 
+    pub fn consent_required() -> Self {
+        Self {
+            cause: AppError::Forbidden,
+            wording: Some(("CONSENT_REQUIRED", "error.forbidden")),
+        }
+    }
+
     /// Comes from a page that is not one of the site.
     pub fn foreign_origin() -> Self {
         Self {
@@ -240,6 +247,7 @@ mod tests {
             ),
             (TripError::too_many_uploads(), (429, "RATE_LIMITED", "error.uploadRateLimited")),
             (TripError::profile_required(), (403, "PROFILE_REQUIRED", "error.forbidden")),
+            (TripError::consent_required(), (403, "CONSENT_REQUIRED", "error.forbidden")),
             (
                 TripError::internal("error.slugGenerateFailed", "on purpose"),
                 (500, "INTERNAL_ERROR", "error.slugGenerateFailed"),

@@ -1,7 +1,7 @@
 use percent_encoding::utf8_percent_encode;
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{FromRow, MySqlConnection, query, query_as, query_scalar};
+use sqlx::{AssertSqlSafe, FromRow, MySqlConnection, query, query_as, query_scalar};
 use uuid::Uuid;
 
 use super::{
@@ -43,6 +43,14 @@ pub enum ReportStatus {
 
 enum_column!(ReportKind, ReportStatus);
 
+/// Which reports a list shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportState {
+    Open,
+    /// Somebody has decided about them already.
+    Handled,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewReport {
@@ -73,7 +81,7 @@ pub struct AppliedReport {
     post_id: Option<String>,
 }
 
-/// An open report as administrators see it.
+/// A report as administrators see it.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -87,6 +95,9 @@ pub struct Report {
     #[serde(flatten)]
     target: Target,
     created_at: Timestamp,
+    /// Missing while it is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handled_at: Option<Timestamp>,
 }
 
 /// What a report is about.
@@ -118,6 +129,7 @@ struct ReportRow {
     memo: Option<String>,
     status: ReportStatus,
     created_at: Timestamp,
+    handled_at: Option<Timestamp>,
     #[sqlx(flatten)]
     reporter: Author,
     comment_body: Option<String>,
@@ -203,7 +215,12 @@ impl ReportRow {
             return Target::hidden(TargetState::Missing);
         };
         if deleted_at.is_some() {
-            return Target::hidden(TargetState::Deleted);
+            // Whoever may undo a report has to know what comes back. What somebody else has deleted stays out of sight.
+            let is_hidden_by_this = self.status == ReportStatus::Hidden && deleted_at == self.handled_at;
+            return Target {
+                target_label: is_hidden_by_this.then_some(label),
+                ..Target::hidden(TargetState::Deleted)
+            };
         }
         let place = self.board_key.as_ref().zip(self.post_id.as_ref());
         let place = place.filter(|_| self.post_deleted_at.is_none());
@@ -223,6 +240,16 @@ impl From<ReportRow> for Report {
             status: row.status,
             reporter: row.reporter,
             created_at: row.created_at,
+            handled_at: row.handled_at,
+        }
+    }
+}
+
+impl ReportState {
+    fn condition(self) -> &'static str {
+        match self {
+            Self::Open => "report.status = 'open' ORDER BY report.created_at DESC, report.id",
+            Self::Handled => "report.status <> 'open' ORDER BY report.handled_at DESC, report.id",
         }
     }
 }
@@ -247,12 +274,15 @@ impl Trip {
         }
     }
 
-    /// Lists the open reports from the latest.
-    pub async fn open_reports(&self, page: u32) -> Result<Paged<Report>> {
-        let total = query_scalar!("SELECT COUNT(*) FROM trip_report WHERE status = 'open'");
+    /// Lists reports from the latest, or those that were handled from the one that was handled last.
+    pub async fn reports(&self, state: ReportState, page: u32) -> Result<Paged<Report>> {
+        let total = query_scalar!(
+            "SELECT COUNT(*) FROM trip_report WHERE (status = 'open') = ?",
+            state == ReportState::Open
+        );
         let place = Place::new(page, total.fetch_one(self.database()).await?);
-        let rows: Vec<ReportRow> = query_as(
-            "SELECT report.id, report.kind, report.target_id, report.reason, report.memo, report.status, report.created_at,
+        let sql = format!(
+            "SELECT report.id, report.kind, report.target_id, report.reason, report.memo, report.status, report.created_at, report.handled_at,
                     reporter.user_id AS author_id, reporter.name AS author_name, reporter.username AS author_username,
                     reporter.image AS author_image, comment.body AS comment_body, comment.deleted_at AS comment_deleted_at,
                     post.id AS post_id, post.title AS post_title, post.deleted_at AS post_deleted_at, board.`key` AS board_key,
@@ -262,12 +292,11 @@ impl Trip {
              LEFT JOIN trip_post AS post ON post.id = COALESCE(comment.post_id, report.target_id)
              LEFT JOIN trip_board AS board ON board.id = post.board_id
              LEFT JOIN trip_profile AS target ON report.kind = 'user' AND target.user_id = report.target_id
-             WHERE report.status = 'open' ORDER BY report.created_at DESC, report.id LIMIT ? OFFSET ?",
-        )
-        .bind(PAGE_SIZE)
-        .bind(place.offset())
-        .fetch_all(self.database())
-        .await?;
+             WHERE {} LIMIT ? OFFSET ?",
+            state.condition()
+        );
+        let rows = query_as(AssertSqlSafe(sql)).bind(PAGE_SIZE).bind(place.offset());
+        let rows: Vec<ReportRow> = rows.fetch_all(self.database()).await?;
         Ok(place.show(rows.into_iter().map(Report::from).collect()))
     }
 

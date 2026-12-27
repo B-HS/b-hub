@@ -21,9 +21,10 @@ pub struct Visitor {
     /// Whether they manage the application.
     pub is_admin: bool,
     has_profile: bool,
+    has_agreed: bool,
 }
 
-/// A visitor who has agreed to the terms, which is what it takes to store anything.
+/// A visitor who has agreed to the current terms, which is what it takes to store anything.
 pub struct TripUser {
     pub id: String,
     pub is_admin: bool,
@@ -39,14 +40,16 @@ pub struct FromOwnPage;
 
 impl Visitor {
     fn into_user(self) -> Result<TripUser, TripError> {
-        if self.has_profile {
-            Ok(TripUser {
-                id: self.id,
-                is_admin: self.is_admin,
-            })
-        } else {
-            Err(TripError::profile_required())
+        if !self.has_profile {
+            return Err(TripError::profile_required());
         }
+        if !self.has_agreed {
+            return Err(TripError::consent_required());
+        }
+        Ok(TripUser {
+            id: self.id,
+            is_admin: self.is_admin,
+        })
     }
 }
 
@@ -67,6 +70,7 @@ impl OptionalFromRequestParts<AppState> for Visitor {
             is_admin: visitor.can(Resource::Trip, Action::Write),
             id: visitor.user.id,
             has_profile: profile.is_some(),
+            has_agreed: profile.is_some_and(|profile| profile.has_agreed),
         }))
     }
 }

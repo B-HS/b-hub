@@ -11,8 +11,8 @@ use crate::{
     javascript::text::trim,
     response::Success,
     trip::{
-        Board, Comment, CommentId, DeletedComment, Fields, Home, Likes, ListedBoard, NewComment, NewPost, PAGE_SIZE, Paged, PostContent,
-        PostDetail, PostFilter, PostItem, PostPlace, Result, Sitemap, Trip,
+        Board, Comment, CommentId, CommentPlace, CommentText, Fields, Home, Likes, ListedBoard, NewComment, NewPost, PAGE_SIZE, Paged,
+        PostContent, PostDetail, PostFilter, PostItem, PostPlace, Result, Sitemap, Trip,
     },
 };
 
@@ -81,7 +81,7 @@ pub async fn update_post(State(trip): State<Trip>, user: TripUser, Ids(id): Ids<
 
 pub async fn delete_post(State(trip): State<Trip>, user: TripUser, Ids(id): Ids<String>) -> Answer<PostPlace> {
     let post = trip.authorize_post(&item_id(&id)?, &user.id, user.is_admin).await?;
-    trip.delete_post(&post).await?;
+    trip.delete_post(&post, &user.id).await?;
     Ok(Success(post))
 }
 
@@ -104,7 +104,12 @@ pub async fn create_comment(State(trip): State<Trip>, user: TripUser, Ids(id): I
     trip.create_comment(&id, &user.id, &new).await.map(Success)
 }
 
-pub async fn delete_comment(State(trip): State<Trip>, user: TripUser, Ids(id): Ids<String>) -> Answer<DeletedComment> {
+pub async fn update_comment(State(trip): State<Trip>, user: TripUser, Ids(id): Ids<String>, body: Body) -> Answer<CommentPlace> {
+    let (id, text): (_, CommentText) = (item_id(&id)?, body.read()?);
+    trip.update_comment(&id, &user.id, &text).await.map(Success)
+}
+
+pub async fn delete_comment(State(trip): State<Trip>, user: TripUser, Ids(id): Ids<String>) -> Answer<CommentPlace> {
     trip.delete_comment(&item_id(&id)?, &user.id, user.is_admin).await.map(Success)
 }
 
