@@ -377,7 +377,6 @@ mod tests {
         let overdue = json!([
             "drive/evict-r2",
             "drive/clean-uploads",
-            "api/archive-metrics",
             "api/purge-logs",
             "trender/collect",
             "auth/purge-expired"
@@ -396,7 +395,7 @@ mod tests {
         assert_eq!(find("auto-promote")["isOverdue"], false);
         assert_eq!(find("auto-promote")["lastRun"]["result"], json!({ "promoted": 0 }));
         assert_eq!(find("archive-metrics")["lastRun"]["errorCode"], "SERVICE_NOT_CONFIGURED");
-        assert_eq!(find("archive-metrics")["isOverdue"], true);
+        assert_eq!(find("archive-metrics")["isOverdue"], false);
         assert_eq!(find("purge-messages")["isOverdue"], false);
 
         server.settle().await;

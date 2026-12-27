@@ -18,7 +18,7 @@ use crate::{
     domain::Domain,
     error::{AppError, Result},
     extract::{Id, Permitted, PreviousScheduler, Reason, ValidJson, ValidQuery, bearer_token, header},
-    jobs::{DAILY, Job, to_result},
+    jobs::{Job, to_result},
     metrics::{Device, LogFilter, LogRecord, MetricsToken, NewMetricsToken, Point, Report, Scope, SeriesQuery, TokenSummary},
     response::{Page, Success},
     routes::jobs::run_for_previous_address,
@@ -38,7 +38,8 @@ pub const JOBS: [Job; 1] = [ARCHIVE];
 const ARCHIVE: Job = Job {
     domain: Domain::Api,
     name: "archive-metrics",
-    overdue_after: DAILY,
+    // Nothing starts it until the reports are in the same database as everything else.
+    overdue_after: None,
     run: |state| async move { to_result(configured_metrics(&state)?.archive().await?) }.boxed(),
     preview: |state| async move { to_result(configured_metrics(&state)?.preview_archive().await?) }.boxed(),
 };
