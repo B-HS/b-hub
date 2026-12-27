@@ -14,14 +14,14 @@ use crate::{
 
 const MAX_URL_LENGTH: usize = 768;
 const MAX_TITLE_LENGTH: usize = 512;
-const MAX_CONTENT_BYTES: usize = 1024 * 1024;
+pub const MAX_CONTENT_BYTES: usize = 1024 * 1024;
 /// An article dated further ahead was given the wrong time zone, and would lead every list until that time.
-const MAX_LEAD: TimeDelta = TimeDelta::minutes(10);
+pub const MAX_LEAD: TimeDelta = TimeDelta::minutes(10);
 
 /// What became of the items in a request.
 #[derive(Serialize)]
 pub struct Ingested {
-    inserted: u64,
+    pub inserted: u64,
     /// Items whose address was already stored.
     skipped: u64,
     pub rejected: Vec<Rejected>,

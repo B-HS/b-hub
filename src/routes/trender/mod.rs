@@ -10,11 +10,27 @@ use axum::{
     middleware::from_fn_with_state,
     routing::{get, post, put},
 };
+use chrono::TimeDelta;
+use futures_util::FutureExt;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use crate::AppState;
+use crate::{
+    AppState,
+    domain::Domain,
+    jobs::{Job, to_result},
+};
 
 const PRIVATE: HeaderValue = HeaderValue::from_static("private, no-store");
+
+/// Work that is started at certain times.
+pub const JOBS: [Job; 1] = [Job {
+    domain: Domain::Trender,
+    name: "collect",
+    // It runs every hour. Once it may fail.
+    overdue_after: Some(TimeDelta::hours(3)),
+    run: |state| async move { to_result(state.trender.collect().await?) }.boxed(),
+    preview: |state| async move { to_result(state.trender.preview_collection().await?) }.boxed(),
+}];
 
 pub fn router(state: AppState) -> Router<AppState> {
     let private = Router::new()

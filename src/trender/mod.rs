@@ -1,4 +1,5 @@
 mod article;
+mod collect;
 mod filter;
 mod ingest;
 mod legacy;
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{MySql, MySqlPool, Type, mysql::MySqlTypeInfo};
 use tokio::sync::Mutex;
 
-use crate::background::Background;
+use crate::{background::Background, outbound::Outbound};
 
 pub use article::{ArticleDetail, ArticlePage, Summary};
 pub use filter::{ArticleFilter, Paging};
@@ -26,12 +27,13 @@ pub use report::{ReportDetail, ReportFilter, ReportItem};
 pub use signature::SignedHeaders;
 pub use source::{SourceOption, SourceStatus};
 
-/// Stores the articles that a collector gathers from news sites and the blogs of companies.
+/// Stores the articles that come from news sites and the blogs of companies.
 #[derive(Clone)]
 pub struct Trender {
     database: MySqlPool,
     background: Background,
-    /// Shared with the collector. Nothing can be received without it.
+    outbound: Outbound,
+    /// Shared with whoever sends articles. Nothing can be received without it.
     webhook_secret: Option<Arc<str>>,
     /// Held while articles are stored. MySQL deadlocks when two transactions add the same ones, in whatever order. One
     /// that was started has to end before the next, even when the collector no longer waits for it.
@@ -39,7 +41,7 @@ pub struct Trender {
 }
 
 /// The language of an article or a report.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, sqlx::Encode, sqlx::Decode, strum::EnumString)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, sqlx::Encode, sqlx::Decode, strum::EnumString, strum::IntoStaticStr)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -80,10 +82,11 @@ macro_rules! stored_as_text {
 stored_as_text!(Lang, Vendor, ReportKind);
 
 impl Trender {
-    pub fn new(database: MySqlPool, background: Background, webhook_secret: Option<String>) -> Self {
+    pub fn new(database: MySqlPool, background: Background, outbound: Outbound, webhook_secret: Option<String>) -> Self {
         Self {
             database,
             background,
+            outbound,
             webhook_secret: webhook_secret.map(Arc::from),
             storing: Arc::default(),
         }

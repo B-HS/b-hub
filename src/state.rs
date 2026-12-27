@@ -258,7 +258,12 @@ impl AppState {
             calendar: Calendar::new(database.clone(), background.clone()),
             badges: Badges::new(background.clone(), outbound.clone(), config.font_directory),
             blog: Blog::new(database.clone(), background.clone(), storage.clone()),
-            trender: Trender::new(database.clone(), background.clone(), config.trender_webhook_secret),
+            trender: Trender::new(
+                database.clone(),
+                background.clone(),
+                outbound.clone(),
+                config.trender_webhook_secret,
+            ),
             drive,
             storage,
             database,

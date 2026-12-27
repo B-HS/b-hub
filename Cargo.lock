@@ -1640,6 +1640,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "data-url",
+ "encoding_rs",
  "flate2",
  "futures-util",
  "garde",

@@ -172,7 +172,7 @@ mod tests {
     use axum::extract::Query;
 
     use super::*;
-    use crate::{background::Background, testing::TestServer};
+    use crate::{background::Background, outbound::Outbound, testing::TestServer};
 
     fn filter(query: &str) -> ArticleFilter {
         let Query(filter) = Query::try_from_uri(&format!("/?{query}").parse().unwrap()).unwrap();
@@ -192,7 +192,7 @@ mod tests {
         .execute(&server.database)
         .await
         .unwrap();
-        let trender = Trender::new(server.database.clone(), Background::default(), None);
+        let trender = Trender::new(server.database.clone(), Background::default(), Outbound::new(None), None);
         for (now, expected) in [
             ("2026-07-01T14:59:59Z", [103, 102].as_slice()),
             ("2026-07-01T15:00:00Z", [104].as_slice()),

@@ -29,6 +29,7 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock", "s
 chrono-tz = "0.10.4"
 # Reads the pictures inside of an SVG the way the painter does.
 data-url = "0.3.2"
+encoding_rs = "0.8"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 garde = { version = "0.23.0", features = ["derive", "email"] }
