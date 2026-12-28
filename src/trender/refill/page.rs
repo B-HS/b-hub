@@ -54,7 +54,10 @@ pub fn nuxt_body(page: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::provider::{Body, PROVIDERS},
+        *,
+    };
 
     #[test]
     fn takes_the_element_with_the_most_text() {
@@ -89,8 +92,8 @@ mod tests {
 
     #[test]
     fn every_selector_is_valid() {
-        for provider in super::super::PROVIDERS {
-            if let super::super::Body::Within(selectors) = provider.body {
+        for provider in PROVIDERS {
+            if let Body::Within(selectors) = provider.body {
                 assert!(!selectors.is_empty(), "{}", provider.id);
                 assert_eq!(longest("<p></p>", selectors), None);
             }

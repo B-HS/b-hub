@@ -1,10 +1,10 @@
 mod article;
-mod collect;
 mod filter;
 mod ingest;
 mod legacy;
 mod link;
 mod mark;
+mod refill;
 mod report;
 mod signature;
 mod source;
@@ -18,11 +18,11 @@ use tokio::sync::Mutex;
 use crate::{background::Background, outbound::Outbound};
 
 pub use article::{ArticleDetail, ArticlePage, Summary};
-pub use collect::refill_articles;
 pub use filter::{ArticleFilter, Paging};
 pub use ingest::Ingested;
 pub use link::link_previous_users;
 pub use mark::{MarkFilter, Marks};
+pub use refill::refill_articles;
 use report::ReportKind;
 pub use report::{ReportDetail, ReportFilter, ReportItem};
 pub use signature::SignedHeaders;

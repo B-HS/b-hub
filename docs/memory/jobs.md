@@ -17,7 +17,6 @@ hub 가 스스로 돌지 않는 이유: 같은 이미지가 시험 서버와 운
 | 05:20 | `drive/clean-uploads` | 하루가 지나도 끝나지 않은 업로드를 지운다 | 500개 |
 | 05:25 | `iidx/purge-pictures` | 7일이 지났고 프로필과 글이 보여 주지 않는 그림을 저장소와 함께 지운다. 켜기 전에 미리 보기의 목록을 본다 | 100개 |
 | 05:30 | `auth/purge-expired` | 끝난 지 하루가 지난 세션과 로그인 시도를 지운다 | 표마다 50,000행 |
-| 매시 05분(20시는 35분) | `trender/collect` | 뉴스 사이트와 기업 블로그 20곳에서 새 글을 저장한다. 한 곳이 실패해도 성공이고, 모두 실패하면 실패다(`trender-operations.md` 5절) | 소스마다 15개 |
 | 15:00 | `rbms/refresh-tables` | 다른 사이트의 난이도표 둘을 받아 두고 그 코스와 단위를 맞춘다. 표 하나가 실패해도 성공이다(`rbms.md` 15절) | 표 2개 |
 | 05:40 | `api/review-jobs` | 제때 성공하지 못한 작업을 알리고, 90일이 지난 실행 기록을 지운다 | 10,000행 |
 | 켜지 않음 | `blog/purge-messages` | 지운 지 30일이 지난 메시지와 그림을 완전히 지운다 | **제한 없음** |
@@ -110,3 +109,28 @@ pub const JOBS: [Job; 1] = [Job {
 - 오래 걸리는 조회는 `state.app_databases.jobs` 를 쓴다. 접속이 3개, 조회 제한이 120초다. 접속 하나를 잡은 채 다른 접속을 기다리지 않는다. 도는 작업마다 순서를 지키는 접속 하나를 풀 밖에서 따로 쓴다.
 - 요청이 생기자마자 해야 하는 일은 cron 을 기다리지 않고 `Background` 로 바로 시작한다. cron 은 남은 것을 이어받는 데만 쓴다.
 - 매분 도는 작업도 20:00~20:30 은 비운다. `* 0-19,21-23 * * *` 와 `31-59 20 * * *` 두 줄로 적는다.
+
+## 6. 작업 빼기
+
+코드에서는 `JOBS` 의 항목과 `deploy/crontab` 의 줄을 함께 지운다. 배포는 서버의 crontab 을 고치지 않으므로 서버에서 따로 지운다. **서버의 crontab 을 먼저 고치고 바로 배포한다.**
+
+| 사이의 상태 | 일어나는 일 |
+| --- | --- |
+| crontab 만 고침 | 새로 부르지 않을 뿐이다. 기한을 넘긴 채 05:40 의 `api/review-jobs` 를 만나면 `JOB_OVERDUE` 를 알리므로 그 전에 배포한다 |
+| 배포만 함 | 옛 crontab 이 없어진 작업을 부른다. hub 는 404 로 답하고 아무 일도 하지 않지만, `log_events` 에 `NOT_FOUND` 경고가 남고 `run-job.sh` 의 기록이 실패로 끝난다. 그 기록을 보는 서버의 감시가 하루쯤 실패로 알린다 |
+
+서버에 둔 crontab 파일의 자리와 계정은 비공개 저장소에 있다. 아래는 `trender/collect` 를 뺄 때다.
+
+```bash
+file=<서버에 둔 crontab 파일>
+account=<정기 작업을 돌리는 계정>
+sudo crontab -u "$account" -l | diff - "$file"
+sudo cp "$file" /root/crontab.before-trender
+sudo sed -i '/run-job\.sh" trender\/collect /d' "$file"
+sudo diff /root/crontab.before-trender "$file"
+sudo crontab -u "$account" "$file"
+```
+
+- 첫 `diff` 는 아무것도 내지 않아야 한다. 다르면 파일이 지금 도는 것과 다르므로 멈추고 견준다. 둘째 `diff` 에는 지운 줄만 나와야 한다.
+- 되돌리기는 사본을 `$file` 로 복사하고 마지막 명령을 다시 실행하는 것이다.
+- 뺀 작업은 `GET /api/jobs` 와 늦은 작업의 알림에 나오지 않는다. `job_run` 의 기록은 90일 뒤에 지워진다.

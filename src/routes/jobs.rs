@@ -9,7 +9,7 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{blog, drive, iidx, lazy, logs, luck, metrics, rbms, trender, trip};
+use super::{blog, drive, iidx, lazy, logs, luck, metrics, rbms, trip};
 use crate::{
     AppState,
     access::{action, resource},
@@ -28,12 +28,11 @@ use crate::{
 const JOB_OVERDUE: &str = "JOB_OVERDUE";
 
 /// Every job. An application adds its own to the list in its module.
-const JOBS: [&[Job]; 11] = [
+const JOBS: [&[Job]; 10] = [
     &drive::JOBS,
     &metrics::JOBS,
     &logs::JOBS,
     &blog::JOBS,
-    &trender::JOBS,
     &OWN_JOBS,
     &luck::JOBS,
     &lazy::JOBS,
@@ -333,6 +332,7 @@ mod tests {
             ("/api/drive/lifecycle/auto-promote", CRON_SECRET, 404),
             ("/api/blog/lifecycle/purge-messages", CRON_SECRET, 404),
             ("/api/metrics/archive", CRON_SECRET, 404),
+            ("/api/jobs/trender/collect", CRON_SECRET, 404),
         ] {
             assert_eq!(ask(&server, path, secret).await.status, status, "{path} {secret}");
         }
@@ -357,7 +357,6 @@ mod tests {
             "drive/clean-uploads",
             "api/archive-metrics",
             "api/purge-logs",
-            "trender/collect",
             "auth/purge-expired"
         ]);
         assert_eq!(answer.body["data"]["result"], json!({ "runsDeleted": 0, "overdue": overdue }));
