@@ -431,22 +431,12 @@ WHERE n.id IS NULL;
 
 ## 5. 수집
 
-hub 의 정기 작업 `trender/collect` 가 한 시간마다 20곳을 읽어 저장한다(사용자 결정 2026-12-27). 코드는 `src/trender/collect` 에 있고, 대상과 본문을 찾는 방법은 `provider.rs` 의 표 하나다. 원본의 수집 코드와 같은 응답을 넣어 고른 글, 제목, 시각, 본문이 모두 같은 것을 확인했다(2026-12-27, 글 249개).
+hub 는 스스로 수집하지 않는다. 밖의 프로그램이 `/api/trender/ingest` 로 글을 보낸다(사용자 결정 2026-12-28). 2026-12-27 부터 하루 동안은 정기 작업 `trender/collect` 가 한 시간마다 20곳을 읽었다. 그 코드는 2026-12-28 에 지웠고 커밋 `2f7099c` 의 `src/trender/collect` 에 있다. 서버의 crontab 에서 그 작업의 줄을 지우는 방법은 `jobs.md` 6절에 있다.
 
-- 소스 넷을 함께 읽고, 저장하지 않은 글만 본문을 받는다. 발행한 지 14일이 넘은 글은 건너뛰고 한 번에 15개까지 저장한다. 나머지는 다음에 한다.
-- 본문을 받지 못하면 피드의 요약을 저장한다. 요약이 없으면 피드의 `content` 를 저장한다. GeekNews 의 피드에는 `content` 만 있다. 반대로 `hatena-it` 의 `content` 는 버튼 묶음이라 요약을 먼저 쓴다. 200 으로 답했어도 본문이 있어야 할 자리가 없으면 받지 못한 것이다. 사람인지 확인하는 화면이 그렇다.
-- 한 사이트에서 세 번 연달아 본문을 받지 못하면 그 회차에는 그 사이트에 더 묻지 않는다. 확인 화면을 우회하지 않는다(사용자 결정 2026-12-27).
-- 피드에 아직 있는 글 가운데 본문이 없거나 피드의 요약뿐인 것은 발행한 지 이틀까지 회차마다 최근 것부터 3개씩 다시 받는다. 사이트가 다시 본문을 주면 저절로 채워진다. 다시 받지 못해도 비어 있던 글에는 피드의 요약을 넣는다. 피드에서 빠진 글은 아래의 명령으로만 채운다.
-- 사이트가 본문을 주지 않을 때의 모습은 [그림](./images/2026-12-28-geeknews-refused.png)에 있다. 설명하려고 그린 것이고 화면 캡처가 아니다.
-- 10분 넘게 앞선 발행 시각은 틀린 것으로 보고 비운다. 원본은 그대로 저장해 그 글이 목록의 맨 위에 머물렀다.
-- 시간대가 없는 시각은 한국어는 서울, 일본어는 도쿄, 영어는 UTC 로 읽는다.
-- 글의 주소는 다른 사이트가 정하므로 이 서버의 내부 망으로 가는 주소와 리다이렉트는 읽지 않는다.
-- 결과는 `job_run.result` 의 `sources` 에 소스마다 있다. `failure` 가 있으면 읽지 못한 것이고, 그때는 `last_received_at` 도 바뀌지 않는다. `unread` 는 본문을 받지 못해 피드의 요약만 저장한 새 글의 수, `filled` 는 전에 저장한 글 가운데 이번에 본문을 채운 수다. `unread` 가 `inserted` 와 계속 같으면 그 사이트가 본문을 주지 않는 것이다.
-- 미리 보기(`--dry-run`)는 목록만 읽고 새 글의 수(`new`)를 알려 준다.
-
-수집 대상을 더하려면 `provider.rs` 의 표와 `trender_sources` 의 행을 함께 넣는다. 행이 없으면 `failure` 가 `notStored` 다.
-
-밖에서 보내는 주소(`/api/trender/ingest`)도 그대로 있다. 다른 프로그램이 글을 보낼 때만 쓰고, 아래는 그 방법이다.
+- 글이 들어오는 길은 [그림](./images/2026-12-28-trender-ingest-only.png)에 있다. 설명하려고 그린 것이고 화면 캡처가 아니다.
+- 글은 처음 저장한 그대로 남는다. 같은 주소의 글을 다시 보내도 `skipped` 로 세고 바꾸지 않으므로 처음부터 본문을 함께 보낸다.
+- 피드의 요약을 넣어 두고 나중에 전문으로 바꾸는 일도 저절로 되지 않는다. 아래 "본문이 빠진 기사 다시 받기" 의 명령으로만 채운다.
+- 보내는 것이 멈춰도 알림은 오지 않는다. 아래 "수집이 끊겼는지 보기" 로 확인한다.
 
 ### 밖의 프로그램을 등록하는 순서
 
@@ -512,6 +502,20 @@ INSERT INTO trender_sources (provider_key, value, vendor) VALUES ('sample-blog',
 
 ### 손으로 보내 보기
 
+API 토큰으로는 이렇게 보낸다. 토큰은 관리자가 `all:trender:write` 권한으로 발급한다. 첫 요청은 DB 를 바꾸지 않는다. 둘째 요청은 글을 저장하고, 저장한 글을 고치거나 지우는 API 는 없으므로 실제로 넣을 글로 한다.
+
+```bash
+read -rsp 'API 토큰: ' token
+hub=https://api.gumyo.net
+url='<글의 주소>'
+curl -sS "$hub/api/trender/ingest/check" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    --data-binary "{\"urls\":[\"$url\"]}"
+curl -sS "$hub/api/trender/ingest" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    --data-binary "{\"providerId\":\"geeknews\",\"items\":[{\"url\":\"$url\",\"titleOriginal\":\"<제목>\",\"lang\":\"ko\",\"publishedAt\":null,\"contentOriginal\":\"<p>본문</p>\"}]}"
+```
+
+처음 넣는 글이면 둘째 요청의 답은 `{"success":true,"data":{"inserted":1,"skipped":0,"rejected":[]}}` 다. 아래는 서명으로 보내는 방법이다.
+
 `/ingest/check` 는 DB 를 바꾸지 않으므로 서명과 주소를 확인하는 데 쓴다. `openssl` 에 비밀을 인자로 넘기므로 자기 컴퓨터에서만 실행한다.
 
 ```bash
@@ -541,7 +545,7 @@ curl -sS "$hub/api/trender/ingest/check" -H 'Content-Type: application/json' \
 
 ### 수집이 끊겼는지 보기
 
-`GET /api/trender/sources/status` 는 `admin` 과 `operator` 로 로그인해야 열린다. 소스마다 마지막 수신 시각을 오래된 것부터 준다. 한 시간마다 수집하므로 세 시간이 넘으면 의심한다. 피드를 읽지 못했거나 보낸 항목이 모두 거절된 소스도 시각이 멈춘다.
+`GET /api/trender/sources/status` 는 `admin` 과 `operator` 로 로그인해야 열린다. `all:trender:read` 권한이 있는 토큰으로도 읽는다. 소스마다 마지막 수신 시각을 오래된 것부터 준다. 보내는 간격의 세 배가 넘으면 의심한다. 보내지 않았거나 보낸 항목이 모두 거절된 소스는 시각이 멈춘다.
 
 거절한 항목은 `log_events` 에 `service` 가 `b-hub-trender`, `error_code` 가 `TRENDER_ITEMS_REJECTED` 인 경고로 남는다. 필드마다 거절한 개수만 있고 기사 내용은 없다.
 
@@ -549,14 +553,16 @@ curl -sS "$hub/api/trender/ingest/check" -H 'Content-Type: application/json' \
 
 ### 본문이 빠진 기사 다시 받기
 
-수집은 피드에 남아 있는 기사만 다시 받는다. 사이트가 본문을 주지 않던 동안의 기사가 피드에서 빠졌으면 본문이 없거나 피드의 요약뿐이다. 서버에서 이 명령으로 채운다. 서버를 멈추지 않는다.
+본문이 없거나 피드의 요약뿐인 채로 저장한 기사는 서버에서 이 명령으로 채운다. 서버를 멈추지 않는다. 사람이 부를 때만 돈다. 코드는 `src/trender/refill` 에 있고, 소스마다 본문을 찾는 방법은 `provider.rs` 의 표 하나다.
 
 ```bash
 docker exec hub /hub trender-refill geeknews --check
 docker exec hub /hub trender-refill geeknews
 ```
 
-본문이 없거나 400자보다 짧은 기사를 최근 것부터 하나씩 연다. 화면의 본문이 저장한 것보다 길 때만 바꾼다. 원래 짧은 글은 그대로 둔다. 1초에 하나씩 열고, 열 번 연달아 읽지 못하면 멈춘다. 사람인지 확인하는 화면도 읽지 못한 것으로 센다. 다시 실행하면 아직 짧은 기사부터 이어서 한다.
+본문이 없거나 400자보다 짧은 기사를 최근 것부터 하나씩 연다. 화면의 본문이 저장한 것보다 길 때만 바꾼다. 원래 짧은 글은 그대로 둔다. 1초에 하나씩 열고, 열 번 연달아 읽지 못하면 멈춘다. 사람인지 확인하는 화면도 읽지 못한 것으로 센다. 그 화면을 우회하지 않는다(사용자 결정 2026-12-27). 다시 실행하면 아직 짧은 기사부터 이어서 한다.
+
+본문을 피드로만 주던 8곳(`qiita-ai`, `qiita-llm`, `yozm`, `naver-d2`, `anthropic`, `simon-willison`, `raschka`, `marktechpost`)은 열 화면이 정해져 있지 않아 이 명령으로 채울 수 없다. 글의 주소는 다른 사이트가 정하므로 이 서버의 내부 망으로 가는 주소와 리다이렉트는 읽지 않는다.
 
 ## 6. 이전 사용자 연결
 

@@ -1,38 +1,33 @@
-//! Reads articles again whose text was missing when they were collected. The collector does so for a few that are still in the list of
-//! their source, and a command for all of them.
+//! Reads articles again whose text was missing when they were stored, for the command that fills them.
+
+mod fetch;
+mod page;
+mod provider;
 
 use std::{error::Error, io::Write, time::Duration};
 
-use chrono::TimeDelta;
-use sqlx::{MySqlPool, QueryBuilder};
+use sqlx::MySqlPool;
 use tokio::time::sleep;
 
-use super::{Body, Failure, Found, MAX_CONTENT_BYTES, PROVIDERS, Provider, Visit};
-use crate::{background::Background, outbound::Outbound, time::Timestamp, trender::Trender};
+use self::{
+    fetch::Failure,
+    provider::{PROVIDERS, Provider},
+};
+use super::{Trender, ingest::MAX_CONTENT_BYTES};
+use crate::{background::Background, outbound::Outbound};
 
-/// Whatever is shorter may be only what the feed says about an article.
+/// Whatever is shorter may be only the summary of an article.
 const MAX_SUMMARY_LENGTH: u32 = 400;
 /// The site has others to serve as well.
 const PAUSE: Duration = Duration::from_secs(1);
 /// After so many failures in a row, the site does not want to be asked anymore.
 const MAX_FAILURES: u32 = 10;
-/// How many pages the collector reads again at once.
-const MAX_AGAIN: usize = 3;
-/// Pages that had no text for so long will hardly get one.
-const MAX_AGAIN_AGE: TimeDelta = TimeDelta::days(2);
 const SHOWN_EVERY: usize = 50;
 
 struct Short {
     id: i64,
     url: String,
     length: i64,
-}
-
-/// A stored article of which there may be more than what the list of its source says.
-pub struct Incomplete<'a> {
-    id: i64,
-    stored: Option<String>,
-    listed: &'a Found,
 }
 
 /// What became of the articles that were read again.
@@ -49,7 +44,7 @@ struct Refilled {
 /// Fills the articles of a source that have no text, or not more than a summary. A check only counts them.
 pub async fn refill_articles(database: MySqlPool, provider_id: &str, is_check: bool, mut output: impl Write) -> Result<(), Box<dyn Error>> {
     let provider = PROVIDERS.iter().find(|provider| provider.id == provider_id);
-    let provider = provider.ok_or_else(|| format!("{provider_id} 라는 소스가 없습니다"))?;
+    let provider = provider.ok_or_else(|| format!("{provider_id} 는 본문을 다시 받을 수 있는 소스가 아닙니다"))?;
     let trender = Trender::new(database, Background::default(), Outbound::new(None), None);
     let refilled = trender.refill(provider, is_check, PAUSE, &mut output).await?;
     if is_check {
@@ -68,60 +63,6 @@ pub async fn refill_articles(database: MySqlPool, provider_id: &str, is_check: b
 }
 
 impl Trender {
-    /// The newest first.
-    pub(super) async fn incomplete<'a>(&self, provider: &Provider, found: &'a [Found]) -> sqlx::Result<Vec<Incomplete<'a>>> {
-        if found.is_empty() || matches!(provider.body, Body::Listed) {
-            return Ok(Vec::new());
-        }
-        let mut query = QueryBuilder::new("SELECT id, url, content_original FROM trender_articles WHERE (content_original IS NULL OR ");
-        query.push("CHAR_LENGTH(content_original) < ").push_bind(MAX_SUMMARY_LENGTH);
-        query.push(") AND url IN (");
-        let mut list = query.separated(", ");
-        for article in found {
-            list.push_bind(article.url.trim());
-        }
-        query.push(") ORDER BY id DESC");
-        let stored: Vec<(i64, String, Option<String>)> = query.build_query_as().fetch_all(&self.database).await?;
-        let incomplete = stored.into_iter().filter_map(|(id, url, stored)| {
-            let listed = found.iter().find(|article| article.url.trim() == url)?;
-            (stored.is_none() || stored.as_ref() == listed.description()).then_some(Incomplete { id, stored, listed })
-        });
-        Ok(incomplete.collect())
-    }
-
-    /// Reads a few articles again. The others get at least what the list says. Tells how many have more text than before.
-    pub(super) async fn complete(&self, visit: &mut Visit<'_>, articles: Vec<Incomplete<'_>>) -> sqlx::Result<usize> {
-        let oldest = Timestamp::now() - MAX_AGAIN_AGE;
-        let mut asked = 0;
-        let mut filled = 0;
-        for article in articles {
-            let is_recent = article.listed.published_at.is_some_and(|published_at| published_at >= oldest);
-            let read = if is_recent && asked < MAX_AGAIN {
-                asked += 1;
-                visit.content(article.listed).await.ok()
-            } else {
-                None
-            };
-            let length = article.stored.as_ref().map_or(0, |stored| stored.chars().count());
-            let is_longer = |content: &String| content.chars().count() > length && content.len() <= MAX_CONTENT_BYTES;
-            let content = read
-                .filter(is_longer)
-                .or_else(|| article.listed.description().cloned().filter(is_longer));
-            if let Some(content) = content {
-                self.fill(article.id, &content).await?;
-                filled += 1;
-            }
-        }
-        Ok(filled)
-    }
-
-    async fn fill(&self, id: i64, content: &str) -> sqlx::Result<()> {
-        sqlx::query!("UPDATE trender_articles SET content_original = ? WHERE id = ?", content, id)
-            .execute(&self.database)
-            .await?;
-        Ok(())
-    }
-
     async fn refill(
         &self,
         provider: &Provider,
@@ -175,11 +116,7 @@ impl Trender {
 
     /// Reads the page of an article and stores its text if there is more of it. Tells whether there was.
     async fn refill_one(&self, provider: &Provider, article: Short) -> sqlx::Result<Result<bool, Failure>> {
-        let found = Found {
-            url: article.url,
-            ..Found::default()
-        };
-        let content = match self.content(provider, &found).await {
+        let content = match self.content(provider, &article.url).await {
             Ok(content) => content,
             Err(failure) => return Ok(Err(failure)),
         };
@@ -187,31 +124,75 @@ impl Trender {
         if !is_longer(&content) || content.len() > MAX_CONTENT_BYTES {
             return Ok(Ok(false));
         }
-        self.fill(article.id, &content).await?;
+        sqlx::query!("UPDATE trender_articles SET content_original = ? WHERE id = ?", content, article.id)
+            .execute(&self.database)
+            .await?;
         Ok(Ok(true))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
+    use std::{collections::BTreeMap, net::Ipv4Addr, sync::Arc};
 
-    use super::{
-        super::tests::{Pages, SOURCES, page, start},
-        *,
+    use axum::{
+        Router,
+        extract::State,
+        http::{HeaderValue, StatusCode, Uri, header::LOCATION},
+        response::{Html, IntoResponse, Response},
     };
+    use tokio::net::TcpListener;
+
+    use super::{provider::Body, *};
+    use crate::testing::TestServer;
+
+    const SOURCE: Provider = Provider {
+        id: "news-test",
+        body: Body::Within(&["article"]),
+    };
+
+    type Pages = BTreeMap<String, (StatusCode, String)>;
+
+    /// Answers like the other sites would. Redirects have the address in their content.
+    async fn answer(State(pages): State<Arc<Pages>>, uri: Uri) -> Response {
+        let Some((status, content)) = pages.get(&uri.to_string()) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        if status.is_redirection() {
+            return (*status, [(LOCATION, HeaderValue::from_str(content).unwrap())]).into_response();
+        }
+        (*status, Html(content.clone())).into_response()
+    }
+
+    async fn start(name: &str, pages: Pages) -> TestServer {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new().fallback(answer).with_state(Arc::new(pages));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let server = TestServer::start_configured(name, |config| config.stand_in = Some(address.parse().unwrap())).await;
+        let added = sqlx::query("INSERT INTO trender_sources (provider_key, value) VALUES (?, 'https://news.test/feed')").bind(SOURCE.id);
+        added.execute(&server.database).await.unwrap();
+        server
+    }
+
+    fn page(address: &str, status: StatusCode, content: impl Into<String>) -> (String, (StatusCode, String)) {
+        (format!("/{address}"), (status, content.into()))
+    }
 
     #[tokio::test]
     async fn fills_only_what_is_too_short() {
         let long = "가".repeat(400);
-        let mut pages = Pages::from([
-            page("news.test/none", "<article><p>Whole</p></article>"),
-            page("news.test/summary", format!("<article><p>{long}</p></article>")),
-            page("news.test/short", "<article>Short</article>"),
-            page("news.test/long", "<article>Other</article>"),
-            page("news.test/refused", "<main>Are you a person?</main>"),
+        let pages = Pages::from([
+            page("news.test/none", StatusCode::OK, "<article><p>Whole</p></article>"),
+            page("news.test/summary", StatusCode::OK, format!("<article><p>{long}</p></article>")),
+            page("news.test/short", StatusCode::OK, "<article>Short</article>"),
+            page("news.test/long", StatusCode::OK, "<article>Other</article>"),
+            page("news.test/refused", StatusCode::OK, "<main>Are you a person?</main>"),
+            page("news.test/gone", StatusCode::GONE, ""),
+            page("news.test/moved", StatusCode::FOUND, "/moved/here"),
+            page("news.test/moved/here", StatusCode::OK, "<article>Moved</article>"),
+            page("news.test/inside", StatusCode::FOUND, "http://127.0.0.1/secret"),
         ]);
-        pages.insert("/news.test/gone".to_owned(), (StatusCode::GONE, "text/html", Vec::new()));
         let server = start("trender_refill", pages).await;
         let source_id: i64 = sqlx::query_scalar("SELECT id FROM trender_sources WHERE provider_key = 'news-test'")
             .fetch_one(&server.database)
@@ -223,6 +204,8 @@ mod tests {
             ("short", Some("Short")),
             ("gone", None),
             ("refused", None),
+            ("moved", None),
+            ("inside", None),
             ("long", Some(long.as_str())),
         ] {
             let added = "INSERT INTO trender_articles (source_id, url, lang, title_original, content_original, sort_at) VALUES (?, ?, 'ko', ?, ?, NOW(3))";
@@ -242,22 +225,17 @@ mod tests {
         };
         let before = stored().await;
         let trender = &server.state.trender;
-        let refill = async |is_check: bool| {
-            trender
-                .refill(&SOURCES[0], is_check, Duration::ZERO, &mut Vec::new())
-                .await
-                .unwrap()
-        };
+        let refill = async |is_check: bool| trender.refill(&SOURCE, is_check, Duration::ZERO, &mut Vec::new()).await.unwrap();
         let checked = refill(true).await;
-        assert_eq!((checked.found, checked.filled), (5, 0));
+        assert_eq!((checked.found, checked.filled), (7, 0));
         assert_eq!(stored().await, before);
 
         let refilled = refill(false).await;
         let expected = Refilled {
-            found: 5,
-            filled: 2,
+            found: 7,
+            filled: 3,
             unchanged: 1,
-            failed: 2,
+            failed: 3,
             has_given_up: false,
         };
         assert_eq!(refilled, expected);
@@ -267,6 +245,8 @@ mod tests {
             ("short", Some("Short".to_owned())),
             ("gone", None),
             ("refused", None),
+            ("moved", Some("Moved".to_owned())),
+            ("inside", None),
             ("long", Some(long)),
         ];
         assert_eq!(stored().await, expected.map(|(name, content)| (name.to_owned(), content)));
@@ -286,7 +266,7 @@ mod tests {
         .await
         .unwrap();
         let trender = &server.state.trender;
-        let refilled = trender.refill(&SOURCES[0], false, Duration::ZERO, &mut Vec::new()).await.unwrap();
+        let refilled = trender.refill(&SOURCE, false, Duration::ZERO, &mut Vec::new()).await.unwrap();
         assert_eq!((refilled.found, refilled.failed, refilled.has_given_up), (12, 10, true));
         server.stop().await;
     }
