@@ -8,7 +8,7 @@ use axum::{
     response::Response,
 };
 
-use crate::auth::Auth;
+use crate::{api_token::is_api_token, auth::Auth, extract::bearer_token};
 
 const PRIVATE: HeaderValue = HeaderValue::from_static("private, no-store");
 
@@ -21,7 +21,9 @@ fn is_administration(path: &str) -> bool {
 /// Keeps caches from storing what only one user may see, which includes the cookies of somebody who has just signed in.
 /// Answers that know better, such as pictures, say so themselves.
 pub async fn private_cache(State(auth): State<Auth>, OriginalUri(uri): OriginalUri, request: Request, next: Next) -> Response {
-    let is_private = is_administration(uri.path()) || auth.has_session_cookie(request.headers());
+    let headers = request.headers();
+    let is_personal = auth.has_session_cookie(headers) || bearer_token(headers).is_some_and(is_api_token);
+    let is_private = is_administration(uri.path()) || is_personal;
     let mut response = next.run(request).await;
     if is_private || response.headers().contains_key(SET_COOKIE) {
         response.headers_mut().entry(CACHE_CONTROL).or_insert(PRIVATE);

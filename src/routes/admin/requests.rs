@@ -7,7 +7,7 @@ use crate::{
     AppState,
     access::{Action, Resource, action, resource},
     error::{AppError, Result},
-    extract::{CurrentUser, Permitted, ValidQuery},
+    extract::{Permitted, Requester, ValidQuery},
     listing::{Listing, Order, Paging, Until, first_page},
     response::Page,
     time::Timestamp,
@@ -63,7 +63,7 @@ struct RequestQuery {
 
 async fn requests(
     _: Permitted<resource::Log, action::Read>,
-    user: CurrentUser,
+    user: Requester,
     State(database): State<MySqlPool>,
     ValidQuery(query): ValidQuery<RequestQuery>,
 ) -> Result<Page<RequestSummary>> {

@@ -1,4 +1,4 @@
-use std::marker::PhantomData;
+use std::{marker::PhantomData, sync::Arc};
 
 use axum::{
     extract::{FromRequestParts, OptionalFromRequestParts},
@@ -8,14 +8,24 @@ use axum::{
 use super::Actor;
 use crate::{
     AppState,
-    access::{self, Action, Resource, Stands},
+    access::{self, Action, Permission, Reach, Resource, Stands},
+    api_token::Program,
     auth::{SessionWithUser, User},
     error::{AppError, Result},
 };
 
-/// The signed-in user. Use `Option<CurrentUser>` where signing in is optional.
+/// Whoever a request is from: the signed-in user, or a program with a token of theirs. Use `Option<Requester>` where that is optional.
+/// Only this one knows what somebody may do, because programs may do less than their users.
 ///
-/// Middleware that has already resolved the user hands it on through the extensions of the request.
+/// Middleware that has already resolved it hands it on through the extensions of the request.
+#[derive(Clone)]
+pub struct Requester {
+    pub user: User,
+    /// What the token permits. Users who are signed in may do everything that their roles permit.
+    granted: Option<Arc<[Permission]>>,
+}
+
+/// The user of the [`Requester`], for what everybody may do with their own things.
 #[derive(Clone)]
 pub struct CurrentUser(pub User);
 
@@ -29,13 +39,48 @@ pub struct Permitted<R, A>(PhantomData<(R, A)>);
 #[derive(Clone, Copy)]
 pub struct WithoutRole;
 
-impl CurrentUser {
-    pub fn can(&self, resource: Resource, action: Action) -> bool {
-        access::allows(self.0.role.as_deref(), resource, action)
+impl From<Program> for Requester {
+    fn from(program: Program) -> Self {
+        Self {
+            user: program.user,
+            granted: Some(program.permissions.into()),
+        }
     }
 }
 
-impl OptionalFromRequestParts<AppState> for CurrentUser {
+impl Requester {
+    /// Whether the roles of the user permit something, and the token as well if a program asks.
+    pub fn can(&self, resource: Resource, action: Action) -> bool {
+        let is_asked_for = |permission: &Permission| {
+            *permission
+                == Permission {
+                    reach: Reach::All,
+                    resource,
+                    action,
+                }
+        };
+        access::allows(self.user.role.as_deref(), resource, action)
+            && self.granted.as_ref().is_none_or(|granted| granted.iter().any(is_asked_for))
+    }
+
+    /// Whether this is a program with a token.
+    pub fn is_program(&self) -> bool {
+        self.granted.is_some()
+    }
+
+    /// Refuses a program whose token lacks a permission, or whose user has lost the role for it.
+    pub fn require(&self, permission: Permission) -> Result<()> {
+        if self.granted.as_ref().is_some_and(|granted| !granted.contains(&permission)) {
+            Err(AppError::ApiTokenPermissionMissing(permission))
+        } else if permission.is_within(self.user.role.as_deref()) {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+}
+
+impl OptionalFromRequestParts<AppState> for Requester {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Option<Self>> {
@@ -49,7 +94,26 @@ impl OptionalFromRequestParts<AppState> for CurrentUser {
         if parts.extensions.get::<WithoutRole>().is_some() {
             user.role = None;
         }
-        Ok(Some(Self(user)))
+        Ok(Some(Self { user, granted: None }))
+    }
+}
+
+impl FromRequestParts<AppState> for Requester {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        <Self as OptionalFromRequestParts<AppState>>::from_request_parts(parts, state)
+            .await?
+            .ok_or(AppError::Unauthorized)
+    }
+}
+
+impl OptionalFromRequestParts<AppState> for CurrentUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Option<Self>> {
+        let requester = <Requester as OptionalFromRequestParts<AppState>>::from_request_parts(parts, state).await?;
+        Ok(requester.map(|requester| Self(requester.user)))
     }
 }
 
@@ -67,9 +131,8 @@ impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
-        <Self as OptionalFromRequestParts<AppState>>::from_request_parts(parts, state)
-            .await?
-            .ok_or(AppError::Unauthorized)
+        let requester = <Requester as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
+        Ok(Self(requester.user))
     }
 }
 
@@ -78,8 +141,8 @@ impl<R: Stands<Resource>, A: Stands<Action>> FromRequestParts<AppState> for Perm
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
         const { assert!(R::FOR.has(A::FOR), "nobody can do this to the resource") };
-        let user = <CurrentUser as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
-        if !user.can(R::FOR, A::FOR) {
+        let requester = <Requester as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
+        if !requester.can(R::FOR, A::FOR) {
             return Err(AppError::Forbidden);
         }
         Ok(Self(PhantomData))

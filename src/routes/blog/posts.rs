@@ -22,7 +22,7 @@ use crate::{
         PostFacets, PostFilter, PostItem, Publication, StoredDraft, UnpublishedPost, WrittenPost,
     },
     error::Result,
-    extract::{CurrentUser, ForwardedFor, Id, Permitted, ValidJson, ValidParts, ValidQuery},
+    extract::{ForwardedFor, Id, Permitted, Requester, ValidJson, ValidParts, ValidQuery},
     rate_limit::{RateLimits, client_key},
     response::{Page, Success},
 };
@@ -85,7 +85,7 @@ pub struct RelatedPosts {
     posts: Vec<PostItem>,
 }
 
-fn audience(user: Option<&CurrentUser>) -> Audience {
+fn audience(user: Option<&Requester>) -> Audience {
     if user.is_some_and(|user| user.can(Resource::Post, Action::Read)) {
         Audience::Admin
     } else {
@@ -96,7 +96,7 @@ fn audience(user: Option<&CurrentUser>) -> Audience {
 /// Searching reads every post, so visitors may only do it every now and then. Pages show a list together with its facets, so both
 /// have a quota of their own.
 pub async fn limit_searches(
-    user: Option<CurrentUser>,
+    user: Option<Requester>,
     State(limits): State<Arc<RateLimits>>,
     ValidQuery(filter): ValidQuery<PostFilter>,
     client: ForwardedFor,
@@ -118,7 +118,7 @@ pub async fn limit_searches(
 }
 
 pub async fn list(
-    user: Option<CurrentUser>,
+    user: Option<Requester>,
     State(blog): State<Blog>,
     ValidQuery(filter): ValidQuery<PostFilter>,
 ) -> Result<Page<FoundPost>> {
@@ -132,7 +132,7 @@ pub async fn list(
 }
 
 pub async fn facets(
-    user: Option<CurrentUser>,
+    user: Option<Requester>,
     State(blog): State<Blog>,
     ValidQuery(filter): ValidQuery<PostFilter>,
 ) -> Result<Success<PostFacets>> {
@@ -145,7 +145,7 @@ pub async fn feed(State(blog): State<Blog>, ValidQuery(query): ValidQuery<FeedQu
 }
 
 pub async fn show(
-    user: Option<CurrentUser>,
+    user: Option<Requester>,
     State(blog): State<Blog>,
     Id(id): Id,
     ValidQuery(query): ValidQuery<DetailQuery>,
@@ -154,7 +154,7 @@ pub async fn show(
 }
 
 pub async fn related(
-    user: Option<CurrentUser>,
+    user: Option<Requester>,
     State(blog): State<Blog>,
     Id(id): Id,
     ValidQuery(query): ValidQuery<RelatedQuery>,

@@ -453,6 +453,9 @@ describe('API 토큰 관리', () => {
                 userId: NORMAL,
                 userEmail: 'user@example.test',
                 name: null,
+                last4: null,
+                permissions: ['all:rbms:write'],
+                perMinute: 60,
                 expiresAt: null,
                 lastUsedAt: null,
                 createdAt: '2026-01-06T00:00:00.000Z',
@@ -462,6 +465,9 @@ describe('API 토큰 관리', () => {
                 userId: ADMIN,
                 userEmail: 'admin@example.test',
                 name: '관리자 토큰',
+                last4: null,
+                permissions: ['all:rbms:write'],
+                perMinute: null,
                 expiresAt: '2036-01-01T00:00:00.000Z',
                 lastUsedAt: '2026-01-07T00:00:00.000Z',
                 createdAt: '2026-01-06T00:00:00.000Z',
@@ -502,7 +508,17 @@ describe('내 API 토큰', () => {
     const remove = async (id: number | string, actor: Actor = 'user') => getHub().request(`/api/auth/token/${id}`, { method: 'DELETE', actor })
 
     test('목록에 만료가 있고, 만료가 없으면 null 이다', async () => {
-        expect(await listOwn()).toEqual([{ id: 2, name: null, createdAt: '2026-01-06T00:00:00.000Z', lastUsedAt: null, expiresAt: null }])
+        expect(await listOwn()).toEqual([
+            {
+                id: 2,
+                name: null,
+                last4: null,
+                permissions: ['all:rbms:write'],
+                createdAt: '2026-01-06T00:00:00.000Z',
+                lastUsedAt: null,
+                expiresAt: null,
+            },
+        ])
         expect((await listOwn('admin'))[0]?.expiresAt).toBe('2036-01-01T00:00:00.000Z')
     })
 
@@ -510,17 +526,19 @@ describe('내 API 토큰', () => {
         [{}, 90, null],
         [{ name: '하루', expiresInDays: 1 }, 1, '하루'],
         [{ name: '가'.repeat(100), expiresInDays: 365 }, 365, '가'.repeat(100)],
+        [{ permissions: ['own:drive:read', 'own:calendar:read'] }, 90, null],
     ])('발급한 것과 목록이 같고, 토큰은 해시로만 저장한다: %j', async (json, days, name) => {
         const response = await issue(json)
         expect(response.status).toBe(200)
         expect(response.headers.get('cache-control')).toBe('private, no-store')
         const { token, ...issued } = (response.json as { data: Issued }).data
-        expect(token).toMatch(/^[0-9a-f]{64}$/)
+        expect(token).toMatch(/^hub_[0-9a-f]{64}$/)
+        const secret = token.slice('hub_'.length)
         expect(issued.name).toBe(name)
         expect(Date.parse(issued.expiresAt) - Date.parse(issued.createdAt)).toBe(days * DAY_MS)
         expect((await listOwn()).at(-1)).toEqual({ ...issued, lastUsedAt: null })
         const rows: { token: string }[] = await getHub().sql`SELECT token FROM api_token WHERE id = ${issued.id}`
-        expect(rows).toEqual([{ token: new Bun.CryptoHasher('sha256').update(token).digest('hex') }])
+        expect(rows).toEqual([{ token: new Bun.CryptoHasher('sha256').update(secret).digest('hex') }])
     })
 
     test('만료와 이름의 범위를 벗어나면 거절한다', async () => {

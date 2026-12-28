@@ -173,7 +173,7 @@ async fn who<A: SiteApp>(SiteVisitor(visitor, _): SiteVisitor<A>) -> String {
 async fn manage(State(state): State<AppState>, headers: HeaderMap) -> Result<&'static str> {
     let token = bearer_token(&headers).ok_or(AppError::Unauthorized)?;
     let user = state.api_tokens.authenticate(token).await?.ok_or(AppError::Unauthorized)?;
-    if allows(user.role.as_deref(), Resource::Rbms, Action::Write) {
+    if allows(user.user.role.as_deref(), Resource::Rbms, Action::Write) {
         Ok("true")
     } else {
         Err(AppError::Forbidden)

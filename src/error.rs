@@ -19,7 +19,7 @@ use sqlx::error::DatabaseError;
 use strum::EnumProperty;
 
 pub use crate::database::error_number;
-use crate::{auth::AuthError, extract::Reason, storage::StorageError};
+use crate::{access::Permission, auth::AuthError, extract::Reason, storage::StorageError};
 
 /// The number of the error for transactions that the database undid because they were waiting for each other.
 const DEADLOCK: u16 = 1213;
@@ -68,6 +68,15 @@ pub enum AppError {
     #[error("발급할 수 있는 개수를 초과했습니다")]
     #[strum(props(status = 400))]
     CredentialLimitExceeded,
+    #[error("API 토큰이 유효하지 않거나 만료되었습니다")]
+    #[strum(props(status = 401))]
+    ApiTokenInvalid,
+    #[error("API 토큰에 {0} 권한이 없습니다")]
+    #[strum(props(status = 403))]
+    ApiTokenPermissionMissing(Permission),
+    #[error("API 토큰으로는 부를 수 없는 주소입니다")]
+    #[strum(props(status = 403))]
+    ApiTokenNotAccepted,
     #[error("마지막 관리자는 삭제할 수 없습니다")]
     #[strum(props(status = 409))]
     LastAdmin,

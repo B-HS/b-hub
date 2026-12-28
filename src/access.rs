@@ -1,4 +1,7 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fmt::{self, Display, Formatter},
+};
 
 use serde_json::{Map, Value};
 use strum::{EnumString, IntoEnumIterator};
@@ -56,7 +59,7 @@ named_by_types! {
         Drive,
         Spotify,
         Ai,
-        /// Whether articles still arrive. Reading them needs no permission.
+        /// Whether articles still arrive, and storing them. Reading them needs no permission.
         Trender,
         /// What administrators do in the applications of the same name.
         Trip,
@@ -80,6 +83,8 @@ named_by_types! {
         Ban,
         Impersonate,
         Revoke,
+        /// Sends mail. Only programs need it, because users may always send their own.
+        Send,
     }
 }
 
@@ -98,7 +103,8 @@ impl Resource {
                 Action::Impersonate,
             ],
             Self::Session => &[Action::List, Action::Revoke, Action::Delete],
-            Self::Dashboard | Self::Trender => &[Action::Read],
+            Self::Dashboard => &[Action::Read],
+            Self::Trender => &[Action::Read, Action::Write],
             _ => &[Action::Read, Action::Write, Action::Delete],
         }
     }
@@ -157,12 +163,65 @@ impl Role {
                         | Resource::Site
                         | Resource::Message
                 ),
-                Self::Operator => matches!(
-                    resource,
-                    Resource::Dashboard | Resource::Log | Resource::DeviceKey | Resource::Metrics | Resource::Weather | Resource::Trender
-                ),
+                Self::Operator => match resource {
+                    Resource::Dashboard | Resource::Log | Resource::DeviceKey | Resource::Metrics | Resource::Weather => true,
+                    Resource::Trender => matches!(action, Action::Read),
+                    _ => false,
+                },
                 Self::User => false,
             }
+    }
+}
+
+/// Whose things a permission of a program is about. Users need none for what is their own, but their programs do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
+pub enum Reach {
+    /// Only those of the user that the program acts for.
+    Own,
+    /// Those of everybody, which also takes a role that permits it.
+    All,
+}
+
+/// What a program may do for its user, written as in `own:calendar:read`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Permission {
+    pub reach: Reach,
+    pub resource: Resource,
+    pub action: Action,
+}
+
+impl Permission {
+    pub const fn own(resource: Resource, action: Action) -> Self {
+        Self {
+            reach: Reach::Own,
+            resource,
+            action,
+        }
+    }
+
+    pub const fn all(resource: Resource, action: Action) -> Self {
+        assert!(resource.has(action), "nobody can do this to the resource");
+        Self {
+            reach: Reach::All,
+            resource,
+            action,
+        }
+    }
+
+    /// Whether somebody with these roles may do this at all, and so may let a program do it.
+    pub fn is_within(self, roles: Option<&str>) -> bool {
+        match self.reach {
+            Reach::Own => true,
+            Reach::All => allows(roles, self.resource, self.action),
+        }
+    }
+}
+
+impl Display for Permission {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let (reach, resource, action): (&str, &str, &str) = (self.reach.into(), self.resource.into(), self.action.into());
+        write!(formatter, "{reach}:{resource}:{action}")
     }
 }
 
@@ -232,6 +291,8 @@ mod tests {
             ("operator", Resource::Mail, Action::Read, false),
             ("operator", Resource::Session, Action::List, false),
             ("operator", Resource::Trender, Action::Read, true),
+            ("operator", Resource::Trender, Action::Write, false),
+            ("admin", Resource::Trender, Action::Write, true),
             ("editor", Resource::Trender, Action::Read, false),
             ("editor,operator", Resource::Log, Action::Read, true),
             ("user", Resource::Post, Action::Read, false),
@@ -291,6 +352,7 @@ mod tests {
     fn has_no_actions_that_make_no_sense() {
         assert!(!allows(Some("admin"), Resource::Post, Action::Ban));
         assert!(!allows(Some("admin"), Resource::Dashboard, Action::Write));
-        assert!(!allows(Some("admin"), Resource::Trender, Action::Write));
+        assert!(!allows(Some("admin"), Resource::Trender, Action::Delete));
+        assert!(!allows(Some("admin"), Resource::Mail, Action::Send));
     }
 }

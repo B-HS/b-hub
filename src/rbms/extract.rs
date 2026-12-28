@@ -19,8 +19,9 @@ use super::{
 use crate::{
     AppState,
     access::{Action, Resource, allows},
+    api_grant,
     auth::User,
-    extract::{Actor, SiteAccount as SignedInAccount, ValidQuery, parse_json},
+    extract::{Actor, Requester, SiteAccount as SignedInAccount, ValidQuery, parse_json},
     site::Site,
     site_session::Visitor,
     time::Timestamp,
@@ -43,8 +44,8 @@ pub struct Player(pub Account);
 #[allow(dead_code, reason = "only some routes have to know who it is")]
 pub struct AdminSession(pub User);
 
-/// An administrator of the hub whose script sent a token of the hub. The tokens of the game never expire and lie in a file, so they
-/// do not count here.
+/// An administrator of the hub whose script sent a token of the hub that permits it. The tokens of the game never expire and lie in a
+/// file, so they do not count here.
 pub struct AdminToken(pub User);
 
 /// Somebody who is signed in to the pages through the hub, even without a game account. Their page may say which user of the hub it was
@@ -166,9 +167,12 @@ impl FromRequestParts<AppState> for AdminToken {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
         let token = bearer_token(&parts.headers).ok_or(Code::Unauthorized)?;
-        let user = state.api_tokens.authenticate(&token).await?.ok_or(Code::Unauthorized)?;
-        Actor::identify(&parts.extensions, &user);
-        require_admin(user).map(Self)
+        let program = state.api_tokens.authenticate(&token).await?.ok_or(Code::Unauthorized)?;
+        Actor::identify(&parts.extensions, &program.user);
+        // Administrators have no limit, and nobody else gets further than this.
+        let requester = Requester::from(program);
+        requester.require(api_grant::RBMS).map_err(|_| Code::Forbidden)?;
+        Ok(Self(requester.user))
     }
 }
 

@@ -16,7 +16,7 @@ use axum::{
 };
 use serde::Serialize;
 
-use crate::{AppState, extract::CurrentUser, rate_limit::RateLimits};
+use crate::{AppState, extract::Requester, rate_limit::RateLimits};
 
 const MAX_UPLOAD_BYTES: usize = 21 * 1024 * 1024;
 
@@ -31,7 +31,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
     let limited = |kind: &'static str| {
         from_fn_with_state(
             state.clone(),
-            move |user: CurrentUser, limits: State<Arc<RateLimits>>, request: Request, next: Next| limit(kind, user, limits, request, next),
+            move |user: Requester, limits: State<Arc<RateLimits>>, request: Request, next: Next| limit(kind, user, limits, request, next),
         )
     };
     let messages = Router::new()
@@ -73,8 +73,8 @@ pub fn router(state: &AppState) -> Router<AppState> {
 }
 
 /// Models cost money and their providers refuse whoever asks too often, so users may only do it every now and then.
-async fn limit(kind: &'static str, user: CurrentUser, State(limits): State<Arc<RateLimits>>, mut request: Request, next: Next) -> Response {
-    let usage = limits.ai.count(&format!("{}:{kind}", user.0.id));
+async fn limit(kind: &'static str, user: Requester, State(limits): State<Arc<RateLimits>>, mut request: Request, next: Next) -> Response {
+    let usage = limits.ai.count(&format!("{}:{kind}", user.user.id));
     request.extensions_mut().insert(user);
     usage.enforce(request, next).await
 }

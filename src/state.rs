@@ -6,6 +6,7 @@ use sqlx::MySqlPool;
 use crate::{
     Config, ConfigError, PublicUrl,
     ai::Ai,
+    api_limit::ApiLimits,
     api_token::ApiTokens,
     auth::{Auth, AuthConfig},
     background::Background,
@@ -87,6 +88,7 @@ pub struct AppState {
     pub kma: SharedKma,
     pub weather_keys: WeatherKeys,
     pub api_tokens: ApiTokens,
+    pub api_limits: ApiLimits,
     pub resumes: Resumes,
     pub storage: Storage,
     pub metrics: SharedMetrics,
@@ -222,6 +224,7 @@ impl AppState {
             kma: Arc::new(Kma::new(config.kma_api_key.unwrap_or_default(), outbound.clone())),
             weather_keys: WeatherKeys::new(database.clone(), background.clone()),
             api_tokens: ApiTokens::new(database.clone()),
+            api_limits: ApiLimits::new(database.clone()),
             resumes: Resumes::new(database.clone()),
             site_sessions: SiteSessions::new(database.clone(), auth.clone()),
             auth,

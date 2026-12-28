@@ -476,7 +476,7 @@ INSERT INTO trender_sources (provider_key, value, vendor) VALUES ('sample-blog',
 | `POST /api/trender/ingest` | `{ "providerId", "items" }` | 항목 50개, 본문 5MiB | `{ "inserted", "skipped", "rejected": [{ "index", "field" }] }` |
 | `POST /api/trender/ingest/check` | `{ "urls" }` | 주소 200개 | `{ "missing" }`. 아직 저장하지 않은 주소만 준다 |
 
-두 요청 모두 헤더 세 개로 서명한다.
+두 요청 모두 헤더 세 개로 서명한다. 서명 대신 `all:trender:write` 권한이 있는 관리자의 API 토큰을 보내도 된다(`docs/memory/api-tokens.md`).
 
 | 헤더 | 값 |
 | --- | --- |

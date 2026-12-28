@@ -41,6 +41,8 @@
 | `20261227111000_hub_mail_folder_count` | `mail_messages` 의 폴더 색인에 읽음 여부를 더한다. 폴더의 메일을 셀 때 본문이 든 행을 읽지 않는다 | 없음 |
 | `20261227124000_trip_post_rating` | 후기의 평점 `trip_post.rating` | 없음 |
 | `20261227124100_trip_post_deleted_by` | 글을 지운 사람 `trip_post.deleted_by`. 관리자가 지운 글을 찾아 되돌리는 데 쓴다 | 없음 |
+| `20261228050000_hub_api_token_permissions` | API 토큰의 권한 `api_token.permissions` 와 마지막 네 글자 `api_token.last4`. 전에 만든 토큰은 둘 다 NULL 이다 | 없음 |
+| `20261228050100_hub_api_limit` | API 토큰의 요청 한도 `api_limit`(사용자마다), `api_limit_default`(기본값) | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 
