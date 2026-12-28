@@ -31,7 +31,7 @@ const MOVED: [(&str, &str); 13] = [
     ("/admin/mail/sync-sessions", "/admin/mail/sync"),
     ("/manage/spotify/accounts", "/manage/connections/spotify"),
     ("/manage/ai/providers", "/manage/connections/ai"),
-    ("/manage/tokens", "/manage/keys?kind=api-token"),
+    ("/manage/tokens", "/manage/api-tokens"),
     ("/manage/weather/keys", "/manage/keys?kind=weather"),
     ("/manage/spotify/keys", "/manage/keys?kind=spotify"),
     ("/manage/spotify/widget-tokens", "/manage/keys?kind=widget"),
@@ -130,7 +130,7 @@ mod tests {
             ("/admin/blog/tools", 302, "/admin/blog/links"),
             ("/admin/blog/tools/7/edit", 302, "/admin/blog/links/7"),
             ("/manage/login?next=/manage/tokens", 302, "/manage/login"),
-            ("/manage/tokens", 302, "/manage/keys?kind=api-token"),
+            ("/manage/tokens", 302, "/manage/api-tokens"),
             ("/manage//evil.test", 302, "/manage//evil.test"),
         ] {
             let answer = ask(console, path).await;
