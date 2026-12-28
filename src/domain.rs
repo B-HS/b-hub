@@ -98,6 +98,7 @@ mod tests {
     /// What applications may use. Everything else in `lib.rs` belongs to one part of the hub, or to another application.
     const SHARED: &[&str] = &[
         "access",
+        "api_grant",
         "api_token",
         "auth",
         "background",

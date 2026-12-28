@@ -17,7 +17,7 @@ use crate::{
     access::{Action, Stands, action, resource},
     domain::Domain,
     error::{AppError, Result},
-    extract::{Id, Permitted, Reason, ValidJson, ValidQuery, bearer_token, header},
+    extract::{Id, Permitted, Reason, Requester, ValidJson, ValidQuery, bearer_token, header},
     jobs::{DAILY, Job, to_result},
     metrics::{Device, LogFilter, LogRecord, MetricsToken, NewMetricsToken, Point, Report, Scope, SeriesQuery, TokenSummary},
     response::{Page, Success},
@@ -89,7 +89,10 @@ impl<A: Stands<Action>> FromRequestParts<AppState> for Operator<A> {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
         let metrics = state.metrics.clone();
-        if let Some(token) = provided_token(&parts.headers) {
+        if parts.extensions.get::<Requester>().is_some() {
+            // The token was one of the API, which has been read already.
+            Permitted::<resource::Metrics, A>::from_request_parts(parts, state).await?;
+        } else if let Some(token) = provided_token(&parts.headers) {
             if metrics.authenticate(token).await?.scope != Scope::Admin {
                 return Err(AppError::MetricsTokenForbidden);
             }

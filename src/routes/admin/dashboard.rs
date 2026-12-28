@@ -8,7 +8,7 @@ use crate::{
     AppState,
     access::{Resource, action, resource},
     error::Result,
-    extract::{CurrentUser, Permitted},
+    extract::{Permitted, Requester},
     logs::{HourlyRequests, Logs},
     response::Success,
 };
@@ -120,7 +120,7 @@ struct Dashboard {
 
 async fn dashboard(
     _: Permitted<resource::Dashboard, action::Read>,
-    user: CurrentUser,
+    user: Requester,
     State(database): State<MySqlPool>,
     State(logs): State<Logs>,
 ) -> Result<Success<Dashboard>> {
@@ -151,7 +151,7 @@ async fn only_if<T>(is_permitted: bool, query: impl Future<Output = sqlx::Result
 }
 
 /// Counts what the user may look at.
-async fn count(database: &MySqlPool, user: &CurrentUser, counted: &[Counted]) -> sqlx::Result<Vec<Task>> {
+async fn count(database: &MySqlPool, user: &Requester, counted: &[Counted]) -> sqlx::Result<Vec<Task>> {
     let permitted = counted
         .iter()
         .filter(|Counted { resource, .. }| user.can(*resource, resource.viewing()));

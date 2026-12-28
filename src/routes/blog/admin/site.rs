@@ -5,7 +5,7 @@ use crate::{
     access::{Action, Resource, action, resource},
     blog::{Blog, EditableSettings, SiteLinkReplacement, SiteLinks, SiteProfileReplacement, SiteSettings},
     error::Result,
-    extract::{CurrentUser, Permitted, ValidJson, ValidParts},
+    extract::{Permitted, Requester, ValidJson, ValidParts},
     response::Success,
 };
 
@@ -21,7 +21,7 @@ async fn site_links(_: Permitted<resource::Site, action::Read>, State(blog): Sta
 
 async fn replace_site_links(
     _: Permitted<resource::Site, action::Write>,
-    user: CurrentUser,
+    user: Requester,
     State(blog): State<Blog>,
     ValidJson(replacement): ValidJson<SiteLinkReplacement>,
 ) -> Result<Success<SiteLinks>> {
@@ -35,7 +35,7 @@ async fn site_settings(_: Permitted<resource::Site, action::Read>, State(blog): 
 
 async fn replace_site_settings(
     _: Permitted<resource::Site, action::Write>,
-    user: CurrentUser,
+    user: Requester,
     State(blog): State<Blog>,
     ValidParts(profile, links): ValidParts<SiteProfileReplacement, SiteLinkReplacement>,
 ) -> Result<Success<SiteSettings>> {

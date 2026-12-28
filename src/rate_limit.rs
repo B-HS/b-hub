@@ -17,11 +17,12 @@ use axum::{
 use chrono::TimeDelta;
 use moka::sync::Cache;
 
-use crate::{error::AppError, time::Timestamp};
+use crate::{api_limit::DEFAULT_PER_MINUTE, error::AppError, time::Timestamp};
 
 const MAX_TRACKED_CLIENTS: u64 = 100_000;
 const MINUTE: Duration = Duration::from_mins(1);
 const DAY: Duration = Duration::from_hours(24);
+const LIMIT_HEADER: &str = "x-ratelimit-limit";
 const MILLIS_PER_SECOND: i64 = 1000;
 /// The part of an IPv6 address that names the network.
 const IPV6_NETWORK: u128 = u128::MAX << 64;
@@ -41,6 +42,8 @@ pub struct RateLimits {
     pub luck: RateLimiter,
     pub comments_per_minute: RateLimiter,
     pub comments_per_day: RateLimiter,
+    /// For the programs of each user, whose limits differ.
+    pub programs: RateLimiter,
 }
 
 impl Default for RateLimits {
@@ -56,6 +59,7 @@ impl Default for RateLimits {
             luck: RateLimiter::new(120, MINUTE),
             comments_per_minute: RateLimiter::new(5, MINUTE),
             comments_per_day: RateLimiter::new(50, DAY),
+            programs: RateLimiter::new(DEFAULT_PER_MINUTE, MINUTE),
         }
     }
 }
@@ -99,6 +103,11 @@ impl RateLimiter {
     }
 
     pub fn count(&self, client: &str) -> Usage {
+        self.count_up_to(client, self.limit)
+    }
+
+    /// Counts a request of a client that has a limit of its own.
+    pub fn count_up_to(&self, client: &str, limit: u32) -> Usage {
         let window = self.windows.get_with_by_ref(client, || {
             Arc::new(Window {
                 requests: AtomicU32::new(0),
@@ -106,7 +115,7 @@ impl RateLimiter {
             })
         });
         Usage {
-            limit: self.limit,
+            limit,
             requests: window.requests.fetch_add(1, Ordering::Relaxed) + 1,
             resets_at: window.resets_at,
         }
@@ -152,7 +161,16 @@ impl Usage {
         remaining.saturating_add(MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND
     }
 
-    fn refusal(self, now: Timestamp) -> Response {
+    /// Tells how much is left, unless the answer already tells it about a quota that is closer to the request.
+    pub fn describe(self, response: Response) -> Response {
+        if response.headers().contains_key(LIMIT_HEADER) {
+            response
+        } else {
+            (self, response).into_response()
+        }
+    }
+
+    pub fn refusal(self, now: Timestamp) -> Response {
         let retry_after = [(RETRY_AFTER, HeaderValue::from(self.seconds_left(now)))];
         (self, retry_after, AppError::RateLimitExceeded).into_response()
     }
@@ -163,7 +181,7 @@ impl IntoResponseParts for Usage {
 
     fn into_response_parts(self, mut parts: ResponseParts) -> Result<ResponseParts, Infallible> {
         let headers = [
-            ("x-ratelimit-limit", i64::from(self.limit)),
+            (LIMIT_HEADER, i64::from(self.limit)),
             ("x-ratelimit-remaining", i64::from(self.limit.saturating_sub(self.requests))),
             ("x-ratelimit-reset", self.resets_at.millis()),
         ];
@@ -187,6 +205,15 @@ mod tests {
         assert!(!limiter.count("a").is_exceeded());
         assert!(limiter.count("a").is_exceeded());
         assert!(!limiter.count("b").is_exceeded());
+    }
+
+    #[test]
+    fn a_changed_limit_counts_what_was_sent_before() {
+        let limiter = RateLimiter::new(2, MINUTE);
+        assert!(!limiter.count_up_to("a", 3).is_exceeded());
+        assert!(!limiter.count_up_to("a", 3).is_exceeded());
+        assert!(limiter.count_up_to("a", 2).is_exceeded());
+        assert!(!limiter.count_up_to("a", 4).is_exceeded());
     }
 
     #[test]

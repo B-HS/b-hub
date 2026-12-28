@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 
 use crate::{
     AppState,
+    access::{Action, Resource},
     error::{AppError, Result},
-    extract::{header, parse_json, read_body},
+    extract::{Requester, header, parse_json, read_body},
     logs::{Logs, NewLogEvent, Severity},
     response::Success,
     time::Timestamp,
@@ -25,7 +26,8 @@ const SIGNATURE: &str = "x-trender-signature";
 const MAX_ITEMS: usize = 50;
 const MAX_URLS: usize = 200;
 
-/// The body of a request from the collector. It is not read unless the signature in the headers is valid.
+/// The body of a request from the collector, or from a program that may store articles. It is not read unless the signature in the headers
+/// is valid or the token of the program permits it.
 pub struct Signed(Bytes);
 
 fn signed_headers(headers: &HeaderMap) -> SignedHeaders<'_> {
@@ -41,6 +43,11 @@ impl FromRequest<AppState> for Signed {
     type Rejection = AppError;
 
     async fn from_request(request: Request, state: &AppState) -> Result<Self> {
+        // Those who are signed in cannot store articles, whatever their roles are. Only programs are known here already.
+        let requester = request.extensions().get::<Requester>();
+        if requester.is_some_and(|requester| requester.is_program() && requester.can(Resource::Trender, Action::Write)) {
+            return read_body(request, state).await.map(Self);
+        }
         let content_hash = state.trender.verify_sender(&signed_headers(request.headers()), Timestamp::now())?;
         let body = read_body(request, state).await?;
         content_hash.check(&body)?;

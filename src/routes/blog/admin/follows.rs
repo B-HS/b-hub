@@ -7,7 +7,7 @@ use crate::{
     AppState,
     access::{Action, Resource, action, resource},
     error::Result,
-    extract::{CurrentUser, Permitted, ValidQuery},
+    extract::{Permitted, Requester, ValidQuery},
     listing::{MAX_LIMIT, Paging, default_limit, first_page},
     response::Page,
     time::Timestamp,
@@ -44,7 +44,7 @@ struct Follow {
 /// Lists who follows whom. The addresses of both are only for those who may look at users.
 async fn follows(
     _: Permitted<resource::Message, action::Read>,
-    user: CurrentUser,
+    user: Requester,
     State(database): State<MySqlPool>,
     ValidQuery(FollowQuery { user_id, page, limit }): ValidQuery<FollowQuery>,
 ) -> Result<Page<Follow>> {

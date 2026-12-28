@@ -9,7 +9,7 @@ use crate::{
     AppState,
     access::{Action, Resource, action, resource},
     error::{Result, is_duplicate},
-    extract::{CurrentUser, Permitted, ValidJson},
+    extract::{Permitted, Requester, ValidJson},
     response::Success,
 };
 
@@ -44,7 +44,7 @@ pub struct NewTag {
 }
 
 /// Lists tags with their number of public posts. Tags without one are visible to administrators only.
-pub async fn list(user: Option<CurrentUser>, State(database): State<MySqlPool>) -> Result<Success<TagList>> {
+pub async fn list(user: Option<Requester>, State(database): State<MySqlPool>) -> Result<Success<TagList>> {
     let includes_unused = user.is_some_and(|user| user.can(Resource::Taxonomy, Action::Read));
     let mut tags = sqlx::query_as!(
         TagListItem,

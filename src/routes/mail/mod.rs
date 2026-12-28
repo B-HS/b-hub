@@ -18,7 +18,7 @@ use serde::Serialize;
 
 use crate::{
     AppState,
-    extract::CurrentUser,
+    extract::Requester,
     mail::{MAX_FILE_BYTES, Outcome},
     rate_limit::{RateLimiter, RateLimits, Usage},
 };
@@ -54,8 +54,8 @@ pub fn router(state: &AppState) -> Router<AppState> {
     let limited_by = |limiter: fn(&RateLimits) -> &RateLimiter, kind: &'static str| {
         from_fn_with_state(
             state.clone(),
-            move |user: CurrentUser, State(limits): State<Arc<RateLimits>>, request: Request, next: Next| {
-                let usage = limiter(&limits).count(&format!("{}:{kind}", user.0.id));
+            move |user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next| {
+                let usage = limiter(&limits).count(&format!("{}:{kind}", user.user.id));
                 limit(usage, user, request, next)
             },
         )
@@ -128,7 +128,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
 }
 
 /// Mail servers block those who ask too often, so users may only do so now and then.
-async fn limit(usage: Usage, user: CurrentUser, mut request: Request, next: Next) -> Response {
+async fn limit(usage: Usage, user: Requester, mut request: Request, next: Next) -> Response {
     request.extensions_mut().insert(user);
     usage.enforce(request, next).await
 }

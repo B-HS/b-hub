@@ -15,7 +15,7 @@ use crate::{
     AppState,
     access::{self, Action, Resource},
     error::{AppError, Result},
-    extract::{CurrentUser, Id, ValidJson, ValidQuery},
+    extract::{Id, Requester, ValidJson, ValidQuery},
     rate_limit::RateLimits,
     response::Success,
     time::Timestamp,
@@ -113,9 +113,9 @@ pub struct RemovedComment {
 }
 
 /// Limits how fast users may write. Moderators are trusted.
-pub async fn limit_writes(user: CurrentUser, State(limits): State<Arc<RateLimits>>, mut request: Request, next: Next) -> Response {
+pub async fn limit_writes(user: Requester, State(limits): State<Arc<RateLimits>>, mut request: Request, next: Next) -> Response {
     let is_moderator = user.can(Resource::Comment, Action::Write);
-    let client = user.0.id.clone();
+    let client = user.user.id.clone();
     request.extensions_mut().insert(user);
     if is_moderator {
         return next.run(request).await;
@@ -153,7 +153,7 @@ async fn read_comments(
     database: &MySqlPool,
     post_id: i32,
     comment_id: Option<i32>,
-    reader: Option<&CurrentUser>,
+    reader: Option<&Requester>,
 ) -> sqlx::Result<Vec<Comment>> {
     let rows = sqlx::query!(
         r#"
@@ -174,7 +174,7 @@ async fn read_comments(
     let is_moderator = reader.is_some_and(|reader| reader.can(Resource::Comment, Action::Read));
     let comments = rows.into_iter().map(|row| {
         let is_hide = row.is_secret || row.is_moderated;
-        let is_own = reader.is_some_and(|reader| reader.0.id == row.user_id);
+        let is_own = reader.is_some_and(|reader| reader.user.id == row.user_id);
         let sees_everything = is_moderator || is_own;
         let is_masked = is_hide && !sees_everything;
         Comment {
@@ -197,13 +197,13 @@ async fn read_comments(
 }
 
 /// Loads a comment that the reader has just written.
-async fn read_comment(database: &MySqlPool, post_id: i32, comment_id: i32, reader: &CurrentUser) -> Result<Comment> {
+async fn read_comment(database: &MySqlPool, post_id: i32, comment_id: i32, reader: &Requester) -> Result<Comment> {
     let comments = read_comments(database, post_id, Some(comment_id), Some(reader)).await?;
     comments.into_iter().next().ok_or(AppError::BlogCommentNotFound)
 }
 
 pub async fn list(
-    user: Option<CurrentUser>,
+    user: Option<Requester>,
     State(database): State<MySqlPool>,
     ValidQuery(CommentQuery { post_id }): ValidQuery<CommentQuery>,
 ) -> Result<Success<CommentList>> {
@@ -221,7 +221,7 @@ pub async fn list(
 }
 
 pub async fn create(
-    user: CurrentUser,
+    user: Requester,
     State(database): State<MySqlPool>,
     ValidJson(new): ValidJson<NewComment>,
 ) -> Result<Success<CreatedComment>> {
@@ -235,7 +235,7 @@ pub async fn create(
     let inserted = sqlx::query!(
         "INSERT INTO comments (postId, userId, comment, isHide, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
         new.post_id,
-        user.0.id,
+        user.user.id,
         new.comment,
         new.is_hide,
         now,
@@ -256,7 +256,7 @@ pub async fn create(
 }
 
 /// Finds the post of a comment that the user wrote. Comments on posts that are not public cannot be changed.
-async fn own_comment(database: &MySqlPool, id: i32, user: &CurrentUser) -> Result<i32> {
+async fn own_comment(database: &MySqlPool, id: i32, user: &Requester) -> Result<i32> {
     sqlx::query_scalar!(
         "
         SELECT comments.postId
@@ -266,7 +266,7 @@ async fn own_comment(database: &MySqlPool, id: i32, user: &CurrentUser) -> Resul
           AND (? OR (posts.isPublished AND NOT posts.isHide AND posts.published_at <= ?))
         ",
         id,
-        user.0.id,
+        user.user.id,
         user.can(Resource::Post, Action::Read),
         Timestamp::now()
     )
@@ -280,7 +280,7 @@ async fn own_comment(database: &MySqlPool, id: i32, user: &CurrentUser) -> Resul
 /// The form of the blog starts with `isHide` as the list has it and sends it back with the text. While a moderator hides the comment
 /// that is always true, so together with a text it says nothing about what the author wants and the setting stays as it was.
 pub async fn update(
-    user: CurrentUser,
+    user: Requester,
     State(database): State<MySqlPool>,
     Id(id): Id,
     ValidJson(changes): ValidJson<CommentChanges>,
@@ -313,7 +313,7 @@ pub async fn update(
     }))
 }
 
-pub async fn remove(user: CurrentUser, State(database): State<MySqlPool>, Id(id): Id) -> Result<Success<RemovedComment>> {
+pub async fn remove(user: Requester, State(database): State<MySqlPool>, Id(id): Id) -> Result<Success<RemovedComment>> {
     let post_id = own_comment(&database, id, &user).await?;
     sqlx::query!("DELETE FROM comments WHERE commentId = ?", id)
         .execute(&database)

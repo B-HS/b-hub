@@ -18,7 +18,7 @@ use crate::{
     access::{Action, Resource},
     domain::Domain,
     error::Result,
-    extract::CurrentUser,
+    extract::Requester,
     time::Timestamp,
     unapplied_migrations,
 };
@@ -86,7 +86,7 @@ impl Connections {
 }
 
 /// Whether the server can do its work, which it cannot without its database.
-pub async fn readiness(user: Result<Option<CurrentUser>>, State(state): State<AppState>) -> Response {
+pub async fn readiness(user: Result<Option<Requester>>, State(state): State<AppState>) -> Response {
     let started_at = Instant::now();
     let missing = match timeout(DATABASE_TIMEOUT, unapplied_migrations(&state.database)).await {
         Ok(Ok(missing)) => Some(missing),

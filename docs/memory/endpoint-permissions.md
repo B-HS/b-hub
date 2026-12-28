@@ -1,9 +1,10 @@
 # 엔드포인트별 접근 권한
 
-`tools/compare` 에서 `bun run src/permissions.ts --write-docs` 로 만들었다. 원본이 있어야 돌아가므로 지금은 주소가 바뀌면 손으로 고친다. 새 주소는 `bun run api` 의 목록(`src/endpoints`)에 있다. 역할 정의는 `src/access.rs` 에 있다.
+`tools/compare` 에서 `bun run src/permissions.ts --write-docs` 로 만들었다. 원본이 있어야 돌아가므로 지금은 주소가 바뀌면 손으로 고친다. 새 주소는 `bun run api` 의 목록(`src/endpoints`)에 있다. 역할 정의는 `src/access.rs` 에 있다. API 토큰으로 부를 수 있는 주소는 `docs/memory/api-tokens.md` 에 있다.
 
 | 엔드포인트 | 누가 쓸 수 있나 |
 | --- | --- |
+| `DELETE /api/admin/api-limits/users/:id` | admin |
 | `DELETE /api/admin/api-tokens/:id` | admin |
 | `DELETE /api/admin/sessions/:id` | admin |
 | `DELETE /api/ai/admin/providers/:id` | admin |
@@ -73,6 +74,7 @@
 | `DELETE /caldav/:token/default/:uid` | 공개 |
 | `GET /.well-known/caldav` | 키·토큰 |
 | `GET /.well-known/caldav/` | 키·토큰 |
+| `GET /api/admin/api-limits` | admin |
 | `GET /api/admin/api-tokens` | admin |
 | `GET /api/admin/dashboard` | admin, editor, operator |
 | `GET /api/admin/requests` | admin, operator |
@@ -96,6 +98,7 @@
 | `GET /api/auth/list-sessions` | 로그인 |
 | `GET /api/auth/ok` | 공개 |
 | `GET /api/auth/sso/:site` | 공개 |
+| `GET /api/auth/token/permissions` | 로그인 |
 | `GET /api/auth/token` | 로그인 |
 | `GET /api/badge/fonts` | 공개 |
 | `GET /api/badge/image` | 공개 |
@@ -571,6 +574,8 @@
 | `PROPPATCH /caldav/:token` | 공개 |
 | `PROPPATCH /caldav/:token/` | 공개 |
 | `PROPPATCH /caldav/:token/*` | 공개 |
+| `PUT /api/admin/api-limits/default` | admin |
+| `PUT /api/admin/api-limits/users/:id` | admin |
 | `PUT /api/blog/admin/site-links` | admin, editor |
 | `PUT /api/blog/admin/site-settings` | admin, editor |
 | `PUT /api/blog/posts/:id` | admin, editor |

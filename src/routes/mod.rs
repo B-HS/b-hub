@@ -46,7 +46,10 @@ use crate::{
     AppState, auth,
     domain::Domain,
     error::AppError,
-    middleware::{App, catch_panics, cors, hold_body, isolate, log_capture, origin_guard, private_cache, request_log, security_headers},
+    middleware::{
+        App, admit_programs, catch_panics, cors, hold_body, isolate, log_capture, origin_guard, private_cache, request_log,
+        security_headers,
+    },
 };
 
 use caldav::discovery as caldav_discovery;
@@ -76,6 +79,7 @@ pub fn router(state: AppState) -> Router {
             "/auth/token",
             get(api_tokens::list).post(api_tokens::create).delete(api_tokens::revoke),
         )
+        .route("/auth/token/permissions", get(api_tokens::permissions))
         .route("/auth/token/{id}", delete(api_tokens::delete))
         .nest("/admin", admin::router())
         .nest("/ai", ai::router(&state))
@@ -92,6 +96,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/spotify", spotify::router(state.clone()))
         .nest("/trender", trender::router(state.clone()))
         .nest("/weather", weather::router(state.clone()))
+        .layer(from_fn_with_state(state.clone(), admit_programs))
         .layer(from_fn_with_state(state.auth.clone(), origin_guard));
     let bodies = from_fn_with_state(state.bodies.clone(), hold_body);
     // The endpoints of better-auth check where requests come from themselves, and refuse them in their own words.

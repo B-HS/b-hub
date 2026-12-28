@@ -9,7 +9,7 @@ use crate::{
     AppState,
     access::{Action, Resource, action, resource},
     error::Result,
-    extract::{CurrentUser, Id, Permitted, ValidQuery},
+    extract::{Id, Permitted, Requester, ValidQuery},
     response::{Page, Success},
     state::SharedKma,
     weather::{CacheQuery, ForecastCache, KeyQuery, OwnedWeatherKey, RecordedRequest, RequestQuery, WeatherKeys},
@@ -52,7 +52,7 @@ async fn delete_key(
 
 async fn list_requests(
     _: Permitted<resource::Weather, action::Read>,
-    user: CurrentUser,
+    user: Requester,
     State(keys): State<WeatherKeys>,
     ValidQuery(query): ValidQuery<RequestQuery>,
 ) -> Result<Page<RecordedRequest>> {
