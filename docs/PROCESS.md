@@ -537,8 +537,7 @@ luck, lazy, iidx, trip, rbms 의 서버를 hub 로 옮기기 전에 함께 쓸 �
 - [x] 9. 수집은 정기 작업 `trender/collect` 가 한다(사용자 결정 2026-12-27). webhook 은 남겨 두었다
 - [ ] 10. 정기 작업 `trender/collect` 를 빼고 글은 밖에서 API 로만 넣는다(사용자 결정 2026-12-28)
     - [x] 작업, 피드를 읽는 코드, `deploy/crontab` 의 두 줄을 지웠다. `/api/trender/ingest`, 조회, 검색, `/hub trender-refill` 은 그대로다
-    - [x] 서버의 crontab 에서 작업 하나의 줄만 지우는 `deploy/remove-job.sh`
-    - [ ] 사용자가 밖에서 글 하나를 넣어 확인하고, 배포한 뒤 서버에서 `remove-job.sh trender/collect` 를 실행한다(`docs/memory/jobs.md` 6절)
+    - [ ] 사용자가 밖에서 글 하나를 넣어 확인하고, 서버의 crontab 에서 두 줄을 지운 뒤 바로 배포한다(`docs/memory/jobs.md` 6절)
 
 2026-12-25 의 검사: `cargo fmt --check` 와 `cargo clippy` 통과, `cargo test` 234개 통과(trender 67개). `trender-operations.md` 의 명령과 SQL 은 문서에서 뽑아 자리표시와 컨테이너 이름만 바꾸고 합성 데이터로 끝까지 실행했다.
 
