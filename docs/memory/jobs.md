@@ -110,3 +110,17 @@ pub const JOBS: [Job; 1] = [Job {
 - 오래 걸리는 조회는 `state.app_databases.jobs` 를 쓴다. 접속이 3개, 조회 제한이 120초다. 접속 하나를 잡은 채 다른 접속을 기다리지 않는다. 도는 작업마다 순서를 지키는 접속 하나를 풀 밖에서 따로 쓴다.
 - 요청이 생기자마자 해야 하는 일은 cron 을 기다리지 않고 `Background` 로 바로 시작한다. cron 은 남은 것을 이어받는 데만 쓴다.
 - 매분 도는 작업도 20:00~20:30 은 비운다. `* 0-19,21-23 * * *` 와 `31-59 20 * * *` 두 줄로 적는다.
+
+## 6. 작업 빼기
+
+코드에서는 `JOBS` 의 항목과 `deploy/crontab` 의 줄을 함께 지운다. 배포는 서버의 crontab 을 고치지 않으므로, 서버에서 정기 작업을 넣은 계정으로 한 번 실행한다.
+
+```bash
+bash deploy/remove-job.sh trender/collect --dry-run
+bash deploy/remove-job.sh trender/collect
+```
+
+- 그 작업을 부르는 줄만 지운다. 다른 줄과 주석은 그대로 둔다. 전의 crontab 은 홈 폴더의 `crontab-<시각>.txt` 에 남고, `crontab <그 파일>` 로 되돌린다.
+- **배포를 먼저 하고 crontab 을 고친다.** 그 사이에 옛 crontab 이 없어진 작업을 부르면 hub 는 404 로 답하고 아무 일도 하지 않는다. `log_events` 에 `NOT_FOUND` 경고가 부를 때마다 하나 남지만 Discord 알림은 가지 않는다.
+- crontab 을 먼저 고치면 옛 hub 는 작업이 멈춘 것으로 안다. 기한을 넘긴 채 05:40 의 `api/review-jobs` 를 만나면 `JOB_OVERDUE` 를 알린다. 그 전에 배포하면 알리지 않는다.
+- 뺀 작업은 `GET /api/jobs` 와 늦은 작업의 알림에 나오지 않는다. `job_run` 의 기록은 90일 뒤에 지워진다.
