@@ -50,6 +50,8 @@ const MAX_AGE: TimeDelta = TimeDelta::days(14);
 /// How many articles of a source are stored at once. The others follow the next time.
 const MAX_NEW: usize = 15;
 const SOURCES_AT_ONCE: usize = 4;
+/// After so many pages in a row without a text, the site does not want to be asked for now.
+const MAX_REFUSALS: usize = 3;
 
 /// An article in the list of a source.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -61,6 +63,14 @@ struct Found {
     content: Option<String>,
 }
 
+impl Found {
+    /// What the list says about it, for when its page cannot be read. The content comes last, because at some sources it is only
+    /// buttons around the summary.
+    fn description(&self) -> Option<&String> {
+        self.summary.as_ref().or(self.content.as_ref())
+    }
+}
+
 /// Why something could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, IntoStaticStr, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,7 +80,7 @@ enum Failure {
     Address,
     /// The server did not answer with a page that is small enough.
     Unavailable,
-    /// The answer is not what the source used to send.
+    /// The answer is not what the source used to send. Some sites ask for proof of a person instead.
     Unreadable,
     /// This server had no time to read it.
     Busy,
@@ -88,6 +98,10 @@ struct SourceReport {
     new: usize,
     inserted: u64,
     rejected: usize,
+    /// New articles of which only the list could be read.
+    unread: usize,
+    /// Articles from before that got their text now.
+    filled: usize,
     failure: Option<Failure>,
 }
 
@@ -117,8 +131,43 @@ impl SourceReport {
             new: 0,
             inserted: 0,
             rejected: 0,
+            unread: 0,
+            filled: 0,
             failure: None,
         }
+    }
+}
+
+/// Reads the articles of a source one after another. Sites that refuse are left alone until the next time.
+struct Visit<'a> {
+    trender: &'a Trender,
+    provider: &'a Provider,
+    /// How many pages in a row had no text, by the site that they are from.
+    refusals: HashMap<String, usize>,
+}
+
+impl Visit<'_> {
+    async fn content(&mut self, article: &Found) -> Result<String, Failure> {
+        let url = Url::parse(article.url.trim()).map_err(|_| Failure::Address)?;
+        let host = url.host_str().ok_or(Failure::Address)?;
+        if self.refusals.get(host).is_some_and(|refusals| *refusals >= MAX_REFUSALS) {
+            return Err(Failure::Unavailable);
+        }
+        let content = self.trender.content(self.provider, article).await;
+        match content {
+            Ok(_) => {
+                self.refusals.remove(host);
+            }
+            Err(Failure::Unavailable | Failure::Unreadable) => {
+                let refusals = self.refusals.entry(host.to_owned()).or_default();
+                *refusals += 1;
+                if *refusals == MAX_REFUSALS {
+                    tracing::warn!(provider = self.provider.id, host, "a site refuses to show its articles");
+                }
+            }
+            Err(_) => {}
+        }
+        content
     }
 }
 
@@ -189,7 +238,7 @@ impl Trender {
         let mut found = self.list(provider).await?;
         found.retain(|article| article.published_at.is_none_or(|published_at| published_at >= now - MAX_AGE));
         let recent = found.len();
-        let new = self.only_new(found).await?;
+        let new = self.only_new(&found).await?;
         let report = SourceReport {
             recent,
             new: new.len(),
@@ -199,13 +248,26 @@ impl Trender {
             return Ok(report);
         }
 
+        let incomplete = self.incomplete(provider, &found).await.map_err(|error| {
+            tracing::warn!(%error, "incomplete articles could not be looked up");
+            Failure::NotStored
+        })?;
+        let mut visit = Visit {
+            trender: self,
+            provider,
+            refusals: HashMap::new(),
+        };
+        let mut unread = 0;
         let mut items = Vec::new();
         for article in new.into_iter().take(MAX_NEW) {
-            let content = match self.content(provider, &article).await {
-                Ok(content) => content.or(article.summary),
+            let content = match visit.content(article).await {
+                Ok(content) => Some(content),
                 // It is read the next time.
                 Err(Failure::Busy) => continue,
-                Err(_) => article.summary,
+                Err(_) => {
+                    unread += 1;
+                    article.description().cloned()
+                }
             };
             // A site that is ahead of the time gave a wrong one.
             let published_at = article.published_at.filter(|published_at| *published_at <= now + MAX_LEAD);
@@ -221,29 +283,31 @@ impl Trender {
             tracing::warn!(%error, provider = provider.id, "collected articles could not be stored");
             Failure::NotStored
         })?;
+        let filled = self.complete(&mut visit, incomplete).await.unwrap_or_else(|error| {
+            tracing::warn!(%error, provider = provider.id, "incomplete articles could not be filled");
+            0
+        });
         Ok(SourceReport {
             inserted: stored.inserted,
             rejected: stored.rejected.len(),
+            unread,
+            filled,
             ..report
         })
     }
 
     /// Leaves out articles that are stored already, or are in the list twice.
-    async fn only_new(&self, found: Vec<Found>) -> Result<Vec<Found>, Failure> {
+    async fn only_new<'a>(&self, found: &'a [Found]) -> Result<Vec<&'a Found>, Failure> {
         if found.is_empty() {
-            return Ok(found);
+            return Ok(Vec::new());
         }
         let urls: Vec<_> = found.iter().map(|article| article.url.clone()).collect();
         let missing = self.missing_urls(&urls).await.map_err(|error| {
             tracing::warn!(%error, "stored articles could not be looked up");
             Failure::NotStored
         })?;
-        let mut found: HashMap<_, _> = found
-            .into_iter()
-            .rev()
-            .map(|article| (article.url.trim().to_owned(), article))
-            .collect();
-        Ok(missing.iter().filter_map(|url| found.remove(url)).collect())
+        let found: HashMap<_, _> = found.iter().rev().map(|article| (article.url.trim(), article)).collect();
+        Ok(missing.iter().filter_map(|url| found.get(url.as_str()).copied()).collect())
     }
 
     async fn list(&self, provider: &Provider) -> Result<Vec<Found>, Failure> {
@@ -257,24 +321,22 @@ impl Trender {
         .await
     }
 
-    /// The text of an article. Missing when the page has none where it used to be.
-    async fn content(&self, provider: &Provider, article: &Found) -> Result<Option<String>, Failure> {
+    /// The text of an article. A page that has none where it used to be is not the page of an article.
+    async fn content(&self, provider: &Provider, article: &Found) -> Result<String, Failure> {
         let body = provider.body;
         let address = match body {
-            Body::Listed => return Ok(article.content.clone()),
+            Body::Listed => return article.content.clone().ok_or(Failure::Unreadable),
             Body::Within(_) | Body::Nuxt => article.url.clone(),
             Body::Zenn => provider::zenn_article(&article.url).ok_or(Failure::Address)?,
         };
         let page = self.fetch(&address).await?;
-        let content = read(move || {
-            Some(match body {
-                Body::Listed => None,
-                Body::Within(selectors) => page::longest(&page, selectors),
-                Body::Nuxt => page::nuxt_body(&page),
-                Body::Zenn => provider::read_zenn_article(&page),
-            })
-        });
-        content.await
+        read(move || match body {
+            Body::Listed => None,
+            Body::Within(selectors) => page::longest(&page, selectors),
+            Body::Nuxt => page::nuxt_body(&page),
+            Body::Zenn => provider::read_zenn_article(&page),
+        })
+        .await
     }
 
     /// Asks for a page. The addresses come from other sites, so none may lead into the network of this server, however often it is

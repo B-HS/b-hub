@@ -117,14 +117,16 @@ async fn stores_only_what_is_new() {
         let sources = collected.sources.iter().map(|report| serde_json::to_value(report).unwrap());
         sources.collect()
     };
-    let gone = json!({ "provider": "gone-test", "recent": 0, "new": 0, "inserted": 0, "rejected": 0, "failure": "unavailable" });
+    let gone = json!({ "provider": "gone-test", "recent": 0, "new": 0, "inserted": 0, "rejected": 0, "unread": 0, "filled": 0, "failure": "unavailable" });
     let preview = trender.collect_from(SOURCES, true).await.unwrap();
-    let expected = json!({ "provider": "news-test", "recent": 7, "new": 6, "inserted": 0, "rejected": 0, "failure": null });
+    let expected =
+        json!({ "provider": "news-test", "recent": 7, "new": 6, "inserted": 0, "rejected": 0, "unread": 0, "filled": 0, "failure": null });
     assert_eq!(seen(&preview), [expected, gone.clone()]);
     assert_eq!(stored(&server).await, []);
 
     let first = trender.collect_from(SOURCES, false).await.unwrap();
-    let expected = json!({ "provider": "news-test", "recent": 7, "new": 6, "inserted": 6, "rejected": 0, "failure": null });
+    let expected =
+        json!({ "provider": "news-test", "recent": 7, "new": 6, "inserted": 6, "rejected": 0, "unread": 2, "filled": 0, "failure": null });
     assert_eq!((first.inserted, seen(&first)), (6, vec![expected, gone]));
     let mut ahead = article("ahead", "Long ahead");
     ahead.2 = true;
@@ -150,6 +152,53 @@ async fn stores_only_what_is_new() {
 }
 
 #[tokio::test]
+async fn keeps_what_the_list_says_while_the_site_refuses() {
+    let published = Timestamp::now() - TimeDelta::hours(1);
+    let entry = |name| {
+        format!(
+            "<entry><title>{name}</title><link rel=\"alternate\" href=\"https://news.test/{name}\"/><published>{published}</published>
+             <content type=\"html\">&lt;p&gt;Short {name}&lt;/p&gt;</content></entry>"
+        )
+    };
+    let entries = ["a", "b", "c", "d", "e"].map(entry).concat();
+    let list = format!("<feed xmlns=\"http://www.w3.org/2005/Atom\">{entries}</feed>");
+    let refusal = "<title>Are you a person?</title><main>Please wait</main>";
+    let pages = Pages::from([
+        page("news.test/feed", list),
+        page("news.test/a", refusal),
+        page("news.test/b", refusal),
+        page("news.test/c", refusal),
+        page("news.test/d", "<article><p>All of d</p></article>"),
+        page("news.test/e", "<article><p>All of e</p></article>"),
+    ]);
+    let server = start("trender_collect_refused", pages).await;
+    let collect = async || {
+        let collected = server.state.trender.collect_from(SOURCES, false).await.unwrap();
+        (collected.inserted, collected.sources[0].unread, collected.sources[0].filled)
+    };
+    let short = |name| article(name, &format!("<p>Short {name}</p>"));
+
+    // The site is not asked for the last two anymore.
+    assert_eq!(collect().await, (5, 5, 0));
+    assert_eq!(stored(&server).await, ["a", "b", "c", "d", "e"].map(short));
+
+    let forget = "UPDATE trender_articles SET content_original = NULL WHERE url = 'https://news.test/a'";
+    sqlx::query(forget).execute(&server.database).await.unwrap();
+    assert_eq!(collect().await, (0, 0, 3));
+    let expected = [
+        short("a"),
+        short("b"),
+        short("c"),
+        article("d", "<p>All of d</p>"),
+        article("e", "<p>All of e</p>"),
+    ];
+    assert_eq!(stored(&server).await, expected);
+    assert_eq!(collect().await, (0, 0, 0));
+    assert_eq!(stored(&server).await, expected);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn stores_a_few_at_a_time() {
     let items: Vec<_> = (10..30).map(|number| item(&number.to_string(), TimeDelta::hours(1))).collect();
     let server = start("trender_collect_many", Pages::from([page("news.test/feed", feed(&items))])).await;
@@ -165,6 +214,22 @@ async fn fails_when_nothing_can_be_read() {
     let server = start("trender_collect_none", Pages::from([page("news.test/feed", "<html></html>")])).await;
     assert!(server.state.trender.collect_from(SOURCES, false).await.is_err());
     server.stop().await;
+}
+
+#[test]
+fn describes_an_article_by_its_summary_first() {
+    let found = |summary: Option<&str>, content: Option<&str>| Found {
+        summary: summary.map(str::to_owned),
+        content: content.map(str::to_owned),
+        ..Found::default()
+    };
+    for (article, expected) in [
+        (found(Some("Short"), Some("Buttons")), Some("Short")),
+        (found(None, Some("Short")), Some("Short")),
+        (found(None, None), None),
+    ] {
+        assert_eq!(article.description().map(String::as_str), expected);
+    }
 }
 
 #[test]
