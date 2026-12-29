@@ -591,6 +591,16 @@
 | `PUT /api/memo/devices/:id` | 로그인 |
 | `DELETE /api/memo/devices/:id` | 로그인 |
 | `POST /api/memo/devices/:id/test` | 로그인 |
+| `GET /api/memo/pages/{id}/access` | 로그인 |
+| `PUT /api/memo/pages/{id}/access/{userId}` | 로그인 |
+| `DELETE /api/memo/pages/{id}/access/{userId}` | 로그인 |
+| `PUT /api/memo/pages/{id}/inheritance` | 로그인 |
+| `POST /api/memo/pages/{id}/invites` | 로그인 |
+| `POST /api/memo/pages/{id}/access-requests` | 로그인 |
+| `POST /api/memo/access-requests/{id}` | 로그인 |
+| `GET /api/memo/invites` | 로그인 |
+| `POST /api/memo/invites/accept` | 로그인 |
+| `DELETE /api/memo/invites/{id}` | 로그인 |
 | `GET /api/memo/vault` | 로그인 |
 | `POST /api/memo/vault` | 로그인 |
 | `PATCH /api/memo/vault` | 로그인 |

@@ -143,7 +143,7 @@ mod tests {
             let heard = post(&server, "/presence", presence).await;
             assert_eq!(heard["heardBy"], usize::from(client == laptop));
         }
-        let presence = json!(["presence", { "clientId": laptop, "pageId": page, "state": "AAAA" }]);
+        let presence = json!(["presence", { "userId": "compare-user-normal", "clientId": laptop, "pageId": page, "state": "AAAA" }]);
         assert_eq!(next(&mut on_page).await, presence, "nobody hears of themselves");
         assert_eq!(elsewhere.next().now_or_never(), None);
 

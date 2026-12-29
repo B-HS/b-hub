@@ -533,7 +533,7 @@ impl Memo {
             Ok(rows) => {
                 space.save(&mut transaction).await?;
                 transaction.commit().await?;
-                self.live.changed(user_id, space.seq);
+                self.tell(&space);
                 Ok(Ok(rows))
             }
             Err(refusal) => Ok(Err(refusal)),
@@ -555,7 +555,7 @@ impl Memo {
             }
             space.save(&mut transaction).await?;
             transaction.commit().await?;
-            self.live.changed(user_id, space.seq);
+            self.tell(&space);
             sqlx::Result::Ok(Ok(()))
         };
         retry_locked(restore).await?

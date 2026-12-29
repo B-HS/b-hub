@@ -29,9 +29,9 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`(만료일이 지나지 않은 것). `archived`(보관한 것). `shared` 는 H15 에서 더한다 | read | H1 |
+| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`(만료일이 지나지 않은 것). `archived`(보관한 것), `shared`(공유한 것과 공유받은 것) | read | H1 |
 | `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`, 행의 `sourceId` 와 `values` 와 `isTemplate`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
-| `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 내 역할은 H15 부터 | read | H1 |
+| `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 남의 것이면 `share`(내 역할과 주인)도 | read | H1 |
 | `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건 | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
 | `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2-2 |
@@ -412,12 +412,16 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /pages/{id}/access` | 사람, 역할, 어디서 물려받았는지, 초대, 공개 | read | H15 |
-| `PUT /pages/{id}/access/{userId}`, `DELETE` | 역할 바꾸기, 빼기. 본인을 빼면 나가기다 | share | H15 |
-| `PUT /pages/{id}/inheritance` | 물려받기 켜고 끄기 | share | H15 |
-| `POST /pages/{id}/invites`, `DELETE /invites/{id}` | 초대. 링크의 값은 만들 때 한 번만 준다 | share | H15 |
-| `POST /invites/accept` | 초대 받아들이기. 값은 본문으로 보낸다 | 없음 | H15 |
-| `POST /pages/{id}/access-requests`, `POST /access-requests/{id}` | 접근 요청, 받아들이거나 거절 | 없음 | H15 |
+| `GET /pages/{id}/access` | 내 역할 `role`, 주인 `owner`, 물려받는지 `inherits`, 함께 보는 사람 `members`. 관리하는 사람에게는 초대 `invites` 와 요청 `requests` 도 | read | H15 |
+| `PUT /pages/{id}/access/{userId}` | 역할 바꾸기. `{ "role": "editor" }`. `none` 은 위에서 물려받은 것을 막는다 | share | H15 |
+| `DELETE /pages/{id}/access/{userId}` | 빼기. 본인을 빼면 나가기고 관리자가 아니어도 된다 | share | H15 |
+| `PUT /pages/{id}/inheritance` | 물려받기 켜고 끄기. `{ "inherits": false }` | share | H15 |
+| `POST /pages/{id}/invites` | 초대. `email`, `role`, `expiresAt`. `email` 이 없으면 링크다. `token` 은 이 답에만 있다 | share | H15 |
+| `DELETE /invites/{id}` | 초대 거두기. 초대받은 사람이 부르면 거절이다 | share | H15 |
+| `GET /invites` | 나에게 온 초대. `title`, `icon`, `kind`, `role`, `from` | 없음 | H15 |
+| `POST /invites/accept` | 초대 받아들이기. 링크로 왔으면 `token`, 목록에서 골랐으면 `id`. 답은 `{ "pageId", "role" }` | 없음 | H15 |
+| `POST /pages/{id}/access-requests` | 접근 요청. `role`, `message`. 페이지가 없어도 204 다 | 없음 | H15 |
+| `POST /access-requests/{id}` | 받아들이면 `{ "role": "viewer" }`, 거절하면 `{ "role": null }` | 없음 | H15 |
 | `GET /pages/{id}/threads`, `POST` | 댓글과 수정 제안 | read, write | H16 |
 | `PATCH /threads/{id}` | 해결, 다시 열기, 제안을 받아들이거나 거절 | write | H16 |
 | `POST /threads/{id}/comments`, `PATCH`, `DELETE /comments/{id}` | 답글. 내 것만 고친다 | write, delete | H16 |
@@ -429,6 +433,19 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 | `POST /public/{slug}/query/{viewId}` | 배포한 데이터베이스의 보기. 조건을 더할 수만 있다 | 없음 | H8-2 |
 | `GET /public/{slug}/files/{fileId}` | 첨부. 5분짜리 주소로 보낸다 | 없음 | H17 |
 | `POST /public/{slug}/duplicate` | 내 메모로 복제. 로그인이 필요하고 배포한 사람이 허용했을 때만 | write | H17 |
+
+함께 보는 메모는 이렇게 다룬다.
+
+- 역할은 `viewer`, `commenter`, `content_editor`, `editor`, `manager` 이고 주인은 `owner` 다. 뜻은 `design.md` 6절에 있다.
+- `GET /pages?view=shared` 는 내가 공유한 것과 공유받은 것이다. 남의 것에는 답의 `shares` 에 `{ "<페이지 id>": { "role", "owner" } }` 가 있다. `parentId` 로 부른 목록도 같다. `GET /pages/{id}` 에는 `share` 가 있다. 내 페이지에는 없다.
+- 페이지마다 `isShared` 가 있다. 그 페이지에 직접 초대한 사람이 있으면 참이다. 하위 페이지는 거짓이고 화면이 나무를 보고 알린다. `isPublished` 와 같다.
+- `members` 하나는 `id`, `name`, `image`, `role`, `pageId`, `pageTitle`(어디서 받은 권한인지), `isInherited`, `createdAt` 이다. `email` 은 관리하는 사람에게만 준다. `pageId` 를 볼 수 없으면 `null` 이다.
+- 여럿이면 가장 넓은 역할이 이긴다. 위에서 받은 것보다 좁게 바꾸려 하거나 위에서만 받은 사람을 빼려 하면 409 `MEMO_ACCESS_INHERITED` 다. 위의 폴더에서 바꾸거나 `none` 으로 막는다.
+- 초대는 링크가 7일, 이메일이 30일 뒤에 끝난다. `expiresAt` 으로 1년까지 정한다. 이메일로 한 초대는 한 번만 쓸 수 있다. 다른 계정으로 열면 403 `MEMO_INVITE_FOR_OTHER` 다. 끝났거나 없으면 404 `MEMO_INVITE_NOT_FOUND` 다. 이미 함께 보는 사람이 받아들이면 넓은 역할이 남는다.
+- 초대 링크의 주소는 화면이 정한다. `token` 은 `#` 뒤에 넣는다. 서버의 기록에 남지 않는다.
+- 받은 알림의 `kind` 는 `invite`(`data` 에 `inviteId`, `title`, `role`, `from`)와 `access_request`(`requestId`, `title`, `role`, `from`)다. 요청이 받아들여지면 부탁한 사람에게 `access_request` 가 `isGranted` 와 함께 간다. 거절은 알리지 않는다.
+- `/mutations` 에 내 것과 남의 것을 섞어 보내도 된다. 답의 `seq` 는 언제나 내 공간의 번호다.
+- `POST /files/prepare` 에 `pageId` 를 주면 그 페이지의 주인에게 올린다. 남의 페이지에 넣을 첨부는 꼭 준다.
 
 배포한 데이터베이스는 이렇게 보인다.
 
@@ -594,7 +611,8 @@ SSE 의 이벤트:
 | --- | --- |
 | `changed` | `seq`. 공간의 새 번호다. 가진 것보다 크면 화면이 `/changes` 를 부른다. 연결하면 지금의 번호가 먼저 온다 |
 | `document` | `pageId`, `revision`, `update`(base64). 열어 둔 페이지에 쓴 조각이다 |
-| `presence` | `clientId`, `pageId`, `state`. 같은 페이지를 보는 곳과 커서. `state` 가 `null` 이면 떠났다 |
+| `shared` | `ownerId`, `seq`. 나와 함께 보는 메모가 있는 사람의 공간이 바뀌었다 |
+| `presence` | `userId`, `clientId`, `pageId`, `state`. 같은 페이지를 보는 곳과 커서. `userId` 는 hub 가 넣으므로 이름을 속일 수 없다. `state` 가 `null` 이면 떠났다 |
 | `notification` | 받은 알림이 왔거나(`notificationId`) 다른 기기에서 읽었다. 목록을 다시 받는다 |
 | `revoked` | 권한이 빠진 페이지(H15) |
 | `bye` | 서버가 닫는다. 1초에서 5초 사이의 무작위 시간 뒤에 다시 연다 |
@@ -604,6 +622,7 @@ GET /api/memo/events?pages=6a1f...,77bd...&clientId=0d6b...
 ```
 
 - `pages` 는 열어 둔 페이지 20개까지다. 여는 페이지가 바뀌면 다시 연결한다. 남의 페이지를 적어도 오는 것이 없다.
+- 볼 수 있는 것이 바뀌면 hub 가 `bye` 를 보내고 끊는다. 다시 연결하면 `pages` 가운데 볼 수 있는 것만 온다.
 - `clientId` 는 탭마다 만든 UUID 다. 자기가 보낸 `presence` 는 돌아오지 않는다. 자기가 쓴 `document` 는 돌아오지만 Yjs 가 이미 있는 것으로 보고 넘긴다.
 - 놓친 것은 다시 보내지 않는다. 너무 느려서 64개가 밀린 기기는 끊는다. 다시 연결하면 `changed` 의 번호로 놓친 것을 안다. 열어 둔 본문은 `GET document` 로 맞춘다.
 - 한 사람이 20곳까지 듣는다. 더 열면 가장 오래된 연결이 끊긴다.

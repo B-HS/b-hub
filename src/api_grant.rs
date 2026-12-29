@@ -126,6 +126,7 @@ pub const GRANTS: &[Grant] = grants! {
         GET "/api/memo/pages/{id}",
         GET "/api/memo/pages/{id}/backlinks",
         GET "/api/memo/pages/{id}/history",
+        GET "/api/memo/pages/{id}/access",
         GET "/api/memo/publications",
         GET "/api/memo/publications/slug-check",
         POST "/api/memo/passages",
@@ -201,6 +202,11 @@ pub const GRANTS: &[Grant] = grants! {
     own Memo Share {
         PUT "/api/memo/pages/{id}/publication",
         DELETE "/api/memo/pages/{id}/publication",
+        PUT "/api/memo/pages/{id}/access/{userId}",
+        DELETE "/api/memo/pages/{id}/access/{userId}",
+        PUT "/api/memo/pages/{id}/inheritance",
+        POST "/api/memo/pages/{id}/invites",
+        DELETE "/api/memo/invites/{id}",
     }
     own Mail Read {
         GET "/api/mail/accounts",

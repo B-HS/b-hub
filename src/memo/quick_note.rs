@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::{
     Memo,
+    access::Role,
     document::{NewWrittenPage, is_tag},
     filter::{Condition, Filter, Rule, SetTest},
     mutation::split,
@@ -199,6 +200,7 @@ impl Memo {
         Ok(Ok(id))
     }
 
+    /// Finds a page of the user, and not one that others have let them see.
     pub(super) async fn found(&self, user_id: &str, id: &str) -> Result<Page> {
         let space = self.space(user_id).await?;
         Page::find(&mut *self.database.acquire().await?, &space.id, id).await
@@ -207,7 +209,7 @@ impl Memo {
     /// Notes what a page is for this user alone. Nobody else sees it, and the page itself stays as it is.
     pub async fn note_visit(&self, user_id: &str, page_id: Uuid, visit: Visit) -> Result<Page> {
         let page = match visit.favorite_position {
-            Patch::Keep => self.found(user_id, &page_id.to_string()).await?,
+            Patch::Keep => self.open_page(user_id, &page_id.to_string(), Role::Viewer).await?.0,
             Patch::Clear => self.change(user_id, super::Operation::Favorite { page_id, position: None }).await?,
             Patch::Set(position) => {
                 let position = Some(position);
@@ -282,7 +284,7 @@ impl Memo {
         };
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.changed(user_id, space.seq);
+        self.tell(&space);
         Ok(Ok(folder))
     }
 }

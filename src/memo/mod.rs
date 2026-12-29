@@ -1,3 +1,4 @@
+mod access;
 mod activity;
 mod ask;
 mod backlink;
@@ -24,6 +25,7 @@ mod quick_note;
 mod schedule;
 mod search;
 mod settings;
+mod sharing;
 mod source;
 mod space;
 mod sync;
@@ -78,6 +80,9 @@ pub use quick_note::{FolderConversion, NewQuickNote, QuickNote, Visit};
 pub use schedule::{Schedule, TemplateRecurrence};
 pub use search::{Findings, Offset, Search, TextSearch};
 pub use settings::{Settings, SettingsChanges};
+pub use sharing::{
+    Acceptance, Accepted, Access, Decision, Inheritance, InviteWithToken, NewAccessRequest, NewInvite, ReceivedInvite, RoleChange,
+};
 pub use source::{
     Conversion, CsvImport, CsvReceipt, Database, FormulaCheck, FormulaDraft, NewOption, NewProperty, NewSource, NewType, NewView,
     OptionChanges, PropertyChanges, PublicRow, RelatedPages, RelationChange, Row, RowChanges, RowQuery, RowsFound, Source, SourceChanges,

@@ -169,6 +169,8 @@ pub struct Page {
     pub is_template: bool,
     /// Whether others can open it without an account. What is below a published page has this only when it has an address of its own.
     pub is_published: bool,
+    /// Whether others were invited to this very page, and not only to something above it.
+    pub is_shared: bool,
     /// Keeps the title, the icon and the text as they are until somebody takes this back.
     pub is_read_only: bool,
     /// With what the text is encrypted, if the page is locked. Only the devices of the user can read it then.
@@ -211,6 +213,7 @@ macro_rules! select_pages {
                       memo_page_state.visited_at AS "visited_at?", page.is_pinned AS "is_pinned!: bool",
                       page.is_template AS "is_template!: bool",
                       EXISTS (SELECT 1 FROM memo_publication WHERE memo_publication.page_id = page.id) AS "is_published!: bool",
+                      EXISTS (SELECT 1 FROM memo_grant WHERE memo_grant.page_id = page.id AND memo_grant.role <> 'none') AS "is_shared!: bool",
                       page.is_read_only AS "is_read_only!: bool",
                       page.encryption AS "encryption: sqlx::types::Json<crate::memo::document::Encryption>",
                       page.archived_at, page.trashed_at, page.trashed_at + INTERVAL 30 DAY AS "expires_at: crate::time::Timestamp", page.trash_root_id, page.revision AS "revision!",

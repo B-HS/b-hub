@@ -269,7 +269,7 @@ impl Memo {
             self.bell.notify_one();
         }
         if is_noted {
-            self.live.changed(&space.user_id, space.seq);
+            self.tell(&space);
         }
         Ok(())
     }

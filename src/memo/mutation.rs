@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -6,7 +8,8 @@ use uuid::Uuid;
 
 use super::{
     Memo,
-    page::{NewPage, Page, PageChanges, is_place},
+    access::{Opened, Role},
+    page::{NewPage, Page, PageChanges, PageKind, is_place},
     source::{RelationChange, ValueChanges, ViewChanges, ViewPreference},
     space::Space,
     tree::{Destination, Editor},
@@ -130,6 +133,27 @@ impl Operation {
         matches!(self, Self::Trash { .. })
     }
 
+    /// Everything that it names: pages, sources and views.
+    fn names(&self) -> Vec<Uuid> {
+        match self {
+            Self::Create { page } => page.parent_id.value().copied().into_iter().chain(page.source_id).collect(),
+            Self::Move { page_id, destination } => [*page_id]
+                .into_iter()
+                .chain(destination.parent_id())
+                .chain(destination.source_id())
+                .collect(),
+            Self::Update { page_id, .. }
+            | Self::SetValues { page_id, .. }
+            | Self::ChangeRelation { page_id, .. }
+            | Self::Favorite { page_id, .. }
+            | Self::Archive { page_id }
+            | Self::Unarchive { page_id }
+            | Self::Trash { page_id }
+            | Self::Restore { page_id } => vec![*page_id],
+            Self::ChangeView { view_id, .. } | Self::Prefer { view_id, .. } => vec![*view_id],
+        }
+    }
+
     async fn carry_out(self, mut editor: Editor<'_>) -> Result<Page> {
         match self {
             Self::Create { page } => editor.create(page).await,
@@ -169,12 +193,112 @@ impl Memo {
     /// Changes one page.
     pub async fn change(&self, user_id: &str, operation: Operation) -> Result<Page> {
         self.space(user_id).await?;
-        retry_locked(|| self.try_change(user_id, operation.clone())).await?
+        let owner_id = self.owner_for(user_id, &operation).await?;
+        let page = retry_locked(|| self.try_change(user_id, &owner_id, operation.clone())).await??;
+        if owner_id == user_id {
+            return Ok(page);
+        }
+        // Whoever makes up the name of a page that is there already gets to see it only if they may.
+        let (page, _) = self.open_page(user_id, &page.id, Role::Viewer).await?;
+        Ok(page)
     }
 
-    async fn try_change(&self, user_id: &str, operation: Operation) -> sqlx::Result<Result<Page>> {
+    /// Finds the user in whose space something happens, if whoever asks for it may do that there.
+    pub(super) async fn owner_for(&self, user_id: &str, operation: &Operation) -> Result<String> {
+        let own = || Ok(user_id.to_owned());
+        let (page_id, needed) = match operation {
+            Operation::Create { page } => {
+                let database_id = match page.source_id {
+                    Some(source_id) => self.home_of(source_id).await?,
+                    None => None,
+                };
+                let Some(parent_id) = database_id.or_else(|| page.parent_id.value().map(Uuid::to_string)) else {
+                    return own();
+                };
+                let parent = self.open(user_id, &parent_id, Role::Viewer).await?;
+                parent.refuse_to_take_pages()?;
+                // It would show more of the space than its owner has shared.
+                if page.kind == PageKind::SmartFolder && !parent.is_own() {
+                    return Err(AppError::MemoNotAllowed);
+                }
+                return Ok(parent.space.user_id);
+            }
+            Operation::Update { page_id, .. }
+            | Operation::Move { page_id, .. }
+            | Operation::SetValues { page_id, .. }
+            | Operation::ChangeRelation { page_id, .. }
+            | Operation::Archive { page_id }
+            | Operation::Unarchive { page_id }
+            | Operation::Trash { page_id }
+            | Operation::Restore { page_id } => (page_id.to_string(), Role::Editor),
+            Operation::Favorite { page_id, .. } => (page_id.to_string(), Role::Viewer),
+            Operation::ChangeView { view_id, .. } | Operation::Prefer { view_id, .. } => {
+                let Some(page_id) = self.home_of(*view_id).await? else {
+                    return Err(AppError::MemoViewNotFound);
+                };
+                let is_change = matches!(operation, Operation::ChangeView { .. });
+                (page_id, if is_change { Role::Editor } else { Role::Viewer })
+            }
+        };
+        let opened = self.open(user_id, &page_id, needed).await?;
+        if let Operation::Move { destination, .. } = operation {
+            self.check_destination(user_id, &opened, destination).await?;
+        }
+        let leaves_place = matches!(
+            operation,
+            Operation::Move { .. }
+                | Operation::Archive { .. }
+                | Operation::Unarchive { .. }
+                | Operation::Trash { .. }
+                | Operation::Restore { .. }
+        );
+        if leaves_place && !opened.is_own() {
+            // Whoever was only let into this page takes it away from themselves instead.
+            let parent_id = opened.parent_id.as_deref().ok_or(AppError::MemoNotAllowed)?;
+            let parent = self.open(user_id, parent_id, Role::Viewer).await.map_err(|error| match error {
+                AppError::MemoPageNotFound => AppError::MemoNotAllowed,
+                error => error,
+            })?;
+            parent.refuse_to_take_pages()?;
+        }
+        Ok(opened.space.user_id)
+    }
+
+    /// Pages stay in the space that they are in.
+    async fn check_destination(&self, user_id: &str, page: &Opened, destination: &Destination) -> Result<()> {
+        let database_id = match destination.source_id() {
+            Some(source_id) => self.home_of(source_id).await?,
+            None => None,
+        };
+        let Some(parent_id) = database_id.or_else(|| destination.parent_id().map(|id| id.to_string())) else {
+            return if page.is_own() || !destination.is_to_top() {
+                Ok(())
+            } else {
+                Err(AppError::MemoNotAllowed)
+            };
+        };
+        let parent = self.open(user_id, &parent_id, Role::Viewer).await?;
+        if parent.space.id == page.space.id {
+            parent.refuse_to_take_pages()
+        } else {
+            Err(AppError::MemoOtherSpace)
+        }
+    }
+
+    /// Finds the page that a source or a view belongs to.
+    async fn home_of(&self, id: Uuid) -> sqlx::Result<Option<String>> {
+        let id = id.to_string();
+        let home = sqlx::query_scalar!(
+            r#"SELECT database_id AS "id!" FROM memo_source WHERE id = ? UNION ALL SELECT page_id FROM memo_view WHERE id = ?"#,
+            id,
+            id
+        );
+        home.fetch_optional(&self.database).await
+    }
+
+    async fn try_change(&self, user_id: &str, owner_id: &str, operation: Operation) -> sqlx::Result<Result<Page>> {
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut space = Space::lock(&mut transaction, owner_id).await?;
         let editor = Editor {
             connection: &mut transaction,
             space: &mut space,
@@ -184,7 +308,7 @@ impl Memo {
             Ok(page) => {
                 space.save(&mut transaction).await?;
                 transaction.commit().await?;
-                self.live.changed(user_id, space.seq);
+                self.tell(&space);
                 Ok(Ok(page))
             }
             Err(refusal) => Ok(Err(refusal)),
@@ -195,12 +319,63 @@ impl Memo {
     /// because a client that was offline for days would lose all of them otherwise.
     pub async fn mutate(&self, user_id: &str, mutations: &[Mutation]) -> Result<Outcomes> {
         self.space(user_id).await?;
-        Ok(retry_locked(|| self.try_mutate(user_id, mutations)).await?)
+        let foreign = self.foreign_among(user_id, mutations).await?;
+        let is_foreign = |mutation: &Mutation| mutation.operation.names().iter().any(|id| foreign.contains(id));
+        let mut results = Vec::with_capacity(mutations.len());
+        // What happens in the space of the user itself stays together. Mostly that is everything.
+        for run in mutations.chunk_by(|one, next| !is_foreign(one) && !is_foreign(next)) {
+            let owner_id = if is_foreign(&run[0]) {
+                match self.owner_for(user_id, &run[0].operation).await {
+                    Ok(owner_id) => owner_id,
+                    Err(refusal) if refusal.is_lasting() => {
+                        results.push(NamedOutcome {
+                            id: run[0].id,
+                            outcome: Outcome::Rejected { error: refusal.describe() },
+                        });
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                user_id.to_owned()
+            };
+            results.extend(retry_locked(|| self.try_mutate(user_id, &owner_id, run)).await?);
+        }
+        Ok(Outcomes {
+            seq: self.space(user_id).await?.seq,
+            results,
+        })
     }
 
-    async fn try_mutate(&self, user_id: &str, mutations: &[Mutation]) -> sqlx::Result<Outcomes> {
+    /// Finds what the mutations name that is in the space of somebody else, or gets there through one of them.
+    async fn foreign_among(&self, user_id: &str, mutations: &[Mutation]) -> sqlx::Result<HashSet<Uuid>> {
+        let named: HashSet<_> = mutations.iter().flat_map(|mutation| mutation.operation.names()).collect();
+        let foreign = sqlx::query_scalar!(
+            r#"WITH named AS (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS named)
+               SELECT home.id AS "id!" FROM (
+                   SELECT page.id, page.id AS page_id FROM named JOIN memo_page AS page ON page.id = named.id
+                   UNION ALL SELECT source.id, source.database_id FROM named JOIN memo_source AS source ON source.id = named.id
+                   UNION ALL SELECT view.id, view.page_id FROM named JOIN memo_view AS view ON view.id = named.id
+               ) AS home JOIN memo_page ON memo_page.id = home.page_id JOIN memo_space ON memo_space.id = memo_page.space_id
+               WHERE memo_space.user_id <> ?"#,
+            Json(&named),
+            user_id
+        );
+        let foreign = foreign.fetch_all(&self.database).await?;
+        let mut foreign: HashSet<_> = foreign.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect();
+        for mutation in mutations {
+            if let Operation::Create { page } = &mutation.operation
+                && mutation.operation.names().iter().any(|id| foreign.contains(id))
+            {
+                foreign.insert(page.id);
+            }
+        }
+        Ok(foreign)
+    }
+
+    async fn try_mutate(&self, user_id: &str, owner_id: &str, mutations: &[Mutation]) -> sqlx::Result<Vec<NamedOutcome>> {
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut space = Space::lock(&mut transaction, owner_id).await?;
         let mut results = Vec::with_capacity(mutations.len());
         for mutation in mutations {
             let id = mutation.id.to_string();
@@ -222,8 +397,8 @@ impl Memo {
         }
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.changed(user_id, space.seq);
-        Ok(Outcomes { seq: space.seq, results })
+        self.tell(&space);
+        Ok(results)
     }
 }
 

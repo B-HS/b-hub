@@ -21,7 +21,7 @@ use super::{
 use crate::{
     error::{AppError, Result, retry_locked},
     extract::Reason,
-    memo::{Memo, mutation::split, space::Space},
+    memo::{Memo, access::Role, mutation::split, space::Space},
 };
 
 const MAX_NAME_BYTES: usize = 200;
@@ -407,6 +407,7 @@ impl Memo {
         if let Some(known) = self.known_writing(user_id, moved.id).await? {
             return Ok(known);
         }
+        let space = self.open(user_id, &page_id.to_string(), Role::Editor).await?.space;
         let source = self.stored(user_id, page_id).await?;
         let taken = source.with(move |state, updates| {
             let (nodes, content) = Document::load(state, updates)?.change(&Titles::new(), |editor, body| {
@@ -416,6 +417,10 @@ impl Memo {
             Ok((nodes.map_err(Refusal::from)?, content))
         });
         let (nodes, taken) = taken.await?;
+        // Files stay in the space that they are in, and so do the blocks.
+        if self.open(user_id, &target_id.to_string(), Role::Editor).await?.space.id != space.id {
+            return Err(AppError::MemoOtherSpace);
+        }
         let target = self.stored(user_id, target_id).await?;
         let place = moved.position;
         let added = target.with(move |state, updates| {
@@ -432,13 +437,14 @@ impl Memo {
                 content: added.await?,
             },
         ];
-        self.store(user_id, moved.id, &updates, Vec::new()).await
+        self.store(user_id, &space.user_id, moved.id, &updates, Vec::new()).await
     }
 
     async fn edit(&self, user_id: &str, page_id: Uuid, id: Uuid, revision: Option<u32>, change: Change) -> Result<Written> {
         if let Some(known) = self.known_writing(user_id, id).await? {
             return Ok(known);
         }
+        let space = self.open(user_id, &page_id.to_string(), Role::Editor).await?.space;
         let stored = self.stored(user_id, page_id).await?;
         if revision.is_some_and(|revision| revision != stored.revision) {
             return Err(AppError::MemoConflict);
@@ -456,14 +462,14 @@ impl Memo {
         });
         let (is_different, block_ids, content) = written.await?;
         if !is_different {
-            let Space { seq, .. } = self.space(user_id).await?;
             return Ok(Written {
                 revision: stored.revision,
-                seq,
+                seq: space.seq,
                 block_ids: Vec::new(),
             });
         }
-        self.store(user_id, id, &[PageUpdate { page_id, content }], block_ids).await
+        self.store(user_id, &space.user_id, id, &[PageUpdate { page_id, content }], block_ids)
+            .await
     }
 
     pub(in crate::memo) async fn pages_in(&self, stored: &Stored) -> Result<HashSet<Uuid>> {
@@ -483,8 +489,8 @@ impl Memo {
     }
 
     /// Writes all updates of a request, or none of them.
-    async fn store(&self, user_id: &str, id: Uuid, updates: &[PageUpdate], block_ids: Vec<String>) -> Result<Written> {
-        let written = retry_locked(|| self.try_store_writing(user_id, id, updates, &block_ids)).await??;
+    async fn store(&self, user_id: &str, owner_id: &str, id: Uuid, updates: &[PageUpdate], block_ids: Vec<String>) -> Result<Written> {
+        let written = retry_locked(|| self.try_store_writing(user_id, owner_id, id, updates, &block_ids)).await??;
         for update in updates {
             self.projector.schedule(self.clone(), update.page_id);
         }
@@ -494,12 +500,13 @@ impl Memo {
     async fn try_store_writing(
         &self,
         user_id: &str,
+        owner_id: &str,
         id: Uuid,
         updates: &[PageUpdate],
         block_ids: &[String],
     ) -> sqlx::Result<Result<Written>> {
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut space = Space::lock(&mut transaction, owner_id).await?;
         let mut revisions = Vec::with_capacity(updates.len());
         for update in updates {
             match split(update.write(&mut transaction, &mut space, user_id, id).await)? {
@@ -524,9 +531,9 @@ impl Memo {
         space.save(&mut transaction).await?;
         transaction.commit().await?;
         for (update, revision) in updates.iter().zip(revisions) {
-            self.live.written(user_id, update.page_id, revision, &update.content);
+            self.live.written(update.page_id, revision, &update.content);
         }
-        self.live.changed(user_id, space.seq);
+        self.tell(&space);
         Ok(Ok(written))
     }
 }

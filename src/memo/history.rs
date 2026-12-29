@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::{
     Memo, Operation,
+    access::Role,
     activity::{self, Activity, ActivityKind, Source},
     document::{Stored, Written},
     page::Page,
@@ -132,7 +133,7 @@ impl Entry {
 impl Memo {
     /// Lists what was done with a page and the versions of it, the latest first.
     pub async fn history(&self, user_id: &str, page_id: Uuid, query: HistoryQuery) -> Result<History> {
-        let page = self.found(user_id, &page_id.to_string()).await?;
+        let (page, _) = self.open_page(user_id, &page_id.to_string(), Role::Viewer).await?;
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
         let activities = sqlx::query_as!(
             Activity,
@@ -165,7 +166,7 @@ impl Memo {
     }
 
     pub async fn versions(&self, user_id: &str, page_id: Uuid, query: HistoryQuery) -> Result<History> {
-        let page = self.found(user_id, &page_id.to_string()).await?;
+        let (page, _) = self.open_page(user_id, &page_id.to_string(), Role::Editor).await?;
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
         let mut versions = self.versions_before(&page.id, query.cursor, limit + 1).await?;
         let has_more = versions.len() > limit as usize;
@@ -195,7 +196,7 @@ impl Memo {
 
     /// Keeps what a page is like now.
     pub async fn add_version(&self, user_id: &str, page_id: Uuid, name: VersionName) -> Result<Version> {
-        let page = self.found(user_id, &page_id.to_string()).await?;
+        let (page, _) = self.open_page(user_id, &page_id.to_string(), Role::Editor).await?;
         let reason = if name.name.is_some() {
             self.check_named(&page.id).await?;
             Reason::Manual
@@ -286,7 +287,7 @@ impl Memo {
 
     /// Keeps what a page is like before a program writes all of it again.
     pub(super) async fn keep_version_before(&self, user_id: &str, page_id: Uuid) -> Result<()> {
-        let page = self.found(user_id, &page_id.to_string()).await?;
+        let (page, _) = self.open_page(user_id, &page_id.to_string(), Role::Editor).await?;
         if page.document_revision.is_some() {
             let stored = self.stored(user_id, page_id).await?;
             self.keep_version(&page, stored, Reason::Auto, None, Some(user_id)).await?;
@@ -340,7 +341,7 @@ impl Memo {
     }
 
     pub async fn version_detail(&self, user_id: &str, page_id: Uuid, id: Uuid) -> Result<VersionDetail> {
-        let page = self.found(user_id, &page_id.to_string()).await?;
+        let (page, _) = self.open_page(user_id, &page_id.to_string(), Role::Editor).await?;
         let version = self.version(&page.id, &id.to_string()).await?;
         let kept = self.kept(&page.id, &version.id).await?;
         Ok(VersionDetail {
@@ -352,13 +353,13 @@ impl Memo {
     }
 
     pub async fn version_markdown(&self, user_id: &str, page_id: Uuid, id: Uuid) -> Result<String> {
-        let page = self.found(user_id, &page_id.to_string()).await?;
+        let (page, _) = self.open_page(user_id, &page_id.to_string(), Role::Editor).await?;
         let kept = self.kept(&page.id, &id.to_string()).await?;
         self.markdown_of(user_id, kept.state).await
     }
 
     pub async fn rename_version(&self, user_id: &str, page_id: Uuid, id: Uuid, name: VersionName) -> Result<Version> {
-        let page = self.found(user_id, &page_id.to_string()).await?;
+        let (page, _) = self.open_page(user_id, &page_id.to_string(), Role::Editor).await?;
         let version = self.version(&page.id, &id.to_string()).await?;
         if name.name.is_some() && version.name.is_none() {
             self.check_named(&page.id).await?;
@@ -370,7 +371,7 @@ impl Memo {
     }
 
     pub async fn delete_version(&self, user_id: &str, page_id: Uuid, id: Uuid) -> Result<()> {
-        let page = self.found(user_id, &page_id.to_string()).await?;
+        let (page, _) = self.open_page(user_id, &page_id.to_string(), Role::Editor).await?;
         let version = self.version(&page.id, &id.to_string()).await?;
         sqlx::query!("DELETE FROM memo_version WHERE id = ?", version.id)
             .execute(&self.database)
@@ -380,7 +381,7 @@ impl Memo {
 
     /// Lets a page be what it was before. That is another change, which can be taken back as well.
     pub async fn restore_version(&self, user_id: &str, page_id: Uuid, id: Uuid, wanted: Restoration) -> Result<Written> {
-        let page = self.found(user_id, &page_id.to_string()).await?;
+        let (page, _) = self.open_page(user_id, &page_id.to_string(), Role::Editor).await?;
         let version = self.version(&page.id, &id.to_string()).await?;
         let kept = self.kept(&page.id, &version.id).await?;
         // The same request again.

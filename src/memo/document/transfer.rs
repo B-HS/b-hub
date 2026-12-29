@@ -159,7 +159,7 @@ impl Memo {
         }
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.changed(user_id, space.seq);
+        self.tell(&space);
         Ok(Imported { seq: space.seq, results })
     }
 

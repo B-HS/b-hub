@@ -1,0 +1,23 @@
+CREATE TABLE `memo_invite` (
+	`id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	`kind` enum('invite','request') NOT NULL,
+	`email` varchar(255) COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
+	`user_id` varchar(36) DEFAULT NULL,
+	`role` enum('viewer','commenter','content_editor','editor','manager') NOT NULL,
+	`message` varchar(500) DEFAULT NULL,
+	`token_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+	`created_by` varchar(36) NOT NULL,
+	`expires_at` timestamp(3) NULL DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_invite_email_unique` (`page_id`,`email`),
+	UNIQUE KEY `memo_invite_request_unique` (`page_id`,`user_id`),
+	UNIQUE KEY `memo_invite_token_unique` (`token_hash`),
+	KEY `memo_invite_email_idx` (`email`),
+	KEY `memo_invite_user_idx` (`user_id`),
+	KEY `memo_invite_created_by_idx` (`created_by`),
+	CONSTRAINT `memo_invite_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_invite_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_invite_created_by_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);

@@ -4,7 +4,8 @@ use uuid::Uuid;
 
 use super::{
     Memo,
-    page::{Icon, Page},
+    access::{Role, roles},
+    page::Icon,
 };
 use crate::error::Result;
 
@@ -26,9 +27,8 @@ pub struct Backlink {
 impl Memo {
     /// Lists the places that point to a page, those on pages that were edited last first. Links in the trash do not count.
     pub async fn backlinks(&self, user_id: &str, page_id: Uuid) -> Result<Vec<Backlink>> {
-        let space = self.space(user_id).await?;
+        let opened = self.open(user_id, &page_id.to_string(), Role::Viewer).await?;
         let mut connection = self.database.acquire().await?;
-        let page = Page::find(&mut connection, &space.id, &page_id.to_string()).await?;
         let links = sqlx::query_as!(
             Backlink,
             r#"
@@ -39,10 +39,16 @@ impl Memo {
             WHERE link.target_page_id = ? AND page.space_id = ? AND page.trashed_at IS NULL AND page.id <> link.target_page_id
             ORDER BY page.updated_at DESC, page.id, block.position, link.id LIMIT ?
             "#,
-            page.id,
-            space.id,
+            page_id.to_string(),
+            opened.space.id,
             MAX_BACKLINKS
         );
-        Ok(links.fetch_all(&mut *connection).await?)
+        let mut links = links.fetch_all(&mut *connection).await?;
+        if !opened.is_own() {
+            let ids: Vec<_> = links.iter().map(|link| &*link.page_id).collect();
+            let visible = roles(&mut connection, user_id, &ids).await?;
+            links.retain(|link| visible.contains_key(&link.page_id));
+        }
+        Ok(links)
     }
 }

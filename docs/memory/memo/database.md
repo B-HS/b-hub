@@ -95,7 +95,7 @@ CREATE TABLE `memo_mutation` (
 ```
 
 - `memo_space.seq` 는 이 공간에서 바뀐 순서의 번호다. 바꾸는 트랜잭션이 이 행을 잠그고 올린다. 그래서 번호의 순서와 커밋의 순서가 같고, 커서로 받는 기기가 하나도 놓치지 않는다. 한 공간의 저장이 줄을 서지만 한 번에 몇 ms 다.
-- `memo_space.forgotten_seq` 는 쓰지 않는다. 지운 기록을 없애는 정기 작업과 함께 뺐다. 열을 지우면 바로 앞의 이미지로 되돌릴 수 없어서 남겨 둔다.
+- `memo_space.forgotten_seq` 는 다른 사람이 볼 수 있는 것이 마지막으로 바뀐 번호다(H15). 이보다 앞을 본 공유받은 사람은 그 공간을 처음부터 다시 받는다. 주인의 동기화에는 쓰지 않는다.
 - `memo_page.parent_id` 에는 외래 키가 없다. InnoDB 는 자기를 가리키는 연쇄 삭제를 15단에서 멈춘다. 하위까지 지우는 일은 hub 가 `trash_root_id` 로 한다.
 - `memo_page.source_id` 에도 외래 키가 없다. 소스가 페이지에 딸리고 행이 소스에 딸려 서로를 가리키기 때문이다. 소스를 완전히 지울 때 hub 가 행을 먼저 지운다.
 - `kind = 'database'` 인 페이지의 행은 `parent_id` 가 그 페이지이고 `source_id` 가 소스다. 사이드바의 나무는 `source_id IS NULL` 인 것만 읽는다.
@@ -579,6 +579,7 @@ CREATE TABLE `memo_grant` (
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`page_id`,`user_id`),
 	KEY `memo_grant_user_idx` (`user_id`),
+	KEY `memo_grant_by_idx` (`granted_by`),
 	CONSTRAINT `memo_grant_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_grant_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_grant_by_fk` FOREIGN KEY (`granted_by`) REFERENCES `user` (`id`) ON DELETE SET NULL
@@ -591,23 +592,30 @@ CREATE TABLE `memo_invite` (
 	`email` varchar(255) COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
 	`user_id` varchar(36) DEFAULT NULL,
 	`role` enum('viewer','commenter','content_editor','editor','manager') NOT NULL,
+	`message` varchar(500) DEFAULT NULL,
 	`token_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
 	`created_by` varchar(36) NOT NULL,
 	`expires_at` timestamp(3) NULL DEFAULT NULL,
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
 	UNIQUE KEY `memo_invite_email_unique` (`page_id`,`email`),
+	UNIQUE KEY `memo_invite_request_unique` (`page_id`,`user_id`),
 	UNIQUE KEY `memo_invite_token_unique` (`token_hash`),
-	KEY `memo_invite_created_by_idx` (`created_by`),
+	KEY `memo_invite_email_idx` (`email`),
 	KEY `memo_invite_user_idx` (`user_id`),
+	KEY `memo_invite_created_by_idx` (`created_by`),
 	CONSTRAINT `memo_invite_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_invite_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_invite_created_by_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE CASCADE
 );
 ```
 
-- `memo_grant` 에 주인은 없다. 공간의 `user_id` 가 주인이다.
+- `memo_grant` 에 주인은 없다. 공간의 `user_id` 가 주인이다. `none` 은 물려받은 권한을 막는다.
+- 물려받기는 `memo_page.inherits_access` 다. 1단계에 만든 열이다.
+- `memo_invite` 는 두 가지다. 초대(`invite`)는 `email` 이 있으면 한 사람의 것이고 없으면 링크다. 요청(`request`)은 `user_id` 가 부탁한 사람이고 페이지마다 하나다.
+- `email` 은 소문자로 적는다. `user.email` 과 조인하지 않고 서버가 읽은 값을 넣어 견준다. 정렬 규칙이 달라도 되고 악센트만 다른 주소가 같다고 나오지 않는다.
 - 초대 링크의 값은 해시만 저장한다. API 토큰과 같다.
+- 끝난 초대는 같은 페이지에 다음 초대를 만들 때 지운다. 정기 작업은 없다.
 
 ## 14. 댓글 (H16)
 
