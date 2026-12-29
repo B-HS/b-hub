@@ -7,6 +7,8 @@ const ADMIN_PAGE = '6f1d2c3b-0000-4000-8000-000000000003'
 const ADMIN_FOLDER = '6f1d2c3b-0000-4000-8000-000000000005'
 const ADMIN_TAG = '6f1d2c3b-0000-4000-8000-000000000006'
 const ADMIN_VERSION = '6f1d2c3b-0000-4000-8000-000000000008'
+
+const ADMIN_WEBHOOK = '6f1d2c3b-0000-4000-8000-000000000009'
 const FOREIGN_FILE = `${MEMO}/files/6f1d2c3b-0000-4000-8000-000000000004`
 const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
 
@@ -124,6 +126,24 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: `${MEMO}/publications/slug-check`, access: 'login', foreign: 'none' },
     { method: 'PUT', path: `${MEMO}/pages/:id/publication`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/publication`, json: {} } },
     { method: 'DELETE', path: `${MEMO}/pages/:id/publication`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/publication` } },
+    { method: 'GET', path: `${MEMO}/webhooks`, access: 'login', foreign: { path: `${MEMO}/webhooks`, status: 200 } },
+    { method: 'POST', path: `${MEMO}/webhooks`, access: 'login', foreign: 'none' },
+    {
+        method: 'PATCH',
+        path: `${MEMO}/webhooks/:id`,
+        access: 'login',
+        foreign: { path: `${MEMO}/webhooks/${ADMIN_WEBHOOK}`, json: { name: '이름' } },
+    },
+    { method: 'DELETE', path: `${MEMO}/webhooks/:id`, access: 'login', foreign: { path: `${MEMO}/webhooks/${ADMIN_WEBHOOK}` } },
+    { method: 'POST', path: `${MEMO}/webhooks/:id/secret`, access: 'login', foreign: 'none' },
+    { method: 'POST', path: `${MEMO}/webhooks/:id/test`, access: 'login', foreign: { path: `${MEMO}/webhooks/${ADMIN_WEBHOOK}/test` } },
+    { method: 'GET', path: `${MEMO}/webhooks/:id/deliveries`, access: 'login', foreign: { path: `${MEMO}/webhooks/${ADMIN_WEBHOOK}/deliveries` } },
+    {
+        method: 'POST',
+        path: `${MEMO}/webhook-deliveries/:id/redeliver`,
+        access: 'login',
+        foreign: { path: `${MEMO}/webhook-deliveries/6f1d2c3b-0000-4000-8000-000000000010/redeliver` },
+    },
     { method: 'GET', path: `${MEMO}/pages/:id/history`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/history` } },
     { method: 'GET', path: `${MEMO}/pages/:id/versions`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/versions` } },
     { method: 'POST', path: `${MEMO}/pages/:id/versions`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/versions`, json: { name: '이름' } } },
