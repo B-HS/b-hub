@@ -608,7 +608,7 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 { "name": "알림", "url": "https://hooks.example.com/memo", "events": ["page.created", "page.updated"], "pageId": null }
 ```
 
-- `events` 는 `page.created`, `page.updated`, `page.moved`, `page.trashed`, `page.restored`, `page.published`, `page.unpublished` 다. `reminder.due` 는 리마인더가 울릴 때다. `comment.created` 는 그 기능의 PR 에서 더한다. 보내는 모양과 서명은 `features.md` 3절에 있다.
+- `events` 는 `page.created`, `page.updated`, `page.moved`, `page.trashed`, `page.restored`, `page.published`, `page.unpublished` 다. `reminder.due` 는 리마인더가 울릴 때다. `automation.run` 은 웹훅을 고른 버튼과 자동화만 보내고, 여기서 고를 수는 없다. `comment.created` 는 댓글이 달릴 때다. 보내는 모양과 서명은 `features.md` 3절에 있다.
 - `pageId` 가 있으면 그 페이지와 하위의 것만 보낸다. 폴더를 휴지통에 넣으면 폴더의 사건 하나만 나간다.
 - 만들기와 `secret` 바꾸기의 답에만 `secret` 이 있다. `PATCH` 는 `name`, `url`, `events`, `isActive` 를 바꾼다. 꺼진 웹훅은 `isActive` 로 다시 켠다.
 - `test` 는 `ping` 을 바로 보내고 그 기록을 준다. `redeliver` 도 바로 보낸다. `webhook-id` 가 처음과 같다.
