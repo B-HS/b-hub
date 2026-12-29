@@ -72,6 +72,7 @@ mod trip;
 mod uri;
 mod user_cleanup;
 mod weather;
+mod web_page;
 
 pub use config::{Config, ConfigError, database_url};
 pub use database::AppDatabases;

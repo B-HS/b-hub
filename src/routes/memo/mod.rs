@@ -1,4 +1,5 @@
 mod documents;
+mod files;
 mod live;
 mod pages;
 mod sync;
@@ -39,11 +40,15 @@ pub fn router(state: &AppState) -> Router<AppState> {
     let changing = Router::new()
         .route("/mutations", post(sync::mutate))
         .route("/pages/{id}/duplicate", post(pages::duplicate))
+        .route("/files/prepare", post(files::prepare))
+        .route("/link-preview", get(files::preview_link))
         .route_layer(from_fn_with_state(state.clone(), limit));
     Router::new()
         .route("/bootstrap", get(sync::bootstrap))
         .route("/changes", get(sync::changes))
         .route("/events", get(live::events))
+        .route("/files", get(files::list))
+        .route("/files/{id}", get(files::show).patch(files::update).delete(files::remove))
         .route("/pages", get(pages::list).post(pages::create))
         .route("/pages/{id}", get(pages::show).patch(pages::update))
         .route("/pages/{id}/move", post(pages::relocate))

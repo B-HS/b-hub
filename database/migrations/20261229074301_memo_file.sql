@@ -1,0 +1,21 @@
+CREATE TABLE `memo_file` (
+	`id` varchar(36) NOT NULL,
+	`space_id` varchar(36) NOT NULL,
+	`asset_id` int NOT NULL,
+	`file_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`kind` enum('image','video','audio','pdf','scan','drawing','file') NOT NULL,
+	`name` varchar(255) NOT NULL,
+	`width` int unsigned DEFAULT NULL,
+	`height` int unsigned DEFAULT NULL,
+	`duration_ms` int unsigned DEFAULT NULL,
+	`text` longtext,
+	`transcript` json DEFAULT NULL,
+	`detached_at` timestamp(3) NULL DEFAULT (now(3)),
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_file_asset_idx` (`asset_id`),
+	KEY `memo_file_hash_idx` (`space_id`,`file_hash`),
+	KEY `memo_file_created_idx` (`space_id`,`created_at`),
+	KEY `memo_file_detached_idx` (`detached_at`),
+	CONSTRAINT `memo_file_space_fk` FOREIGN KEY (`space_id`) REFERENCES `memo_space` (`id`) ON DELETE CASCADE
+);

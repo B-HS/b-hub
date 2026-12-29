@@ -7,6 +7,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{
+    FILE_ADDRESS,
     block::{Titles, target_of},
     markdown::{UNKNOWN_PAGE, is_tag_letter},
     node::{Mark, Node, TEXT, sort_marks},
@@ -43,6 +44,8 @@ struct Reader<'a> {
     /// What has begun and not ended yet, from the outside to the inside. The first one is the document.
     open: Vec<(Node, Origin)>,
     marks: Vec<Mark>,
+    /// The address of the picture that a line has begun with.
+    picture: Option<String>,
 }
 
 /// Reads blocks, and gives each of them a new name.
@@ -52,6 +55,7 @@ pub fn parse(markdown: &str) -> Result<Vec<Node>, TooDeep> {
         source: markdown,
         open: vec![(Node::default(), Origin::Markdown)],
         marks: Vec::new(),
+        picture: None,
     };
     for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
         reader.read(event, &range)?;
@@ -128,7 +132,12 @@ impl Reader<'_> {
             Tag::Emphasis => return self.begin_mark(Mark::new("italic")),
             Tag::Strong => return self.begin_mark(Mark::new("bold")),
             Tag::Strikethrough => return self.begin_mark(Mark::new("strike")),
-            Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
+            Tag::Link { dest_url, .. } => return self.begin_mark(Mark::new("link").with("href", json!(&*dest_url))),
+            // Becomes a picture when there is nothing else in the paragraph, and stays a link otherwise.
+            Tag::Image { dest_url, .. } => {
+                self.begin_line()?;
+                let is_alone = self.open.last().is_some_and(|(line, _)| line.children.is_empty());
+                self.picture = is_alone.then(|| dest_url.to_string());
                 return self.begin_mark(Mark::new("link").with("href", json!(&*dest_url)));
             }
             Tag::Heading { level, .. } => Node::new("heading").with("level", json!(level as u8)),
@@ -169,6 +178,12 @@ impl Reader<'_> {
             TagEnd::HtmlBlock => {}
             _ => {
                 self.marks.clear();
+                if let Some(address) = self.picture.take()
+                    && let Some((line, _)) = self.open.last_mut()
+                    && &*line.kind == "paragraph"
+                {
+                    show_picture(line, &address);
+                }
                 // Tags that have not ended where they began end here.
                 while self.open.len() > 1 && self.close() != Origin::Markdown {}
             }
@@ -414,6 +429,23 @@ fn finish(mut node: Node, parent: &str) -> Vec<Node> {
         _ => {}
     }
     vec![named(node)]
+}
+
+/// Turns a line into the picture that it consists of.
+fn show_picture(line: &mut Node, address: &str) {
+    let caption = match &line.children[..] {
+        [] => String::new(),
+        [text] if &*text.kind == TEXT && matches!(&text.marks[..], [link] if link.string("href") == Some(address)) => text.text.clone(),
+        _ => return,
+    };
+    let mut picture = match address.strip_prefix(FILE_ADDRESS) {
+        Some(id) => Node::new("image").with("fileId", json!(id)),
+        None => Node::new("image").with("url", json!(address)),
+    };
+    if !caption.is_empty() {
+        picture = picture.with("caption", json!(caption));
+    }
+    *line = picture;
 }
 
 /// Math that stands in the middle of a line is not a block.

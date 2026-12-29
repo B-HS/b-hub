@@ -256,7 +256,10 @@ fn plan(known: &[Part], known_texts: &[String], wanted: &[Piece<'_>], wanted_tex
     for (next_part, next_piece) in same.into_iter().chain([(known.len(), wanted.len())]) {
         // What is between two parts that stay is changed into each other, as long as it is of the same kind.
         while piece < next_piece {
-            let twin = (part..next_part).find(|index| known[*index].kind() == wanted[piece].kind() && !known_texts[*index].is_empty());
+            let twin = (part..next_part).find(|index| {
+                let kind = known[*index].kind();
+                kind == wanted[piece].kind() && !known_texts[*index].is_empty() && !is_atom(kind)
+            });
             if let Some(twin) = twin {
                 steps.extend((part..twin).map(|known| Step::Delete { known }));
                 steps.push(Step::Update {
@@ -363,8 +366,28 @@ fn shown_attributes(kind: &str) -> &'static [&'static str] {
         "callout" => &["icon"],
         "tab" => &["title"],
         "column" => &["width"],
+        "image" => &["fileId", "url", "caption"],
         _ => &[],
     }
+}
+
+/// Whether something has no text to change, but only points to something. What it points to makes it what it is, so another one takes its place.
+fn is_atom(kind: &str) -> bool {
+    matches!(
+        kind,
+        "childPage"
+            | "pageLink"
+            | "video"
+            | "audio"
+            | "file"
+            | "drawing"
+            | "bookmark"
+            | "embed"
+            | "inlineMath"
+            | "pageMention"
+            | "dateMention"
+            | "tag"
+    )
 }
 
 /// Every letter with the number of its marks. Colors and fonts are left out, because Markdown does not show them.

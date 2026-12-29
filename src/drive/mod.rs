@@ -24,7 +24,7 @@ pub use folder::{Folder, FolderChanges, FolderContent, FolderDetail, NewFolder};
 pub use google_drive::GoogleDrive;
 pub use item::{Outcome, Selection, Target, VisibilityChange};
 pub use tiers::Tiers;
-pub use upload::{NewUpload, PreparedUpload, UploadedFile};
+pub use upload::{MemoUpload, NewUpload, PreparedUpload, UploadedFile};
 pub use usage::{KindUsage, Quota};
 
 /// Clients ask for what is outside of any folder by this name.

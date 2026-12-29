@@ -110,8 +110,19 @@ impl TryFrom<String> for Cursor {
 }
 
 impl Cursor {
-    /// The place of a page in a list that is sorted by a time.
-    fn time(&self) -> Option<Timestamp> {
+    pub fn at(time: Timestamp, id: &str) -> Option<Self> {
+        Some(Self {
+            key: time.millis().to_string(),
+            id: id.parse().ok()?,
+        })
+    }
+
+    pub fn id(&self) -> String {
+        self.id.to_string()
+    }
+
+    /// The place of something in a list that is sorted by a time.
+    pub fn time(&self) -> Option<Timestamp> {
         Timestamp::from_millis(self.key.parse().ok()?)
     }
 }

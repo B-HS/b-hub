@@ -24,11 +24,13 @@ pub use writing::{BlockChanges, BlockMove, NewBlocks, NewText, TextChanges, Writ
 
 /// Which blocks there are, and what they have. `contract/memo/schema.json` has them. An editor that does not know some of them would
 /// delete them, so it must not write to a document that a newer one has written to.
-const SCHEMA_VERSION: u16 = 1;
+const SCHEMA_VERSION: u16 = 2;
 /// Where the text is in a document. There is nothing else in it.
 const ROOT: &str = "body";
 /// Where the application shows a page.
 const PAGE_ADDRESS: &str = "/app/p/";
+/// The same for a file.
+const FILE_ADDRESS: &str = "/app/f/";
 const MAX_BLOCKS: usize = 10_000;
 const MAX_UPDATE_BYTES: usize = 1024 * 1024;
 const MAX_DOCUMENT_BYTES: usize = 5 * 1024 * 1024;

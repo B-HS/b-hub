@@ -3,8 +3,8 @@
 use std::fmt::Write;
 
 use super::{
-    PAGE_ADDRESS,
-    block::{Titles, period, target_of, title_of},
+    FILE_ADDRESS, PAGE_ADDRESS,
+    block::{Titles, caption, period, target_of, title_of},
     node::{Mark, Node, TEXT},
     parse::{TAGS, is_tag},
 };
@@ -76,6 +76,7 @@ impl Writer<'_> {
             }
             "table" => self.table(node),
             "childPage" | "pageLink" => self.page_link(node),
+            "image" | "video" | "audio" | "file" | "drawing" | "bookmark" | "embed" => media(node),
             "syncedBlock" if node.children.is_empty() => self.page_link(node),
             "columnList" | "column" | "tabList" | "tab" | "syncedBlock" => self.tagged(node),
             // Clients make these from the rest of the page.
@@ -224,6 +225,18 @@ impl Writer<'_> {
             _ => String::new(),
         }
     }
+}
+
+/// Something that is not text. Only pictures have a sign of their own, and the others are links.
+fn media(node: &Node) -> String {
+    let file = node.string("fileId").map(|id| format!("{FILE_ADDRESS}{id}"));
+    let Some(place) = file.as_deref().or_else(|| node.string("url")) else {
+        return String::new();
+    };
+    let sign = if matches!(&*node.kind, "image" | "drawing") { "!" } else { "" };
+    let text = caption(node).split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = if text.is_empty() && sign.is_empty() { place } else { &text };
+    format!("{sign}[{}]({})", escape(text), address(place))
 }
 
 fn opening(mark: &Mark) -> String {

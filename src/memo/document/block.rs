@@ -50,6 +50,8 @@ pub struct Link {
 pub struct Outline {
     pub blocks: Vec<Block>,
     pub links: Vec<Link>,
+    /// The files that it shows.
+    pub files: HashSet<Uuid>,
 }
 
 struct Reader<'a> {
@@ -139,9 +141,13 @@ impl Reader<'_> {
             for node in own {
                 self.write(node, &mut text);
             }
+            if own.is_empty() {
+                text.push_str(caption(node));
+            }
             text
         };
         self.find_links(node, own, &id);
+        self.outline.files.extend(files_of(node));
         self.outline.blocks.push(Block {
             id: id.clone(),
             parent_id: parent_id.map(str::to_owned),
@@ -219,6 +225,27 @@ impl Reader<'_> {
             self.outline.links.push(link);
         }
     }
+}
+
+/// What stands below a picture, and what others are called.
+pub fn caption(node: &Node) -> &str {
+    let name = match &*node.kind {
+        "image" | "video" | "audio" => "caption",
+        "file" => "name",
+        "bookmark" => "title",
+        _ => return "",
+    };
+    node.string(name).unwrap_or_default()
+}
+
+/// The files that a block shows. A drawing also keeps what it was drawn with.
+fn files_of(node: &Node) -> impl Iterator<Item = Uuid> {
+    let names: &[&str] = match &*node.kind {
+        "image" | "video" | "audio" | "file" => &["fileId"],
+        "drawing" => &["fileId", "sourceFileId"],
+        _ => &[],
+    };
+    names.iter().filter_map(|name| Uuid::parse_str(node.string(name)?).ok())
 }
 
 /// The page that something points to, and the place on it.

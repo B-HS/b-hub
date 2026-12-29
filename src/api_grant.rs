@@ -104,6 +104,8 @@ pub const GRANTS: &[Grant] = grants! {
     own Memo Read {
         GET "/api/memo/bootstrap",
         GET "/api/memo/changes",
+        GET "/api/memo/files",
+        GET "/api/memo/files/{id}",
         GET "/api/memo/pages",
         GET "/api/memo/pages/{id}",
         GET "/api/memo/pages/{id}/backlinks",
@@ -112,6 +114,8 @@ pub const GRANTS: &[Grant] = grants! {
     }
     own Memo Write {
         POST "/api/memo/mutations",
+        POST "/api/memo/files/prepare",
+        PATCH "/api/memo/files/{id}",
         POST "/api/memo/pages",
         PATCH "/api/memo/pages/{id}",
         POST "/api/memo/pages/{id}/move",
@@ -125,6 +129,7 @@ pub const GRANTS: &[Grant] = grants! {
         PATCH "/api/memo/pages/{id}/markdown",
     }
     own Memo Delete {
+        DELETE "/api/memo/files/{id}",
         POST "/api/memo/pages/{id}/trash",
     }
     own Mail Read {
