@@ -1,0 +1,837 @@
+{
+  "type": "doc",
+  "content": [
+    {
+      "type": "heading",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "오사카 여행 준비"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000002"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "11월에 "
+        },
+        {
+          "type": "text",
+          "text": "가족 모두",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "와 간다. "
+        },
+        {
+          "type": "text",
+          "text": "비행기",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "https://example.com/a?b=1&c=(2)"
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "는 샀고 "
+        },
+        {
+          "type": "text",
+          "text": "호텔은 아직",
+          "marks": [
+            {
+              "type": "italic"
+            },
+            {
+              "type": "strike"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " 못 샀다."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000003"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "바꾸면 안 되는 글자: 2 * 3 * 4, [대괄호], <태그>, snake_case, `따옴표`, 5$, C:\\폴더"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000004"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "줄을"
+        },
+        {
+          "type": "hardBreak"
+        },
+        {
+          "type": "text",
+          "text": "나눈다 "
+        },
+        {
+          "type": "text",
+          "text": "let x = `1`;",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "text",
+          "text": "밑줄",
+          "marks": [
+            {
+              "type": "underline"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "text",
+          "text": "형광펜",
+          "marks": [
+            {
+              "type": "highlight",
+              "attrs": {
+                "color": "yellow"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000005"
+      },
+      "content": [
+        {
+          "type": "pageMention",
+          "attrs": {
+            "pageId": "11111111-1111-4111-8111-111111111111"
+          }
+        },
+        {
+          "type": "text",
+          "text": " 와 "
+        },
+        {
+          "type": "pageMention",
+          "attrs": {
+            "pageId": "22222222-2222-4222-8222-222222222222",
+            "blockId": "33333333-3333-4333-8333-333333333333"
+          }
+        },
+        {
+          "type": "text",
+          "text": ", "
+        },
+        {
+          "type": "dateMention",
+          "attrs": {
+            "from": "2027-02-03",
+            "to": "2027-02-06"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "tag",
+          "attrs": {
+            "name": "여행"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "inlineMath",
+          "attrs": {
+            "latex": "a^2+b^2"
+          }
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000006"
+      }
+    },
+    {
+      "type": "taskList",
+      "content": [
+        {
+          "type": "taskItem",
+          "attrs": {
+            "id": "00000000-0000-4000-8000-000000000008",
+            "checked": true
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "00000000-0000-4000-8000-000000000007"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "여권 갱신"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "taskItem",
+          "attrs": {
+            "id": "00000000-0000-4000-8000-000000000014",
+            "checked": false
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "00000000-0000-4000-8000-000000000009"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "짐 싸기"
+                }
+              ]
+            },
+            {
+              "type": "taskList",
+              "content": [
+                {
+                  "type": "taskItem",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "checked": false
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "attrs": {
+                        "id": "00000000-0000-4000-8000-000000000010"
+                      },
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "충전기"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "taskItem",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000013",
+                    "checked": true
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "attrs": {
+                        "id": "00000000-0000-4000-8000-000000000012"
+                      },
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "우산"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "attrs": {
+            "id": "00000000-0000-4000-8000-000000000016"
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "00000000-0000-4000-8000-000000000015"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "첫째"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "attrs": {
+            "id": "00000000-0000-4000-8000-000000000023"
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "00000000-0000-4000-8000-000000000017"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "둘째"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "00000000-0000-4000-8000-000000000018"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "둘째의 다음 문단"
+                }
+              ]
+            },
+            {
+              "type": "orderedList",
+              "attrs": {
+                "start": 3
+              },
+              "content": [
+                {
+                  "type": "listItem",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000020"
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "attrs": {
+                        "id": "00000000-0000-4000-8000-000000000019"
+                      },
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "하나"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "listItem",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000022"
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "attrs": {
+                        "id": "00000000-0000-4000-8000-000000000021"
+                      },
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "둘"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000024",
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "돈"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000031",
+        "hasHeaderRow": true
+      },
+      "content": [
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableHeader",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000025"
+                  },
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "무엇"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableHeader",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000026"
+                  },
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "얼마"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000027"
+                  },
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "숙소 | 3박"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000028"
+                  },
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "30만원"
+                    }
+                  ]
+                },
+                {
+                  "type": "paragraph",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000029"
+                  },
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "조식 포함"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableCell",
+              "attrs": {
+                "colspan": 2
+              },
+              "content": [
+                {
+                  "type": "paragraph",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000030"
+                  },
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "합계"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "blockquote",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000034"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "attrs": {
+            "id": "00000000-0000-4000-8000-000000000032"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "일찍 사면 싸다."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "attrs": {
+            "id": "00000000-0000-4000-8000-000000000033"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "정말로."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "callout",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000036",
+        "icon": {
+          "type": "emoji",
+          "value": "💡"
+        },
+        "color": "yellow"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "attrs": {
+            "id": "00000000-0000-4000-8000-000000000035"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "환전은 공항 말고"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "codeBlock",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000037",
+        "language": "rust"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "fn main() {\n    println!(\"```\");\n}"
+        }
+      ]
+    },
+    {
+      "type": "blockMath",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000038",
+        "latex": "\\sum_{i=1}^{n} i"
+      }
+    },
+    {
+      "type": "horizontalRule",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000039"
+      }
+    },
+    {
+      "type": "details",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000043"
+      },
+      "content": [
+        {
+          "type": "detailsSummary",
+          "content": [
+            {
+              "type": "text",
+              "text": "접은 것"
+            }
+          ]
+        },
+        {
+          "type": "detailsContent",
+          "content": [
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "00000000-0000-4000-8000-000000000040"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "안쪽 글"
+                }
+              ]
+            },
+            {
+              "type": "bulletList",
+              "content": [
+                {
+                  "type": "listItem",
+                  "attrs": {
+                    "id": "00000000-0000-4000-8000-000000000042"
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "attrs": {
+                        "id": "00000000-0000-4000-8000-000000000041"
+                      },
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "안쪽 목록"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "columnList",
+      "content": [
+        {
+          "type": "column",
+          "attrs": {
+            "width": 0.5
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "00000000-0000-4000-8000-000000000044"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "왼쪽"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "column",
+          "attrs": {
+            "width": 0.5
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "00000000-0000-4000-8000-000000000045"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "오른쪽"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "tabList",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000048"
+      },
+      "content": [
+        {
+          "type": "tab",
+          "attrs": {
+            "id": "00000000-0000-4000-8000-000000000056",
+            "title": "첫 탭"
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "00000000-0000-4000-8000-000000000046"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "첫 탭의 글"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "tab",
+          "attrs": {
+            "id": "00000000-0000-4000-8000-000000000057",
+            "title": "둘째 탭"
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "00000000-0000-4000-8000-000000000047"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "둘째 탭의 글"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "tableOfContents",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000049"
+      }
+    },
+    {
+      "type": "childPage",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000050",
+        "pageId": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "type": "pageLink",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000051",
+        "pageId": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    {
+      "type": "syncedBlock",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000053"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "attrs": {
+            "id": "00000000-0000-4000-8000-000000000052"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "여러 곳에 보이는 글"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "syncedBlock",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000054",
+        "sourcePageId": "11111111-1111-4111-8111-111111111111",
+        "sourceBlockId": "33333333-3333-4333-8333-333333333333"
+      }
+    },
+    {
+      "type": "unsupported",
+      "attrs": {
+        "id": "00000000-0000-4000-8000-000000000055",
+        "type": "hologram",
+        "data": {
+          "x": 1
+        }
+      }
+    }
+  ]
+}
