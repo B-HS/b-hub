@@ -1,6 +1,6 @@
 # 메모의 API
 
-작성: 2026-12-29. 상태: 단계 H1, H2, H2-2 는 만들었고 나머지는 설계안이다. 앞뒤 맥락은 [design.md](./design.md), 표는 [database.md](./database.md) 에 있다.
+작성: 2026-12-29. 상태: 단계 H1, H2, H2-2, H3 는 만들었고 나머지는 설계안이다. 앞뒤 맥락은 [design.md](./design.md), 표는 [database.md](./database.md) 에 있다.
 
 ## 1. 공통
 
@@ -21,7 +21,7 @@
 | `GET /bootstrap` | 공간, 폴더의 나무, 최근 페이지 200개, 개수. 처음 화면을 빨리 그리기 위한 것이다. 설정과 태그는 H5 부터. 공간이 없으면 만든다 | read | H1 |
 | `GET /changes?cursor=&limit=` | 커서 뒤에 바뀐 것과 지운 것. 커서가 없으면 처음부터 모두. `limit` 은 500 까지 | read | H1 |
 | `POST /mutations` | 바꾸기 100개까지를 순서대로. 하나의 트랜잭션 | 바꾸기마다 | H1 |
-| `GET /events` | 실시간 알림(SSE). `?pages=` 로 본문까지 받을 페이지를 20개까지 정한다 | 없음 | H3 |
+| `GET /events` | 실시간 알림(SSE). `?pages=` 로 본문까지 받을 페이지를 20개까지 정한다. `?clientId=` 는 이 탭의 이름 | 없음 | H3 |
 | `POST /presence` | 지금 보는 페이지와 커서의 자리 | 없음 | H3 |
 | `GET /settings`, `PATCH /settings` | 기본 정렬, 새 메모의 첫 줄 모양, 체크한 항목 내리기 등 | read, write | H5 |
 
@@ -288,15 +288,23 @@ SSE 의 이벤트:
 
 | 이벤트 | 내용 |
 | --- | --- |
-| `hello` | 연결 번호와 지금의 커서. 내가 보낸 바꾸기가 되돌아오는 것을 걸러 낸다 |
-| `changed` | 공간의 새 번호. 화면이 `/changes` 를 부른다 |
-| `document` | 열어 둔 페이지의 조각(base64)과 번호 |
-| `presence` | 같은 페이지를 보는 사람과 커서 |
-| `notification` | 받은 알림의 수 |
-| `revoked` | 권한이 빠진 페이지 |
+| `changed` | `seq`. 공간의 새 번호다. 가진 것보다 크면 화면이 `/changes` 를 부른다. 연결하면 지금의 번호가 먼저 온다 |
+| `document` | `pageId`, `revision`, `update`(base64). 열어 둔 페이지에 쓴 조각이다 |
+| `presence` | `clientId`, `pageId`, `state`. 같은 페이지를 보는 곳과 커서. `state` 가 `null` 이면 떠났다 |
+| `notification` | 받은 알림의 수(H12) |
+| `revoked` | 권한이 빠진 페이지(H15) |
 | `bye` | 서버가 닫는다. 1초에서 5초 사이의 무작위 시간 뒤에 다시 연다 |
 
-`EventSource` 는 쿠키를 보내려면 `withCredentials` 가 필요하다. 세션이 끝나면 연결을 닫고 401 로 다시 열리지 않는다.
+```
+GET /api/memo/events?pages=6a1f...,77bd...&clientId=0d6b...
+```
+
+- `pages` 는 열어 둔 페이지 20개까지다. 여는 페이지가 바뀌면 다시 연결한다. 남의 페이지를 적어도 오는 것이 없다.
+- `clientId` 는 탭마다 만든 UUID 다. 자기가 보낸 `presence` 는 돌아오지 않는다. 자기가 쓴 `document` 는 돌아오지만 Yjs 가 이미 있는 것으로 보고 넘긴다.
+- 놓친 것은 다시 보내지 않는다. 너무 느려서 64개가 밀린 기기는 끊는다. 다시 연결하면 `changed` 의 번호로 놓친 것을 안다. 열어 둔 본문은 `GET document` 로 맞춘다.
+- 한 사람이 20곳까지 듣는다. 더 열면 가장 오래된 연결이 끊긴다.
+- `POST /presence` 의 본문은 `clientId`, `pageId`, `state`(4KB까지, base64) 다. 답의 `heardBy` 가 0이면 같은 페이지를 보는 곳이 없다. 나중에 연 곳은 앞의 것을 모르므로 화면이 15초마다 다시 보내고, 30초 동안 오지 않은 것은 지운다.
+- `EventSource` 는 쿠키를 보내려면 `withCredentials` 가 필요하다. 5분마다 세션을 다시 보고, 끝났으면 닫는다. 다시 열면 401 이다. 20초마다 빈 줄을 보내 프록시가 끊지 않게 한다.
 
 ## 5. 조건과 정렬
 
