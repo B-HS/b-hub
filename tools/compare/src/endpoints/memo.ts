@@ -4,6 +4,8 @@ import type { HubEndpoint } from './types'
 const MEMO = '/api/memo'
 /** A page of the administrator. */
 const ADMIN_PAGE = '6f1d2c3b-0000-4000-8000-000000000003'
+const ADMIN_FOLDER = '6f1d2c3b-0000-4000-8000-000000000005'
+const ADMIN_TAG = '6f1d2c3b-0000-4000-8000-000000000006'
 const FOREIGN_FILE = `${MEMO}/files/6f1d2c3b-0000-4000-8000-000000000004`
 const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
 
@@ -52,11 +54,16 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         access: 'login',
         foreign: {
             path: `${MEMO}/pages/query`,
-            json: { filter: { conditions: [{ field: 'folder', operator: 'any_of', value: [ADMIN_PAGE] }] } },
+            json: { filter: { conditions: [{ field: 'folder', operator: 'any_of', value: ['6f1d2c3b-0000-4000-8000-000000000002'] }] } },
             status: 200,
         },
     },
-    { method: 'POST', path: `${MEMO}/pages/:id/convert`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/convert`, json: { tag: '태그' } } },
+    {
+        method: 'POST',
+        path: `${MEMO}/pages/:id/convert`,
+        access: 'login',
+        foreign: { path: `${MEMO}/pages/${ADMIN_FOLDER}/convert`, json: { tag: '태그' } },
+    },
     { method: 'PUT', path: `${MEMO}/pages/:id/state`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/state`, json: { isVisited: true } } },
     { method: 'POST', path: `${MEMO}/quick-notes`, access: 'login', foreign: 'none' },
     { method: 'GET', path: `${MEMO}/quick-notes/lookup`, access: 'login', foreign: 'none' },
@@ -64,12 +71,12 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: `${MEMO}/settings`, access: 'login', foreign: 'none' },
     { method: 'PATCH', path: `${MEMO}/settings`, access: 'login', foreign: 'none' },
     { method: 'GET', path: `${MEMO}/tags`, access: 'login', foreign: { path: `${MEMO}/tags`, status: 200 } },
-    { method: 'PATCH', path: `${MEMO}/tags/:id`, access: 'login', foreign: { path: `${MEMO}/tags/${ADMIN_PAGE}`, json: { name: '이름' } } },
+    { method: 'PATCH', path: `${MEMO}/tags/:id`, access: 'login', foreign: { path: `${MEMO}/tags/${ADMIN_TAG}`, json: { name: '이름' } } },
     {
         method: 'POST',
         path: `${MEMO}/tags/delete`,
         access: 'login',
-        foreign: { path: `${MEMO}/tags/delete`, json: { ids: [ADMIN_PAGE] }, status: 200 },
+        foreign: { path: `${MEMO}/tags/delete`, json: { ids: [ADMIN_TAG] }, status: 200 },
     },
     { method: 'GET', path: `${MEMO}/pages/:id`, access: 'login', foreign: { path: FOREIGN_PAGE } },
     { method: 'GET', path: `${MEMO}/pages/:id/backlinks`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/backlinks` } },
