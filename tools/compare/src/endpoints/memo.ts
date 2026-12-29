@@ -14,6 +14,7 @@ const ADMIN_SOURCE = '6f1d2c3b-0000-4000-8000-000000000014'
 const ADMIN_ROW = '6f1d2c3b-0000-4000-8000-000000000015'
 const ADMIN_PROPERTY = '6f1d2c3b-0000-4000-8000-000000000017'
 const ADMIN_OPTION = '6f1d2c3b-0000-4000-8000-000000000018'
+const ADMIN_VIEW = '6f1d2c3b-0000-4000-8000-000000000021'
 const FOREIGN_ASK = `${MEMO}/asks/6f1d2c3b-0000-4000-8000-000000000011`
 const FOREIGN_FILE = `${MEMO}/files/6f1d2c3b-0000-4000-8000-000000000004`
 const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
@@ -224,4 +225,11 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'PATCH', path: `${MEMO}/options/:id`, access: 'login', foreign: { path: `${MEMO}/options/${ADMIN_OPTION}`, json: { name: '선택지' } } },
     { method: 'DELETE', path: `${MEMO}/options/:id`, access: 'login', foreign: { path: `${MEMO}/options/${ADMIN_OPTION}` } },
     { method: 'PATCH', path: `${MEMO}/pages/:id/values`, access: 'login', foreign: { path: `${MEMO}/pages/${ADMIN_ROW}/values`, json: { values: { [ADMIN_PROPERTY]: null } } } },
+    { method: 'POST', path: `${MEMO}/sources/:id/query`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/query`, json: {} } },
+    { method: 'POST', path: `${MEMO}/views`, access: 'login', foreign: { path: `${MEMO}/views`, json: { pageId: ADMIN_DATABASE, sourceId: ADMIN_SOURCE, type: 'table' } } },
+    { method: 'PATCH', path: `${MEMO}/views/:id`, access: 'login', foreign: { path: `${MEMO}/views/${ADMIN_VIEW}`, json: { name: '보기' } } },
+    { method: 'DELETE', path: `${MEMO}/views/:id`, access: 'login', foreign: { path: `${MEMO}/views/${ADMIN_VIEW}` } },
+    { method: 'POST', path: `${MEMO}/views/:id/duplicate`, access: 'login', foreign: { path: `${MEMO}/views/${ADMIN_VIEW}/duplicate`, json: {} } },
+    { method: 'PUT', path: `${MEMO}/views/:id/preference`, access: 'login', foreign: { path: `${MEMO}/views/${ADMIN_VIEW}/preference`, json: { sorts: [] } } },
+    { method: 'DELETE', path: `${MEMO}/views/:id/preference`, access: 'login', foreign: { path: `${MEMO}/views/${ADMIN_VIEW}/preference` } },
 ]

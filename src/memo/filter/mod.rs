@@ -1,4 +1,6 @@
-//! Conditions for pages. Smart folders keep them, and requests bring their own.
+//! Conditions for pages. Smart folders and views keep them, and requests bring their own.
+
+mod property;
 
 use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveTime, TimeDelta, TimeZone as _, Utc, Weekday};
 use chrono_tz::Tz;
@@ -11,8 +13,11 @@ use super::{
     MAX_DEPTH,
     file::FileKind,
     settings::{TimeZone, WeekStart},
+    source::PropertyType,
 };
 use crate::{extract::Reason, like, time::Timestamp};
+
+use property::PropertyRule;
 
 const MAX_NESTING: usize = 3;
 const MAX_CONDITIONS: usize = 100;
@@ -41,6 +46,8 @@ pub enum Match {
 #[serde(untagged)]
 pub enum Rule {
     Group(Filter),
+    /// Only rows of a database can have these, so only their views do.
+    Property(PropertyRule),
     Condition(Condition),
 }
 
@@ -157,6 +164,8 @@ pub struct Calendar {
     pub zone: Tz,
     pub week_starts_on: WeekStart,
     pub now: DateTime<Utc>,
+    /// Whether it is asked about days without a time, which the database keeps as if every day began at midnight in UTC.
+    has_only_days: bool,
 }
 
 /// From a time up to another one, which is not a part of it.
@@ -168,6 +177,15 @@ impl Calendar {
             zone,
             week_starts_on,
             now: Utc::now(),
+            has_only_days: false,
+        }
+    }
+
+    /// The same for days without a time.
+    fn of_days(self) -> Self {
+        Self {
+            has_only_days: true,
+            ..self
         }
     }
 
@@ -178,6 +196,9 @@ impl Calendar {
     /// When a day begins. Where the clocks skip midnight, that is an hour later.
     fn start_of(self, day: NaiveDate) -> Option<DateTime<Utc>> {
         let midnight = day.and_time(NaiveTime::MIN);
+        if self.has_only_days {
+            return Some(midnight.and_utc());
+        }
         let start = self.zone.from_local_datetime(&midnight).earliest();
         let start = start.or_else(|| self.zone.from_local_datetime(&(midnight + TimeDelta::hours(1))).earliest());
         start.map(|start| start.with_timezone(&Utc))
@@ -186,6 +207,7 @@ impl Calendar {
     fn period_of(self, moment: Moment) -> Period {
         match moment {
             Moment::Day(day) => (self.start_of(day), day.succ_opt().and_then(|next| self.start_of(next))),
+            Moment::Time(time) if self.has_only_days => self.period_of(Moment::Day(time.with_timezone(&self.zone).date_naive())),
             Moment::Time(time) => (Some(time), Some(time + TimeDelta::milliseconds(1))),
         }
     }
@@ -236,6 +258,13 @@ impl Unit {
 }
 
 impl DateTest {
+    fn is_short(&self) -> bool {
+        match self {
+            Self::Within(Span::Last { last: count, .. } | Span::Next { next: count, .. }) => (1..=MAX_SPAN).contains(count),
+            _ => true,
+        }
+    }
+
     /// The time in which the test is true.
     fn period(&self, calendar: Calendar) -> Period {
         match *self {
@@ -260,20 +289,22 @@ impl Validate for Filter {
     type Context = ();
 
     fn validate_into(&self, (): &(), parent: &mut dyn FnMut() -> garde::Path, report: &mut garde::Report) {
-        if let Err(error) = self.check(1, &mut 0) {
+        if let Err(error) = self.check(1, &mut 0, false) {
             report.append(parent(), error);
         }
     }
 }
 
 impl Filter {
-    fn check(&self, nesting: usize, conditions: &mut usize) -> garde::Result {
+    fn check(&self, nesting: usize, conditions: &mut usize, is_for_rows: bool) -> garde::Result {
         if nesting > MAX_NESTING {
             return Err(Reason::TooLong.with_limit(MAX_NESTING));
         }
         for rule in &self.conditions {
             match rule {
-                Rule::Group(filter) => filter.check(nesting + 1, conditions)?,
+                Rule::Group(filter) => filter.check(nesting + 1, conditions, is_for_rows)?,
+                Rule::Property(_) if is_for_rows => *conditions += 1,
+                Rule::Property(_) => return Err(Reason::InvalidValue.into()),
                 Rule::Condition(condition) => {
                     *conditions += 1;
                     condition.check()?;
@@ -291,9 +322,36 @@ impl Filter {
     pub fn retain(&mut self, keep: &mut impl FnMut(&mut Condition) -> bool) -> bool {
         self.conditions.retain_mut(|rule| match rule {
             Rule::Group(filter) => filter.retain(keep),
+            Rule::Property(_) => true,
             Rule::Condition(condition) => keep(condition),
         });
         !self.conditions.is_empty()
+    }
+
+    fn fit(&mut self, kind_of: &impl Fn(Uuid) -> Option<PropertyType>, is_fine: &mut bool) {
+        self.conditions.retain_mut(|rule| match rule {
+            Rule::Group(filter) => {
+                let had_any = !filter.conditions.is_empty();
+                filter.fit(kind_of, is_fine);
+                // An empty group is true for every row, which nobody has asked for.
+                !(had_any && filter.conditions.is_empty())
+            }
+            Rule::Property(rule) => {
+                let fits = kind_of(rule.property_id).is_some_and(|kind| rule.fit(kind));
+                *is_fine &= fits;
+                fits
+            }
+            Rule::Condition(_) => true,
+        });
+    }
+
+    /// Whether it reads what is written on the pages, for which the query needs `memo_search`.
+    pub fn needs_text(&self) -> bool {
+        self.conditions.iter().any(|rule| match rule {
+            Rule::Group(filter) => filter.needs_text(),
+            Rule::Condition(Condition::Text(_)) => true,
+            _ => false,
+        })
     }
 
     /// Adds what is true for the pages that it finds. The query calls the page `page`, and its row in `memo_search` `search`.
@@ -312,6 +370,7 @@ impl Filter {
             }
             match rule {
                 Rule::Group(filter) => filter.push_to(query, user_id, calendar),
+                Rule::Property(rule) => rule.push_to(query, user_id, calendar),
                 Rule::Condition(condition) => condition.push_to(query, user_id, calendar),
             }
         }
@@ -326,10 +385,7 @@ impl Condition {
             Self::Attachment(test) => test.is_short(),
             Self::Folder(test) | Self::LinksTo(test) => test.is_short(),
             Self::Title(test) | Self::Text(test) => test.is_short(),
-            Self::CreatedAt(DateTest::Within(Span::Last { last: count, .. } | Span::Next { next: count, .. }))
-            | Self::EditedAt(DateTest::Within(Span::Last { last: count, .. } | Span::Next { next: count, .. })) => {
-                (1..=MAX_SPAN).contains(count)
-            }
+            Self::CreatedAt(test) | Self::EditedAt(test) => test.is_short(),
             _ => true,
         };
         if is_fine { Ok(()) } else { Err(Reason::InvalidValue.into()) }
@@ -390,6 +446,30 @@ impl Condition {
                     .push(")");
             }
         }
+    }
+}
+
+/// The same for rows of a database, which have properties as well.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RowFilter(pub Filter);
+
+impl Validate for RowFilter {
+    type Context = ();
+
+    fn validate_into(&self, (): &(), parent: &mut dyn FnMut() -> garde::Path, report: &mut garde::Report) {
+        if let Err(error) = self.0.check(1, &mut 0, true) {
+            report.append(parent(), error);
+        }
+    }
+}
+
+impl RowFilter {
+    /// Reads the conditions for properties as their types want it. Returns whether all of them fit. Those that do not are taken away.
+    pub fn fit(&mut self, kind_of: &impl Fn(Uuid) -> Option<PropertyType>) -> bool {
+        let mut is_fine = true;
+        self.0.fit(kind_of, &mut is_fine);
+        is_fine
     }
 }
 
@@ -511,6 +591,7 @@ mod tests {
             zone: Tz::Asia__Seoul,
             week_starts_on,
             now: "2026-12-29T20:00:00Z".parse().unwrap(),
+            has_only_days: false,
         }
     }
 

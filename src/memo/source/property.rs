@@ -70,7 +70,7 @@ impl PropertyType {
 }
 
 /// Whether what an option stands for is still to be done.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(rename_all = "snake_case")]
 pub enum StatusGroup {
@@ -730,6 +730,10 @@ impl Source {
         let id = id.to_string();
         let found = self.living().find(|property| property.id == id);
         found.ok_or(AppError::MemoPropertyNotFound)
+    }
+
+    pub(super) fn kind_of(&self, id: Uuid) -> Option<PropertyType> {
+        self.property(id).ok().map(|property| property.kind)
     }
 
     fn option(&self, id: Uuid) -> Result<(&Property, &ChoiceOption)> {

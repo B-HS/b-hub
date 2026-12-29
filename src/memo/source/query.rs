@@ -1,0 +1,825 @@
+//! Finds the rows of a source for a view: filtered, sorted, in groups, and with what is calculated from them.
+
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashMap, HashSet},
+};
+
+use chrono::{Datelike, NaiveDate};
+use garde::Validate;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{MySqlConnection, QueryBuilder};
+use uuid::Uuid;
+
+use super::{
+    Source,
+    property::{Property, PropertyType, StatusGroup},
+    row::Row,
+    value::{DateValue, Moment, Value, Values, values_in, values_of},
+    view::{View, ViewConfig},
+};
+use crate::{
+    error::{AppError, Result},
+    like,
+    memo::{
+        Memo,
+        filter::{Calendar, RowFilter},
+        page::Page,
+        search::{Direction, MAX_OFFSET, Offset, Sort},
+        settings::{TimeZone, WeekStart},
+    },
+};
+
+const DEFAULT_LIMIT: u32 = 50;
+const MAX_LIMIT: u32 = 100;
+const DEFAULT_GROUP_LIMIT: u32 = 25;
+/// How many rows are in one answer, however many groups there are. The others come group by group.
+const MAX_GROUPED: usize = 1000;
+const MAX_TEXT_CHARS: usize = 200;
+const MAX_SORTS: usize = 10;
+const MAX_CALCULATIONS: usize = 200;
+const MAX_PROPERTIES: usize = 200;
+
+/// Which rows somebody wants to see, and how. What is missing here comes from the view.
+#[derive(Clone, Debug, Default, Deserialize, Validate)]
+#[serde(rename_all = "camelCase", default)]
+#[garde(allow_unvalidated)]
+pub struct RowQuery {
+    view_id: Option<Uuid>,
+    #[garde(dive)]
+    filter: Option<RowFilter>,
+    #[garde(inner(length(max = MAX_SORTS)))]
+    sorts: Option<Vec<RowSort>>,
+    /// All of these words have to be in the title or in the values.
+    #[garde(inner(length(chars, max = MAX_TEXT_CHARS)))]
+    text: Option<String>,
+    #[garde(dive)]
+    group: Option<Grouping>,
+    #[garde(dive)]
+    subgroup: Option<Grouping>,
+    /// Asks for more of one group, by the names of it and maybe of the one inside of it.
+    #[garde(inner(length(min = 1, max = 2)))]
+    group_keys: Option<Vec<serde_json::Value>>,
+    #[garde(inner(length(max = MAX_CALCULATIONS)))]
+    calculations: Option<Vec<Calculation>>,
+    /// Which properties the rows are to have with them. Otherwise it is all of them.
+    #[garde(inner(length(max = MAX_PROPERTIES)))]
+    properties: Option<Vec<Uuid>>,
+    time_zone: Option<TimeZone>,
+    #[garde(inner(range(min = 1, max = MAX_LIMIT)))]
+    limit: Option<u32>,
+    cursor: Option<Offset>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RowSort {
+    #[serde(rename_all = "camelCase")]
+    Property {
+        property_id: Uuid,
+        #[serde(default)]
+        direction: Direction,
+    },
+    /// Something that every page has.
+    Page(Sort),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct Grouping {
+    property_id: Uuid,
+    #[serde(default)]
+    by: GroupBy,
+    /// How many numbers go into one group.
+    #[garde(inner(range(min = 0.000_001)))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<f64>,
+    #[serde(default)]
+    direction: Direction,
+    /// Only clients need these two. They know about the groups without a row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    hides_empty: bool,
+    #[garde(length(max = 500))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hidden: Vec<serde_json::Value>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum GroupBy {
+    /// The same option, person, number or text. For dates it is the day.
+    #[default]
+    Value,
+    /// What the options of a status stand for.
+    StatusGroup,
+    /// The first letter of a text.
+    Letter,
+    Week,
+    Month,
+    Year,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Calculation {
+    property_id: Uuid,
+    function: Function,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Function {
+    Count,
+    CountValues,
+    CountUnique,
+    CountEmpty,
+    CountNotEmpty,
+    PercentEmpty,
+    PercentNotEmpty,
+    Sum,
+    Average,
+    Median,
+    Min,
+    Max,
+    Range,
+    Earliest,
+    Latest,
+    /// How many days are between the first and the last one.
+    DateRange,
+    Checked,
+    Unchecked,
+    PercentChecked,
+    CountPerGroup,
+    PercentPerGroup,
+}
+
+/// What a calculation comes to. It is `null` where there is nothing to calculate with.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Calculated {
+    #[serde(flatten)]
+    calculation: Calculation,
+    value: serde_json::Value,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RowsFound {
+    /// How many rows there are in all. Only known when something had to look at every row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    count: Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    calculations: Vec<Calculated>,
+    /// The rows are in these if somebody has asked for groups.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    groups: Option<Vec<Group>>,
+    items: Vec<Row>,
+    next_cursor: Option<Offset>,
+}
+
+/// Groups without a row are not among the answers.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Group {
+    /// The option, the person, the first day, the number, the text, or `null` for rows without anything.
+    key: Key,
+    count: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    calculations: Vec<Calculated>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    groups: Option<Vec<Group>>,
+    items: Vec<Row>,
+    next_cursor: Option<Offset>,
+}
+
+/// What a group is called. They are in the order in which groups stand, and the one without anything is always the last.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+enum Key {
+    Flag(bool),
+    Number(f64),
+    Day(NaiveDate),
+    Status(StatusGroup),
+    Option(Choice),
+    Text(String),
+    Nothing(()),
+}
+
+/// An option with its place among the others.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+struct Choice {
+    #[serde(skip)]
+    place: usize,
+    id: String,
+}
+
+impl Eq for Key {}
+
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Key {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Flag(a), Self::Flag(b)) => a.cmp(b),
+            (Self::Number(a), Self::Number(b)) => a.total_cmp(b),
+            (Self::Day(a), Self::Day(b)) => a.cmp(b),
+            (Self::Status(a), Self::Status(b)) => a.cmp(b),
+            (Self::Option(a), Self::Option(b)) => a.cmp(b),
+            (Self::Text(a), Self::Text(b)) => a.cmp(b),
+            (Self::Nothing(()), Self::Nothing(())) => Ordering::Equal,
+            (Self::Nothing(()), _) => Ordering::Greater,
+            (_, Self::Nothing(())) => Ordering::Less,
+            // One property only makes keys of one kind.
+            _ => Ordering::Equal,
+        }
+    }
+}
+
+/// Everything that decides which rows an answer has.
+struct Plan {
+    filter: RowFilter,
+    sorts: Vec<RowSort>,
+    text: String,
+    groupings: Vec<Grouping>,
+    group_keys: Option<Vec<serde_json::Value>>,
+    calculations: Vec<Calculation>,
+    limit: Option<u32>,
+    place: u32,
+    calendar: Calendar,
+}
+
+impl Plan {
+    /// Puts together what was asked for, what the user has chosen for themselves, and what the view says.
+    fn new(query: &RowQuery, view: Option<&View>, source: &Source, calendar: Calendar) -> Result<Self> {
+        let empty = ViewConfig::default();
+        let config = view.map_or(&empty, |view| &*view.config);
+        let own = view.and_then(|view| view.preference.as_deref());
+        let kind_of = |id| source.kind_of(id);
+        let filter = if let Some(filter) = &query.filter {
+            let mut filter = filter.clone();
+            if !filter.fit(&kind_of) {
+                return Err(AppError::MemoFilterInvalid);
+            }
+            filter
+        } else {
+            let own = own.and_then(|own| own.filter.as_ref());
+            let mut filter = own.or(config.filter.as_ref()).cloned().unwrap_or_default();
+            // A property may be gone since the user has chosen this.
+            filter.fit(&kind_of);
+            filter
+        };
+        let sorts = query.sorts.as_ref().or_else(|| own.and_then(|own| own.sorts.as_ref()));
+        let has_property = |grouping: &&Grouping| source.kind_of(grouping.property_id).is_some_and(PropertyType::makes_groups);
+        let group = query.group.as_ref().or(config.group.as_ref()).filter(has_property);
+        let subgroup = query.subgroup.as_ref().or(config.subgroup.as_ref()).filter(has_property);
+        let calculations = query.calculations.as_ref().unwrap_or(&config.calculations);
+        Ok(Self {
+            filter,
+            sorts: sorts.unwrap_or(&config.sorts).clone(),
+            text: query.text.clone().unwrap_or_default(),
+            // There is nothing to split any further without a first group.
+            groupings: group
+                .into_iter()
+                .flat_map(|group| [Some(group), subgroup])
+                .flatten()
+                .cloned()
+                .collect(),
+            group_keys: query.group_keys.clone(),
+            calculations: calculations
+                .iter()
+                .filter(|calculation| source.kind_of(calculation.property_id).is_some())
+                .copied()
+                .collect(),
+            limit: query.limit,
+            place: query.cursor.map_or(0, |Offset(place)| place),
+            calendar,
+        })
+    }
+
+    /// Whether every row has to be looked at, and not only those of the answer.
+    fn needs_all(&self) -> bool {
+        !self.groupings.is_empty() || !self.calculations.is_empty()
+    }
+
+    /// Finds the pages of the rows in their order.
+    async fn ids(&self, connection: &mut MySqlConnection, user_id: &str, space_id: &str, source: &Source) -> Result<Vec<String>> {
+        let mut query = QueryBuilder::new("SELECT page.id FROM memo_page AS page");
+        if self.filter.0.needs_text() {
+            query.push(" LEFT JOIN memo_search AS search ON search.page_id = page.id");
+        }
+        let sorts: Vec<_> = self
+            .sorts
+            .iter()
+            .enumerate()
+            .map(|(index, sort)| sort.prepare(index, source))
+            .collect();
+        for (joined, _) in &sorts {
+            query.push(joined);
+        }
+        query
+            .push(" WHERE page.space_id = ")
+            .push_bind(space_id.to_owned())
+            .push(" AND page.source_id = ")
+            .push_bind(source.id.clone())
+            .push(" AND page.trashed_at IS NULL AND page.archived_at IS NULL AND page.is_template = FALSE AND ");
+        self.filter.0.push_to(&mut query, user_id, self.calendar);
+        for word in self.text.split_whitespace() {
+            let pattern = like::containing(word);
+            query
+                .push(" AND (page.title LIKE ")
+                .push_bind(pattern.clone())
+                .push(
+                    " OR EXISTS (SELECT 1 FROM memo_value AS value JOIN memo_property AS property \
+                     ON property.id = value.property_id AND property.deleted_at IS NULL AND property.source_id = page.source_id \
+                     LEFT JOIN memo_option AS chosen ON chosen.id = value.option_id \
+                     WHERE value.page_id = page.id AND (value.text LIKE ",
+                )
+                .push_bind(pattern.clone())
+                .push(" OR chosen.name LIKE ")
+                .push_bind(pattern)
+                .push(")))");
+        }
+        query.push(" ORDER BY ");
+        for (sort, (_, key)) in self.sorts.iter().zip(&sorts) {
+            match (sort, key) {
+                (RowSort::Page(sort), _) => sort.push_to(&mut query),
+                (RowSort::Property { direction, .. }, Some(key)) => {
+                    // Rows without anything come last in both directions, because nobody looks for them.
+                    query.push(key).push(" IS NULL, ").push(key);
+                    query.push(match direction {
+                        Direction::Asc => " ASC, ",
+                        Direction::Desc => " DESC, ",
+                    });
+                }
+                (RowSort::Property { .. }, None) => {}
+            }
+        }
+        query.push("page.position, page.id");
+        if !self.needs_all() {
+            let limit = self.limit.unwrap_or(DEFAULT_LIMIT);
+            query.push(" LIMIT ").push_bind(limit + 1).push(" OFFSET ").push_bind(self.place);
+        }
+        Ok(query.build_query_scalar().fetch_all(connection).await?)
+    }
+}
+
+impl PropertyType {
+    fn makes_groups(self) -> bool {
+        self != Self::Files
+    }
+}
+
+impl RowSort {
+    /// What has to be joined to the pages for this, and what the rows are compared by then. The query calls the page of a row `page`.
+    fn prepare(&self, index: usize, source: &Source) -> (String, Option<String>) {
+        let property = match self {
+            Self::Property { property_id, .. } => source.property(*property_id).ok(),
+            Self::Page(_) => None,
+        };
+        let Some(property) = property else {
+            return (String::new(), None);
+        };
+        let own = |column: &str| (String::new(), Some(column.to_owned()));
+        let joined = format!(
+            " LEFT JOIN memo_value AS sort_{index} ON sort_{index}.page_id = page.id AND sort_{index}.property_id = '{}' AND sort_{index}.position = 0",
+            property.id
+        );
+        // What the value names has a name or a place itself.
+        let named = |table: &str, name: &str, key: &str| {
+            let table = format!(" LEFT JOIN {table} AS named_{index} ON named_{index}.id = sort_{index}.{key}");
+            (joined.clone() + &table, Some(format!("named_{index}.{name}")))
+        };
+        let of_value = |column: &str| (joined.clone(), Some(format!("sort_{index}.{column}")));
+        match property.kind {
+            PropertyType::Title => own("NULLIF(page.title, '')"),
+            PropertyType::UniqueId => own("page.item_number"),
+            PropertyType::CreatedTime => own("page.created_at"),
+            PropertyType::EditedTime => own("page.updated_at"),
+            PropertyType::CreatedBy => own("page.created_by"),
+            PropertyType::EditedBy => own("page.updated_by"),
+            PropertyType::Text | PropertyType::Url | PropertyType::Email | PropertyType::Phone => of_value("text"),
+            PropertyType::Number => of_value("number"),
+            PropertyType::Checkbox => (joined.clone(), Some(format!("COALESCE(sort_{index}.number, 0)"))),
+            PropertyType::Date => of_value("date_from"),
+            PropertyType::Select | PropertyType::MultiSelect | PropertyType::Status => named("memo_option", "position", "option_id"),
+            PropertyType::Person => named("user", "name", "target_user_id"),
+            PropertyType::Files => named("memo_file", "name", "file_id"),
+        }
+    }
+}
+
+impl Grouping {
+    /// The groups that a row belongs to. With several options it is in several of them.
+    fn keys(&self, property: &Property, value: Option<&Value>, calendar: Calendar) -> Vec<Key> {
+        let nothing = || vec![Key::Nothing(())];
+        if property.kind == PropertyType::Checkbox {
+            return vec![Key::Flag(matches!(value, Some(Value::Checkbox(true))))];
+        }
+        let Some(value) = value else { return nothing() };
+        let option = |id: &Uuid| {
+            let id = id.to_string();
+            let place = property.options.iter().position(|option| option.id == id);
+            match (self.by, place) {
+                (GroupBy::StatusGroup, Some(place)) => property.options[place].group.map_or(Key::Nothing(()), Key::Status),
+                (_, place) => Key::Option(Choice {
+                    place: place.unwrap_or(usize::MAX),
+                    id,
+                }),
+            }
+        };
+        let keys = match value {
+            Value::Select(id) | Value::Status(id) => vec![option(id)],
+            Value::MultiSelect(ids) => ids.iter().map(option).collect(),
+            Value::Person(ids) => ids.iter().cloned().map(Key::Text).collect(),
+            Value::Number(number) => {
+                let size = self.size.filter(|size| *size > 0.0);
+                vec![Key::Number(size.map_or(*number, |size| (number / size).floor() * size))]
+            }
+            Value::Date(date) => vec![Key::Day(self.first_day(date.from, calendar))],
+            Value::Text(text) | Value::Url(text) | Value::Email(text) | Value::Phone(text) => {
+                let text = if self.by == GroupBy::Letter {
+                    text.chars().next().into_iter().flat_map(char::to_uppercase).collect()
+                } else {
+                    text.clone()
+                };
+                vec![if text.is_empty() { Key::Nothing(()) } else { Key::Text(text) }]
+            }
+            Value::Checkbox(is_checked) => vec![Key::Flag(*is_checked)],
+            Value::Files(_) => Vec::new(),
+        };
+        if keys.is_empty() { nothing() } else { keys }
+    }
+
+    /// The day that stands for the period.
+    fn first_day(&self, moment: Moment, calendar: Calendar) -> NaiveDate {
+        let day = moment.day_in(calendar.zone);
+        match self.by {
+            GroupBy::Week => {
+                let past = match calendar.week_starts_on {
+                    WeekStart::Sunday => day.weekday().num_days_from_sunday(),
+                    WeekStart::Monday => day.weekday().num_days_from_monday(),
+                };
+                day.checked_sub_days(chrono::Days::new(past.into())).unwrap_or(day)
+            }
+            GroupBy::Month => day.with_day(1).unwrap_or(day),
+            GroupBy::Year => NaiveDate::from_ymd_opt(day.year(), 1, 1).unwrap_or(day),
+            GroupBy::Value | GroupBy::StatusGroup | GroupBy::Letter => day,
+        }
+    }
+}
+
+/// How large a part is of everything, from 0 to 1.
+fn share(part: usize, whole: usize) -> serde_json::Value {
+    #[expect(clippy::cast_precision_loss, reason = "there are never so many rows")]
+    if whole == 0 {
+        serde_json::Value::Null
+    } else {
+        json!(part as f64 / whole as f64)
+    }
+}
+
+impl Calculation {
+    fn carry_out(self, property: &Property, rows: &[&String], facts: &HashMap<String, Values>, calendar: Calendar) -> Calculated {
+        let values: Vec<_> = rows
+            .iter()
+            .map(|id| facts.get(*id).and_then(|values| values.get(&self.property_id)))
+            .collect();
+        Calculated {
+            calculation: self,
+            value: self.function.of(property, &values, calendar),
+        }
+    }
+}
+
+impl Function {
+    fn of(self, property: &Property, values: &[Option<&Value>], calendar: Calendar) -> serde_json::Value {
+        let there = || values.iter().copied().flatten();
+        let count = there().count();
+        let empty = values.len() - count;
+        let numbers = || {
+            let numbers = there().filter_map(|value| if let Value::Number(number) = value { Some(*number) } else { None });
+            let mut numbers: Vec<_> = numbers.collect();
+            numbers.sort_by(f64::total_cmp);
+            numbers
+        };
+        let checked = there().filter(|value| matches!(value, Value::Checkbox(true))).count();
+        let groups = || {
+            let mut groups = BTreeMap::<_, usize>::new();
+            for value in there() {
+                if let Value::Status(id) = value
+                    && let Some(option) = property.options.iter().find(|option| option.id == id.to_string())
+                    && let Some(group) = option.group
+                {
+                    *groups.entry(group).or_default() += 1;
+                }
+            }
+            groups
+        };
+        match self {
+            Self::Count => json!(values.len()),
+            Self::CountValues => json!(there().map(Value::count).sum::<usize>()),
+            Self::CountUnique => json!(there().flat_map(Value::parts).collect::<HashSet<_>>().len()),
+            Self::CountEmpty => json!(empty),
+            Self::CountNotEmpty => json!(count),
+            Self::PercentEmpty => share(empty, values.len()),
+            Self::PercentNotEmpty => share(count, values.len()),
+            Self::Checked => json!(checked),
+            Self::Unchecked => json!(values.len() - checked),
+            Self::PercentChecked => share(checked, values.len()),
+            Self::CountPerGroup => json!(groups()),
+            Self::PercentPerGroup => json!(
+                groups()
+                    .into_iter()
+                    .map(|(group, part)| (group, share(part, values.len())))
+                    .collect::<BTreeMap<_, _>>()
+            ),
+            Self::Sum | Self::Average | Self::Median | Self::Min | Self::Max | Self::Range => self.of_numbers(&numbers()),
+            Self::Earliest | Self::Latest | Self::DateRange => {
+                let dates = there().filter_map(|value| if let Value::Date(date) = value { Some(date) } else { None });
+                self.of_dates(&dates.collect::<Vec<_>>(), calendar)
+            }
+        }
+    }
+
+    /// Works on numbers that are in their order.
+    fn of_numbers(self, numbers: &[f64]) -> serde_json::Value {
+        let (Some(first), Some(last)) = (numbers.first(), numbers.last()) else {
+            return serde_json::Value::Null;
+        };
+        #[expect(clippy::cast_precision_loss, reason = "there are never so many rows")]
+        let count = numbers.len() as f64;
+        json!(match self {
+            Self::Sum => numbers.iter().sum(),
+            Self::Average => numbers.iter().sum::<f64>() / count,
+            Self::Median => {
+                let middle = numbers.len() / 2;
+                if numbers.len().is_multiple_of(2) {
+                    f64::midpoint(numbers[middle - 1], numbers[middle])
+                } else {
+                    numbers[middle]
+                }
+            }
+            Self::Min => *first,
+            Self::Max => *last,
+            _ => last - first,
+        })
+    }
+
+    fn of_dates(self, dates: &[&DateValue], calendar: Calendar) -> serde_json::Value {
+        let day = |moment: &Moment| moment.day_in(calendar.zone);
+        let ends = || dates.iter().map(|date| date.to.unwrap_or(date.from));
+        let (Some(first), Some(last)) = (
+            dates.iter().map(|date| date.from).min_by_key(|moment| moment.stored()),
+            ends().max_by_key(|moment| moment.stored()),
+        ) else {
+            return serde_json::Value::Null;
+        };
+        match self {
+            Self::Earliest => json!(first),
+            Self::Latest => json!(last),
+            _ => json!((day(&last) - day(&first)).num_days()),
+        }
+    }
+}
+
+/// Splits rows into groups, and those into further ones.
+struct Splitter<'a> {
+    plan: &'a Plan,
+    source: &'a Source,
+    facts: &'a HashMap<String, Values>,
+    /// How many rows still fit into the answer.
+    room: usize,
+}
+
+/// A group before its rows have been read.
+struct GroupOfIds {
+    key: Key,
+    ids: Vec<String>,
+    calculations: Vec<Calculated>,
+    groups: Option<Vec<GroupOfIds>>,
+    count: usize,
+}
+
+impl Splitter<'_> {
+    fn calculate(&self, rows: &[&String]) -> Vec<Calculated> {
+        let calculate = |calculation: &Calculation| {
+            let property = self.source.property(calculation.property_id).ok()?;
+            Some(calculation.carry_out(property, rows, self.facts, self.plan.calendar))
+        };
+        self.plan.calculations.iter().filter_map(calculate).collect()
+    }
+
+    fn members<'r>(&self, rows: &[&'r String], grouping: &Grouping) -> Vec<(Key, Vec<&'r String>)> {
+        let Ok(property) = self.source.property(grouping.property_id) else {
+            return Vec::new();
+        };
+        let mut groups = BTreeMap::<Key, Vec<&String>>::new();
+        for id in rows {
+            let value = self.facts.get(*id).and_then(|values| values.get(&grouping.property_id));
+            for key in grouping.keys(property, value, self.plan.calendar) {
+                let members = groups.entry(key).or_default();
+                // Two words can have the same first letter.
+                if members.last() != Some(id) {
+                    members.push(id);
+                }
+            }
+        }
+        let nothing = groups.remove(&Key::Nothing(())).map(|members| (Key::Nothing(()), members));
+        let mut groups: Vec<_> = groups.into_iter().collect();
+        if grouping.direction == Direction::Desc {
+            groups.reverse();
+        }
+        groups.extend(nothing);
+        groups
+    }
+
+    fn split(&mut self, rows: &[&String], groupings: &[Grouping]) -> Vec<GroupOfIds> {
+        let Some((grouping, further)) = groupings.split_first() else {
+            return Vec::new();
+        };
+        let limit = self.plan.limit.unwrap_or(DEFAULT_GROUP_LIMIT) as usize;
+        let mut groups = Vec::new();
+        for (key, members) in self.members(rows, grouping) {
+            let calculations = self.calculate(&members);
+            let (ids, inner) = if further.is_empty() {
+                let shown = members.len().min(limit).min(self.room);
+                self.room -= shown;
+                (members.iter().take(shown).copied().cloned().collect(), None)
+            } else {
+                (Vec::new(), Some(self.split(&members, further)))
+            };
+            groups.push(GroupOfIds {
+                key,
+                ids,
+                calculations,
+                groups: inner,
+                count: members.len(),
+            });
+        }
+        groups
+    }
+
+    /// The rows of one group.
+    fn only<'r>(&self, mut rows: Vec<&'r String>, keys: &[serde_json::Value]) -> Vec<&'r String> {
+        for (grouping, wanted) in self.plan.groupings.iter().zip(keys) {
+            let groups = self.members(&rows, grouping);
+            let found = groups.into_iter().find(|(key, _)| json!(key) == *wanted);
+            rows = found.map_or_default(|(_, members)| members);
+        }
+        rows
+    }
+}
+
+impl GroupOfIds {
+    fn ids(&self) -> Vec<&String> {
+        let inner = self.groups.iter().flatten().flat_map(Self::ids);
+        self.ids.iter().chain(inner).collect()
+    }
+
+    fn into_group(self, rows: &HashMap<String, Row>) -> Group {
+        let has_more = self.groups.is_none() && self.ids.len() < self.count;
+        Group {
+            next_cursor: has_more.then(|| Offset(u32::try_from(self.ids.len()).unwrap_or(MAX_OFFSET))),
+            items: self.ids.iter().filter_map(|id| rows.get(id).cloned()).collect(),
+            groups: self
+                .groups
+                .map(|groups| groups.into_iter().map(|group| group.into_group(rows)).collect()),
+            key: self.key,
+            count: self.count,
+            calculations: self.calculations,
+        }
+    }
+}
+
+impl Memo {
+    /// Finds rows. A view of another source would only confuse whoever asks.
+    pub async fn rows(&self, user_id: &str, source_id: Uuid, query: RowQuery) -> Result<RowsFound> {
+        let space = self.space(user_id).await?;
+        let settings = self.settings(user_id).await?;
+        let calendar = Calendar::new(query.time_zone.unwrap_or(settings.time_zone), settings.week_starts_on);
+        let mut connection = self.database.acquire().await?;
+        let source = Source::find(&mut connection, &space.id, &source_id.to_string()).await?;
+        let view = match query.view_id {
+            Some(id) => Some(View::find(&mut connection, user_id, &space.id, &id.to_string()).await?),
+            None => None,
+        };
+        if view.as_ref().is_some_and(|view| view.source_id.as_ref() != Some(&source.id)) {
+            return Err(AppError::MemoViewNotFound);
+        }
+        let plan = Plan::new(&query, view.as_ref(), &source, calendar)?;
+        let ids = plan.ids(&mut connection, user_id, &space.id, &source).await?;
+        let mut found = RowsFound::default();
+        if !plan.needs_all() {
+            drop(connection);
+            let limit = plan.limit.unwrap_or(DEFAULT_LIMIT);
+            let has_more = ids.len() > limit as usize && plan.place + limit <= MAX_OFFSET;
+            let ids: Vec<_> = ids.into_iter().take(limit as usize).collect();
+            found.items = self.rows_in_order(&space.id, &ids, &source, query.properties.as_deref()).await?;
+            found.next_cursor = has_more.then_some(Offset(plan.place + limit));
+            return Ok(found);
+        }
+
+        let grouped = plan.groupings.iter().map(|grouping| grouping.property_id);
+        let calculated = plan.calculations.iter().map(|calculation| calculation.property_id);
+        let facts = facts(&mut connection, &source, &grouped.chain(calculated).collect()).await?;
+        drop(connection);
+        let mut splitter = Splitter {
+            plan: &plan,
+            source: &source,
+            facts: &facts,
+            room: MAX_GROUPED,
+        };
+        let mut rows: Vec<_> = ids.iter().collect();
+        if let Some(keys) = &plan.group_keys {
+            rows = splitter.only(rows, keys);
+        }
+        found.count = Some(rows.len());
+        found.calculations = splitter.calculate(&rows);
+        if plan.groupings.is_empty() || plan.group_keys.is_some() {
+            let limit = plan.limit.unwrap_or(DEFAULT_LIMIT);
+            let shown = rows.iter().skip(plan.place as usize).take(limit as usize);
+            let shown: Vec<_> = shown.copied().cloned().collect();
+            let end = plan.place + limit;
+            found.next_cursor = (rows.len() > end as usize && end <= MAX_OFFSET).then_some(Offset(end));
+            found.items = self.rows_in_order(&space.id, &shown, &source, query.properties.as_deref()).await?;
+            return Ok(found);
+        }
+        let groups = splitter.split(&rows, &plan.groupings);
+        let shown: HashSet<_> = groups.iter().flat_map(GroupOfIds::ids).cloned().collect();
+        let shown: Vec<_> = shown.into_iter().collect();
+        let shown = self.rows_in_order(&space.id, &shown, &source, query.properties.as_deref()).await?;
+        let shown = shown.into_iter().map(|row| (row.page.id.clone(), row)).collect();
+        found.groups = Some(groups.into_iter().map(|group| group.into_group(&shown)).collect());
+        Ok(found)
+    }
+
+    async fn rows_in_order(&self, space_id: &str, ids: &[String], source: &Source, properties: Option<&[Uuid]>) -> Result<Vec<Row>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pages: Vec<Page> = self.pages_in_order(space_id, ids).await?;
+        let mut connection = self.database.acquire().await?;
+        let ids: Vec<_> = ids.iter().map(|id| &**id).collect();
+        let mut values = match properties {
+            Some([]) => HashMap::new(),
+            Some(wanted) => {
+                let mut values = values_of(&mut connection, &ids).await?;
+                for values in values.values_mut() {
+                    values.retain(|id, _| wanted.contains(id));
+                }
+                values
+            }
+            None => values_of(&mut connection, &ids).await?,
+        };
+        let rows = pages.into_iter().filter(|page| page.source_id.as_ref() == Some(&source.id));
+        let rows = rows.map(|page| Row {
+            values: values.remove(&page.id).unwrap_or_default(),
+            page,
+        });
+        Ok(rows.collect())
+    }
+}
+
+/// What all rows of a source have in some properties, with those that the pages know themselves.
+async fn facts(connection: &mut MySqlConnection, source: &Source, property_ids: &HashSet<Uuid>) -> Result<HashMap<String, Values>> {
+    let mut facts = values_in(connection, source, property_ids).await?;
+    let own = property_ids.iter().filter_map(|id| Some((*id, source.kind_of(*id)?)));
+    let own: Vec<_> = own.filter(|(_, kind)| !kind.is_written()).collect();
+    if own.is_empty() {
+        return Ok(facts);
+    }
+    let pages = sqlx::query!(
+        "SELECT id, title, item_number, created_at, created_by, updated_at, updated_by FROM memo_page WHERE source_id = ? AND trashed_at IS NULL",
+        source.id
+    );
+    let at = |time| {
+        Value::Date(DateValue {
+            from: Moment::Time(time),
+            to: None,
+            time_zone: None,
+        })
+    };
+    for page in pages.fetch_all(connection).await? {
+        let facts = facts.entry(page.id).or_default();
+        for (id, kind) in &own {
+            let value = match kind {
+                PropertyType::Title => (!page.title.is_empty()).then(|| Value::Text(page.title.clone())),
+                PropertyType::UniqueId => page.item_number.map(|number| Value::Number(number.into())),
+                PropertyType::CreatedTime => Some(at(page.created_at)),
+                PropertyType::EditedTime => Some(at(page.updated_at)),
+                PropertyType::CreatedBy => page.created_by.clone().map(|id| Value::Person(vec![id])),
+                PropertyType::EditedBy => page.updated_by.clone().map(|id| Value::Person(vec![id])),
+                _ => None,
+            };
+            facts.extend(value.map(|value| (*id, value)));
+        }
+    }
+    Ok(facts)
+}

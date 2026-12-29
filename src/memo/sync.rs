@@ -7,7 +7,7 @@ use super::{
     Memo,
     page::{Page, select_pages},
     settings::Settings,
-    source::{Source, Values, changed_sources, values_of},
+    source::{Source, Values, View, changed_sources, changed_views, values_of},
     space::Choice,
     tag::Tag,
 };
@@ -31,6 +31,9 @@ pub struct Changes {
     /// Sources that have changed, each with all of its properties.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sources: Vec<Source>,
+    /// Views that have changed, each with what the user has chosen for themselves.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    views: Vec<View>,
     /// What is gone for good. Pages in the trash are among the others.
     deleted: Vec<Deleted>,
     /// All of them, if the name or the color of one has changed.
@@ -100,8 +103,14 @@ impl Memo {
         let mut connection = self.database.acquire().await?;
         let rows: Vec<_> = pages.iter().filter(|page| page.source_id.is_some()).map(|page| &*page.id).collect();
         let values = values_of(&mut connection, &rows).await?;
-        let sources = if changes.iter().any(|change| change.entity == "source" && !change.is_deleted) {
+        let is_among = |entity: &str| changes.iter().any(|change| change.entity == entity && !change.is_deleted);
+        let sources = if is_among("source") {
             changed_sources(&mut connection, &space.id, first, cursor.seq).await?
+        } else {
+            Vec::new()
+        };
+        let views = if is_among("view") {
+            changed_views(&mut connection, user_id, &space.id, first, cursor.seq).await?
         } else {
             Vec::new()
         };
@@ -117,6 +126,7 @@ impl Memo {
             pages,
             values,
             sources,
+            views,
             tags,
             settings,
             deleted: changes

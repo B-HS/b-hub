@@ -47,12 +47,26 @@ impl Space {
         self.record_entity(connection, "source", id, Some(database_id)).await
     }
 
+    pub async fn record_view(&mut self, connection: &mut MySqlConnection, id: &str, page_id: &str) -> sqlx::Result<()> {
+        self.record_entity(connection, "view", id, Some(page_id)).await
+    }
+
     /// Notes that a source is gone for good. Those of a database that is gone are not noted.
     pub async fn record_deleted_source(&mut self, connection: &mut MySqlConnection, id: &str) -> sqlx::Result<()> {
-        self.record_entity(connection, "source", id, None).await?;
+        self.record_deleted(connection, "source", id).await
+    }
+
+    /// Notes that a view is gone for good. Those of a page or a source that is gone are not noted.
+    pub async fn record_deleted_view(&mut self, connection: &mut MySqlConnection, id: &str) -> sqlx::Result<()> {
+        self.record_deleted(connection, "view", id).await
+    }
+
+    async fn record_deleted(&mut self, connection: &mut MySqlConnection, entity: &str, id: &str) -> sqlx::Result<()> {
+        self.record_entity(connection, entity, id, None).await?;
         sqlx::query!(
-            "UPDATE memo_change SET is_deleted = TRUE WHERE space_id = ? AND entity = 'source' AND entity_id = ?",
+            "UPDATE memo_change SET is_deleted = TRUE WHERE space_id = ? AND entity = ? AND entity_id = ?",
             self.id,
+            entity,
             id
         )
         .execute(connection)

@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, QueryBuilder, types::Json};
 use uuid::Uuid;
 
-use super::property::{Property, PropertyType};
+use super::{
+    Source,
+    property::{Property, PropertyType},
+};
 use crate::time::Timestamp;
 
 pub(super) const MAX_TEXT_CHARS: usize = 20_000;
@@ -100,10 +103,18 @@ impl From<Moment> for String {
 
 impl Moment {
     /// Days begin at midnight in UTC in the database, wherever the user is.
-    fn stored(self) -> Timestamp {
+    pub(super) fn stored(self) -> Timestamp {
         match self {
             Self::Day(day) => day.and_time(NaiveTime::MIN).and_utc().into(),
             Self::Time(time) => time,
+        }
+    }
+
+    /// The day on which it is where the user is.
+    pub(super) fn day_in(self, zone: chrono_tz::Tz) -> NaiveDate {
+        match self {
+            Self::Day(day) => day,
+            Self::Time(time) => time.utc().with_timezone(&zone).date_naive(),
         }
     }
 
@@ -160,6 +171,28 @@ impl Value {
             Self::Person(ids) => ids.is_empty(),
             Self::Checkbox(is_checked) => !is_checked,
             Self::Number(_) | Self::Select(_) | Self::Status(_) | Self::Date(_) => false,
+        }
+    }
+
+    /// How many options, people or files it consists of.
+    pub(super) fn count(&self) -> usize {
+        match self {
+            Self::MultiSelect(ids) | Self::Files(ids) => ids.len(),
+            Self::Person(ids) => ids.len(),
+            _ => 1,
+        }
+    }
+
+    /// What it consists of, in words that are the same for the same things.
+    pub(super) fn parts(&self) -> Vec<String> {
+        match self {
+            Self::Text(text) | Self::Url(text) | Self::Email(text) | Self::Phone(text) => vec![text.clone()],
+            Self::Number(number) => vec![number.to_string()],
+            Self::Checkbox(is_checked) => vec![is_checked.to_string()],
+            Self::Select(id) | Self::Status(id) => vec![id.to_string()],
+            Self::MultiSelect(ids) | Self::Files(ids) => ids.iter().map(Uuid::to_string).collect(),
+            Self::Person(ids) => ids.clone(),
+            Self::Date(date) => vec![format!("{} {:?}", String::from(date.from), date.to.map(String::from))],
         }
     }
 
@@ -280,6 +313,23 @@ pub fn files_of(values: &Values) -> impl Iterator<Item = &Uuid> {
     values.values().flat_map(Value::files)
 }
 
+/// Puts the columns of a value together.
+macro_rules! to_cell {
+    ($row:expr) => {
+        Cell {
+            text: $row.text,
+            number: $row.number,
+            date_from: $row.date_from,
+            date_to: $row.date_to,
+            has_time: $row.has_time,
+            time_zone: $row.time_zone,
+            option_id: $row.option_id,
+            target_user_id: $row.target_user_id,
+            file_id: $row.file_id,
+        }
+    };
+}
+
 /// Reads the values of rows, as far as they belong to the source that each of them is in now.
 pub async fn values_of(connection: &mut MySqlConnection, page_ids: &[&str]) -> sqlx::Result<HashMap<String, Values>> {
     if page_ids.is_empty() {
@@ -300,17 +350,7 @@ pub async fn values_of(connection: &mut MySqlConnection, page_ids: &[&str]) -> s
     for cell in cells.fetch_all(connection).await? {
         let properties = pages.entry(cell.page_id).or_default();
         let (_, cells) = properties.entry(cell.property_id).or_insert_with(|| (cell.kind, Vec::new()));
-        cells.push(Cell {
-            text: cell.text,
-            number: cell.number,
-            date_from: cell.date_from,
-            date_to: cell.date_to,
-            has_time: cell.has_time,
-            time_zone: cell.time_zone,
-            option_id: cell.option_id,
-            target_user_id: cell.target_user_id,
-            file_id: cell.file_id,
-        });
+        cells.push(to_cell!(cell));
     }
     let read = pages.into_iter().map(|(page_id, properties)| {
         let values = properties
@@ -319,6 +359,37 @@ pub async fn values_of(connection: &mut MySqlConnection, page_ids: &[&str]) -> s
         (page_id, values.collect())
     });
     Ok(read.collect())
+}
+
+/// Reads what all rows of a source have in some properties. Pages that have left the source may be among them, because looking at every
+/// page would take several times as long.
+pub(super) async fn values_in(
+    connection: &mut MySqlConnection,
+    source: &Source,
+    property_ids: &HashSet<Uuid>,
+) -> sqlx::Result<HashMap<String, Values>> {
+    let mut rows = HashMap::<String, Values>::new();
+    for id in property_ids {
+        let Some(kind) = source.kind_of(*id) else { continue };
+        let cells = sqlx::query!(
+            r#"SELECT page_id, position, text, number, date_from, date_to, has_time AS "has_time: bool", time_zone, option_id,
+                      target_user_id, file_id
+               FROM memo_value WHERE property_id = ?"#,
+            id.to_string()
+        );
+        let mut pages: HashMap<String, Vec<(u16, Cell)>> = HashMap::new();
+        for cell in cells.fetch_all(&mut *connection).await? {
+            pages.entry(cell.page_id).or_default().push((cell.position, to_cell!(cell)));
+        }
+        for (page_id, mut cells) in pages {
+            cells.sort_by_key(|(position, _)| *position);
+            let cells: Vec<_> = cells.into_iter().map(|(_, cell)| cell).collect();
+            if let Some(value) = Value::read(kind, &cells) {
+                rows.entry(page_id).or_default().insert(*id, value);
+            }
+        }
+    }
+    Ok(rows)
 }
 
 /// Writes values for rows that have none in these properties yet.

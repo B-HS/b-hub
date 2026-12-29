@@ -570,6 +570,13 @@
 | `PATCH /api/memo/options/:id` | 로그인 |
 | `DELETE /api/memo/options/:id` | 로그인 |
 | `PATCH /api/memo/pages/:id/values` | 로그인 |
+| `POST /api/memo/sources/:id/query` | 로그인 |
+| `POST /api/memo/views` | 로그인 |
+| `PATCH /api/memo/views/:id` | 로그인 |
+| `DELETE /api/memo/views/:id` | 로그인 |
+| `POST /api/memo/views/:id/duplicate` | 로그인 |
+| `PUT /api/memo/views/:id/preference` | 로그인 |
+| `DELETE /api/memo/views/:id/preference` | 로그인 |
 | `POST /api/memo/pages/query` | 로그인 |
 | `POST /api/memo/pages` | 로그인 |
 | `POST /api/memo/pages/:id/archive` | 로그인 |
