@@ -9,6 +9,14 @@ const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
 export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: `${MEMO}/bootstrap`, access: 'login', foreign: { path: `${MEMO}/bootstrap`, status: 200 } },
     { method: 'GET', path: `${MEMO}/changes`, access: 'login', foreign: { path: `${MEMO}/changes`, status: 200 } },
+    // Pages of others in the address change nothing: only what the user does arrives. `memo-live.test.ts` listens to it.
+    { method: 'GET', path: `${MEMO}/events`, access: 'login', foreign: 'none' },
+    {
+        method: 'POST',
+        path: `${MEMO}/presence`,
+        access: 'login',
+        foreign: { path: `${MEMO}/presence`, json: { clientId: crypto.randomUUID(), pageId: ADMIN_PAGE, state: null } },
+    },
     {
         method: 'POST',
         path: `${MEMO}/mutations`,

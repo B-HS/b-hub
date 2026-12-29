@@ -214,6 +214,7 @@
 | `GET /api/me/overview` | 로그인 |
 | `GET /api/memo/bootstrap` | 로그인 |
 | `GET /api/memo/changes` | 로그인 |
+| `GET /api/memo/events` | 로그인 |
 | `GET /api/memo/pages` | 로그인 |
 | `GET /api/memo/pages/:id` | 로그인 |
 | `GET /api/memo/pages/:id/backlinks` | 로그인 |
@@ -516,6 +517,7 @@
 | `POST /api/memo/pages/:id/move` | 로그인 |
 | `POST /api/memo/pages/:id/restore` | 로그인 |
 | `POST /api/memo/pages/:id/trash` | 로그인 |
+| `POST /api/memo/presence` | 로그인 |
 | `POST /api/metrics/ingest` | 키·토큰 |
 | `POST /api/metrics/ingest/batch` | 키·토큰 |
 | `POST /api/metrics/tokens` | admin, operator |

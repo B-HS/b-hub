@@ -6,6 +6,8 @@ export const BLOG_ORIGIN = 'https://blog.gumyo.net'
 export const FOREIGN_ORIGIN = 'https://evil.example'
 
 const HOSTS_PER_SUBNET = 250
+/** Answers that go on for as long as somebody listens. Only their beginning is read. */
+const ENDLESS = ['/api/memo/events']
 
 export type ApiRequest = {
     method?: string
@@ -35,6 +37,13 @@ const parseJson = (text: string): unknown => {
     }
 }
 
+const readBeginning = async (response: Response) => {
+    const reader = response.body?.getReader()
+    const { value } = (await reader?.read()) ?? {}
+    await reader?.cancel()
+    return new TextDecoder().decode(value)
+}
+
 /** Sends requests from a different address each time, so that they do not use up the quota of one visitor. */
 export const createRequest = (baseUrl: string) => {
     const state = { requests: 0 }
@@ -52,7 +61,8 @@ export const createRequest = (baseUrl: string) => {
             },
             body: json === undefined ? body : JSON.stringify(json),
         })
-        const text = await response.text()
+        const isEndless = response.ok && ENDLESS.some((endless) => path.startsWith(endless))
+        const text = await (isEndless ? readBeginning(response) : response.text())
         return { status: response.status, headers: response.headers, cookies: response.headers.getSetCookie(), text, json: parseJson(text) }
     }
 }

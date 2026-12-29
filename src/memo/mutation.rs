@@ -132,6 +132,7 @@ impl Memo {
             Ok(page) => {
                 space.save(&mut transaction).await?;
                 transaction.commit().await?;
+                self.live.changed(user_id, space.seq);
                 Ok(Ok(page))
             }
             Err(refusal) => Ok(Err(refusal)),
@@ -169,6 +170,7 @@ impl Memo {
         }
         space.save(&mut transaction).await?;
         transaction.commit().await?;
+        self.live.changed(user_id, space.seq);
         Ok(Outcomes { seq: space.seq, results })
     }
 }

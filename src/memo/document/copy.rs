@@ -185,6 +185,7 @@ impl Memo {
         }
         space.save(&mut transaction).await?;
         transaction.commit().await?;
+        self.live.changed(user_id, space.seq);
         Ok(first.ok_or(AppError::MemoPageNotFound))
     }
 }

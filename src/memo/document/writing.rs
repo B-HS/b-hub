@@ -415,15 +415,15 @@ impl Memo {
     ) -> sqlx::Result<Result<Written>> {
         let mut transaction = self.database.begin().await?;
         let mut space = Space::lock(&mut transaction, user_id).await?;
-        let mut revision = 0;
+        let mut revisions = Vec::with_capacity(updates.len());
         for update in updates {
             match split(update.write(&mut transaction, &mut space, user_id, id).await)? {
-                Ok(new) => revision = new,
+                Ok(revision) => revisions.push(revision),
                 Err(refusal) => return Ok(Err(refusal)),
             }
         }
         let written = Written {
-            revision,
+            revision: revisions.last().copied().unwrap_or_default(),
             seq: space.seq,
             block_ids: block_ids.to_vec(),
         };
@@ -438,6 +438,10 @@ impl Memo {
         .await?;
         space.save(&mut transaction).await?;
         transaction.commit().await?;
+        for (update, revision) in updates.iter().zip(revisions) {
+            self.live.written(user_id, update.page_id, revision, &update.content);
+        }
+        self.live.changed(user_id, space.seq);
         Ok(Ok(written))
     }
 }

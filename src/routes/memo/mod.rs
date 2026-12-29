@@ -1,4 +1,5 @@
 mod documents;
+mod live;
 mod pages;
 mod sync;
 #[cfg(test)]
@@ -22,6 +23,7 @@ use crate::{
 
 pub fn router(state: &AppState) -> Router<AppState> {
     let writing = Router::new()
+        .route("/presence", post(live::show_presence))
         .route("/pages/{id}/document/updates", post(documents::add_update))
         .route("/pages/{id}/blocks", post(documents::insert_blocks))
         .route("/pages/{id}/blocks/move", post(documents::move_blocks))
@@ -41,6 +43,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/bootstrap", get(sync::bootstrap))
         .route("/changes", get(sync::changes))
+        .route("/events", get(live::events))
         .route("/pages", get(pages::list).post(pages::create))
         .route("/pages/{id}", get(pages::show).patch(pages::update))
         .route("/pages/{id}/move", post(pages::relocate))
