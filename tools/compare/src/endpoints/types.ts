@@ -42,6 +42,8 @@ export type HubEndpoint = Endpoint & {
 export type ForeignRequest = {
     path: string
     json?: Record<string, unknown> | unknown[]
+    /** What the endpoint asks for before it looks at anything, such as `if-match`. */
+    headers?: Record<string, string>
     /** What strangers hear. Lists, and endpoints for several things at once, answer with 200. */
     status?: number
     /** Why even the owner is refused here, such as a mail server that the tests do not have. */
