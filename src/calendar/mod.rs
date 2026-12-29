@@ -9,17 +9,19 @@ mod recurrence;
 mod search;
 mod subscription;
 
-use std::ops::RangeInclusive;
+use std::{ops::RangeInclusive, sync::Arc};
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use sqlx::{MySqlConnection, MySqlPool};
+use tokio::sync::broadcast;
 
 use crate::{background::Background, extract::Reason, time::Timestamp};
 
 pub use admin::{
     DeletedEvent, DeletedEventFilter, EventFilter, EventOverview, GroupFilter, GroupOverview, SubscriptionFilter, SubscriptionOverview,
 };
+pub use change::{Move, Moved};
 pub use event::{CalendarEvent, EventContent, EventStatus, Schedule, Transparency};
 pub use group::{CreatedGroup, Group, GroupChanges, GroupChoice, GroupOrder, NewGroup};
 pub use ics::{ParsedEvent, free_busy_calendar, parse_time, write_calendar, zone_component};
@@ -30,6 +32,8 @@ pub use subscription::{NewSubscription, Subscription, SubscriptionChanges};
 
 const BASE36_DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 const BASE36: u32 = 36;
+/// Whoever is slower than this many changes only gets to know that there were some.
+const MAX_WAITING: usize = 64;
 /// What the columns for dates can hold. Requests may name any other year as well.
 const YEARS: RangeInclusive<i32> = 0..=9999;
 const FIRST_TIME: DateTime<Utc> = NaiveDate::from_ymd_opt(*YEARS.start(), 1, 1)
@@ -49,11 +53,23 @@ const LAST_TIME: DateTime<Utc> = NaiveDate::from_ymd_opt(*YEARS.end(), 12, 31)
 pub struct Calendar {
     database: MySqlPool,
     background: Background,
+    /// Tells whose calendar is different now.
+    changes: broadcast::Sender<Arc<str>>,
 }
 
 impl Calendar {
+    /// Everybody whose calendar changes from now on.
+    pub fn changes(&self) -> broadcast::Receiver<Arc<str>> {
+        self.changes.subscribe()
+    }
+
     pub fn new(database: MySqlPool, background: Background) -> Self {
-        Self { database, background }
+        let changes = broadcast::Sender::new(MAX_WAITING);
+        Self {
+            database,
+            background,
+            changes,
+        }
     }
 }
 
