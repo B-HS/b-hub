@@ -81,14 +81,14 @@ pub async fn passages(
 mod tests {
     use std::time::Duration;
 
-    use axum::http::Method;
+    use axum::http::{HeaderMap, HeaderValue, Method, header};
     use base64::{Engine, prelude::BASE64_STANDARD};
     use serde_json::{Value, json};
     use tokio::time::sleep;
 
     use crate::{
         routes::memo::tests::{create, post, read, refusal, refused, send, start},
-        testing::{Actor, TestServer},
+        testing::{Actor, Answer, TestServer},
     };
 
     const MODEL: &str = "nlpai-lab/KURE-v1";
@@ -100,15 +100,24 @@ mod tests {
         BASE64_STANDARD.encode(bytes)
     }
 
+    /// Sends what the console and the index server send. Sites of visitors may not, whoever is signed in there.
+    async fn manage(server: &TestServer, method: Method, actor: Actor, path: &str, body: &Value) -> Answer {
+        let headers = HeaderMap::from_iter([(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))]);
+        let path = format!("/api/memo{path}");
+        server
+            .request_with(method, actor, &path, headers, body.to_string().into_bytes())
+            .await
+    }
+
     async fn ask_for_work(server: &TestServer, model: &str, wait: u64) -> Value {
         let body = json!({ "model": model, "waitSeconds": wait });
-        let answer = send(server, Method::POST, Actor::Admin, "/rag/work", &body).await;
+        let answer = manage(server, Method::POST, Actor::Admin, "/rag/work", &body).await;
         assert!(answer.status.is_success(), "{}", answer.body);
         answer.body["data"].clone()
     }
 
     async fn store(server: &TestServer, results: Value) -> Value {
-        let answer = send(server, Method::PUT, Actor::Admin, "/rag/results", &results).await;
+        let answer = manage(server, Method::PUT, Actor::Admin, "/rag/results", &results).await;
         assert!(answer.status.is_success(), "{}", answer.body);
         answer.body["data"].clone()
     }
@@ -175,9 +184,11 @@ mod tests {
         wait_for(&server, 2).await;
         choose(&server, json!("server")).await;
 
-        let answer = send(&server, Method::POST, Actor::User, "/rag/work", &json!({ "model": MODEL })).await;
+        let answer = manage(&server, Method::POST, Actor::User, "/rag/work", &json!({ "model": MODEL })).await;
         assert_eq!(answer.status, 403);
-        let answer = send(&server, Method::POST, Actor::Admin, "/rag/work", &json!({ "model": "another" })).await;
+        let answer = send(&server, Method::POST, Actor::Admin, "/rag/work", &json!({ "model": MODEL })).await;
+        assert_eq!(answer.status, 403, "the site of the memos does not manage them");
+        let answer = manage(&server, Method::POST, Actor::Admin, "/rag/work", &json!({ "model": "another" })).await;
         assert_eq!(answer.body["error"]["code"], "MEMO_OTHER_MODEL");
 
         let work = ask_for_work(&server, MODEL, 0).await;
@@ -261,7 +272,7 @@ mod tests {
         write(&server, "회의록", "DB 를 먼저 옮긴다.").await;
         wait_for(&server, 1).await;
         choose(&server, json!("server")).await;
-        let answer = send(&server, Method::PUT, Actor::Admin, "/rag/model", &json!({ "model": "new" })).await;
+        let answer = manage(&server, Method::PUT, Actor::Admin, "/rag/model", &json!({ "model": "new" })).await;
         assert_eq!(answer.body["data"]["current"], MODEL);
         assert_eq!(answer.body["data"]["next"], "new");
         let work = ask_for_work(&server, "new", 0).await;
@@ -275,7 +286,7 @@ mod tests {
         store(&server, json!({ "model": "new", "failed": failed })).await;
         assert_eq!(ask_for_work(&server, "new", 0).await["chunks"], json!([]));
         assert_eq!(read(&server, "/rag/settings").await["model"], "new");
-        let answer = send(&server, Method::POST, Actor::Admin, "/rag/work", &json!({ "model": MODEL })).await;
+        let answer = manage(&server, Method::POST, Actor::Admin, "/rag/work", &json!({ "model": MODEL })).await;
         assert_eq!(answer.body["error"]["code"], "MEMO_OTHER_MODEL");
         server.stop().await;
     }
