@@ -402,6 +402,27 @@ pub enum AppError {
     #[error("기기를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     MemoDeviceNotFound,
+    #[error("잠긴 메모입니다. 기기에서 열어 고쳐야 합니다")]
+    #[strum(props(status = 409))]
+    MemoPageLocked,
+    #[error("잠기지 않은 메모입니다")]
+    #[strum(props(status = 409))]
+    MemoPageNotLocked,
+    #[error("태그가 있거나, 배포했거나, 빠른 메모나 템플릿이면 잠글 수 없습니다")]
+    #[strum(props(status = 409))]
+    MemoCannotLock,
+    #[error("그 사이에 본문이 바뀌었습니다")]
+    #[strum(props(status = 412))]
+    MemoStaleDocument,
+    #[error("잠금 열쇠를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoVaultNotFound,
+    #[error("잠금 비밀번호가 이미 있습니다")]
+    #[strum(props(status = 409))]
+    MemoVaultExists,
+    #[error("다시 로그인한 지 10분 안에만 할 수 있습니다")]
+    #[strum(props(status = 403))]
+    MemoSignInAgain,
     #[error("이미 쓰고 있는 id입니다")]
     #[strum(props(status = 409))]
     MemoIdTaken,

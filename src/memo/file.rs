@@ -297,7 +297,7 @@ impl Memo {
                  SELECT 1 FROM (
                      SELECT page_id FROM memo_file_page WHERE file_id = file.id UNION SELECT page_id FROM memo_value WHERE file_id = file.id
                  ) AS used JOIN memo_page AS page ON page.id = used.page_id
-                 WHERE page.space_id = file.space_id AND page.trashed_at IS NULL AND (? IS NULL OR page.id = ?)
+                 WHERE page.space_id = file.space_id AND page.trashed_at IS NULL AND page.encryption IS NULL AND (? IS NULL OR page.id = ?)
              ) AND (? IS NULL OR file.kind = ?) AND (? IS NULL OR (file.created_at, file.id) < (?, ?))
              ORDER BY file.created_at DESC, file.id DESC LIMIT ?",
             space.id,

@@ -471,3 +471,6 @@ INSERT INTO `memo_notification` (`id`, `user_id`, `kind`, `page_id`, `schedule_i
 
 INSERT INTO `memo_device` (`id`, `user_id`, `platform`, `name`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000024', 'compare-user-admin', 'ios', '관리자의 기기');
+
+INSERT INTO `memo_key` (`id`, `user_id`, `derivation`, `wrapped_key`, `recovery_key`, `hint`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000026', 'compare-user-admin', '{"algorithm":"PBKDF2-SHA256","iterations":600000,"salt":"AQEBAQEBAQEBAQEBAQEBAQ=="}', 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB', 'AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC', '관리자의 힌트');

@@ -18,6 +18,7 @@ use super::{
     block::{Block, Link, Outline, Titles},
     chunk::{self, Chunk},
     content::Document,
+    lock::LOCKED,
     store::Stored,
 };
 use crate::{
@@ -184,7 +185,9 @@ impl Memo {
         let mut transaction = self.database.begin().await?;
         let stored = Stored::read(&mut transaction, &page_id).await?;
         transaction.commit().await?;
-        let Some(stored) = stored else { return Ok(()) };
+        let Some(stored) = stored.filter(|stored| !stored.is_locked()) else {
+            return Ok(());
+        };
         let update_id = stored.updates.last().map_or(stored.projected_update_id, |update| update.id);
         if update_id == stored.projected_update_id && stored.projection_version == VERSION {
             return Ok(());
@@ -215,11 +218,15 @@ impl Memo {
             return Ok(());
         };
         let current = sqlx::query!(
-            "SELECT projected_update_id, projection_version, snippet FROM memo_document WHERE page_id = ? FOR UPDATE",
+            "SELECT projected_update_id, projection_version, schema_version, snippet FROM memo_document WHERE page_id = ? FOR UPDATE",
             projection.page_id
         )
         .fetch_one(&mut *transaction)
         .await?;
+        // Somebody has locked the page in the meantime, and nothing of it may come back.
+        if current.schema_version == LOCKED {
+            return Ok(());
+        }
         // Another one was faster, and knows as much or more.
         if current.projection_version == VERSION && current.projected_update_id >= projection.update_id {
             return Ok(());

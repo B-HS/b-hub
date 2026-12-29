@@ -14,6 +14,7 @@ mod sync;
 mod tasks;
 #[cfg(test)]
 mod tests;
+mod vault;
 mod views;
 mod webhooks;
 
@@ -127,6 +128,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .merge(notifications::router(state))
         .merge(views::router(state))
         .merge(publications::router(state))
+        .merge(vault::router(state))
         .merge(asking)
         .merge(writing)
         .merge(changing)

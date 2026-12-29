@@ -51,7 +51,7 @@
 | --- | --- | --- | --- |
 | `GET /pages/{id}/document?stateVector=` | 본문. 가진 것(base64url)을 알려 주면 없는 조각만 준다. 4,096자를 넘으면 빼고 부르고 모두 받는다 | 없음 | H2 |
 | `POST /pages/{id}/document/updates` | 조각 더하기. `id`, `schemaVersion`, `update` | 없음 | H2 |
-| `PUT /pages/{id}/document` | 잠긴 본문을 통째로. `If-Match` | 없음 | H13 |
+| `PUT /pages/{id}/document` | 잠긴 본문을 통째로. `If-Match` 에 읽은 `revision` | 없음 | H13 |
 | `GET /pages/{id}/blocks` | 블록 읽기. 순서대로 `id`, `parentId`, `type`, `text`, `isChecked`, `props` | read | H2 |
 | `POST /pages/{id}/blocks` | 끼워 넣기(`start`, `end`, `after`, `heading`) | write | H2-2 |
 | `PATCH /pages/{id}/blocks/{blockId}`, `DELETE` | 글, 체크, 통째로 바꾸기, 지우기 | write | H2-2 |
@@ -344,7 +344,7 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 | `POST /devices/{id}/test` | 시험 알림. `{ "isDelivered", "reason" }` | 없음 | H12 |
 | `GET /vault`, `POST /vault`, `PATCH /vault` | 감싼 열쇠와 힌트, 처음 만들기, 비밀번호 바꾸기 | 없음 | H13 |
 | `POST /vault/reset` | 새 비밀번호로 다시 시작. 앞의 메모는 옛 열쇠에 남는다. 다시 로그인한 지 10분 안이어야 한다 | 없음 | H13 |
-| `POST /pages/{id}/lock`, `/unlock` | 암호문과 바꾸기, 평문과 바꾸기 | 없음 | H13 |
+| `POST /pages/{id}/lock`, `/unlock` | 암호문과 바꾸기, 읽을 수 있는 본문과 바꾸기 | 없음 | H13 |
 | `POST /transfers`, `GET /transfers`, `GET /transfers/{id}` | 가져오기와 내보내기 | 없음 | H14 |
 
 리마인더는 날짜에 딸려 있다. 따로 만들지 않고, 날짜를 쓰면 hub 가 예약을 만든다.
@@ -376,6 +376,21 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 - 스스로 알람을 거는 앱은 어디까지의 변화를 보고(`armedSeq`, `/changes` 를 다 받았을 때의 번호) 언제까지 걸었는지(`armedUntil`) 알린다. 그 안의 것은 그 기기로 보내지 않는다.
 - 푸시의 내용은 `{ "kind", "notificationId", "scheduleId", "pageId", "title", "data" }` 이고, 그 브라우저만 풀 수 있게 암호화된다. 설정 `hidesTitles` 를 켜면 제목을 뺀다. 24시간 안에 받지 못하면 버려지고, 같은 예약의 것은 마지막 하나만 온다.
 - 기기는 20개까지다. 구독을 거둔 브라우저에는 더 보내지 않는다.
+
+잠긴 메모는 기기가 암호화하고 연다. hub 는 암호문과 감싼 열쇠만 갖고, 비밀번호는 어떤 요청에도 없다.
+
+- 열쇠는 셋이다. 비밀번호에서 만든 열쇠가 메모 열쇠를 감싸고, 메모 열쇠가 페이지마다의 열쇠를 감싸고, 페이지 열쇠가 본문과 첨부를 암호화한다. 감싼 열쇠는 모두 AES-256-GCM 의 `벡터 12바이트 + 열쇠 32바이트 + 꼬리표 16바이트` 를 base64 로 적은 것이고, 길이가 다르면 400 이다. 암호문도 `벡터 + 글 + 꼬리표` 다. 덧붙이는 데이터(AAD)는 페이지의 `id` 로 한다.
+- `POST /vault` 는 `{ "id", "derivation": { "algorithm": "PBKDF2-SHA256", "iterations", "salt" }, "wrappedKey", "recoveryKey", "hint" }` 를 받는다. 횟수는 60만 이상, 소금은 16~64바이트다. `recoveryKey` 는 같은 메모 열쇠를 복구 키로 감싼 것이다. 이미 있으면 409 `MEMO_VAULT_EXISTS` 다.
+- `GET /vault` 의 답은 `{ "keys": [...] }` 다. 지금의 열쇠(`isCurrent`)가 먼저이고, 재설정하기 전의 열쇠는 여는 메모가 남아 있을 때만 온다. `pageCount` 가 그 수다.
+- `PATCH /vault` 는 비밀번호를 바꾼다. 메모 열쇠는 그대로이고 새 비밀번호로 다시 감싼 것만 보내므로 메모를 다시 암호화하지 않는다. 읽은 `revision` 을 함께 보내고, 다른 기기가 먼저 바꿨으면 409 `MEMO_CONFLICT` 다. `recoveryKey` 를 빼면 복구 키는 그대로다.
+- 열쇠가 바뀌면 `/changes` 의 `settings` 가 온다. 그때 `GET /vault` 를 다시 부른다.
+- `POST /pages/{id}/lock` 은 `{ "encryption": { "keyId", "wrappedKey" }, "revision", "content", "fileIds" }` 다. `revision` 은 암호화한 본문의 번호이고, 그 사이에 누가 썼으면 412 `MEMO_STALE_DOCUMENT` 다. 화면은 다시 받아 암호화한다. 첨부는 먼저 암호화해 새 파일로 올리고(`name` 은 뜻 없는 말로, `mimeType` 은 `application/octet-stream`) 그 id 를 `fileIds` 에 넣는다. 진짜 이름과 형식은 암호화한 본문에 둔다.
+- 잠그는 순간 hub 는 본문, 조각, 블록, 링크, 검색 글, 색인, 버전, 본문의 리마인더를 지운다. 다른 곳에서 쓰지 않는 원래 첨부도 바로 지운다.
+- 잠긴 페이지의 `encryption` 은 비어 있지 않고, `GET /pages/{id}/document` 는 `{ "revision", "encryption", "content" }` 를 준다. `PUT /pages/{id}/document` 는 `{ "content", "fileIds" }` 이고, `encryption` 을 함께 보내면 페이지 열쇠를 바꾼다. 옛 열쇠로 잠근 메모를 지금의 열쇠로 옮길 때 쓴다.
+- 412 를 받으면 새것을 받아 기기에서 풀고 합친 뒤 다시 보낸다. 잠그기 전에 떨어져 있던 기기가 조각을 보내면 409 `MEMO_PAGE_LOCKED` 다. 이때도 받아서 풀고, 못 보낸 조각을 더해 `PUT` 으로 보낸다.
+- `POST /pages/{id}/unlock` 은 `{ "revision", "schemaVersion", "update" }` 다. `update` 는 본문 전체를 담은 Yjs 의 조각이다.
+- 제목, 아이콘, 표지, 데이터베이스의 값은 잠기지 않는다. 태그가 있거나, 자신이나 위의 폴더를 배포했거나, 빠른 메모나 템플릿이면 409 `MEMO_CANNOT_LOCK` 이다. 배포한 폴더 안으로 옮긴 잠긴 메모는 방문자에게 보이지 않는다. 블록, 마크다운, 복제, 버전, 배포는 409 `MEMO_PAGE_LOCKED` 다.
+- `POST /vault/reset` 은 로그인한 지 10분이 지났으면 403 `MEMO_SIGN_IN_AGAIN` 이다.
 
 앱의 로그인은 이렇게 한다. hub 의 사이트를 여는 앱이면 메모가 아니어도 쓸 수 있다.
 
@@ -732,7 +747,11 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_DOCUMENT_BEHIND` | 앞의 조각이 빠졌다. `GET document` 의 `stateVector` 뒤의 것을 모두 보낸다 |
 | 409 | `MEMO_PAGE_HAS_NO_TEXT` | 폴더의 본문을 읽거나 쓰려 한다 |
 | 409 | `MEMO_PAGE_LOCKED` | 잠긴 페이지에 할 수 없는 일 |
-| 409 | `MEMO_CANNOT_LOCK` | 공유했거나 태그가 있거나 빠른 메모다. `fields` 에 이유 |
+| 409 | `MEMO_PAGE_NOT_LOCKED` | 잠기지 않은 페이지에 할 수 없는 일 |
+| 409 | `MEMO_CANNOT_LOCK` | 배포했거나 태그가 있거나 빠른 메모나 템플릿이다 |
+| 404 | `MEMO_VAULT_NOT_FOUND` | 잠금 열쇠가 없거나 지금의 열쇠가 아니다 |
+| 409 | `MEMO_VAULT_EXISTS` | 잠금 비밀번호가 이미 있다 |
+| 403 | `MEMO_SIGN_IN_AGAIN` | 다시 로그인한 지 10분이 지났다 |
 | 410 | `MEMO_CURSOR_EXPIRED` | 커서를 읽을 수 없거나 서버의 자료를 백업으로 되돌렸다. 처음부터 받는다 |
 | 412 | `MEMO_STALE_DOCUMENT` | 잠긴 본문의 `If-Match` 가 다르다 |
 | 413 | `MEMO_DOCUMENT_TOO_LARGE` | 조각 1MiB, 문서 5MiB, 블록 10,000개, 200단을 넘는다 |
