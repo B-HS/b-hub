@@ -10,6 +10,7 @@ use super::{
     filter::Filter,
     page::{NewPage, Page, PageChanges, PageKind, SystemName, is_place, select_pages},
     position, search,
+    source::{NewSource, Source},
     space::Space,
 };
 use crate::{
@@ -26,6 +27,8 @@ pub struct Destination {
     /// `null` stands for the top.
     #[serde(default)]
     parent_id: Patch<Uuid>,
+    /// Makes the page a row of a source.
+    source_id: Option<Uuid>,
     #[garde(inner(custom(is_place)))]
     position: Option<String>,
 }
@@ -61,21 +64,23 @@ impl Editor<'_> {
         if (new.kind == PageKind::SmartFolder) != new.filter.is_some() {
             return Err(AppError::MemoNoSmartFolder);
         }
-        let parent_id = match (new.parent_id, new.kind) {
-            (Patch::Set(parent_id), _) => {
+        let source = self.source_for(&new).await?;
+        let parent_id = match (&source, new.parent_id, new.kind) {
+            (Some(source), ..) => Some(source.database_id.clone()),
+            (None, Patch::Set(parent_id), _) => {
                 let parent = self.find(&parent_id.to_string()).await?;
                 if parent.kind == PageKind::SmartFolder {
                     return Err(AppError::MemoSmartFolderIsNoPlace);
                 }
                 // The folder may have been deleted on another device while this one was offline. What was written must not get lost.
-                Some(if parent.is_in_trash() {
+                Some(if parent.is_in_trash() || parent.kind == PageKind::Database {
                     self.default_folder().await?
                 } else {
                     parent.id
                 })
             }
-            (Patch::Keep, PageKind::Page) => Some(self.default_folder().await?),
-            (Patch::Keep, PageKind::Folder | PageKind::SmartFolder) | (Patch::Clear, _) => None,
+            (None, Patch::Keep, PageKind::Page) => Some(self.default_folder().await?),
+            (None, Patch::Keep, PageKind::Folder | PageKind::SmartFolder | PageKind::Database) | (None, Patch::Clear, _) => None,
         };
         if self.way_up(parent_id.as_deref()).await?.len() >= MAX_DEPTH {
             return Err(AppError::MemoTreeTooDeep);
@@ -103,8 +108,36 @@ impl Editor<'_> {
         .execute(&mut *self.connection)
         .await?;
         search::write_title(self.connection, &id, &new.title).await?;
+        if let Some(source) = source {
+            self.enter(&id, &source).await?;
+            if !new.is_copy {
+                self.fill(&id, &source, new.values).await?;
+            }
+        }
+        if new.kind == PageKind::Database && !new.is_copy {
+            self.add_source(&id, NewSource::first()).await?;
+        }
         self.note(&id, ActivityKind::Created, None).await?;
         self.record(&id).await
+    }
+
+    /// Finds the source that a new page is a row of. If it was deleted meanwhile, the page is none.
+    async fn source_for(&mut self, new: &NewPage) -> Result<Option<Source>> {
+        let source = match (new.source_id, &new.parent_id) {
+            (Some(id), _) => self.open_source(&id.to_string()).await?,
+            (None, Patch::Set(parent_id)) => {
+                let parent = self.find(&parent_id.to_string()).await?;
+                if parent.kind != PageKind::Database || parent.is_in_trash() {
+                    return Ok(None);
+                }
+                self.first_source(&parent.id).await?
+            }
+            (None, Patch::Keep | Patch::Clear) => None,
+        };
+        if source.is_some() && new.kind != PageKind::Page {
+            return Err(AppError::MemoRowsArePages);
+        }
+        Ok(source)
     }
 
     pub async fn update(&mut self, id: Uuid, changes: PageChanges) -> Result<Page> {
@@ -232,14 +265,30 @@ impl Editor<'_> {
         if page.is_in_trash() {
             return Err(AppError::MemoPageInTrash);
         }
-        let parent_id = match destination.parent_id {
-            Patch::Keep => page.parent_id.clone(),
-            Patch::Clear => None,
-            Patch::Set(parent_id) => Some(self.check_parent(&page, parent_id).await?),
+        let source = match (destination.source_id, destination.parent_id) {
+            (Some(id), _) => {
+                let source = self.open_source(&id.to_string()).await?;
+                Some(source.ok_or(AppError::MemoSourceNotFound)?)
+            }
+            (None, Patch::Set(parent_id)) if page.parent_id != Some(parent_id.to_string()) => {
+                self.first_source(&parent_id.to_string()).await?
+            }
+            (None, _) => None,
         };
+        let parent_id = match (&source, destination.parent_id) {
+            (Some(source), _) => {
+                let database_id = Uuid::parse_str(&source.database_id).unwrap_or_default();
+                Some(self.check_parent(&page, database_id).await?)
+            }
+            (None, Patch::Keep) => page.parent_id.clone(),
+            (None, Patch::Clear) => None,
+            (None, Patch::Set(parent_id)) => Some(self.check_parent(&page, parent_id).await?),
+        };
+        let changes_source = source.as_ref().is_some_and(|source| page.source_id.as_ref() != Some(&source.id));
+        let leaves_source = source.is_none() && page.source_id.is_some() && parent_id != page.parent_id;
         let position = match destination.position {
             Some(position) => position,
-            None if parent_id == page.parent_id => return Ok(page),
+            None if parent_id == page.parent_id && !changes_source => return Ok(page),
             None => self.end_of(parent_id.as_deref()).await?,
         };
         sqlx::query!(
@@ -250,6 +299,14 @@ impl Editor<'_> {
         )
         .execute(&mut *self.connection)
         .await?;
+        if let Some(source) = source.filter(|_| changes_source) {
+            if page.kind != PageKind::Page {
+                return Err(AppError::MemoRowsArePages);
+            }
+            self.change_source_of(&page, &source).await?;
+        } else if leaves_source {
+            self.leave(&page.id).await?;
+        }
         if parent_id != page.parent_id {
             let details = json!({ "from": page.parent_id, "to": parent_id });
             self.note(&page.id, ActivityKind::Moved, Some(details)).await?;
@@ -306,8 +363,11 @@ impl Editor<'_> {
         let is_place_left = match page.parent_id.as_deref() {
             None => true,
             Some(parent_id) => match self.find(parent_id).await {
-                Ok(parent) => !parent.is_in_trash(),
-                Err(AppError::MemoPageNotFound) => false,
+                Ok(parent) if !parent.is_in_trash() => match page.source_id.as_deref() {
+                    Some(source_id) => self.open_source(source_id).await?.is_some(),
+                    None => true,
+                },
+                Ok(_) | Err(AppError::MemoPageNotFound) => false,
                 Err(error) => return Err(error),
             },
         };
@@ -322,6 +382,7 @@ impl Editor<'_> {
             )
             .execute(&mut *self.connection)
             .await?;
+            self.leave(&page.id).await?;
         }
         // These are found by what the next statement takes away.
         self.record_deleted_with(&page.id, root_id).await?;
@@ -440,6 +501,20 @@ impl Editor<'_> {
         Ok(())
     }
 
+    /// Makes a page the row of another source than before.
+    async fn change_source_of(&mut self, page: &Page, source: &Source) -> Result<()> {
+        let old = match page.source_id.as_deref() {
+            Some(id) => self.open_source(id).await?,
+            None => None,
+        };
+        let values = self.values(&page.id).await?;
+        self.enter(&page.id, source).await?;
+        if let Some(old) = old {
+            self.take_over(&page.id, &old, values, source).await?;
+        }
+        Ok(())
+    }
+
     async fn default_folder(&mut self) -> Result<String> {
         let folder = select_pages!("page.system_name = 'notes'", self.space.id)
             .fetch_one(&mut *self.connection)
@@ -467,7 +542,7 @@ impl Editor<'_> {
     }
 
     /// The pages from one of them to the top, beginning with itself.
-    async fn way_up(&mut self, id: Option<&str>) -> sqlx::Result<Vec<String>> {
+    pub(super) async fn way_up(&mut self, id: Option<&str>) -> sqlx::Result<Vec<String>> {
         let Some(id) = id else {
             return Ok(Vec::new());
         };

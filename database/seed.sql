@@ -374,7 +374,7 @@ INSERT INTO `trender_legacy_marks` (`legacy_user_id`, `kind`, `target_id`) VALUE
     ('legacy-user-0002', 'article_bookmark', 3), ('legacy-user-0002', 'article_bookmark', 8), ('legacy-user-0002', 'article_view', 4);
 
 INSERT INTO `memo_space` (`id`, `user_id`, `seq`, `settings`) VALUES
-    ('compare-memo-space-user', 'compare-user-normal', 1, '{}'), ('compare-memo-space-admin', 'compare-user-admin', 4, '{}');
+    ('compare-memo-space-user', 'compare-user-normal', 1, '{}'), ('compare-memo-space-admin', 'compare-user-admin', 8, '{}');
 
 INSERT INTO `memo_page` (`id`, `space_id`, `parent_id`, `kind`, `system_name`, `position`, `title`, `created_by`, `updated_by`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000001', 'compare-memo-space-user', NULL, 'folder', 'notes', 'a0', '메모', 'compare-user-normal', 'compare-user-normal'),
@@ -430,3 +430,30 @@ INSERT INTO `memo_ask` (`id`, `user_id`, `title`) VALUES
 
 INSERT INTO `memo_ask_message` (`id`, `ask_id`, `position`, `role`, `content`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000012', '6f1d2c3b-0000-4000-8000-000000000011', 0, 'user', '관리자의 질문');
+
+INSERT INTO `memo_page` (`id`, `space_id`, `parent_id`, `kind`, `position`, `title`, `created_by`, `updated_by`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000013', 'compare-memo-space-admin', NULL, 'database', 'a3', '관리자의 데이터베이스', 'compare-user-admin', 'compare-user-admin');
+
+INSERT INTO `memo_source` (`id`, `database_id`, `title`, `position`, `last_item_number`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000014', '6f1d2c3b-0000-4000-8000-000000000013', '관리자의 소스', 'a0', 1),
+    ('6f1d2c3b-0000-4000-8000-000000000019', '6f1d2c3b-0000-4000-8000-000000000013', '관리자의 둘째 소스', 'a1', 0);
+
+INSERT INTO `memo_page` (`id`, `space_id`, `parent_id`, `kind`, `source_id`, `item_number`, `position`, `title`, `created_by`, `updated_by`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000015', 'compare-memo-space-admin', '6f1d2c3b-0000-4000-8000-000000000013', 'page', '6f1d2c3b-0000-4000-8000-000000000014', 1, 'a0', '관리자의 행', 'compare-user-admin', 'compare-user-admin');
+
+INSERT INTO `memo_property` (`id`, `source_id`, `name`, `type`, `config`, `position`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000016', '6f1d2c3b-0000-4000-8000-000000000014', '이름', 'title', '{}', 'a0'),
+    ('6f1d2c3b-0000-4000-8000-000000000017', '6f1d2c3b-0000-4000-8000-000000000014', '관리자의 속성', 'select', '{}', 'a1'),
+    ('6f1d2c3b-0000-4000-8000-000000000020', '6f1d2c3b-0000-4000-8000-000000000019', '이름', 'title', '{}', 'a0');
+
+INSERT INTO `memo_option` (`id`, `property_id`, `name`, `position`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000018', '6f1d2c3b-0000-4000-8000-000000000017', '관리자의 선택지', 'a0');
+
+INSERT INTO `memo_value` (`page_id`, `property_id`, `position`, `option_id`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000015', '6f1d2c3b-0000-4000-8000-000000000017', 0, '6f1d2c3b-0000-4000-8000-000000000018');
+
+INSERT INTO `memo_change` (`space_id`, `entity`, `entity_id`, `seq`, `page_id`) VALUES
+    ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000013', 5, '6f1d2c3b-0000-4000-8000-000000000013'),
+    ('compare-memo-space-admin', 'source', '6f1d2c3b-0000-4000-8000-000000000014', 6, '6f1d2c3b-0000-4000-8000-000000000013'),
+    ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000015', 7, '6f1d2c3b-0000-4000-8000-000000000015'),
+    ('compare-memo-space-admin', 'source', '6f1d2c3b-0000-4000-8000-000000000019', 8, '6f1d2c3b-0000-4000-8000-000000000013');

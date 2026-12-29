@@ -30,7 +30,7 @@
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
 | `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`(만료일이 지나지 않은 것). `archived`(보관한 것). `shared` 는 H15 에서 더한다 | read | H1 |
-| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
+| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`, 행의 `sourceId` 와 `values`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
 | `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 내 역할은 H15 부터 | read | H1 |
 | `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건 | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
@@ -39,7 +39,7 @@
 | `DELETE /pages/{id}` | 휴지통에 넣은 것을 하위까지 완전히 지우기. 함께 딸려 간 하위만 따로 지울 수는 없다(409 `MEMO_NOT_IN_TRASH`). 답은 `{ "pageCount" }` | 없음 | H6 |
 | `DELETE /trash` | 휴지통 비우기. 만료되어 보이지 않는 것까지 지우고 첨부의 용량을 돌려준다. 답은 같다 | 없음 | H6 |
 | `POST /pages/{id}/archive`, `/unarchive` | 보관과 되돌리기. 폴더를 보관하면 안의 것도 목록과 검색에서 빠진다. 읽기, 링크, `parentId` 로 여는 목록은 그대로 된다 | write | H6 |
-| `POST /pages/{id}/convert` | 폴더를 스마트 폴더로. `{ "tag": "요리" }` 를 보내면 안의 메모는 그 태그를 받고 기본 폴더로 간다. 되돌릴 수 없다. 안에 폴더가 있으면 409. 데이터베이스로 바꾸기는 H7 | write | H5, H7 |
+| `POST /pages/{id}/convert` | 폴더를 스마트 폴더로. `{ "tag": "요리" }` 를 보내면 안의 메모는 그 태그를 받고 기본 폴더로 간다. 되돌릴 수 없다. 안에 폴더가 있으면 409. `{ "kind": "database" }` 를 보내면 데이터베이스로 바꾼다 | write | H5, H7 |
 | `PUT /pages/{id}/state` | `favoritePosition`(즐겨찾기의 자리, `null` 이면 빼기), `isVisited`(지금 열었다). 나에게만. 알림의 정도는 H12 | write | H5 |
 | `POST /pages/query` | 글, 조건, 정렬로 찾기. `text`, `filter`, `sorts`, `timeZone`, `limit`, `cursor`. 스마트 폴더의 미리 보기도 이것이다 | read | H5 |
 | `POST /quick-notes` | 빠른 메모. 설정이나 `isContinued` 에 따라 마지막 것을 이어 쓰거나 새로 만든다. `text`(마크다운), `url`, `title`. 답은 `{ "page", "isNew" }` | write | H5 |
@@ -171,15 +171,17 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /databases/{id}` | 소스, 속성, 선택지, 보기를 한 번에 | read | H7 |
-| `POST /databases/{id}/sources`, `PATCH`, `DELETE /sources/{id}` | 소스 | write, delete | H7 |
-| `POST /sources/{id}/move` | 소스를 다른 데이터베이스로 | write | H7 |
-| `POST /sources/{id}/properties`, `PATCH`, `DELETE /properties/{id}` | 속성. 종류를 바꾸면 바꿀 수 없는 값의 수를 먼저 준다 | write, delete | H7 |
-| `POST /properties/{id}/restore`, `/duplicate` | 지운 속성 되살리기, 복제 | write | H7 |
-| `POST /properties/{id}/options`, `PATCH`, `DELETE /options/{id}` | 선택지. 합치기 포함 | write | H7 |
-| `PATCH /pages/{id}/values` | 한 행의 값 여러 개 | write | H7 |
-| `PATCH /sources/{id}/values` | 여러 행의 값. 행 500개까지 | write | H7 |
-| `GET /pages/{id}/values/{propertyId}` | 관계나 긴 글처럼 많은 값을 나눠 받기 | read | H7 |
+| `GET /databases/{id}` | 데이터베이스와 소스, 속성, 선택지를 한 번에. 답은 `{ "page", "sources" }`. 보기는 H8 | read | H7 |
+| `POST /databases/{id}/sources`, `PATCH`, `DELETE /sources/{id}` | 소스. 지우면 행도 휴지통으로 간다. 마지막 하나는 지울 수 없다 | write, delete | H7 |
+| `POST /sources/{id}/move`, `/restore` | 소스를 행과 함께 다른 데이터베이스로(`databaseId`), 지운 소스 되살리기 | write | H7 |
+| `POST /sources/{id}/properties`, `PATCH`, `DELETE /properties/{id}` | 속성. `PATCH` 는 값을 바꾸지 않는 것만 고친다 | write, delete | H7 |
+| `POST /properties/{id}/type` | 종류를 `type` 으로 바꾸면 잃는 값의 수. 아무것도 바꾸지 않는다. 답은 `{ "valueCount", "lostCount" }` | read | H7 |
+| `PUT /properties/{id}/type` | 종류를 바꾼다. 읽을 수 있는 값은 새 종류로 옮긴다 | write | H7 |
+| `POST /properties/{id}/restore`, `/duplicate` | 지운 속성 되살리기(90일 동안), 값까지 복제 | write | H7 |
+| `POST /properties/{id}/options`, `PATCH`, `DELETE /options/{id}` | 선택지. 다른 선택지의 이름으로 바꾸면 둘을 합친다 | write, delete | H7 |
+| `PATCH /pages/{id}/values` | 한 행의 값 여러 개. `{ "values": { "<속성 id>": 값 } }` | write | H7 |
+| `PATCH /sources/{id}/values` | 여러 행의 값. `{ "rows": [{ "pageId", "values" }] }`. 행 500개까지이고, 하나라도 거절되면 모두 그대로다 | write | H7 |
+| `GET /pages/{id}/values/{propertyId}` | 관계처럼 많은 값을 나눠 받기 | read | H9 |
 | `POST /sources/{id}/query` | 조건, 정렬, 묶기, 계산 | read | H8 |
 | `POST /views`, `PATCH`, `DELETE /views/{id}`, `POST /views/{id}/duplicate` | 보기. 마지막 하나는 지울 수 없다 | write, delete | H8 |
 | `PUT /views/{id}/preference`, `DELETE` | 나만의 조건과 정렬 | write | H8 |
@@ -187,6 +189,52 @@
 | `GET /sources/{id}/templates`, `PUT /sources/{id}/default-template` | 템플릿. 템플릿 자체는 `is_template` 인 페이지다 | read, write | H10 |
 | `PUT /pages/{id}/recurrence` | 반복 템플릿 | write | H10 |
 | `GET /my-tasks` | 나에게 온 일. 할 일로 정한 소스에서 | read | H10 |
+
+소스와 속성, 선택지를 바꾸는 주소의 답은 모두 바뀐 소스 하나다. 속성과 선택지가 순서대로 들어 있어서 화면은 통째로 바꾸면 된다.
+
+```json
+{
+  "id": "0b6e...",
+  "databaseId": "3f1c...",
+  "title": "할 일",
+  "icon": null,
+  "description": null,
+  "position": "a0",
+  "settings": { "layout": { "77aa...": "hidden_when_empty" } },
+  "trashedAt": null,
+  "properties": [
+    { "id": "51d0...", "name": "이름", "type": "title", "config": {}, "description": null, "position": "a0", "deletedAt": null, "options": [] },
+    {
+      "id": "77aa...", "name": "상태", "type": "status", "config": { "default": { "status": "c1..." } }, "description": null, "position": "a1", "deletedAt": null,
+      "options": [{ "id": "c1...", "name": "시작 전", "color": "gray", "description": null, "group": "todo", "position": "a0" }]
+    }
+  ]
+}
+```
+
+- 데이터베이스는 `POST /pages` 에 `kind: "database"` 로 만든다. 소스 하나와 제목 속성 `이름` 이 함께 생긴다. 폴더는 `POST /pages/{id}/convert` 에 `{ "kind": "database" }` 를 보내 바꾼다. 안의 메모가 행이 되고, 되돌릴 수 없다. 안에 폴더가 있으면 409.
+- 행은 `POST /pages` 에 `sourceId` 와 `values` 를 주어 만든다. `parentId` 로 데이터베이스만 주면 첫 소스에 들어간다. 보내지 않은 속성에는 기본값(`config.default`)이 들어가고, `null` 을 보내면 비운다.
+- 행의 페이지에는 `sourceId` 와 일련번호 `itemNumber` 가 있고, `GET /pages/{id}` 에는 `values` 가 있다. 빈 속성은 `values` 에 없다.
+- 행을 다른 소스로 옮기면 이름과 종류가 같은 속성의 값이 따라간다. 선택지는 이름으로 찾고 없으면 만든다. 나머지 값은 남아 있다가 돌아오면 다시 보인다. 일련번호는 옮길 때마다 새로 받는다.
+- 폴더와 데이터베이스는 행이 될 수 없다(409 `MEMO_ROWS_ARE_PAGES`).
+- 행은 목록 `all`, `bootstrap` 의 최근에 고친 메모와 개수에 넣지 않는다. 검색, 태그, 스마트 폴더, `parentId` 로 여는 목록에는 나온다.
+- 구조(소스, 속성, 선택지)는 연결된 상태에서만 바꾼다. 여러 기기가 떨어진 채 고친 구조를 합치면 값의 뜻이 달라지기 때문이다. 값은 오프라인에서도 `value.set` 으로 바꾼다.
+- 데이터베이스를 읽기 전용으로 두면 구조만 잠긴다. 행의 값과 본문은 고칠 수 있다.
+
+값은 종류를 이름으로 가진 물체 하나다. 종류가 속성과 다르면 400 `MEMO_VALUE_INVALID` 다.
+
+| 종류 | 값 |
+| --- | --- |
+| `text`, `url`, `email`, `phone` | `{ "text": "우유" }`. 글자다. 꾸밈은 저장하지 않는다 |
+| `number` | `{ "number": 12.5 }` |
+| `checkbox` | `{ "checkbox": true }`. 끈 것은 빈 값이다 |
+| `select`, `status` | `{ "select": "<선택지 id>" }` |
+| `multi_select` | `{ "multi_select": ["<선택지 id>", ...] }`. 100개까지, 보낸 순서대로 |
+| `date` | `{ "date": { "from": "2027-02-03", "to": null, "timeZone": null } }`. 시각이면 `2027-02-03T04:00:00.000Z` 와 `Asia/Seoul`. `from` 과 `to` 는 둘 다 날짜거나 둘 다 시각이다 |
+| `person` | `{ "person": ["<사용자 id>"] }`. 공유(H15) 전에는 나만 넣을 수 있다 |
+| `files` | `{ "files": ["<첨부 id>"] }`. 먼저 `/files/prepare` 로 올린다 |
+
+`title`, `unique_id`, `created_time`, `created_by`, `edited_time`, `edited_by` 는 페이지에서 읽는다. 값으로 쓰면 400 이다. `relation`, `rollup`, `formula` 는 H9 에서 더한다.
 
 ### 앱, 잠금, 알림
 
@@ -348,7 +396,7 @@ AI 의 연결은 있는 주소를 쓴다: `GET`, `POST /api/ai/providers`, `GET 
 
 하나가 거절돼도 나머지는 적용한다. 며칠 떨어져 있던 기기의 바꾸기 하나 때문에 모두를 잃지 않게 하기 위해서다. 앞의 것이 거절돼 뒤의 것이 뜻을 잃으면 뒤의 것도 저절로 거절된다. DB 오류처럼 다시 하면 되는 실패는 전체를 되돌리고 5xx 를 준다.
 
-바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.favorite`, `page.archive`, `page.unarchive`, `tag.update`, `file.attach`, `file.update`, `value.set`, `option.create`, `view.update`, `preference.set`, `settings.update`. 지금은 앞의 여섯 가지만 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
+바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.favorite`, `page.archive`, `page.unarchive`, `tag.update`, `file.attach`, `file.update`, `value.set`, `view.update`, `preference.set`, `settings.update`. 지금은 `page.` 으로 시작하는 것과 `value.set`(`pageId`, `values`)만 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 데이터베이스의 구조, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
 
 ## 4. 바뀐 것 받기와 실시간
 
@@ -361,7 +409,8 @@ GET /api/memo/changes?cursor=eyJzcGFjZXMi...
   "success": true,
   "data": {
     "pages": [{ "id": "6a1f...", "revision": 4, "seq": 1839, "title": "여행 준비", "documentRevision": 12, "snippet": "여권 확인" }],
-    "views": [],
+    "values": { "6a1f...": { "77aa...": { "status": "c1..." } } },
+    "sources": [],
     "deleted": [{ "entity": "page", "id": "77bd..." }],
     "nextCursor": "eyJzcGFjZXMi...",
     "hasMore": false
@@ -369,7 +418,7 @@ GET /api/memo/changes?cursor=eyJzcGFjZXMi...
 }
 ```
 
-지금은 `pages` 와 `deleted` 만 있다. 커서는 어디까지 받았는지를 담은 글자다. 화면은 뜻을 읽지 않는다. 지금은 내 공간의 번호만 담고, 공유(H15)부터 볼 수 있는 공간마다의 번호를 담아 서명한다. 본문은 페이지의 `documentRevision` 이 올라간 것으로 알린다. 목록에 보일 글의 앞부분 `snippet` 은 2초쯤 뒤에 한 번 더 온다. 화면이 열어 두었거나 오프라인에 두기로 한 것만 `document` 로 받는다.
+`values` 는 `pages` 에 있는 행의 값이고 값이 하나도 없는 행은 없다. `sources` 는 구조가 바뀐 소스를 통째로 준다. `deleted` 의 `entity` 는 `page`, `source` 다. 데이터베이스를 완전히 지우면 페이지만 알리므로, 화면은 그 안의 소스도 함께 지운다. 보기(`views`)는 H8 에서 더한다. 커서는 어디까지 받았는지를 담은 글자다. 화면은 뜻을 읽지 않는다. 지금은 내 공간의 번호만 담고, 공유(H15)부터 볼 수 있는 공간마다의 번호를 담아 서명한다. 본문은 페이지의 `documentRevision` 이 올라간 것으로 알린다. 목록에 보일 글의 앞부분 `snippet` 은 2초쯤 뒤에 한 번 더 온다. 화면이 열어 두었거나 오프라인에 두기로 한 것만 `document` 로 받는다.
 
 SSE 의 이벤트:
 
@@ -489,7 +538,13 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 404 | `MEMO_ASK_NOT_FOUND` | 없는 대화다 |
 | 409 | `MEMO_OTHER_MODEL` | hub 의 모델이 아닌 모델로 일을 받거나 벡터를 올린다 |
 | 409 | `MEMO_INDEXED_ELSEWHERE` | 이 사용자는 기기가 색인하도록 정하지 않았다 |
-| 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더나 스마트 폴더를 배포하려 한다 |
+| 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더, 스마트 폴더, 데이터베이스를 배포하려 한다. 데이터베이스는 보기가 생기는 H8 부터 된다 |
+| 404 | `MEMO_SOURCE_NOT_FOUND`, `MEMO_PROPERTY_NOT_FOUND`, `MEMO_OPTION_NOT_FOUND` | 없는 소스, 속성, 선택지 |
+| 400 | `MEMO_VALUE_INVALID`, `MEMO_PROPERTY_CONFIG` | 속성과 맞지 않는 값, 종류와 맞지 않는 설정 |
+| 409 | `MEMO_NO_DATABASE`, `MEMO_NO_ROW` | 데이터베이스가 아닌 페이지, 행이 아닌 페이지 |
+| 409 | `MEMO_ROWS_ARE_PAGES` | 폴더나 데이터베이스를 행으로 넣으려 한다 |
+| 409 | `MEMO_LAST_SOURCE`, `MEMO_TITLE_PROPERTY` | 마지막 소스나 제목 속성을 지우거나 옮기려 한다 |
+| 409 | `MEMO_NAME_TAKEN` | 같은 이름의 속성이 있다 |
 | 403 | `MEMO_CANNOT_COPY` | 복제를 허용하지 않은 배포다 |
 | 409 | `MEMO_EMBEDDING_MODEL_UNUSED` | hub 가 쓰지 않는 모델의 벡터다 |
 | 409 | `MEMO_CLIENT_OUTDATED` | 화면의 스키마 버전이 낮다. 읽기만 된다 |

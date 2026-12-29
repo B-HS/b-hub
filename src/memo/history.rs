@@ -15,6 +15,7 @@ use super::{
     activity::{self, Activity, ActivityKind, Source},
     document::{Stored, Written},
     page::Page,
+    source::{Values, files_of},
 };
 use crate::{
     error::{AppError, Result},
@@ -107,6 +108,16 @@ pub struct VersionDetail {
     schema_version: u16,
     /// The whole document in base64.
     update: String,
+    /// What the row had in the properties, if the page was one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    values: Option<Values>,
+}
+
+/// What a version keeps besides its title.
+struct Kept {
+    schema_version: u16,
+    state: Vec<u8>,
+    values: Option<Values>,
 }
 
 impl Entry {
@@ -229,13 +240,15 @@ impl Memo {
         name: Option<&str>,
         user_id: Option<&str>,
     ) -> Result<String> {
+        let values = self.values_of_page(page).await?;
         let last = sqlx::query!(
-            "SELECT id, revision, name, title FROM memo_version WHERE page_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+            r#"SELECT id, revision, name, title, property_values AS "values: Json<Values>" FROM memo_version WHERE page_id = ? ORDER BY created_at DESC, id DESC LIMIT 1"#,
             page.id
         );
         if let Some(last) = last.fetch_optional(&self.database).await?
             && last.revision == stored.revision
             && last.title == page.title
+            && last.values.map(|Json(values)| values) == values
             && (name.is_none() || last.name.is_none())
         {
             if let Some(name) = name {
@@ -247,10 +260,12 @@ impl Memo {
         }
         let (revision, schema_version) = (stored.revision, stored.schema_version);
         let (state, files) = stored.whole().await?;
+        let of_values = values.iter().flat_map(files_of).copied();
+        let files = files.into_iter().chain(of_values);
         let id = Uuid::new_v4().to_string();
         sqlx::query!(
-            "INSERT INTO memo_version (id, page_id, reason, name, title, state, schema_version, revision, file_ids, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO memo_version (id, page_id, reason, name, title, state, schema_version, revision, file_ids, property_values, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             id,
             page.id,
             reason,
@@ -259,7 +274,8 @@ impl Memo {
             state,
             schema_version,
             revision,
-            Json(files.iter().map(Uuid::to_string).collect::<HashSet<_>>()),
+            Json(files.map(|id| id.to_string()).collect::<HashSet<_>>()),
+            values.map(Json),
             user_id
         )
         .execute(&self.database)
@@ -308,32 +324,37 @@ impl Memo {
         Ok(())
     }
 
-    /// The document of a version, as an update that makes it from nothing.
-    async fn version_state(&self, page_id: &str, id: &str) -> Result<(u16, Vec<u8>)> {
+    /// The document of a version, as an update that makes it from nothing, and the values.
+    async fn kept(&self, page_id: &str, id: &str) -> Result<Kept> {
         let version = sqlx::query!(
-            "SELECT schema_version, state FROM memo_version WHERE page_id = ? AND id = ?",
+            r#"SELECT schema_version, state, property_values AS "values: Json<Values>" FROM memo_version WHERE page_id = ? AND id = ?"#,
             page_id,
             id
         );
         let version = version.fetch_optional(&self.database).await?.ok_or(AppError::MemoVersionNotFound)?;
-        Ok((version.schema_version, version.state))
+        Ok(Kept {
+            schema_version: version.schema_version,
+            state: version.state,
+            values: version.values.map(|Json(values)| values),
+        })
     }
 
     pub async fn version_detail(&self, user_id: &str, page_id: Uuid, id: Uuid) -> Result<VersionDetail> {
         let page = self.found(user_id, &page_id.to_string()).await?;
         let version = self.version(&page.id, &id.to_string()).await?;
-        let (schema_version, state) = self.version_state(&page.id, &version.id).await?;
+        let kept = self.kept(&page.id, &version.id).await?;
         Ok(VersionDetail {
             version,
-            schema_version,
-            update: BASE64_STANDARD.encode(state),
+            schema_version: kept.schema_version,
+            update: BASE64_STANDARD.encode(kept.state),
+            values: kept.values,
         })
     }
 
     pub async fn version_markdown(&self, user_id: &str, page_id: Uuid, id: Uuid) -> Result<String> {
         let page = self.found(user_id, &page_id.to_string()).await?;
-        let (_, state) = self.version_state(&page.id, &id.to_string()).await?;
-        self.markdown_of(user_id, state).await
+        let kept = self.kept(&page.id, &id.to_string()).await?;
+        self.markdown_of(user_id, kept.state).await
     }
 
     pub async fn rename_version(&self, user_id: &str, page_id: Uuid, id: Uuid, name: VersionName) -> Result<Version> {
@@ -361,7 +382,7 @@ impl Memo {
     pub async fn restore_version(&self, user_id: &str, page_id: Uuid, id: Uuid, wanted: Restoration) -> Result<Written> {
         let page = self.found(user_id, &page_id.to_string()).await?;
         let version = self.version(&page.id, &id.to_string()).await?;
-        let (_, state) = self.version_state(&page.id, &version.id).await?;
+        let kept = self.kept(&page.id, &version.id).await?;
         // The same request again.
         if let Some(known) = self.known_writing(user_id, wanted.id).await? {
             return Ok(known);
@@ -369,11 +390,14 @@ impl Memo {
         let is_whole = wanted.block_id.is_none();
         let current = self.stored(user_id, page_id).await?;
         self.keep_version(&page, current, Reason::Restore, None, Some(user_id)).await?;
-        let written = self.write_version(user_id, page_id, wanted.id, state, wanted.block_id).await?;
+        let written = self.write_version(user_id, page_id, wanted.id, kept.state, wanted.block_id).await?;
         if is_whole && version.title != page.title {
             let changes =
                 serde_json::from_value(json!({ "title": version.title })).map_err(|error| AppError::InternalError(error.into()))?;
             self.change(user_id, Operation::Update { page_id, changes }).await?;
+        }
+        if let Some(values) = kept.values.filter(|_| is_whole) {
+            self.restore_values(user_id, page_id, &values).await?;
         }
         let details = json!({ "versionId": version.id, "createdAt": version.created_at });
         let mut connection = self.database.acquire().await?;

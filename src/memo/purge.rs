@@ -40,15 +40,22 @@ impl Memo {
                 vec![page.id]
             }
             None => {
-                sqlx::query_scalar!("SELECT id FROM memo_page WHERE space_id = ? AND trash_root_id = id", space.id)
-                    .fetch_all(&self.database)
-                    .await?
+                // Rows that went there with their source have the name of that, and there may be sources without any.
+                sqlx::query_scalar!(
+                    r#"SELECT DISTINCT trash_root_id AS "id!" FROM memo_page WHERE space_id = ? AND trash_root_id IS NOT NULL
+                       UNION SELECT source.id FROM memo_source AS source JOIN memo_page AS page ON page.id = source.database_id
+                             WHERE page.space_id = ? AND source.trashed_at IS NOT NULL"#,
+                    space.id,
+                    space.id
+                )
+                .fetch_all(&self.database)
+                .await?
             }
         };
         let mut page_count = 0;
         let mut files = HashSet::new();
         for root_id in roots {
-            let (count, used) = retry_locked(|| self.try_delete_root(&root_id)).await?;
+            let (count, used) = retry_locked(|| self.try_delete_root(user_id, &root_id)).await?;
             page_count += count;
             files.extend(used);
         }
@@ -58,14 +65,25 @@ impl Memo {
     }
 
     /// Deletes everything that went into the trash together. Returns how many pages that were, and the files that they had.
-    async fn try_delete_root(&self, root_id: &str) -> sqlx::Result<(u64, Vec<String>)> {
+    async fn try_delete_root(&self, user_id: &str, root_id: &str) -> sqlx::Result<(u64, Vec<String>)> {
         let mut transaction = self.database.begin().await?;
-        let Some(mut space) = Space::lock_of_page(&mut transaction, root_id).await? else {
-            return Ok((0, Vec::new()));
-        };
+        let mut space = Space::lock(&mut transaction, user_id).await?;
+        // Rows of sources that were deleted before their database go with it as well.
+        sqlx::query!(
+            "UPDATE memo_page JOIN memo_source AS source ON source.id = memo_page.trash_root_id
+             JOIN memo_page AS page ON page.id = source.database_id AND page.trash_root_id = ?
+             SET memo_page.trash_root_id = ?",
+            root_id,
+            root_id
+        )
+        .execute(&mut *transaction)
+        .await?;
         let files = sqlx::query_scalar!(
             r#"SELECT used.file_id AS "id!" FROM memo_file_page AS used JOIN memo_page AS page ON page.id = used.page_id WHERE page.trash_root_id = ?
+               UNION SELECT value.file_id FROM memo_value AS value JOIN memo_page AS page ON page.id = value.page_id
+                     WHERE page.trash_root_id = ? AND value.file_id IS NOT NULL
                UNION SELECT cover->>'$.fileId' FROM memo_page WHERE trash_root_id = ? AND cover->>'$.fileId' IS NOT NULL"#,
+            root_id,
             root_id,
             root_id
         )
@@ -89,8 +107,17 @@ impl Memo {
             .execute(&mut *transaction)
             .await?
             .rows_affected();
-        detach_files(&mut transaction, &space.id).await?;
         space.seq += deleted;
+        let source = sqlx::query!(
+            "DELETE source FROM memo_source AS source JOIN memo_page AS page ON page.id = source.database_id
+             WHERE source.id = ? AND page.space_id = ? AND source.trashed_at IS NOT NULL",
+            root_id,
+            space.id
+        );
+        if source.execute(&mut *transaction).await?.rows_affected() > 0 {
+            space.record_deleted_source(&mut transaction, root_id).await?;
+        }
+        detach_files(&mut transaction, &space.id).await?;
         space.save(&mut transaction).await?;
         transaction.commit().await?;
         self.live.changed(&space.user_id, space.seq);
@@ -116,6 +143,7 @@ impl Memo {
                        SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS just_lost
                    ))
                    AND NOT EXISTS (SELECT 1 FROM memo_file_page WHERE memo_file_page.file_id = file.id)
+                   AND NOT EXISTS (SELECT 1 FROM memo_value WHERE memo_value.file_id = file.id)
                    AND NOT EXISTS (
                        SELECT 1 FROM memo_page AS page LEFT JOIN memo_version AS version ON version.page_id = page.id
                        WHERE page.space_id = file.space_id AND (page.cover->>'$.fileId' = file.id OR JSON_CONTAINS(version.file_ids, JSON_QUOTE(file.id)))
@@ -177,7 +205,8 @@ impl Memo {
 async fn detach_files(connection: &mut MySqlConnection, space_id: &str) -> sqlx::Result<()> {
     sqlx::query!(
         "UPDATE memo_file SET detached_at = NOW(3)
-         WHERE space_id = ? AND detached_at IS NULL AND NOT EXISTS (SELECT 1 FROM memo_file_page WHERE memo_file_page.file_id = memo_file.id)",
+         WHERE space_id = ? AND detached_at IS NULL AND NOT EXISTS (SELECT 1 FROM memo_file_page WHERE memo_file_page.file_id = memo_file.id)
+               AND NOT EXISTS (SELECT 1 FROM memo_value WHERE memo_value.file_id = memo_file.id)",
         space_id
     )
     .execute(connection)

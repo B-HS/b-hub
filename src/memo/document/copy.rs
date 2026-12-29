@@ -29,6 +29,7 @@ use crate::{
         mutation::split,
         page::{Cover, NewPage, Page, PageKind, select_pages},
         publication::ForeignPage,
+        source::ValueChanges,
         space::Space,
         tree::Editor,
     },
@@ -60,6 +61,14 @@ pub struct TakenPages {
 struct WrittenPage {
     page: NewPage,
     text: Option<PageUpdate>,
+    original: Option<Original>,
+}
+
+/// What a copy was made from. Everything has the same name in the copy as [`copy_of`] gives it.
+struct Original {
+    page_id: String,
+    first: Uuid,
+    first_copy: Uuid,
 }
 
 impl NewWrittenPage {
@@ -80,6 +89,14 @@ impl WrittenPage {
             user_id,
         };
         let page = editor.create(self.page.clone()).await?;
+        if let Some(original) = &self.original {
+            let name = |id: &str| copy_of(id, original.first, original.first_copy);
+            if page.kind == PageKind::Database {
+                editor.copy_sources(&original.page_id, &page.id, &name).await?;
+            } else {
+                editor.copy_values(&original.page_id, &page.id, &name).await?;
+            }
+        }
         let Some(text) = self.text.as_ref().filter(|_| page.document_revision.is_none()) else {
             return Ok(page);
         };
@@ -100,7 +117,12 @@ impl Memo {
             }
             None => None,
         };
-        self.create_all(user_id, &[WrittenPage { page: new.page, text }]).await
+        let page = WrittenPage {
+            page: new.page,
+            text,
+            original: None,
+        };
+        self.create_all(user_id, &[page]).await
     }
 
     /// Copies a page with everything below it. The copy goes to the end of the same place. Links among the copied pages lead to the
@@ -121,6 +143,19 @@ impl Memo {
                 None => Patch::Clear,
             };
             let id = copies[&page.id];
+            let original = Original {
+                page_id: page.id.clone(),
+                first: page_id,
+                first_copy: copy_id,
+            };
+            // A row of a copied database stands in the copy of its source, and any other in the same one.
+            let source_id = page.source_id.as_deref().map(|source_id| {
+                if is_first {
+                    uuid(source_id)
+                } else {
+                    Ok(copy_of(source_id, page_id, copy_id))
+                }
+            });
             let text = if page.document_revision.is_some() {
                 let stored = self.stored(user_id, uuid(&page.id)?).await?;
                 let copies = copies.clone();
@@ -143,8 +178,15 @@ impl Memo {
                 cover: page.cover.map(|cover| cover.0),
                 style: page.style.map(|style| style.0),
                 filter: page.filter.map(|filter| filter.0),
+                source_id: source_id.transpose()?,
+                values: ValueChanges::new(),
+                is_copy: true,
             };
-            written.push(WrittenPage { page, text });
+            written.push(WrittenPage {
+                page,
+                text,
+                original: Some(original),
+            });
         }
         self.create_all(user_id, &written).await
     }
@@ -184,9 +226,16 @@ impl Memo {
                 cover: cover.filter(|cover| !matches!(cover, Cover::File { .. })),
                 style: page.style.map(|style| style.0),
                 filter: None,
+                source_id: None,
+                values: ValueChanges::new(),
+                is_copy: false,
             };
             let text = compose(id, nodes).await?;
-            written.push(WrittenPage { page: copy, text });
+            written.push(WrittenPage {
+                page: copy,
+                text,
+                original: None,
+            });
         }
         Ok(TakenPages {
             page: self.create_all(user_id, &written).await?,

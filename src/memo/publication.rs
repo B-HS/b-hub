@@ -328,7 +328,7 @@ impl Memo {
         if page.is_in_trash() {
             return Ok(Err(AppError::MemoPageInTrash));
         }
-        if page.system_name.is_some() || page.kind == PageKind::SmartFolder {
+        if page.system_name.is_some() || matches!(page.kind, PageKind::SmartFolder | PageKind::Database) {
             return Ok(Err(AppError::MemoCannotPublish));
         }
         if page.is_published {
@@ -451,7 +451,7 @@ impl Memo {
                    SELECT id, 1 FROM memo_page WHERE id = ?
                    UNION ALL
                    SELECT child.id, below.depth + 1 FROM memo_page AS child JOIN below ON child.parent_id = below.id
-                   WHERE ? AND child.trashed_at IS NULL AND child.kind != 'smart_folder' AND below.depth < ?
+                   WHERE ? AND child.trashed_at IS NULL AND child.kind NOT IN ('smart_folder', 'database') AND below.depth < ?
                )
                SELECT page.id AS "id!", page.parent_id, page.title AS "title!", page.icon AS "icon: Json<Icon>"
                FROM memo_page AS page JOIN below ON below.id = page.id

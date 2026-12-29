@@ -318,7 +318,7 @@ pub enum AppError {
     #[error("이미 쓰고 있는 주소입니다")]
     #[strum(props(status = 409))]
     MemoSlugTaken,
-    #[error("기본 폴더와 스마트 폴더는 배포할 수 없습니다")]
+    #[error("기본 폴더, 스마트 폴더, 데이터베이스는 배포할 수 없습니다")]
     #[strum(props(status = 409))]
     MemoCannotPublish,
     #[error("복제를 허용하지 않은 페이지입니다")]
@@ -345,6 +345,39 @@ pub enum AppError {
     #[error("첨부한 파일을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     MemoFileNotFound,
+    #[error("데이터베이스의 소스를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoSourceNotFound,
+    #[error("속성을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoPropertyNotFound,
+    #[error("선택지를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoOptionNotFound,
+    #[error("데이터베이스가 아닙니다")]
+    #[strum(props(status = 409))]
+    MemoNoDatabase,
+    #[error("데이터베이스의 행이 아닙니다")]
+    #[strum(props(status = 409))]
+    MemoNoRow,
+    #[error("데이터베이스에는 페이지만 넣을 수 있습니다")]
+    #[strum(props(status = 409))]
+    MemoRowsArePages,
+    #[error("하나 남은 소스는 지우거나 옮길 수 없습니다")]
+    #[strum(props(status = 409))]
+    MemoLastSource,
+    #[error("제목 속성은 지우거나 종류를 바꿀 수 없고, 제목은 페이지에서 고칩니다")]
+    #[strum(props(status = 409))]
+    MemoTitleProperty,
+    #[error("같은 이름이 이미 있습니다")]
+    #[strum(props(status = 409))]
+    MemoNameTaken,
+    #[error("속성의 종류에 맞지 않는 설정입니다")]
+    #[strum(props(status = 400))]
+    MemoPropertyConfig,
+    #[error("속성에 넣을 수 없는 값입니다")]
+    #[strum(props(status = 400))]
+    MemoValueInvalid,
     #[error("그 사이에 바뀌었습니다")]
     #[strum(props(status = 409))]
     MemoConflict,

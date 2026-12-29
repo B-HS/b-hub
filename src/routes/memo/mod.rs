@@ -1,4 +1,5 @@
 mod asks;
+mod databases;
 mod documents;
 mod files;
 mod history;
@@ -121,6 +122,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/webhooks/{id}", patch(webhooks::change).delete(webhooks::remove))
         .route("/webhooks/{id}/secret", post(webhooks::renew_secret))
         .route("/webhooks/{id}/deliveries", get(webhooks::deliveries))
+        .merge(databases::router(state))
         .merge(public)
         .merge(asking)
         .merge(writing)
