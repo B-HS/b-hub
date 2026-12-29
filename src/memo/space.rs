@@ -19,6 +19,8 @@ pub struct Space {
     pub seq: u64,
     /// Whether others may see more or less than before this change.
     pub changes_access: bool,
+    /// Whom something of this change concerns, with what they get in their list.
+    pub notifications: Vec<(String, u64)>,
 }
 
 /// What there is once in every space.
@@ -39,6 +41,16 @@ impl Choice {
 }
 
 impl Space {
+    pub fn new(id: String, user_id: String, seq: u64) -> Self {
+        Self {
+            id,
+            user_id,
+            seq,
+            changes_access: false,
+            notifications: Vec::new(),
+        }
+    }
+
     /// Notes that a page has changed.
     pub async fn record(&mut self, connection: &mut MySqlConnection, page_id: &str) -> sqlx::Result<()> {
         self.record_entity(connection, "page", page_id, Some(page_id)).await
@@ -131,25 +143,21 @@ impl Space {
 
     /// Like [`Self::lock`], for work that nobody has asked for. Finds nothing when the page is gone.
     pub async fn lock_of_page(connection: &mut MySqlConnection, page_id: &str) -> sqlx::Result<Option<Self>> {
-        sqlx::query_as!(
-            Self,
-            r#"SELECT id, user_id, seq, FALSE AS "changes_access!: bool" FROM memo_space
-               WHERE id = (SELECT space_id FROM memo_page WHERE id = ?) FOR UPDATE"#,
+        sqlx::query!(
+            "SELECT id, user_id, seq FROM memo_space WHERE id = (SELECT space_id FROM memo_page WHERE id = ?) FOR UPDATE",
             page_id
         )
+        .map(|row| Self::new(row.id, row.user_id, row.seq))
         .fetch_optional(connection)
         .await
     }
 
     /// Finds the space of a user for a change, and lets no other change begin before this one is over.
     pub async fn lock(connection: &mut MySqlConnection, user_id: &str) -> sqlx::Result<Self> {
-        sqlx::query_as!(
-            Self,
-            r#"SELECT id, user_id, seq, FALSE AS "changes_access!: bool" FROM memo_space WHERE user_id = ? FOR UPDATE"#,
-            user_id
-        )
-        .fetch_one(connection)
-        .await
+        sqlx::query!("SELECT id, user_id, seq FROM memo_space WHERE user_id = ? FOR UPDATE", user_id)
+            .map(|row| Self::new(row.id, row.user_id, row.seq))
+            .fetch_one(connection)
+            .await
     }
 }
 
@@ -160,6 +168,7 @@ impl Memo {
         if space.changes_access {
             self.live.restart_guests(&space.user_id);
         }
+        self.tell_of(&space.notifications);
     }
 
     /// Finds the space of a user, or makes it with the folder that every space has.
@@ -176,21 +185,14 @@ impl Memo {
     }
 
     async fn find_space(&self, user_id: &str) -> sqlx::Result<Option<Space>> {
-        let space = sqlx::query_as!(
-            Space,
-            r#"SELECT id, user_id, seq, FALSE AS "changes_access!: bool" FROM memo_space WHERE user_id = ?"#,
-            user_id
-        );
-        space.fetch_optional(&self.database).await
+        sqlx::query!("SELECT id, user_id, seq FROM memo_space WHERE user_id = ?", user_id)
+            .map(|row| Space::new(row.id, row.user_id, row.seq))
+            .fetch_optional(&self.database)
+            .await
     }
 
     async fn create_space(&self, user_id: &str) -> sqlx::Result<()> {
-        let mut space = Space {
-            id: Uuid::new_v4().to_string(),
-            user_id: user_id.to_owned(),
-            seq: 0,
-            changes_access: false,
-        };
+        let mut space = Space::new(Uuid::new_v4().to_string(), user_id.to_owned(), 0);
         let mut transaction = self.database.begin().await?;
         sqlx::query!(
             "INSERT INTO memo_space (id, user_id, settings) VALUES (?, ?, '{}')",

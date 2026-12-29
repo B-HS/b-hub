@@ -16,6 +16,8 @@ use crate::memo::{
 
 /// What the database takes as the name of a block. Clients use a UUID.
 const MAX_ID_BYTES: usize = 36;
+/// How long the id of a user can be.
+const MAX_USER_BYTES: usize = 36;
 const MAX_TAG_CHARS: usize = 100;
 const MAX_REMINDERS: usize = 100;
 
@@ -63,6 +65,8 @@ pub struct Outline {
     pub addresses: BTreeSet<String>,
     /// Dates that tell somebody when they are there.
     pub reminders: Vec<Wanted>,
+    /// Whom the text calls, each with the block where it does.
+    pub mentions: BTreeSet<(String, String)>,
 }
 
 struct Reader<'a> {
@@ -232,6 +236,9 @@ impl Reader<'_> {
                 .iter()
                 .find(|mark| mark.kind == "link")
                 .and_then(|mark| mark.string("href"));
+            if let Some(user) = address.and_then(called_user) {
+                self.outline.mentions.insert((block_id.to_owned(), user.to_owned()));
+            }
             if let Some(address) = address.filter(|address| address.starts_with("http")) {
                 self.outline.addresses.insert(address.to_owned());
             }
@@ -340,6 +347,12 @@ pub fn target_of(node: &Node) -> Option<(Uuid, Option<Uuid>)> {
             .and_then(|mark| parse_address(mark.string("href")?)),
         _ => None,
     }
+}
+
+/// Whom a link calls. Names that could never be one of a user are left out.
+pub fn called_user(address: &str) -> Option<&str> {
+    let id = address.strip_prefix(super::USER_ADDRESS)?;
+    (!id.is_empty() && id.len() <= MAX_USER_BYTES).then_some(id)
 }
 
 /// Reads the address of a page in the application. Clients leave out the site, so that it works on every one.

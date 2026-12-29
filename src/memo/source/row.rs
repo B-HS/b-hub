@@ -20,11 +20,14 @@ use crate::{
         Memo,
         access::{Role, hidden_rows, show_to},
         activity::ActivityKind,
+        comment::Naming,
         file,
         filter::Calendar,
         mutation::split,
+        notification::Kind,
         page::{Page, PageKind},
         schedule::{self, Origin, Part, Wanted},
+        sharing::members_of,
         space::Space,
         tree::Editor,
     },
@@ -133,7 +136,30 @@ impl Editor<'_> {
             .filter_map(|property| Some((property.id.parse().ok()?, Some(property.default_value()?))));
         let mut changes: ValueChanges = defaults.collect();
         changes.extend(given);
-        self.write_values(page_id, source, changes).await?;
+        let (before, after) = self.write_values(page_id, source, changes).await?;
+        self.tell_assigned(page_id, source, &before, &after).await
+    }
+
+    /// Tells users that a row is theirs now.
+    async fn tell_assigned(&mut self, page_id: &str, source: &Source, before: &Values, after: &Values) -> Result<()> {
+        let mut assigned = Vec::new();
+        for (id, value) in after {
+            let Value::Person(ids) = value else { continue };
+            let known = before.get(id);
+            let is_new = |id: &&String| !matches!(known, Some(Value::Person(known)) if known.contains(id));
+            let data = json!({ "propertyId": id, "text": source.property(*id)?.name });
+            assigned.extend(ids.iter().filter(is_new).map(|id| (id.clone(), data.clone())));
+        }
+        if assigned.is_empty() {
+            return Ok(());
+        }
+        let naming = Naming {
+            page_id,
+            owner_id: &self.space.user_id,
+            user_id: self.user_id,
+        };
+        let notifications = naming.tell(self.connection, Kind::Assigned, assigned).await?;
+        self.space.notifications.extend(notifications);
         Ok(())
     }
 
@@ -291,11 +317,14 @@ impl Editor<'_> {
             if self.possible_targets(property, value.related()).await?.len() < value.related().len() {
                 return Err(AppError::MemoValueInvalid);
             }
-            // Nobody else can see the page yet.
+            // Whoever does not see the database could not do anything with it.
             if let Value::Person(ids) = value
-                && ids.iter().any(|id| id != self.user_id)
+                && ids.iter().any(|id| id != self.user_id && *id != self.space.user_id)
             {
-                return Err(AppError::MemoValueInvalid);
+                let members = members_of(self.connection, &source.database_id).await?;
+                if ids.iter().any(|id| *id != self.space.user_id && !members.contains(id)) {
+                    return Err(AppError::MemoValueInvalid);
+                }
             }
         }
         if files.is_empty() {
@@ -427,6 +456,7 @@ impl Editor<'_> {
         if before.is_empty() && after.is_empty() {
             return Ok((page, before, after));
         }
+        self.tell_assigned(&page.id, source, &before, &after).await?;
         sqlx::query!(
             "UPDATE memo_page SET updated_at = ?, updated_by = ?, revision = revision + 1 WHERE id = ?",
             Timestamp::now(),
