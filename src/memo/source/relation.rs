@@ -417,7 +417,7 @@ impl Editor<'_> {
     pub(super) async fn copy_targets(&mut self, values: &mut Values, name: &impl Fn(&str) -> Uuid) -> Result<()> {
         let copies: HashMap<Uuid, Uuid> = values
             .values()
-            .flat_map(|value| value.related())
+            .flat_map(Value::related)
             .map(|id| (name(&id.to_string()), *id))
             .collect();
         if copies.is_empty() {
@@ -496,7 +496,7 @@ impl Memo {
         }
         let mut values = all_values_of(&mut connection, &[&page.id]).await?;
         let value = values.remove(&page.id).and_then(|mut values| values.remove(&property_id));
-        let ids: Vec<_> = value.iter().flat_map(|value| value.related()).collect();
+        let ids: Vec<_> = value.iter().flat_map(Value::related).collect();
         let pages = sqlx::query_as!(
             RelatedPage,
             r#"SELECT page.id, page.title, page.icon AS "icon: Json<Icon>"
