@@ -18,7 +18,7 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /bootstrap` | 공간, 폴더의 나무, 최근 페이지 200개, 개수, 태그, 설정. 처음 화면을 빨리 그리기 위한 것이다. 공간이 없으면 만든다 | read | H1 |
+| `GET /bootstrap` | 공간, 폴더의 나무, 최근 페이지 200개, 개수(`counts`: `pages`, `trash`, 만료된 `expired`), 태그, 설정. 처음 화면을 빨리 그리기 위한 것이다. 공간이 없으면 만든다 | read | H1 |
 | `GET /changes?cursor=&limit=` | 커서 뒤에 바뀐 것과 지운 것. 커서가 없으면 처음부터 모두. `limit` 은 500 까지 | read | H1 |
 | `POST /mutations` | 바꾸기 100개까지를 순서대로. 하나의 트랜잭션 | 바꾸기마다 | H1 |
 | `GET /events` | 실시간 알림(SSE). `?pages=` 로 본문까지 받을 페이지를 20개까지 정한다. `?clientId=` 는 이 탭의 이름 | 없음 | H3 |
@@ -29,7 +29,7 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`. `archived`(보관한 것). `shared` 는 H15 에서 더한다 | read | H1 |
+| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`(만료일이 지나지 않은 것). `archived`(보관한 것). `shared` 는 H15 에서 더한다 | read | H1 |
 | `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
 | `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 내 역할은 H15 부터 | read | H1 |
 | `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건 | write | H1 |
@@ -37,7 +37,7 @@
 | `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2-2 |
 | `POST /pages/{id}/trash`, `/restore` | 휴지통으로, 되돌리기 | delete, write | H1 |
 | `DELETE /pages/{id}` | 휴지통에 넣은 것을 하위까지 완전히 지우기. 함께 딸려 간 하위만 따로 지울 수는 없다(409 `MEMO_NOT_IN_TRASH`). 답은 `{ "pageCount" }` | 없음 | H6 |
-| `DELETE /trash` | 휴지통 비우기. 답은 같다 | 없음 | H6 |
+| `DELETE /trash` | 휴지통 비우기. 만료되어 보이지 않는 것까지 지우고 첨부의 용량을 돌려준다. 답은 같다 | 없음 | H6 |
 | `POST /pages/{id}/archive`, `/unarchive` | 보관과 되돌리기. 폴더를 보관하면 안의 것도 목록과 검색에서 빠진다. 읽기, 링크, `parentId` 로 여는 목록은 그대로 된다 | write | H6 |
 | `POST /pages/{id}/convert` | 폴더를 스마트 폴더로. `{ "tag": "요리" }` 를 보내면 안의 메모는 그 태그를 받고 기본 폴더로 간다. 되돌릴 수 없다. 안에 폴더가 있으면 409. 데이터베이스로 바꾸기는 H7 | write | H5, H7 |
 | `PUT /pages/{id}/state` | `favoritePosition`(즐겨찾기의 자리, `null` 이면 빼기), `isVisited`(지금 열었다). 나에게만. 알림의 정도는 H12 | write | H5 |
@@ -120,7 +120,7 @@
 - `fileHash` 는 내용의 SHA-256(소문자 16진수 64자)이고 꼭 있어야 한다. `kind` 는 `mimeType` 에서 정한다. 스캔과 그리기만 `scan`, `drawing` 이라고 적는다.
 - 답은 `{ "file": {...}, "upload": {...} }` 다. `upload` 는 드라이브의 준비와 같은 모양(`uploadUrl`, `uploadToken`)이고, 내용은 드라이브와 같은 방법으로 보낸다. 같은 내용이 이미 있으면 `upload` 가 `null` 이고 바로 쓸 수 있다.
 - 본문에는 `fileId` 만 적는다. 올리기가 끝나기 전에 넣어도 된다. 다른 기기는 `status` 가 `ready` 가 될 때까지 기다리는 모습을 보인다. 내용이 없어진 파일은 `status` 가 `null` 이다.
-- 자르거나 표시한 그림, 다시 그린 그림은 새 파일로 올리고 본문의 `fileId` 를 바꾼다. 옛 파일은 되돌리기와 편집 이력이 쓰므로 30일 동안 남는다.
+- 자르거나 표시한 그림, 다시 그린 그림은 새 파일로 올리고 본문의 `fileId` 를 바꾼다. 옛 파일은 되돌리기와 편집 이력이 쓰므로 적어도 30일 동안 남는다.
 - 첨부는 드라이브의 용량을 함께 쓴다. 드라이브의 목록에는 나오지 않는다. 드라이브에 있는 것과 같은 내용이어도 따로 저장한다. 드라이브에서 지워도 메모에 남아야 하기 때문이다.
 
 ### 태그와 검색
@@ -151,7 +151,7 @@
 | --- | --- | --- | --- |
 | `GET /pages/{id}/history` | 버전과 활동을 시간순으로 함께. 누가, 언제, 무엇으로, 무엇을 | read | H6 |
 | `GET /pages/{id}/versions` | 버전만. 누가, 언제, 이름 | read | H6 |
-| `POST /pages/{id}/versions` | 지금을 이름 붙여 남기기 | write | H6 |
+| `POST /pages/{id}/versions` | 지금을 남기기. `name` 을 주면 지워지지 않는다. 화면은 글을 멈추면 이름 없이 부른다 | write | H6 |
 | `GET /pages/{id}/versions/{versionId}` | 그때의 본문. 비교는 화면이 한다 | 없음 | H6 |
 | `GET /pages/{id}/versions/{versionId}/markdown` | 그때의 본문을 마크다운으로 | read | H6 |
 | `PATCH`, `DELETE /pages/{id}/versions/{versionId}` | 이름 바꾸기, 지우기 | 없음 | H6 |
@@ -162,7 +162,7 @@
 - 같은 사람이 같은 프로그램으로 같은 일을 10분 안에 다시 하면 한 줄로 본다. 이름을 두 번 바꾸면 `details.from` 은 처음 이름이다.
 - `kind` 는 `created`, `edited`, `renamed`, `moved`, `trashed`, `restored`, `archived`, `unarchived`, `version_restored` 다. 더 늘어난다. 모르는 종류는 화면이 건너뛴다.
 - 버전 하나의 답에는 `schemaVersion` 과 `update`(그때의 문서 전체, base64)가 있다.
-- `POST versions` 는 글과 제목이 마지막 버전과 같으면 새로 만들지 않고 그 버전에 이름을 붙인다. 이름이 있는 버전은 지워지지 않고, 한 메모에 200개까지다(422). `PATCH` 로 `name` 을 `null` 로 바꾸면 다시 때가 되어 지워진다.
+- `POST versions` 는 글과 제목이 마지막 버전과 같으면 새로 만들지 않고 그 버전에 이름을 붙인다. 이름이 있는 버전은 지워지지 않고, 한 메모에 200개까지다(422). `PATCH` 로 `name` 을 `null` 로 바꾸면 다시 때가 되어 지워진다. 이름 없이 남긴 것의 `reason` 은 `auto` 다.
 - 되돌리기는 바로 앞의 메모를 `restore` 버전으로 남긴 뒤에 한다. 그래서 되돌린 것도 되돌릴 수 있다. 통째로 되돌리면 제목도 그때의 것이 된다. `id` 를 주면 같은 요청을 다시 보내도 한 번만 된다.
 - `blockId` 의 블록이 지금 있으면 그 자리에서 바뀌고, 지워졌으면 맨 끝에 돌아온다.
 - 토큰이 `PUT /pages/{id}/markdown` 으로 본문을 통째로 바꾸기 앞에도 버전을 남긴다.
@@ -255,12 +255,11 @@
 
 AI 의 연결은 있는 주소를 쓴다: `GET`, `POST /api/ai/providers`, `GET /api/ai/{provider}/models`. H21 뒤에는 Codex 의 `credentials` 가 `{ "apiKey": "..." }` 도 받는다. 로컬 LLM 의 주소와 키는 hub 에 보내지 않는다.
 
-### 관리와 정기 작업
+### 관리
 
 | 주소 | 하는 일 | 권한 | 단계 |
 | --- | --- | --- | --- |
 | `GET /api/admin/memo/usage` | 사용자마다의 페이지 수, 첨부의 용량 | admin. 토큰은 `all:memo:read` | H6 |
-| `POST /api/jobs/memo/run-due`, `/settle`, `/purge` | 정기 작업 | `CRON_SECRET` | H6, H12 |
 
 ## 3. 바꾸기 묶음
 
@@ -439,7 +438,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_PAGE_HAS_NO_TEXT` | 폴더의 본문을 읽거나 쓰려 한다 |
 | 409 | `MEMO_PAGE_LOCKED` | 잠긴 페이지에 할 수 없는 일 |
 | 409 | `MEMO_CANNOT_LOCK` | 공유했거나 태그가 있거나 빠른 메모다. `fields` 에 이유 |
-| 410 | `MEMO_CURSOR_EXPIRED` | 90일보다 오래됐다. 처음부터 받는다 |
+| 410 | `MEMO_CURSOR_EXPIRED` | 커서를 읽을 수 없거나 서버의 자료를 백업으로 되돌렸다. 처음부터 받는다 |
 | 412 | `MEMO_STALE_DOCUMENT` | 잠긴 본문의 `If-Match` 가 다르다 |
 | 413 | `MEMO_DOCUMENT_TOO_LARGE` | 조각 1MiB, 문서 5MiB, 블록 10,000개, 200단을 넘는다 |
 | 422 | `MEMO_LIMIT_REACHED` | 페이지, 행, 속성의 한도. `fields` 에 한도 |
