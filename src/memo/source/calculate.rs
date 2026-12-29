@@ -417,6 +417,7 @@ fn summarize(schema: &Schema, rollup: Rollup, facts: &mut Facts, page_id: &str, 
                 from,
                 to: None,
                 time_zone: None,
+                reminder: None,
             })
         }),
         _ => Fact::Nothing,
@@ -742,6 +743,7 @@ async fn read_facts(connection: &mut MySqlConnection, property: &Property, page_
             from: Moment::Time(time),
             to: None,
             time_zone: None,
+            reminder: None,
         })
     };
     let ids = Json(page_ids);

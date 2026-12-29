@@ -63,7 +63,7 @@ pub async fn send_again(CurrentUser(user): CurrentUser, State(memo): State<Memo>
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::{
         net::Ipv4Addr,
         sync::{
@@ -75,6 +75,7 @@ mod tests {
 
     use axum::{
         Router,
+        body::Bytes,
         http::{HeaderMap, Method, StatusCode},
     };
     use base64::{Engine, prelude::BASE64_STANDARD};
@@ -92,20 +93,20 @@ mod tests {
     const ATTEMPTS: usize = 100;
 
     /// Another server that hears what the webhooks send, and answers as it is told.
-    struct Receiver {
-        heard: Arc<Mutex<Vec<(HeaderMap, String)>>>,
-        answer: Arc<AtomicU16>,
+    pub struct Receiver {
+        pub heard: Arc<Mutex<Vec<(HeaderMap, String)>>>,
+        pub answer: Arc<AtomicU16>,
     }
 
     impl Receiver {
-        async fn start(name: &str) -> (Self, TestServer) {
+        pub async fn start(name: &str) -> (Self, TestServer) {
             let receiver = Self {
                 heard: Arc::default(),
                 answer: Arc::new(AtomicU16::new(204)),
             };
             let (heard, answer) = (receiver.heard.clone(), receiver.answer.clone());
-            let router = Router::new().fallback(async move |headers: HeaderMap, body: String| {
-                heard.lock().unwrap().push((headers, body));
+            let router = Router::new().fallback(async move |headers: HeaderMap, body: Bytes| {
+                heard.lock().unwrap().push((headers, String::from_utf8_lossy(&body).into_owned()));
                 StatusCode::from_u16(answer.load(Ordering::Relaxed)).unwrap()
             });
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -119,12 +120,12 @@ mod tests {
             (receiver, server)
         }
 
-        fn events(&self) -> Vec<Value> {
+        pub fn events(&self) -> Vec<Value> {
             let heard = self.heard.lock().unwrap();
             heard.iter().map(|(_, body)| serde_json::from_str(body).unwrap()).collect()
         }
 
-        async fn wait_for(&self, count: usize) -> Vec<Value> {
+        pub async fn wait_for(&self, count: usize) -> Vec<Value> {
             for _ in 0..ATTEMPTS {
                 if self.events().len() >= count {
                     break;

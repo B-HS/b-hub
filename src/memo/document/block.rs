@@ -9,10 +9,15 @@ use super::{
     MAX_BLOCKS,
     node::{Node, TEXT},
 };
+use crate::memo::{
+    schedule::{Origin, Wanted},
+    source::Moment,
+};
 
 /// What the database takes as the name of a block. Clients use a UUID.
 const MAX_ID_BYTES: usize = 36;
 const MAX_TAG_CHARS: usize = 100;
+const MAX_REMINDERS: usize = 100;
 
 /// The titles of pages that a text mentions. Without them, a mention is empty.
 pub type Titles = HashMap<String, String>;
@@ -56,6 +61,8 @@ pub struct Outline {
     pub tags: BTreeSet<String>,
     /// Where the links to other sites lead.
     pub addresses: BTreeSet<String>,
+    /// Dates that tell somebody when they are there.
+    pub reminders: Vec<Wanted>,
 }
 
 struct Reader<'a> {
@@ -233,8 +240,38 @@ impl Reader<'_> {
             {
                 self.outline.tags.insert(name.chars().take(MAX_TAG_CHARS).collect());
             }
+            if &*node.kind == "dateMention" {
+                self.add_reminder(node, block_id);
+            }
             open.extend(node.children.iter().rev());
         }
+    }
+
+    fn add_reminder(&mut self, node: &Node, block_id: &str) {
+        let reminder = node.attributes.get("reminder").filter(|reminder| !reminder.is_null());
+        let reminder = reminder.and_then(|reminder| serde_json::from_value(reminder.clone()).ok());
+        let from = node.string("from").and_then(|from| Moment::try_from(from.to_owned()).ok());
+        let (Some(reminder), Some(from)) = (reminder, from) else { return };
+        let reminders = &mut self.outline.reminders;
+        if reminders.len() >= MAX_REMINDERS {
+            return;
+        }
+        // Clients that copy a block may leave the name as it is.
+        let is_free = |name: &str| {
+            !reminders
+                .iter()
+                .any(|known| matches!(&known.origin, Origin::Block(_, other) if other == name))
+        };
+        let name = node
+            .string("reminderId")
+            .filter(|name| !name.is_empty() && is_free(name))
+            .map_or_else(|| format!("{block_id}/{}", reminders.len()), str::to_owned);
+        reminders.push(Wanted {
+            origin: Origin::Block(block_id.to_owned(), name),
+            from,
+            time_zone: node.string("timeZone").map(str::to_owned),
+            reminder,
+        });
     }
 
     fn add_link(&mut self, node: &Node, block_id: &str) {

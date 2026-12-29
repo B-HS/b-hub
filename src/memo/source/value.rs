@@ -11,7 +11,10 @@ use super::{
     Source,
     property::{Property, PropertyType},
 };
-use crate::{memo::formula::Fact, time::Timestamp};
+use crate::{
+    memo::{formula::Fact, schedule::Reminder},
+    time::Timestamp,
+};
 
 pub(super) const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_ADDRESS_BYTES: usize = 2048;
@@ -75,6 +78,9 @@ pub struct DateValue {
     /// Where the clock hangs that the user has read the time from. Clients show it there.
     #[serde(default)]
     pub time_zone: Option<String>,
+    /// Lets the hub and the devices of the user tell them of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<Reminder>,
 }
 
 /// Either a day as `2027-02-03`, or a moment as `2027-02-03T04:00:00.000Z`.
@@ -98,6 +104,7 @@ pub struct Cell {
     target_page_id: Option<String>,
     target_user_id: Option<String>,
     file_id: Option<String>,
+    content: Option<Json<Reminder>>,
 }
 
 impl TryFrom<String> for Moment {
@@ -408,6 +415,7 @@ impl Value {
                 date_from: Some(date.from.stored()),
                 date_to: date.to.map(Moment::stored),
                 time_zone: date.time_zone,
+                content: date.reminder.map(Json),
                 ..Cell::default()
             }],
             Self::Person(ids) => {
@@ -456,6 +464,7 @@ impl Value {
                 from: Moment::read(first.date_from?, first.has_time),
                 to: first.date_to.map(|to| Moment::read(to, first.has_time)),
                 time_zone: first.time_zone.clone(),
+                reminder: first.content.as_ref().map(|reminder| reminder.0.clone()),
             }),
             PropertyType::Title
             | PropertyType::Rollup
@@ -489,6 +498,7 @@ macro_rules! to_cell {
             target_page_id: $row.target_page_id,
             target_user_id: $row.target_user_id,
             file_id: $row.file_id,
+            content: $row.content,
         }
     };
 }
@@ -513,7 +523,7 @@ pub async fn all_values_of(connection: &mut MySqlConnection, page_ids: &[&str]) 
     let cells = sqlx::query!(
         r#"SELECT value.page_id, value.property_id, property.type AS "kind: PropertyType", value.text, value.number,
                   value.date_from, value.date_to, value.has_time AS "has_time: bool", value.time_zone, value.option_id,
-                  value.target_page_id, value.target_user_id, value.file_id
+                  value.target_page_id, value.target_user_id, value.file_id, value.content AS "content: Json<Reminder>"
            FROM memo_value AS value
            JOIN memo_property AS property ON property.id = value.property_id AND property.deleted_at IS NULL
            JOIN memo_page AS page ON page.id = value.page_id AND page.source_id = property.source_id
@@ -569,7 +579,7 @@ pub(super) async fn values_in(
         let Some(kind) = source.kind_of(*id) else { continue };
         let cells = sqlx::query!(
             r#"SELECT page_id, position, text, number, date_from, date_to, has_time AS "has_time: bool", time_zone, option_id,
-                      target_page_id, target_user_id, file_id
+                      target_page_id, target_user_id, file_id, content AS "content: Json<Reminder>"
                FROM memo_value WHERE property_id = ?"#,
             id.to_string()
         );
@@ -596,7 +606,7 @@ pub(super) async fn values_among(
 ) -> sqlx::Result<HashMap<String, Value>> {
     let cells = sqlx::query!(
         r#"SELECT page_id, text, number, date_from, date_to, has_time AS "has_time: bool", time_zone, option_id, target_page_id,
-                  target_user_id, file_id
+                  target_user_id, file_id, content AS "content: Json<Reminder>"
            FROM memo_value WHERE property_id = ? AND page_id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)
            ORDER BY page_id, position"#,
         property.id,
@@ -625,7 +635,7 @@ pub async fn insert(connection: &mut MySqlConnection, values: Vec<(String, Strin
     for cells in cells.chunks(CELLS_AT_ONCE) {
         let mut query = QueryBuilder::new(
             "INSERT INTO memo_value (page_id, property_id, position, text, number, date_from, date_to, has_time, time_zone, option_id, \
-             target_page_id, target_user_id, file_id) ",
+             target_page_id, target_user_id, file_id, content) ",
         );
         query.push_values(cells, |mut row, (page_id, property_id, position, cell)| {
             row.push_bind(page_id)
@@ -640,7 +650,8 @@ pub async fn insert(connection: &mut MySqlConnection, values: Vec<(String, Strin
                 .push_bind(&cell.option_id)
                 .push_bind(&cell.target_page_id)
                 .push_bind(&cell.target_user_id)
-                .push_bind(&cell.file_id);
+                .push_bind(&cell.file_id)
+                .push_bind(&cell.content);
         });
         query.build().execute(&mut *connection).await?;
     }

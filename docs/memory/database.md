@@ -74,6 +74,9 @@
 | `20261229160000_memo_view` | 데이터베이스의 보기 `memo_view` | 없음 |
 | `20261229160001_memo_view_preference` | 사용자마다 고른 조건과 정렬 `memo_view_preference` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261229170000_memo_property_mirror` | 관계를 거꾸로 보이는 속성 `memo_property.mirror_of` | 없음 |
+| `20261229180000_memo_schedule` | 리마인더와 반복 템플릿의 예약 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229180001_memo_notification` | 받은 알림 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229180002_memo_device` | 알림을 받을 기기 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 

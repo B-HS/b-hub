@@ -51,6 +51,15 @@ impl Space {
         self.record_entity(connection, "view", id, Some(page_id)).await
     }
 
+    pub async fn record_schedule(&mut self, connection: &mut MySqlConnection, id: &str, page_id: &str) -> sqlx::Result<()> {
+        self.record_entity(connection, "schedule", id, Some(page_id)).await
+    }
+
+    /// Notes that something does not happen anymore. What was to happen to a page that is gone is not noted.
+    pub async fn record_deleted_schedule(&mut self, connection: &mut MySqlConnection, id: &str) -> sqlx::Result<()> {
+        self.record_deleted(connection, "schedule", id).await
+    }
+
     /// Notes that a source is gone for good. Those of a database that is gone are not noted.
     pub async fn record_deleted_source(&mut self, connection: &mut MySqlConnection, id: &str) -> sqlx::Result<()> {
         self.record_deleted(connection, "source", id).await

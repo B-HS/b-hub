@@ -1,0 +1,23 @@
+CREATE TABLE `memo_schedule` (
+	`id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`kind` enum('reminder','template') NOT NULL,
+	`alert` enum('notification','alarm') NOT NULL DEFAULT 'notification',
+	`block_id` varchar(36) DEFAULT NULL,
+	`property_id` varchar(36) DEFAULT NULL,
+	`starts_at` timestamp(3) NOT NULL,
+	`time_zone` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`is_local` boolean NOT NULL DEFAULT false,
+	`rule` json DEFAULT NULL,
+	`next_at` timestamp(3) NULL DEFAULT NULL,
+	`last_run_at` timestamp(3) NULL DEFAULT NULL,
+	PRIMARY KEY (`id`),
+	KEY `memo_schedule_next_idx` (`next_at`),
+	KEY `memo_schedule_page_idx` (`page_id`),
+	KEY `memo_schedule_property_idx` (`property_id`),
+	KEY `memo_schedule_user_idx` (`user_id`,`next_at`),
+	CONSTRAINT `memo_schedule_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_schedule_property_fk` FOREIGN KEY (`property_id`) REFERENCES `memo_property` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_schedule_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);

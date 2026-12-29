@@ -413,6 +413,7 @@ CREATE TABLE `memo_value` (
 | 사람 | `target_user_id` |
 | 파일 | `file_id`. 여러 개면 `position` 마다 한 행. 첨부가 쓰이는지 이 열로 안다 |
 | 장소, 확인 | `content` |
+| 날짜의 리마인더 | `content` |
 | 수식, 롤업, 만든 시각, 만든 사람, 고친 시각, 고친 사람, 일련번호 | 저장하지 않는다. 읽을 때 계산하거나 `memo_page` 에서 읽는다 |
 
 - 거꾸로 보이는 관계는 `memo_property.mirror_of` 에 원래 관계의 id 가 있다(H9). 원래 관계를 완전히 지우면 함께 없어진다.
@@ -470,21 +471,29 @@ CREATE TABLE `memo_schedule` (
 	`alert` enum('notification','alarm') NOT NULL DEFAULT 'notification',
 	`block_id` varchar(36) DEFAULT NULL,
 	`property_id` varchar(36) DEFAULT NULL,
+	`starts_at` timestamp(3) NOT NULL,
+	`time_zone` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`is_local` boolean NOT NULL DEFAULT false,
 	`rule` json DEFAULT NULL,
 	`next_at` timestamp(3) NULL DEFAULT NULL,
 	`last_run_at` timestamp(3) NULL DEFAULT NULL,
 	PRIMARY KEY (`id`),
 	KEY `memo_schedule_next_idx` (`next_at`),
 	KEY `memo_schedule_page_idx` (`page_id`),
-	KEY `memo_schedule_user_idx` (`user_id`),
+	KEY `memo_schedule_property_idx` (`property_id`),
+	KEY `memo_schedule_user_idx` (`user_id`,`next_at`),
 	CONSTRAINT `memo_schedule_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_schedule_property_fk` FOREIGN KEY (`property_id`) REFERENCES `memo_property` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_schedule_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
 );
 ```
 
-- 리마인더와 반복 템플릿이 함께 쓴다. `next_at` 이 지난 것을 처리하고(방법은 H12 에서 정한다) `rule` 로 다음 시각을 정한다. 반복이 아니면 `next_at` 을 비운다.
-- 처리하는 순서는 "다음 시각을 저장하고 커밋한 뒤 보내기" 다. 두 번 보내는 것보다 한 번 놓치는 편이 낫다고 보았다. 받은 알림 화면에는 같은 트랜잭션에서 남으므로 밀어 주는 알림만 놓칠 수 있다.
+- 리마인더와 반복 템플릿이 함께 쓴다. 리마인더는 본문과 날짜 값에서 만들어지는 표라서 언제든 다시 만들 수 있다. 여기에만 있는 것은 미루거나 끝낸 결과인 `next_at` 이다.
+- `starts_at` 은 처음 울리는 시각이고, `rule` 이 있으면 `time_zone` 의 시계로 되풀이한다. `is_local` 은 사용자의 시간대 설정을 따라 옮길 것이다. 시각이 없는 날의 리마인더가 그렇다.
+- hub 안에서 도는 일 하나가 가장 가까운 `next_at` 까지 자고, 적어도 30초마다 한 번 본다. crontab 은 쓰지 않는다. 배포하는 동안 서버가 둘이어도 `next_at` 을 먼저 바꾼 쪽만 보낸다.
+- 다음 시각과 받은 알림을 한 트랜잭션에서 남긴 뒤에 푸시를 보낸다. 그 사이에 서버가 끝나면 푸시만 놓치고 받은 알림에는 남는다. 반복 템플릿은 예약과 시각으로 행의 id 를 정하므로 다시 해도 하나다.
 - `alert` 이 `alarm` 이면 기기가 무음에서도 울린다. 기기마다 되는 것이 달라 [features.md](./features.md) 6절에 적었다.
+- 날짜 값의 리마인더는 `memo_value.content` 에 있다.
 
 ## 10. 알림 (H12)
 
@@ -494,6 +503,7 @@ CREATE TABLE `memo_notification` (
 	`user_id` varchar(36) NOT NULL,
 	`kind` enum('reminder','mention','comment','reply','reaction','invite','access_request','suggestion','assigned','automation','webhook','transfer') NOT NULL,
 	`page_id` varchar(36) DEFAULT NULL,
+	`schedule_id` varchar(36) DEFAULT NULL,
 	`actor_id` varchar(36) DEFAULT NULL,
 	`data` json DEFAULT NULL,
 	`read_at` timestamp(3) NULL DEFAULT NULL,
@@ -502,8 +512,10 @@ CREATE TABLE `memo_notification` (
 	PRIMARY KEY (`id`),
 	KEY `memo_notification_user_idx` (`user_id`,`archived_at`,`id`),
 	KEY `memo_notification_page_idx` (`page_id`),
+	KEY `memo_notification_schedule_idx` (`schedule_id`),
 	CONSTRAINT `memo_notification_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_notification_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_notification_schedule_fk` FOREIGN KEY (`schedule_id`) REFERENCES `memo_schedule` (`id`) ON DELETE SET NULL,
 	CONSTRAINT `memo_notification_actor_fk` FOREIGN KEY (`actor_id`) REFERENCES `user` (`id`) ON DELETE SET NULL
 );
 
@@ -511,20 +523,21 @@ CREATE TABLE `memo_device` (
 	`id` varchar(36) NOT NULL,
 	`user_id` varchar(36) NOT NULL,
 	`platform` enum('web','ios','android','macos','windows') NOT NULL,
-	`name` varchar(100) DEFAULT NULL,
-	`endpoint_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-	`subscription` json NOT NULL,
+	`name` varchar(100) NOT NULL DEFAULT '',
+	`endpoint_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+	`subscription` json DEFAULT NULL,
 	`armed_seq` bigint unsigned NOT NULL DEFAULT 0,
 	`armed_until` timestamp(3) NULL DEFAULT NULL,
 	`last_used_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
 	UNIQUE KEY `memo_device_endpoint_unique` (`endpoint_hash`),
-	KEY `memo_device_user_idx` (`user_id`),
+	KEY `memo_device_user_idx` (`user_id`,`last_used_at`),
 	CONSTRAINT `memo_device_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
 );
 ```
 
-- `memo_device.subscription` 은 밀어 주는 알림의 주소와 열쇠다. 비밀이므로 어떤 답에도 넣지 않는다.
+- `memo_device.subscription` 은 밀어 주는 알림의 주소와 열쇠다. 어떤 답에도 넣지 않는다.
 - `armed_seq` 와 `armed_until` 은 기기가 알림을 스스로 걸어 둔 자리다. 이 번호까지의 예약을 이 시각까지 걸었다는 뜻이다. 서버는 그 안에 드는 것을 그 기기로 다시 보내지 않는다. 두 번 울리지 않게 한다.
 
 ## 11. 잠금 (H13)

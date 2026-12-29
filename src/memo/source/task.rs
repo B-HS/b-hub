@@ -57,6 +57,7 @@ impl DateValue {
             from: self.from.moved(by)?,
             to: self.to.map(|to| to.moved(by)).map_or(Some(None), |to| to.map(Some))?,
             time_zone: self.time_zone.clone(),
+            reminder: self.reminder.clone(),
         })
     }
 

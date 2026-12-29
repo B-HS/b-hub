@@ -6,6 +6,7 @@ use serde::Serialize;
 use super::{
     Memo,
     page::{Page, select_pages},
+    schedule::{self, Schedule},
     settings::Settings,
     source::{Source, Values, View, changed_sources, changed_views, values_of},
     space::Choice,
@@ -34,6 +35,9 @@ pub struct Changes {
     /// Views that have changed, each with what the user has chosen for themselves.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     views: Vec<View>,
+    /// Reminders that have changed, and templates that make rows from time to time.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    schedules: Vec<Schedule>,
     /// What is gone for good. Pages in the trash are among the others.
     deleted: Vec<Deleted>,
     /// All of them, if the name or the color of one has changed.
@@ -114,6 +118,11 @@ impl Memo {
         } else {
             Vec::new()
         };
+        let schedules = if is_among("schedule") {
+            schedule::changed(&mut connection, &space.id, first, cursor.seq).await?
+        } else {
+            Vec::new()
+        };
         drop(connection);
         let has = |choice: Choice| changes.iter().any(|change| change.entity == choice.name());
         let tags = if has(Choice::Tags) { Some(self.tags(user_id).await?) } else { None };
@@ -127,6 +136,7 @@ impl Memo {
             values,
             sources,
             views,
+            schedules,
             tags,
             settings,
             deleted: changes

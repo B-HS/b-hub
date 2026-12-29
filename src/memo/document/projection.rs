@@ -23,7 +23,15 @@ use super::{
 use crate::{
     background::Background,
     error::{Result, retry_locked},
-    memo::{Memo, chunk::write_chunks, file, search, space::Space, tag},
+    memo::{
+        Memo,
+        chunk::write_chunks,
+        file,
+        schedule::{self, Part},
+        search,
+        space::Space,
+        tag,
+    },
 };
 
 /// Goes up when the tables get something else from the same documents. What was written by an older version is written again.
@@ -225,6 +233,8 @@ impl Memo {
         let user_id = space.user_id.clone();
         let has_other_tags = tag::write_tags(&mut transaction, &user_id, &projection.page_id, &projection.outline.tags).await?;
         let is_shown_differently = has_other_tags || current.snippet != projection.snippet;
+        let reminders = &projection.outline.reminders;
+        let has_other_reminders = schedule::write(&mut transaction, &mut space, &projection.page_id, Part::Body, reminders).await?;
         sqlx::query!(
             "UPDATE memo_document SET projected_update_id = ?, projection_version = ?, snippet = ? WHERE page_id = ?",
             projection.update_id,
@@ -239,13 +249,19 @@ impl Memo {
         }
         if is_shown_differently {
             space.record(&mut transaction, &projection.page_id).await?;
+        }
+        let is_noted = is_shown_differently || has_other_reminders;
+        if is_noted {
             space.save(&mut transaction).await?;
         }
         transaction.commit().await?;
         if has_new_chunks {
             self.desk.announce();
         }
-        if is_shown_differently {
+        if has_other_reminders {
+            self.bell.notify_one();
+        }
+        if is_noted {
             self.live.changed(&space.user_id, space.seq);
         }
         Ok(())

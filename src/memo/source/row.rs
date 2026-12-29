@@ -23,6 +23,7 @@ use crate::{
         filter::Calendar,
         mutation::split,
         page::{Page, PageKind},
+        schedule::{self, Origin, Part, Wanted},
         space::Space,
         tree::Editor,
     },
@@ -148,7 +149,13 @@ impl Editor<'_> {
         self.copy_targets(&mut values, name).await?;
         let mut changes: ValueChanges = values.into_iter().map(|(id, value)| (id, Some(value))).collect();
         let open = source.settings.fillings(filling.template_id, self.user_id, filling.calendar);
-        changes.extend(open.into_iter().map(|(id, value)| (id, Some(value))));
+        for (id, mut value) in open {
+            // It still tells the user of the day as the template does.
+            if let (Value::Date(date), Some(Some(Value::Date(written)))) = (&mut value, changes.get(&id)) {
+                date.reminder.clone_from(&written.reminder);
+            }
+            changes.insert(id, Some(value));
+        }
         // Properties may be gone since the template was made.
         changes.retain(|id, _| source.property(*id).is_ok_and(|property| property.kind.is_written()));
         changes.extend(filling.values.clone());
@@ -300,6 +307,32 @@ impl Editor<'_> {
     }
 
     /// Writes values into a row. Returns those that are different now, as they were and as they are.
+    /// Lets the dates of a row tell the user of them.
+    async fn write_reminders(&mut self, page_id: &str, before: &Values, after: &Values) -> Result<()> {
+        let has_reminder = |value: &Value| matches!(value, Value::Date(date) if date.reminder.is_some());
+        let ids = before
+            .iter()
+            .chain(after)
+            .filter(|(_, value)| has_reminder(value))
+            .map(|(id, _)| id.to_string());
+        let ids: Vec<_> = ids.collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let wanted = after.iter().filter_map(|(id, value)| match value {
+            Value::Date(date) => Some(Wanted {
+                origin: Origin::Property(*id),
+                from: date.from,
+                time_zone: date.time_zone.clone(),
+                reminder: date.reminder.clone()?,
+            }),
+            _ => None,
+        });
+        let wanted: Vec<_> = wanted.collect();
+        schedule::write(self.connection, self.space, page_id, Part::Properties(&ids), &wanted).await?;
+        Ok(())
+    }
+
     async fn write_values(&mut self, page_id: &str, source: &Source, changes: ValueChanges) -> Result<(Values, Values)> {
         self.check_values(source, &changes).await?;
         let old = self.values(page_id).await?;
@@ -350,6 +383,7 @@ impl Editor<'_> {
                 }
             }
         }
+        self.write_reminders(page_id, &before, &after).await?;
         let files: HashSet<_> = files_of(&before).chain(files_of(&after)).map(Uuid::to_string).collect();
         if !files.is_empty() {
             file::note_uses(self.connection, &Json(files.iter().collect())).await?;

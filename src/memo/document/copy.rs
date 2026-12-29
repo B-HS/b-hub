@@ -87,6 +87,15 @@ impl NewWrittenPage {
             template_id: None,
         }
     }
+
+    /// What a template makes on its own.
+    pub fn from_template(id: Uuid, template_id: Uuid) -> Self {
+        Self {
+            page: NewPage::plain(id, String::new()),
+            markdown: None,
+            template_id: Some(template_id),
+        }
+    }
 }
 
 impl WrittenPage {

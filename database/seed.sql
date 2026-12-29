@@ -434,9 +434,9 @@ INSERT INTO `memo_ask_message` (`id`, `ask_id`, `position`, `role`, `content`) V
 INSERT INTO `memo_page` (`id`, `space_id`, `parent_id`, `kind`, `position`, `title`, `created_by`, `updated_by`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000013', 'compare-memo-space-admin', NULL, 'database', 'a3', '관리자의 데이터베이스', 'compare-user-admin', 'compare-user-admin');
 
-INSERT INTO `memo_source` (`id`, `database_id`, `title`, `position`, `last_item_number`) VALUES
-    ('6f1d2c3b-0000-4000-8000-000000000014', '6f1d2c3b-0000-4000-8000-000000000013', '관리자의 소스', 'a0', 1),
-    ('6f1d2c3b-0000-4000-8000-000000000019', '6f1d2c3b-0000-4000-8000-000000000013', '관리자의 둘째 소스', 'a1', 0);
+INSERT INTO `memo_source` (`id`, `database_id`, `title`, `position`, `last_item_number`, `settings`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000014', '6f1d2c3b-0000-4000-8000-000000000013', '관리자의 소스', 'a0', 1, '{"tasks":{"statusId":"6f1d2c3b-0000-4000-8000-000000000017"}}'),
+    ('6f1d2c3b-0000-4000-8000-000000000019', '6f1d2c3b-0000-4000-8000-000000000013', '관리자의 둘째 소스', 'a1', 0, NULL);
 
 INSERT INTO `memo_page` (`id`, `space_id`, `parent_id`, `kind`, `source_id`, `item_number`, `position`, `title`, `created_by`, `updated_by`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000015', 'compare-memo-space-admin', '6f1d2c3b-0000-4000-8000-000000000013', 'page', '6f1d2c3b-0000-4000-8000-000000000014', 1, 'a0', '관리자의 행', 'compare-user-admin', 'compare-user-admin');
@@ -444,6 +444,7 @@ INSERT INTO `memo_page` (`id`, `space_id`, `parent_id`, `kind`, `source_id`, `it
 INSERT INTO `memo_property` (`id`, `source_id`, `name`, `type`, `config`, `position`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000016', '6f1d2c3b-0000-4000-8000-000000000014', '이름', 'title', '{}', 'a0'),
     ('6f1d2c3b-0000-4000-8000-000000000017', '6f1d2c3b-0000-4000-8000-000000000014', '관리자의 속성', 'select', '{}', 'a1'),
+    ('6f1d2c3b-0000-4000-8000-000000000025', '6f1d2c3b-0000-4000-8000-000000000014', '관리자의 관계', 'relation', '{"relation":{"sourceId":"6f1d2c3b-0000-4000-8000-000000000014"}}', 'a2'),
     ('6f1d2c3b-0000-4000-8000-000000000020', '6f1d2c3b-0000-4000-8000-000000000019', '이름', 'title', '{}', 'a0');
 
 INSERT INTO `memo_option` (`id`, `property_id`, `name`, `position`) VALUES
@@ -461,3 +462,12 @@ INSERT INTO `memo_change` (`space_id`, `entity`, `entity_id`, `seq`, `page_id`) 
 INSERT INTO `memo_view` (`id`, `page_id`, `source_id`, `name`, `type`, `config`, `position`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000021', '6f1d2c3b-0000-4000-8000-000000000013', '6f1d2c3b-0000-4000-8000-000000000014', '관리자의 보기', 'table', '{}', 'a0'),
     ('6f1d2c3b-0000-4000-8000-000000000022', '6f1d2c3b-0000-4000-8000-000000000013', '6f1d2c3b-0000-4000-8000-000000000014', '관리자의 둘째 보기', 'board', '{}', 'a1');
+
+INSERT INTO `memo_schedule` (`id`, `page_id`, `user_id`, `kind`, `property_id`, `starts_at`, `time_zone`, `next_at`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000023', '6f1d2c3b-0000-4000-8000-000000000015', 'compare-user-admin', 'reminder', NULL, '2037-01-01 00:00:00.000', 'Asia/Seoul', '2037-01-01 00:00:00.000');
+
+INSERT INTO `memo_notification` (`id`, `user_id`, `kind`, `page_id`, `schedule_id`) VALUES
+    (1, 'compare-user-admin', 'reminder', '6f1d2c3b-0000-4000-8000-000000000015', '6f1d2c3b-0000-4000-8000-000000000023');
+
+INSERT INTO `memo_device` (`id`, `user_id`, `platform`, `name`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000024', 'compare-user-admin', 'ios', '관리자의 기기');

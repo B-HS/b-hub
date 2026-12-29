@@ -154,6 +154,8 @@ async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
             tracing::warn!(%error, "what the last server has left behind waits until somebody opens it");
         }
     });
+    let memo = state.memo.clone();
+    state.background.spawn("memo-clock", async move { memo.keep_time().await });
     // Given the router itself, axum would prepare every route again for each connection.
     let service = hub::router(state.clone()).into_make_service();
     let background = state.background.clone();

@@ -73,6 +73,7 @@ mod uri;
 mod user_cleanup;
 mod weather;
 mod web_page;
+mod web_push;
 
 pub use config::{Config, ConfigError, database_url};
 pub use database::AppDatabases;

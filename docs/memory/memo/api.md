@@ -40,7 +40,7 @@
 | `DELETE /trash` | 휴지통 비우기. 만료되어 보이지 않는 것까지 지우고 첨부의 용량을 돌려준다. 답은 같다 | 없음 | H6 |
 | `POST /pages/{id}/archive`, `/unarchive` | 보관과 되돌리기. 폴더를 보관하면 안의 것도 목록과 검색에서 빠진다. 읽기, 링크, `parentId` 로 여는 목록은 그대로 된다 | write | H6 |
 | `POST /pages/{id}/convert` | 폴더를 스마트 폴더로. `{ "tag": "요리" }` 를 보내면 안의 메모는 그 태그를 받고 기본 폴더로 간다. 되돌릴 수 없다. 안에 폴더가 있으면 409. `{ "kind": "database" }` 를 보내면 데이터베이스로 바꾼다 | write | H5, H7 |
-| `PUT /pages/{id}/state` | `favoritePosition`(즐겨찾기의 자리, `null` 이면 빼기), `isVisited`(지금 열었다). 나에게만. 알림의 정도는 H12 | write | H5 |
+| `PUT /pages/{id}/state` | `favoritePosition`(즐겨찾기의 자리, `null` 이면 빼기), `isVisited`(지금 열었다). 나에게만. 알림의 정도는 H15 | write | H5 |
 | `POST /pages/query` | 글, 조건, 정렬로 찾기. `text`, `filter`, `sorts`, `timeZone`, `limit`, `cursor`. 스마트 폴더의 미리 보기도 이것이다 | read | H5 |
 | `POST /quick-notes` | 빠른 메모. 설정이나 `isContinued` 에 따라 마지막 것을 이어 쓰거나 새로 만든다. `text`(마크다운), `url`, `title`. 답은 `{ "page", "isNew" }` | write | H5 |
 | `GET /quick-notes/lookup?url=` | 이 주소를 담은 빠른 메모 | read | H5 |
@@ -143,7 +143,7 @@
 
 - `cover` 는 `color`(색의 이름), `file`(첨부), `url`(https 의 그림)이다. `offset` 은 높은 그림의 어디를 보일지다. 0이 맨 위, 1이 맨 아래다.
 - `style` 은 `font`(`default`, `serif`, `mono`), `isSmall`, `isWide`, `paper`(`none`, `lines`, `wideLines`, `grid`, `wideGrid`), `color`, `sort`, `groupsByDate`, `isGallery` 다. 통째로 바꾼다. 없는 것은 설정을 따른다.
-- `GET /settings` 는 `timeZone`(기본값 `Asia/Seoul`), `weekStartsOn`, `defaultSort`(`editedAt`, `createdAt`, `title`), `groupsByDate`, `firstLine`(`title`, `heading`, `subheading`, `body`), `sortsCheckedItems`, `detectsTags`, `mathResults`(`insert`, `suggest`, `off`), `continuesQuickNote`, `client` 를 준다. `client` 는 화면이 이름을 정해 쓰는 자리이고 16KB 까지다. `PATCH` 는 보낸 것만 바꾸고, `client` 안에서 `null` 인 이름은 지운다.
+- `GET /settings` 는 `timeZone`(기본값 `Asia/Seoul`), `weekStartsOn`, `defaultSort`(`editedAt`, `createdAt`, `title`), `groupsByDate`, `firstLine`(`title`, `heading`, `subheading`, `body`), `sortsCheckedItems`, `detectsTags`, `mathResults`(`insert`, `suggest`, `off`), `continuesQuickNote`, `hidesTitles`(푸시에서 제목 빼기), `client` 를 준다. `client` 는 화면이 이름을 정해 쓰는 자리이고 16KB 까지다. `PATCH` 는 보낸 것만 바꾸고, `client` 안에서 `null` 인 이름은 지운다.
 - 태그나 설정이 바뀌면 `changes` 의 답에 `tags` 나 `settings` 가 통째로 있다.
 
 ### 편집 이력
@@ -192,7 +192,6 @@
 | `GET /my-tasks` | 할 일로 정한 소스에서 아직 끝나지 않은 내 일. 기한이 빠른 것부터, `cursor` 와 `limit` | read | H10 |
 | `GET /sources/{id}/csv` | CSV 로 내보내기. `viewId` 를 주면 그 보기의 조건, 순서, 열대로 | read | H10 |
 | `POST /sources/{id}/csv` | CSV 를 행으로 더하기. `{ "id", "csv" }`. 한 번에 500줄, 1MB 까지 | write | H10 |
-| `PUT /pages/{id}/recurrence` | 반복 템플릿 | write | H12 |
 
 소스와 속성, 선택지를 바꾸는 주소의 답은 모두 바뀐 소스 하나다. 속성과 선택지가 순서대로 들어 있어서 화면은 통째로 바꾸면 된다.
 
@@ -336,15 +335,47 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
 | `POST /api/auth/app/start`, `POST /api/auth/app/exchange` | 앱의 로그인. 시스템 브라우저에서 로그인하고 60초짜리 코드를 세션과 바꾼다. 도메인은 `auth` 다 | 없음 | H11 |
-| `GET /schedules?until=`, `PUT /pages/{id}/reminders/{blockId}`, `DELETE` | 리마인더. `alert` 은 `notification` 이나 `alarm` | read, write | H12 |
-| `POST /schedules/{id}/complete`, `/snooze` | 알림에서 끝내기, 미루기. 모든 기기의 알림이 사라진다 | write | H12 |
-| `GET /notifications`, `POST /notifications/read`, `/archive` | 받은 알림 | read, write | H12 |
-| `GET /devices`, `PUT /devices/{id}`, `DELETE /devices/{id}` | 알림을 받을 기기. 어디까지 스스로 걸었는지(`armedSeq`, `armedUntil`)도 여기로 알린다 | 없음 | H12 |
-| `POST /devices/{id}/test` | 시험 알림 | 없음 | H12 |
+| `GET /schedules?until=` | 앞으로 울릴 것. 리마인더와 반복 템플릿. 가까운 것부터 500개까지 | read | H12 |
+| `POST /schedules/{id}/complete`, `/snooze` | 알림에서 끝내기, 미루기(`{ "until" }`). 받은 알림에서도 사라진다 | write | H12 |
+| `PUT /pages/{id}/recurrence`, `DELETE` | 반복 템플릿. `{ "startsAt", "timeZone", "repeat" }` | write | H12 |
+| `GET /notifications` | 받은 알림. `state`(`inbox`, `unread`, `archived`), `cursor`, `limit` | read | H12 |
+| `POST /notifications/read`, `/archive` | 읽음, 치우기. `{ "ids", "value" }`. `ids` 가 없으면 모두, `value` 가 `false` 면 되돌리기 | write | H12 |
+| `GET /devices`, `PUT /devices/{id}`, `DELETE /devices/{id}` | 알림을 받을 기기 | 없음 | H12 |
+| `POST /devices/{id}/test` | 시험 알림. `{ "isDelivered", "reason" }` | 없음 | H12 |
 | `GET /vault`, `POST /vault`, `PATCH /vault` | 감싼 열쇠와 힌트, 처음 만들기, 비밀번호 바꾸기 | 없음 | H13 |
 | `POST /vault/reset` | 새 비밀번호로 다시 시작. 앞의 메모는 옛 열쇠에 남는다. 다시 로그인한 지 10분 안이어야 한다 | 없음 | H13 |
 | `POST /pages/{id}/lock`, `/unlock` | 암호문과 바꾸기, 평문과 바꾸기 | 없음 | H13 |
 | `POST /transfers`, `GET /transfers`, `GET /transfers/{id}` | 가져오기와 내보내기 | 없음 | H14 |
+
+리마인더는 날짜에 딸려 있다. 따로 만들지 않고, 날짜를 쓰면 hub 가 예약을 만든다.
+
+- 데이터베이스의 날짜 값에는 `reminder` 를 더한다. `{ "date": { "from": "2027-02-03", "reminder": { "before": "P1D", "alert": "alarm", "repeat": { "freq": "WEEKLY", "byDay": ["MO"] } } } }`. `null` 이나 빠진 것은 리마인더가 없다는 뜻이다.
+- 본문에서는 `dateMention` 의 속성 `reminder` 가 같은 모양이다. 글자 하나(`"PT15M"`)로 적으면 `before` 만 있는 것이다. `reminderId`(UUID)를 함께 두면 블록이 바뀌어도 같은 예약으로 남는다. 본문을 저장하고 몇 초 뒤에 예약이 바뀐다.
+- `before` 는 얼마나 먼저 울릴지다. ISO 8601 의 `P1D`, `PT15M` 처럼 주, 일, 시간, 분으로 적고 366일까지다. 시각이 없는 날은 사용자의 시간대로 아침 9시가 기준이다. 시간대 설정을 바꾸면 따라 옮긴다.
+- `repeat` 는 캘린더의 반복과 같은 모양이다(`freq`, `interval`, `count`, `until`, `byDay`, `byMonth`, `byMonthDay`). 시계가 바뀌는 나라에서도 같은 시각에 울린다.
+- 예약은 `/changes` 의 `schedules` 에도 온다. `{ "id", "pageId", "kind", "alert", "blockId", "propertyId", "startsAt", "timeZone", "repeat", "nextAt" }`. 없어지면 `deleted` 에 `schedule` 로 있다. 때가 되어 `nextAt` 이 넘어간 것은 다시 보내지 않는다. 기기는 `startsAt` 과 `repeat` 로 다음을 센다.
+- 휴지통의 페이지, 템플릿, 지운 속성의 리마인더는 울리지 않는다. 되살리면 앞으로의 것부터 울린다.
+- `complete` 는 반복하면 이번 것만 끝낸다. 아직 울리지 않았으면 다음 것을 건너뛴다. `snooze` 는 1년 안의 시각까지 미룬다.
+- 반복 템플릿은 때가 되면 그 템플릿으로 행을 만든다. 서버가 멈춰 있었으면 켜진 뒤에 하나만 만든다.
+
+때가 되면 hub 가 받은 알림에 `{ "id", "kind": "reminder", "pageId", "pageTitle", "scheduleId", "data": { "at", "alert", "blockId", "propertyId" } }` 를 남기고, `events` 로 `notification` 을, 닫혀 있는 기기로 푸시를 보낸다. 웹훅에는 `reminder.due` 다. 받은 알림은 180일 동안 둔다.
+
+기기는 열릴 때마다 `PUT /devices/{id}` 로 자기를 알린다. `id` 는 기기가 만든 UUID 다.
+
+```json
+{
+  "platform": "web",
+  "name": "맥의 사파리",
+  "subscription": { "endpoint": "https://...", "keys": { "p256dh": "...", "auth": "..." } },
+  "armedSeq": 0,
+  "armedUntil": null
+}
+```
+
+- 브라우저는 `GET /devices` 의 `webPushKey` 로 구독하고, 받은 구독을 그대로 `subscription` 에 넣는다. 열쇠가 바뀌었으면 다시 구독한다. 구독은 어떤 답에도 나오지 않는다.
+- 스스로 알람을 거는 앱은 어디까지의 변화를 보고(`armedSeq`, `/changes` 를 다 받았을 때의 번호) 언제까지 걸었는지(`armedUntil`) 알린다. 그 안의 것은 그 기기로 보내지 않는다.
+- 푸시의 내용은 `{ "kind", "notificationId", "scheduleId", "pageId", "title", "data" }` 이고, 그 브라우저만 풀 수 있게 암호화된다. 설정 `hidesTitles` 를 켜면 제목을 뺀다. 24시간 안에 받지 못하면 버려지고, 같은 예약의 것은 마지막 하나만 온다.
+- 기기는 20개까지다. 구독을 거둔 브라우저에는 더 보내지 않는다.
 
 앱의 로그인은 이렇게 한다. hub 의 사이트를 여는 앱이면 메모가 아니어도 쓸 수 있다.
 
@@ -430,7 +461,7 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 { "name": "알림", "url": "https://hooks.example.com/memo", "events": ["page.created", "page.updated"], "pageId": null }
 ```
 
-- `events` 는 `page.created`, `page.updated`, `page.moved`, `page.trashed`, `page.restored`, `page.published`, `page.unpublished` 다. `reminder.due`, `comment.created` 는 그 기능의 PR 에서 더한다. 보내는 모양과 서명은 `features.md` 3절에 있다.
+- `events` 는 `page.created`, `page.updated`, `page.moved`, `page.trashed`, `page.restored`, `page.published`, `page.unpublished` 다. `reminder.due` 는 리마인더가 울릴 때다. `comment.created` 는 그 기능의 PR 에서 더한다. 보내는 모양과 서명은 `features.md` 3절에 있다.
 - `pageId` 가 있으면 그 페이지와 하위의 것만 보낸다. 폴더를 휴지통에 넣으면 폴더의 사건 하나만 나간다.
 - 만들기와 `secret` 바꾸기의 답에만 `secret` 이 있다. `PATCH` 는 `name`, `url`, `events`, `isActive` 를 바꾼다. 꺼진 웹훅은 `isActive` 로 다시 켠다.
 - `test` 는 `ping` 을 바로 보내고 그 기록을 준다. `redeliver` 도 바로 보낸다. `webhook-id` 가 처음과 같다.
@@ -541,7 +572,7 @@ SSE 의 이벤트:
 | `changed` | `seq`. 공간의 새 번호다. 가진 것보다 크면 화면이 `/changes` 를 부른다. 연결하면 지금의 번호가 먼저 온다 |
 | `document` | `pageId`, `revision`, `update`(base64). 열어 둔 페이지에 쓴 조각이다 |
 | `presence` | `clientId`, `pageId`, `state`. 같은 페이지를 보는 곳과 커서. `state` 가 `null` 이면 떠났다 |
-| `notification` | 받은 알림의 수(H12) |
+| `notification` | 받은 알림이 왔거나(`notificationId`) 다른 기기에서 읽었다. 목록을 다시 받는다 |
 | `revoked` | 권한이 빠진 페이지(H15) |
 | `bye` | 서버가 닫는다. 1초에서 5초 사이의 무작위 시간 뒤에 다시 연다 |
 
@@ -687,6 +718,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더나 스마트 폴더를 배포하려 한다 |
 | 404 | `MEMO_SOURCE_NOT_FOUND`, `MEMO_PROPERTY_NOT_FOUND`, `MEMO_OPTION_NOT_FOUND`, `MEMO_VIEW_NOT_FOUND` | 없는 소스, 속성, 선택지, 보기 |
 | 400 | `MEMO_FILTER_INVALID` | 속성의 종류에 없는 연산자나 맞지 않는 값, 소스에 없는 속성의 조건 |
+| 404 | `MEMO_SCHEDULE_NOT_FOUND`, `MEMO_DEVICE_NOT_FOUND` | 없는 예약이나 기기 |
 | 409 | `MEMO_NO_TEMPLATE` | 그 소스의 템플릿이 아니거나, 템플릿과 함께 쓸 수 없는 것이 있다 |
 | 409 | `MEMO_LAST_VIEW` | 데이터베이스의 마지막 보기를 지우려 한다 |
 | 400 | `MEMO_VALUE_INVALID`, `MEMO_PROPERTY_CONFIG` | 속성과 맞지 않는 값, 종류와 맞지 않는 설정 |

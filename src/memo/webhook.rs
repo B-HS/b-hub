@@ -53,6 +53,8 @@ pub enum Event {
     Published,
     #[serde(rename = "page.unpublished")]
     Unpublished,
+    #[serde(rename = "reminder.due")]
+    ReminderDue,
     /// Only sent when the user wants to see whether it arrives.
     #[serde(rename = "ping")]
     Ping,
@@ -179,6 +181,7 @@ impl Event {
             Self::Restored => "page.restored",
             Self::Published => "page.published",
             Self::Unpublished => "page.unpublished",
+            Self::ReminderDue => "reminder.due",
             Self::Ping => "ping",
         }
     }
@@ -226,6 +229,15 @@ pub async fn queue(
     token_name: Option<&str>,
 ) -> sqlx::Result<()> {
     let (event, changed) = Event::of(kind);
+    let mut details = json!({ "actor": { "source": source, "tokenName": token_name } });
+    if !changed.is_empty() {
+        details["changed"] = json!(changed);
+    }
+    announce(connection, page_id, event, details).await
+}
+
+/// Writes down that something has happened to a page.
+pub async fn announce(connection: &mut MySqlConnection, page_id: &str, event: Event, details: Value) -> sqlx::Result<()> {
     let webhooks = sqlx::query!(
         "SELECT webhook.id, webhook.page_id FROM memo_webhook AS webhook JOIN memo_space AS space ON space.user_id = webhook.user_id
          JOIN memo_page AS page ON page.space_id = space.id
@@ -249,10 +261,9 @@ pub async fn queue(
         "event": event,
         "occurredAt": now,
         "page": { "id": page_id, "title": page.title, "parentId": page.parent_id, "revision": page.revision },
-        "actor": { "source": source, "tokenName": token_name },
     });
-    if !changed.is_empty() {
-        payload["changed"] = json!(changed);
+    if let (Some(payload), Value::Object(details)) = (payload.as_object_mut(), details) {
+        payload.extend(details);
     }
     for webhook in webhooks {
         if event == Event::Updated && extend(connection, &webhook.id, page_id, &payload, now).await? {

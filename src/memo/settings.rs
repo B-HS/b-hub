@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use sqlx::types::Json;
 
 use super::{
-    Memo,
+    Memo, schedule,
     space::{Choice, Space},
 };
 use crate::{
@@ -41,6 +41,8 @@ pub struct Settings {
     math_results: MathResults,
     /// Whether a quick note goes on with the last one.
     pub continues_quick_note: bool,
+    /// Whether notifications on devices leave out what a page is called.
+    pub hides_titles: bool,
     /// Whatever else clients want to have on all devices, by names of their own.
     client: Map<String, Value>,
 }
@@ -99,6 +101,7 @@ pub struct SettingsChanges {
     detects_tags: Option<bool>,
     math_results: Option<MathResults>,
     continues_quick_note: Option<bool>,
+    hides_titles: Option<bool>,
     #[garde(custom(is_short))]
     #[serde(default)]
     client: Map<String, Value>,
@@ -149,6 +152,7 @@ impl Settings {
         set(&mut self.detects_tags, changes.detects_tags);
         set(&mut self.math_results, changes.math_results);
         set(&mut self.continues_quick_note, changes.continues_quick_note);
+        set(&mut self.hides_titles, changes.hides_titles);
         for (name, value) in changes.client {
             if value.is_null() {
                 self.client.shift_remove(&name);
@@ -179,6 +183,7 @@ impl Memo {
         .fetch_one(&mut *transaction)
         .await?;
         let mut settings = row.settings.0;
+        let zone = settings.time_zone;
         settings.change(changes);
         // What came in is short, but there may be more of it every time.
         if is_short(&settings.client, &()).is_err() {
@@ -194,6 +199,10 @@ impl Memo {
         .await?;
         let mut space = Space::lock(&mut transaction, user_id).await?;
         space.record_choice(&mut transaction, Choice::Settings).await?;
+        if settings.time_zone != zone {
+            schedule::take_along(&mut transaction, &mut space, settings.time_zone.0).await?;
+            self.bell.notify_one();
+        }
         space.save(&mut transaction).await?;
         transaction.commit().await?;
         self.live.changed(user_id, space.seq);

@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     error::{AppError, Result},
-    memo::{Memo, tree::Editor},
+    memo::{Memo, schedule, tree::Editor},
 };
 
 /// What stands between several names in one text.
@@ -92,6 +92,7 @@ fn read_date(text: &str) -> Option<DateValue> {
         from: Moment::try_from(from.trim().to_owned()).ok()?,
         to: to.map(|to| Moment::try_from(to.trim().to_owned())).transpose().ok()?,
         time_zone: None,
+        reminder: None,
     })
 }
 
@@ -232,6 +233,7 @@ impl Editor<'_> {
         }
         let converted = convert(property, kind, self.values_in(property).await?);
         self.record_rows_with(&property.id).await?;
+        schedule::forget_property(self.connection, self.space, &property.id).await?;
         sqlx::query!("DELETE FROM memo_value WHERE property_id = ?", property.id)
             .execute(&mut *self.connection)
             .await?;
