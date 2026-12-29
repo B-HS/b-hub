@@ -1,6 +1,6 @@
 # 메모의 API
 
-작성: 2026-12-29. 상태: 단계 H1 은 만들었고 나머지는 설계안이다. 앞뒤 맥락은 [design.md](./design.md), 표는 [database.md](./database.md) 에 있다.
+작성: 2026-12-29. 상태: 단계 H1 과 H2 는 만들었고 나머지는 설계안이다. 앞뒤 맥락은 [design.md](./design.md), 표는 [database.md](./database.md) 에 있다.
 
 ## 1. 공통
 
@@ -30,11 +30,11 @@
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
 | `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로, 아니면 `view` 의 것을 최근에 고친 순서로 준다. `view` 는 `all`, `trash`. `favorite`, `shared`, `archived` 는 그 기능의 PR 에서 더한다 | read | H1 |
-| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`. `markdown` 을 주면 본문까지(H2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
+| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
 | `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 내 역할은 H15 부터 | read | H1 |
 | `PATCH /pages/{id}` | 제목, 아이콘, 고정, 읽기 전용. 커버와 모양은 H4, 스마트 폴더의 조건은 H5 부터 | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
-| `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2 |
+| `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2-2 |
 | `POST /pages/{id}/trash`, `/restore` | 휴지통으로, 되돌리기 | delete, write | H1 |
 | `DELETE /pages/{id}` | 휴지통에 있는 것을 완전히 지우기 | 없음 | H6 |
 | `POST /pages/{id}/archive`, `/unarchive` | 보관 | write | H6 |
@@ -48,15 +48,23 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /pages/{id}/document?stateVector=` | 본문. 가진 것을 알려 주면 없는 조각만 준다 | 없음 | H2 |
-| `POST /pages/{id}/document/updates` | 조각 더하기. 본문은 `application/octet-stream`, 머리글 `X-Mutation-Id`, `X-Schema-Version` | 없음 | H2 |
+| `GET /pages/{id}/document?stateVector=` | 본문. 가진 것(base64url)을 알려 주면 없는 조각만 준다. 4,096자를 넘으면 빼고 부르고 모두 받는다 | 없음 | H2 |
+| `POST /pages/{id}/document/updates` | 조각 더하기. `id`, `schemaVersion`, `update` | 없음 | H2 |
 | `PUT /pages/{id}/document` | 잠긴 본문을 통째로. `If-Match` | 없음 | H13 |
-| `GET /pages/{id}/blocks`, `POST /pages/{id}/blocks` | 블록 읽기, 끼워 넣기(`start`, `end`, `after`, `heading`) | read, write | H2 |
-| `PATCH /pages/{id}/blocks/{blockId}`, `DELETE` | 글자, 체크, 속성 고치기, 지우기 | write | H2 |
-| `POST /pages/{id}/blocks/move` | 다른 페이지로 옮기기. 두 문서를 한 트랜잭션에서 고친다 | write | H2 |
-| `GET /pages/{id}/markdown`, `PUT`, `PATCH` | 마크다운으로 읽기, 바꾸기, 덧붙이기나 찾아 바꾸기 | read, write | H2 |
-| `GET /pages/{id}/backlinks` | 이 페이지를 가리키는 페이지. 볼 수 있는 것만 | read | H2 |
+| `GET /pages/{id}/blocks` | 블록 읽기. 순서대로 `id`, `parentId`, `type`, `text`, `isChecked`, `props` | read | H2 |
+| `POST /pages/{id}/blocks` | 끼워 넣기(`start`, `end`, `after`, `heading`) | write | H2-2 |
+| `PATCH /pages/{id}/blocks/{blockId}`, `DELETE` | 글자, 체크, 속성 고치기, 지우기 | write | H2-2 |
+| `POST /pages/{id}/blocks/move` | 다른 페이지로 옮기기. 두 문서를 한 트랜잭션에서 고친다 | write | H2-2 |
+| `GET /pages/{id}/markdown` | 마크다운으로 읽기. 제목은 넣지 않는다 | read | H2 |
+| `PUT /pages/{id}/markdown`, `PATCH` | 마크다운으로 바꾸기, 덧붙이기나 찾아 바꾸기 | write | H2-2 |
+| `GET /pages/{id}/backlinks` | 이 페이지를 가리키는 곳 200개까지. 페이지, 블록, 그 블록의 글. 볼 수 있는 것만 | read | H2 |
 | `GET /link-preview?url=` | 북마크의 제목, 설명, 그림 | 없음 | H4 |
+
+```json
+{ "id": "0d6b...", "schemaVersion": 1, "update": "AQHKq..." }
+```
+
+답은 문서의 새 번호 `revision` 과 공간의 번호 `seq` 다. 같은 `id` 를 다시 보내면 지금의 번호를 준다. 이미 문서에 있는 것이면 `id` 가 달라도 저장하지 않고 지금의 번호를 준다. `GET document` 의 답은 `revision`, `schemaVersion`, `update`, `stateVector`(둘 다 base64)다. 아직 아무도 쓰지 않은 페이지는 `revision` 이 0인 빈 문서다.
 
 화면은 `document` 를, 토큰을 쓰는 프로그램은 `blocks` 와 `markdown` 을 쓴다. 본문의 조각은 편집기의 내부 형식이라 토큰에는 열지 않는다. `link-preview` 는 남이 준 주소를 여는 일이므로 `public_host` 의 검사를 거치고, 512KB 와 5초까지만 읽는다.
 
@@ -233,8 +241,7 @@ GET /api/memo/changes?cursor=eyJzcGFjZXMi...
 {
   "success": true,
   "data": {
-    "pages": [{ "id": "6a1f...", "revision": 4, "seq": 1839, "title": "여행 준비" }],
-    "documents": [{ "pageId": "6a1f...", "revision": 12, "snippet": "여권 확인" }],
+    "pages": [{ "id": "6a1f...", "revision": 4, "seq": 1839, "title": "여행 준비", "documentRevision": 12, "snippet": "여권 확인" }],
     "views": [],
     "deleted": [{ "entity": "page", "id": "77bd..." }],
     "nextCursor": "eyJzcGFjZXMi...",
@@ -243,7 +250,7 @@ GET /api/memo/changes?cursor=eyJzcGFjZXMi...
 }
 ```
 
-지금은 `pages` 와 `deleted` 만 있다. 커서는 어디까지 받았는지를 담은 글자다. 화면은 뜻을 읽지 않는다. 지금은 내 공간의 번호만 담고, 공유(H15)부터 볼 수 있는 공간마다의 번호를 담아 서명한다. 본문은 바뀌었다는 것만 알리고, 화면이 열어 두었거나 오프라인에 두기로 한 것만 `document` 로 받는다.
+지금은 `pages` 와 `deleted` 만 있다. 커서는 어디까지 받았는지를 담은 글자다. 화면은 뜻을 읽지 않는다. 지금은 내 공간의 번호만 담고, 공유(H15)부터 볼 수 있는 공간마다의 번호를 담아 서명한다. 본문은 페이지의 `documentRevision` 이 올라간 것으로 알린다. 목록에 보일 글의 앞부분 `snippet` 은 2초쯤 뒤에 한 번 더 온다. 화면이 열어 두었거나 오프라인에 두기로 한 것만 `document` 로 받는다.
 
 SSE 의 이벤트:
 
@@ -318,7 +325,7 @@ SSE 의 이벤트:
 
 | 상태 | `code` | 언제 |
 | --- | --- | --- |
-| 400 | `MEMO_INVALID_UPDATE` | 본문의 조각이 풀리지 않는다 |
+| 400 | `MEMO_INVALID_UPDATE` | 본문의 조각이 풀리지 않는다. 다시 보내도 같다 |
 | 400 | `MEMO_TREE_CYCLE` | 자기 아래로 옮기려 한다 |
 | 400 | `MEMO_TREE_TOO_DEEP` | 50단을 넘는다 |
 | 400 | `MEMO_FORMULA_INVALID` | 수식의 오류. `fields` 에 자리 |
@@ -331,12 +338,14 @@ SSE 의 이벤트:
 | 409 | `MEMO_PAGE_READ_ONLY` | 읽기 전용으로 둔 페이지 |
 | 409 | `MEMO_SLUG_TAKEN` | 배포할 주소를 이미 쓴다 |
 | 409 | `MEMO_EMBEDDING_MODEL_UNUSED` | hub 가 쓰지 않는 모델의 벡터다 |
-| 409 | `MEMO_CLIENT_OUTDATED` | 화면의 스키마 버전이 낮다 |
+| 409 | `MEMO_CLIENT_OUTDATED` | 화면의 스키마 버전이 낮다. 읽기만 된다 |
+| 409 | `MEMO_DOCUMENT_BEHIND` | 앞의 조각이 빠졌다. `GET document` 의 `stateVector` 뒤의 것을 모두 보낸다 |
+| 409 | `MEMO_PAGE_HAS_NO_TEXT` | 폴더의 본문을 읽거나 쓰려 한다 |
 | 409 | `MEMO_PAGE_LOCKED` | 잠긴 페이지에 할 수 없는 일 |
 | 409 | `MEMO_CANNOT_LOCK` | 공유했거나 태그가 있거나 빠른 메모다. `fields` 에 이유 |
 | 410 | `MEMO_CURSOR_EXPIRED` | 90일보다 오래됐다. 처음부터 받는다 |
 | 412 | `MEMO_STALE_DOCUMENT` | 잠긴 본문의 `If-Match` 가 다르다 |
-| 413 | `MEMO_DOCUMENT_TOO_LARGE` | 조각 1MiB, 문서 5MiB 나 블록 10,000개를 넘는다 |
+| 413 | `MEMO_DOCUMENT_TOO_LARGE` | 조각 1MiB, 문서 5MiB, 블록 10,000개, 200단을 넘는다 |
 | 422 | `MEMO_LIMIT_REACHED` | 페이지, 행, 속성의 한도. `fields` 에 한도 |
 | 429 | `RATE_LIMITED` 등 | hub 의 공통 규칙 |
 
