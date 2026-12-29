@@ -606,6 +606,8 @@
 | `PUT /api/memo/views/:id/preference` | 로그인 |
 | `DELETE /api/memo/views/:id/preference` | 로그인 |
 | `POST /api/memo/pages/query` | 로그인 |
+| `POST /api/memo/pages/import` | 로그인 |
+| `POST /api/memo/pages/export` | 로그인 |
 | `POST /api/memo/pages` | 로그인 |
 | `POST /api/memo/pages/:id/archive` | 로그인 |
 | `POST /api/memo/pages/:id/blocks` | 로그인 |

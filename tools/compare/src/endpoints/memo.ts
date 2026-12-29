@@ -249,6 +249,8 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: `${MEMO}/sources/:id/csv`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/csv` } },
     { method: 'POST', path: `${MEMO}/sources/:id/csv`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/csv`, json: { csv: 'a\n1' } } },
     { method: 'GET', path: `${MEMO}/my-tasks`, access: 'login', foreign: { path: `${MEMO}/my-tasks`, status: 200 } },
+    { method: 'POST', path: `${MEMO}/pages/import`, access: 'login', foreign: { path: `${MEMO}/pages/import`, json: { pages: [{ parentId: ADMIN_FOLDER, title: '이름' }] }, status: 200 } },
+    { method: 'POST', path: `${MEMO}/pages/export`, access: 'login', foreign: { path: `${MEMO}/pages/export`, json: { ids: [ADMIN_PAGE] }, status: 200 } },
     { method: 'GET', path: `${MEMO}/vault`, access: 'login', foreign: { path: `${MEMO}/vault`, status: 200 } },
     { method: 'POST', path: `${MEMO}/vault`, access: 'login', foreign: 'none' },
     { method: 'PATCH', path: `${MEMO}/vault`, access: 'login', foreign: { path: `${MEMO}/vault`, json: { ...VAULT, revision: 1 } } },

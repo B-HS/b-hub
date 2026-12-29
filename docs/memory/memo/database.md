@@ -566,25 +566,7 @@ CREATE TABLE `memo_key` (
 
 ## 12. 가져오기와 내보내기 (H14)
 
-```sql
-CREATE TABLE `memo_transfer` (
-	`id` varchar(36) NOT NULL,
-	`user_id` varchar(36) NOT NULL,
-	`kind` enum('import','export') NOT NULL,
-	`format` varchar(20) NOT NULL,
-	`status` enum('waiting','running','succeeded','partial','failed') NOT NULL DEFAULT 'waiting',
-	`options` json DEFAULT NULL,
-	`progress` json DEFAULT NULL,
-	`report` json DEFAULT NULL,
-	`storage_key` varchar(255) DEFAULT NULL,
-	`expires_at` timestamp(3) NULL DEFAULT NULL,
-	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
-	PRIMARY KEY (`id`),
-	KEY `memo_transfer_user_idx` (`user_id`,`created_at`),
-	KEY `memo_transfer_status_idx` (`status`,`created_at`),
-	CONSTRAINT `memo_transfer_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
-);
-```
+표가 없다. 묶음 파일을 풀고 만드는 일은 화면이 하고, 어디까지 했는지도 기기가 기억한다. 가져온 페이지의 `created_at` 과 `updated_at` 은 원래의 시각이다.
 
 ## 13. 공유 (H15)
 

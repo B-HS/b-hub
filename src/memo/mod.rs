@@ -53,8 +53,8 @@ use courier::Courier;
 pub use device::{DeviceList, DeviceState, Trial};
 use document::Projector;
 pub use document::{
-    Block, BlockChanges, BlockConversion, BlockMove, ConvertedBlock, LockedContent, NewBlocks, NewLock, NewText, NewUpdate, NewWrittenPage,
-    Receipt, StoredDocument, TakenPages, TextChanges, Unlock, Written,
+    Block, BlockChanges, BlockConversion, BlockMove, ConvertedBlock, ExportSelection, Exported, Imported, LockedContent, NewBlocks,
+    NewImport, NewLock, NewText, NewUpdate, NewWrittenPage, Receipt, StoredDocument, TakenPages, TextChanges, Unlock, Written,
 };
 pub use file::{File, FileChanges, FileDetail, FileList, FileQuery, NewFile, PreparedFile};
 pub use history::{History, HistoryQuery, Restoration, Version, VersionDetail, VersionName};

@@ -18,6 +18,7 @@ mod scan;
 mod store;
 #[cfg(test)]
 mod tests;
+mod transfer;
 mod writing;
 
 pub use block::{Block, Titles};
@@ -31,6 +32,7 @@ pub use parse::is_tag;
 pub use projection::Projector;
 pub use public::{keep_public, to_json};
 pub use store::{NewUpdate, Receipt, Stored, StoredDocument};
+pub use transfer::{ExportSelection, Exported, Imported, NewImport};
 pub use writing::{BlockChanges, BlockMove, NewBlocks, NewText, TextChanges, Written};
 
 /// Which blocks there are, and what they have. `contract/memo/schema.json` has them. An editor that does not know some of them would
