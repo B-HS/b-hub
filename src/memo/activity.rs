@@ -18,6 +18,8 @@ const MAX_NAME_CHARS: usize = 100;
 task_local! {
     /// The program that a request comes from, if it is not one of the user's own devices.
     static PROGRAM: Option<Arc<str>>;
+    /// What an automation is called that does something by itself.
+    static AUTOMATION: Arc<str>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
@@ -50,6 +52,8 @@ pub enum Source {
     App,
     /// A program with a token of the user.
     Token,
+    /// Something that the user has told the hub to do whenever its time has come.
+    Automation,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -57,7 +61,7 @@ pub enum Source {
 pub struct Activity {
     pub kind: ActivityKind,
     pub source: Source,
-    /// What the user has called the token of the program.
+    /// What the user has called the token of the program, or the automation.
     pub token_name: Option<String>,
     pub user_name: Option<String>,
     /// What it was before and after.
@@ -72,6 +76,15 @@ pub async fn as_program<T>(name: Option<&str>, work: impl Future<Output = T>) ->
     PROGRAM.scope(name, work).await
 }
 
+/// Does what an automation does, which does not set off any others.
+pub async fn as_automation<T>(name: &str, work: impl Future<Output = T>) -> T {
+    AUTOMATION.scope(name.into(), work).await
+}
+
+pub fn is_automated() -> bool {
+    AUTOMATION.try_with(|_| ()).is_ok()
+}
+
 /// Notes that a user has done something.
 pub async fn note(
     connection: &mut MySqlConnection,
@@ -80,8 +93,10 @@ pub async fn note(
     kind: ActivityKind,
     details: Option<Value>,
 ) -> sqlx::Result<()> {
-    let program = PROGRAM.try_with(Clone::clone).ok().flatten();
-    let source = if program.is_some() { Source::Token } else { Source::App };
+    let automation = AUTOMATION.try_with(Clone::clone).ok();
+    let source = if automation.is_some() { Some(Source::Automation) } else { None };
+    let program = automation.or_else(|| PROGRAM.try_with(Clone::clone).ok().flatten());
+    let source = source.unwrap_or(if program.is_some() { Source::Token } else { Source::App });
     webhook::queue(connection, page_id, kind, source, program.as_deref()).await?;
     let now = Timestamp::now();
     let last = sqlx::query!(

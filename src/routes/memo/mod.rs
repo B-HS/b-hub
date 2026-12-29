@@ -1,4 +1,5 @@
 mod asks;
+mod automations;
 mod comments;
 mod databases;
 mod documents;
@@ -40,8 +41,9 @@ use crate::{
     rate_limit::{RateLimiter, RateLimits, client_key},
 };
 
-pub fn router(state: &AppState) -> Router<AppState> {
-    let writing = Router::new()
+/// What people and programs write in a text.
+fn writing(state: &AppState) -> Router<AppState> {
+    Router::new()
         .route("/presence", post(live::show_presence))
         .route("/pages/{id}/document/updates", post(documents::add_update))
         .route("/pages/{id}/blocks", post(documents::insert_blocks))
@@ -55,7 +57,10 @@ pub fn router(state: &AppState) -> Router<AppState> {
             "/pages/{id}/markdown",
             put(documents::replace_markdown).patch(documents::change_markdown),
         )
-        .route_layer(from_fn_with_state(state.clone(), limit_writing));
+        .route_layer(from_fn_with_state(state.clone(), limit_writing))
+}
+
+pub fn router(state: &AppState) -> Router<AppState> {
     let changing = Router::new()
         .route("/mutations", post(sync::mutate))
         .route("/pages/{id}/duplicate", post(pages::duplicate))
@@ -134,11 +139,12 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .merge(views::router(state))
         .merge(publications::router(state))
         .merge(forms::router(state))
+        .merge(automations::router(state))
         .merge(sharing::router(state))
         .merge(transfer::router(state))
         .merge(vault::router(state))
         .merge(asking)
-        .merge(writing)
+        .merge(writing(state))
         .merge(changing)
         .layer(from_fn(with_program))
 }

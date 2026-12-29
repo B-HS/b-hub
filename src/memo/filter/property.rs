@@ -137,6 +137,7 @@ impl PropertyRule {
             }
             PropertyType::Person => people().map(PropertyTest::People),
             PropertyType::Verification => self.read().map(PropertyTest::HasDate),
+            PropertyType::Button => None,
             PropertyType::Date => self.read().map(PropertyTest::HasDate).or_else(|| dates().map(PropertyTest::Date)),
             PropertyType::Files => self.read().map(PropertyTest::HasFiles),
             PropertyType::Relation => self.read().filter(SetTest::is_short).map(PropertyTest::Related),

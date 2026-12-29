@@ -8,6 +8,7 @@ const ADMIN_FOLDER = '6f1d2c3b-0000-4000-8000-000000000005'
 const ADMIN_TAG = '6f1d2c3b-0000-4000-8000-000000000006'
 const ADMIN_VERSION = '6f1d2c3b-0000-4000-8000-000000000008'
 
+const ADMIN_AUTOMATION = '6f1d2c3b-0000-4000-8000-00000000002f'
 const ADMIN_WEBHOOK = '6f1d2c3b-0000-4000-8000-000000000009'
 const ADMIN_DATABASE = '6f1d2c3b-0000-4000-8000-000000000013'
 const ADMIN_SOURCE = '6f1d2c3b-0000-4000-8000-000000000014'
@@ -184,6 +185,29 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         path: `${MEMO}/asks/:id/answers`,
         access: 'login',
         foreign: { path: `${FOREIGN_ASK}/answers`, json: { question: '질문', content: '답', modelId: 'local' } },
+    },
+    { method: 'GET', path: `${MEMO}/pages/:id/automations`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/automations` } },
+    {
+        method: 'POST',
+        path: `${MEMO}/automations`,
+        access: 'login',
+        foreign: {
+            path: `${MEMO}/automations`,
+            json: { pageId: ADMIN_PAGE, name: '이름', trigger: { type: 'button' }, actions: [] },
+        },
+    },
+    {
+        method: 'PATCH',
+        path: `${MEMO}/automations/:id`,
+        access: 'login',
+        foreign: { path: `${MEMO}/automations/${ADMIN_AUTOMATION}`, json: { name: '이름' } },
+    },
+    { method: 'DELETE', path: `${MEMO}/automations/:id`, access: 'login', foreign: { path: `${MEMO}/automations/${ADMIN_AUTOMATION}` } },
+    {
+        method: 'POST',
+        path: `${MEMO}/automations/:id/run`,
+        access: 'login',
+        foreign: { path: `${MEMO}/automations/${ADMIN_AUTOMATION}/run`, json: {} },
     },
     { method: 'GET', path: `${MEMO}/webhooks`, access: 'login', foreign: { path: `${MEMO}/webhooks`, status: 200 } },
     { method: 'POST', path: `${MEMO}/webhooks`, access: 'login', foreign: 'none' },

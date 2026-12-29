@@ -57,6 +57,9 @@ pub enum Event {
     ReminderDue,
     #[serde(rename = "comment.created")]
     Commented,
+    /// Only sent by automations and buttons that name the webhook.
+    #[serde(rename = "automation.run")]
+    Automation,
     /// Only sent when the user wants to see whether it arrives.
     #[serde(rename = "ping")]
     Ping,
@@ -189,6 +192,7 @@ impl Event {
             Self::Unpublished => "page.unpublished",
             Self::ReminderDue => "reminder.due",
             Self::Commented => "comment.created",
+            Self::Automation => "automation.run",
             Self::Ping => "ping",
         }
     }
@@ -196,7 +200,8 @@ impl Event {
 
 fn can_be_chosen(events: &[Event], (): &()) -> garde::Result {
     let different: HashSet<_> = events.iter().collect();
-    if events.contains(&Event::Ping) || different.len() != events.len() {
+    let is_sent_anyway = |event: &Event| matches!(event, Event::Ping | Event::Automation);
+    if events.iter().any(is_sent_anyway) || different.len() != events.len() {
         return Err(Reason::InvalidValue.into());
     }
     Ok(())
@@ -279,6 +284,29 @@ pub async fn announce(connection: &mut MySqlConnection, page_id: &str, event: Ev
         let next_at = if event == Event::Updated { now + QUIET } else { now };
         insert(connection, &webhook.id, Some(page_id), event, &payload, next_at).await?;
     }
+    Ok(())
+}
+
+/// Writes down what an automation sends to one webhook of a user, whatever that listens to otherwise.
+pub async fn call(connection: &mut MySqlConnection, id: &str, user_id: &str, page_id: &str, details: Value) -> Result<()> {
+    let is_active = sqlx::query_scalar!(
+        r#"SELECT is_active AS "is_active: bool" FROM memo_webhook WHERE id = ? AND user_id = ?"#,
+        id,
+        user_id
+    );
+    let is_active = is_active
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or(AppError::MemoWebhookNotFound)?;
+    if !is_active {
+        return Err(AppError::MemoWebhookNotFound);
+    }
+    let now = Timestamp::now();
+    let mut payload = json!({ "event": Event::Automation, "occurredAt": now });
+    if let (Some(payload), Value::Object(details)) = (payload.as_object_mut(), details) {
+        payload.extend(details);
+    }
+    insert(connection, id, Some(page_id), Event::Automation, &payload, now).await?;
     Ok(())
 }
 
@@ -385,7 +413,7 @@ impl Memo {
         Ok(webhooks.fetch_all(&self.database).await?)
     }
 
-    async fn webhook(&self, user_id: &str, id: Uuid) -> Result<Webhook> {
+    pub(super) async fn webhook(&self, user_id: &str, id: Uuid) -> Result<Webhook> {
         let webhook = select_webhooks!("id = ?", user_id, id.to_string());
         webhook.fetch_optional(&self.database).await?.ok_or(AppError::MemoWebhookNotFound)
     }

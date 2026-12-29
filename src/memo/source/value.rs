@@ -252,7 +252,7 @@ impl Made {
         }
     }
 
-    pub(super) fn write(&self) -> String {
+    pub(in crate::memo) fn write(&self) -> String {
         match self {
             Self::Text(text) | Self::Person(text) | Self::Page(text) => text.clone(),
             Self::Number(number) => number.to_string(),
@@ -542,7 +542,8 @@ impl Value {
             | PropertyType::CreatedTime
             | PropertyType::CreatedBy
             | PropertyType::EditedTime
-            | PropertyType::EditedBy => return None,
+            | PropertyType::EditedBy
+            | PropertyType::Button => return None,
         };
         (!value.is_empty()).then_some(value)
     }

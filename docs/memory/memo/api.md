@@ -599,8 +599,9 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 | `POST /webhooks/{id}/secret` | 비밀 바꾸기. 옛것은 24시간 더 쓴다 | 없음 | H18 |
 | `POST /webhooks/{id}/test` | `ping` 보내기. 답의 상태까지 준다 | 없음 | H18 |
 | `GET /webhooks/{id}/deliveries`, `POST /webhook-deliveries/{id}/redeliver` | 보낸 기록, 다시 보내기. 기록은 `status`(`waiting`, `sending`, `delivered`, `failed`), `cursor`, `limit` 으로 거른다 | 없음 | H18 |
-| `POST /sources/{id}/automations`, `PATCH`, `DELETE /automations/{id}` | 자동화 | 없음 | H19 |
-| `POST /pages/{id}/buttons/{blockId}/run` | 버튼 누르기. 누른 사람의 권한으로 한다 | write | H19 |
+| `GET /pages/{id}/automations` | 페이지의 버튼, 데이터베이스의 버튼과 자동화 | read | H19 |
+| `POST /automations`, `PATCH`, `DELETE /automations/{id}` | 버튼과 자동화 만들기, 고치기, 지우기. 편집 권한이 있어야 한다 | 없음 | H19 |
+| `POST /automations/{id}/run` | 버튼 누르기. `{ "pageId" }`(행의 버튼일 때). 누른 사람의 권한으로 한다. 답은 `{ "pageIds" }`(새로 생긴 것) | write | H19 |
 | `GET /forms/{viewId}`, `POST /forms/{viewId}/answers` | 양식 보기와 내기. 누구나에게 연 양식은 로그인 없이 | 없음 | H20-2 |
 
 ```json
@@ -614,7 +615,50 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 - 보낸 기록은 `id`, `event`, `payload`, `status`(`waiting`, `sending`, `delivered`, `failed`), `attempts`, `nextAt`, `responseStatus`, `failure`, `durationMs`, `createdAt` 이다. `cursor` 와 `limit` 을 받는다.
 - hub 에 `AI_ENCRYPTION_KEY` 가 없으면 만들 수 없다(`SERVICE_NOT_CONFIGURED`).
 
-웹훅의 주소는 토큰으로 열지 않는다. 새어 나간 토큰 하나로 앞으로의 변화를 계속 받아 볼 수 있게 되기 때문이다.
+웹훅의 주소는 토큰으로 열지 않는다. 새어 나간 토큰 하나로 앞으로의 변화를 계속 받아 볼 수 있게 되기 때문이다. 버튼과 자동화도 같은 까닭으로 화면에서만 만든다. 토큰은 있는 버튼을 누를 수만 있다.
+
+#### 버튼과 자동화
+
+버튼과 자동화는 같은 것이다. `trigger` 가 언제 할지, `actions` 가 무엇을 할지다. 버튼은 누를 때, 자동화는 조건이 맞을 때 한다.
+
+```json
+{
+  "sourceId": "0c1d...", "viewId": null, "name": "끝낸 날 적기",
+  "trigger": { "type": "rows", "on": ["edited"], "propertyIds": ["77aa..."], "filter": { "conditions": [] } },
+  "actions": [
+    { "type": "set_values", "values": { "9b2e...": { "take": "today" } } },
+    { "type": "notify", "to": ["owner", { "property": "51d0..." }], "text": "{title} 끝. {actor}" }
+  ]
+}
+```
+
+| `trigger.type` | 언제 | 칸 |
+| --- | --- | --- |
+| `button` | 누를 때 | 없음. `pageId` 로 만들면 그 페이지의 버튼, `sourceId` 로 만들면 행마다의 버튼 |
+| `rows` | 행이 생기거나 바뀔 때 | `on`(`added`, `edited`), `propertyIds`(비우면 모든 속성. 제목도 속성이다), `filter`(5절의 조건). `viewId` 가 있으면 그 보기에 보이는 행만 |
+| `time` | 정한 때마다 | `startsAt`, `timeZone`, `repeat`(예약의 반복과 같다) |
+
+| `actions[].type` | 하는 일 | 칸 |
+| --- | --- | --- |
+| `set_values` | 그 행 고치기 | `title`, `values` |
+| `add_row` | 행 만들기 | `sourceId`, `title`, `values` |
+| `add_page` | 페이지 만들기 | `parentId`(없으면 기본 폴더), `title`, `markdown` |
+| `edit_rows` | 조건에 맞는 행 고치기. 500개까지 | `sourceId`, `filter`, `values` |
+| `archive` | 그 행 보관하기 | 없음 |
+| `notify` | 받은 알림과 푸시 | `to`(`owner`, `actor`, `{ "user" }`, `{ "property" }`), `text`. 그 페이지를 볼 수 없는 사람에게는 가지 않는다 |
+| `webhook` | 등록한 웹훅에 `automation.run` 보내기 | `webhookId` |
+| `confirm`, `open`, `insert` | 버튼에서만. 화면이 한다: 묻기(`text`), 주소 열기(`address`), 본문에 넣기(`markdown`, `place`) | hub 는 건너뛴다 |
+
+- `values` 의 값은 다른 곳의 값과 같거나, `{ "take": "today" | "now" | "actor" | "row" }` 이거나, `{ "formula": "..." }` 다. `null` 은 비운다. 수식은 그 행의 속성을 읽고, 답이 속성에 맞지 않으면 비운다. 상태와 선택은 선택지의 이름으로 맞춘다.
+- `title` 과 `text` 에는 `{title}`, `{actor}`, `{today}` 를 쓸 수 있다.
+- **권한.** 버튼은 누른 사람의 권한으로, 자동화는 마지막으로 내용을 고친 사람(`createdBy`)의 권한으로 한다.
+- **모으기.** 행의 변화는 3초 동안 모았다가 한 번에 본다. 그사이에 되돌린 것은 바뀐 것으로 치지 않는다. 한 번에 행 100개까지 한다.
+- **이어지지 않기.** 자동화가 고친 것은 다른 자동화를 부르지 않는다. 버튼을 눌러 고친 것은 부른다.
+- **멈추기.** 할 수 없는 일이 생기면(권한이 없거나, 지워졌거나, 값이 맞지 않거나) `isActive` 를 끄고 `failure` 에 까닭을 남기고 만든 사람에게 알린다. `PATCH` 로 `isActive` 를 켜면 다시 한다. 앞에서 이미 한 동작은 되돌리지 않는다.
+- 편집 이력에는 `source` 가 `automation`, `tokenName` 이 자동화의 이름으로 남는다.
+- 버튼 속성은 종류가 `button` 이고 `config.automationId` 에 버튼의 id 가 있다. 값이 없고, 거르거나 정렬할 수 없다. 본문의 버튼은 `/app/b/<버튼의 id>` 로 가는 링크다. 화면이 버튼 모양으로 보이고, 누르면 `run` 을 부른다.
+- 한 페이지나 데이터베이스에 50개, 하나에 동작 20개까지다. 복제한 페이지와 데이터베이스에는 따라가지 않는다.
+- 서버가 꺼지는 순간에 모으고 있던 변화는 끄기 전에 처리한다. 갑자기 멈추면 그 3초 안의 것은 놓친다.
 
 ### AI 질문
 
@@ -910,6 +954,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_PAGE_NOT_LOCKED` | 잠기지 않은 페이지에 할 수 없는 일 |
 | 409 | `MEMO_CANNOT_LOCK` | 공유하거나 배포했거나, 태그나 댓글이 있거나, 빠른 메모나 템플릿이다 |
 | 404 | `MEMO_COMMENT_NOT_FOUND` | 그런 대화나 댓글이 없거나 볼 수 없다 |
+| 404 | `MEMO_AUTOMATION_NOT_FOUND` | 그런 버튼이나 자동화가 없거나 볼 수 없다. 꺼진 버튼을 눌렀다 |
 | 409 | `MEMO_FORM_CLOSED` | 닫았거나 끝난 양식이다 |
 | 409 | `MEMO_SUGGESTION_STALE` | 제안한 뒤에 그 블록의 글이 바뀌었다 |
 | 404 | `MEMO_VAULT_NOT_FOUND` | 잠금 열쇠가 없거나 지금의 열쇠가 아니다 |

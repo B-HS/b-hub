@@ -181,6 +181,9 @@ impl Editor<'_> {
             search::write_title(self.connection, &page.id, &changed.title).await?;
             let details = json!({ "from": page.title, "to": changed.title });
             self.note(&page.id, ActivityKind::Renamed, Some(details)).await?;
+            if let Some(source_id) = page.source_id.as_deref().filter(|_| !page.is_template) {
+                self.touch_title(&page.id, source_id, page.title.clone()).await?;
+            }
         }
         self.record(&page.id).await
     }

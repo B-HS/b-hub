@@ -767,32 +767,43 @@ CREATE TABLE `memo_webhook_delivery` (
 - `next_at` 은 보낼 때다. 보내는 동안에는 2분 뒤로 해 두어, 서버가 도중에 끝나면 다른 서버가 다시 보낸다. 다 끝난 것은 `NULL` 이다.
 - `memo_webhook_delivery.id` 가 `webhook-id` 머리글이다. 다시 보내도 같아서 받는 쪽이 두 번 온 것을 가린다. 30일 뒤에 지운다.
 
-## 17. 자동화 (H19)
+## 17. 버튼과 자동화 (H19)
 
 ```sql
 CREATE TABLE `memo_automation` (
 	`id` varchar(36) NOT NULL,
-	`source_id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	`source_id` varchar(36) DEFAULT NULL,
 	`view_id` varchar(36) DEFAULT NULL,
 	`name` varchar(100) NOT NULL,
-	`trigger` json NOT NULL,
+	`kind` enum('button','rows','time') NOT NULL,
+	`cause` json NOT NULL,
 	`actions` json NOT NULL,
 	`is_active` boolean NOT NULL DEFAULT true,
 	`failure` json DEFAULT NULL,
 	`next_at` timestamp(3) NULL DEFAULT NULL,
+	`last_run_at` timestamp(3) NULL DEFAULT NULL,
 	`created_by` varchar(36) NOT NULL,
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`updated_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
-	KEY `memo_automation_source_idx` (`source_id`,`is_active`),
+	KEY `memo_automation_page_idx` (`page_id`),
+	KEY `memo_automation_source_idx` (`source_id`,`kind`,`is_active`),
+	KEY `memo_automation_view_idx` (`view_id`),
 	KEY `memo_automation_next_idx` (`next_at`),
 	KEY `memo_automation_user_idx` (`created_by`),
+	CONSTRAINT `memo_automation_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_automation_source_fk` FOREIGN KEY (`source_id`) REFERENCES `memo_source` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_automation_view_fk` FOREIGN KEY (`view_id`) REFERENCES `memo_view` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_automation_user_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE CASCADE
 );
 ```
 
-- 자동화는 만든 사람의 권한으로 돈다. 그 사람이 권한을 잃으면 `is_active` 를 끄고 `failure` 에 이유를 남긴다.
-- 자동화의 웹훅 동작은 `memo_webhook` 을 고른다. 보내기, 서명, 다시 하기를 두 번 만들지 않는다.
+- 버튼과 자동화가 표 하나를 쓴다. `cause` 는 API 의 `trigger` 다. `kind` 는 그 종류이고, 소스가 바뀔 때 볼 것만 빨리 찾게 한다.
+- `page_id` 는 버튼이 있는 페이지이거나 데이터베이스다. 볼 수 있는지는 이 페이지로 정한다. 페이지, 소스, 보기를 완전히 지우면 함께 지워진다.
+- 자동화는 `created_by` 의 권한으로 돈다. 내용을 고친 사람이 이 칸에 들어간다. 할 수 없는 일이 생기면 `is_active` 를 끄고 `failure` 에 이유를 남긴다.
+- `next_at` 은 정한 때에 도는 것에만 있다. 서버 두 대가 함께 떠 있어도 먼저 다음 시각으로 바꾼 쪽만 한다. 새 정기 작업은 없다. 예약(9절)을 기다리는 것이 함께 기다린다.
+- 웹훅 동작은 `memo_webhook` 을 고른다. 보내기, 서명, 다시 하기를 두 번 만들지 않는다.
 
 ## 18. 조각과 색인 (H22)
 

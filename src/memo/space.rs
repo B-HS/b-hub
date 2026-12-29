@@ -1,7 +1,7 @@
 use sqlx::MySqlConnection;
 use uuid::Uuid;
 
-use super::{Memo, position};
+use super::{Memo, activity::is_automated, automation::Touch, position};
 use crate::{
     error::{is_duplicate, retry_locked},
     time::Timestamp,
@@ -21,6 +21,8 @@ pub struct Space {
     pub changes_access: bool,
     /// Whom something of this change concerns, with what they get in their list.
     pub notifications: Vec<(String, u64)>,
+    /// What has happened to rows, for those automations that wait for it.
+    pub touches: Vec<Touch>,
 }
 
 /// What there is once in every space.
@@ -48,6 +50,7 @@ impl Space {
             seq,
             changes_access: false,
             notifications: Vec::new(),
+            touches: Vec::new(),
         }
     }
 
@@ -169,6 +172,9 @@ impl Memo {
             self.live.restart_guests(&space.user_id);
         }
         self.tell_of(&space.notifications);
+        if !is_automated() {
+            self.watch.note(self, &space.touches);
+        }
     }
 
     /// Finds the space of a user, or makes it with the folder that every space has.

@@ -94,7 +94,8 @@ fn stored_kind(property: &Property) -> Kind {
         | PropertyType::Select
         | PropertyType::Status
         | PropertyType::UniqueId
-        | PropertyType::Place => Kind::Text,
+        | PropertyType::Place
+        | PropertyType::Button => Kind::Text,
         PropertyType::Number => Kind::Number,
         PropertyType::Checkbox | PropertyType::Verification => Kind::Checkbox,
         PropertyType::Date | PropertyType::CreatedTime | PropertyType::EditedTime => Kind::Date,
@@ -969,5 +970,19 @@ impl Memo {
             check.value = calculator.facts.get(id, &page.id).and_then(Made::of);
         }
         Ok(check)
+    }
+
+    /// What a formula comes to for one row.
+    pub(in crate::memo) async fn evaluate(&self, user_id: &str, source_id: Uuid, expression: &str, page_id: Uuid) -> Result<Option<Made>> {
+        let draft = FormulaDraft {
+            source_id,
+            expression: expression.to_owned(),
+            page_id: Some(page_id),
+        };
+        let check = self.check_formula(user_id, draft).await?;
+        if check.error.is_some() {
+            return Err(AppError::MemoFormulaInvalid);
+        }
+        Ok(check.value)
     }
 }

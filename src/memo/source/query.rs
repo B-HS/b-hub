@@ -309,6 +309,8 @@ pub(super) struct Plan {
     calendar: Calendar,
     /// Rows that the user may not see, because somebody else has the source.
     pub(super) hidden: HashSet<String>,
+    /// Only looks at these, if there are any.
+    among: Option<Vec<String>>,
 }
 
 impl Plan {
@@ -379,6 +381,7 @@ impl Plan {
             place: query.cursor.map_or(0, |Offset(place)| place),
             calendar,
             hidden: HashSet::new(),
+            among: None,
         })
     }
 
@@ -486,6 +489,12 @@ impl Plan {
                 .push_bind(Json(&self.hidden))
                 .push(", '$[*]' COLUMNS (id varchar(36) PATH '$')) AS hidden)");
         }
+        if let Some(among) = &self.among {
+            query
+                .push(" AND page.id IN (SELECT id FROM JSON_TABLE(")
+                .push_bind(Json(among.clone()))
+                .push(", '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)");
+        }
         let readable = self.readable.as_ref().map(|ids| {
             let ids = ids.iter().map(|id| format!("'{id}'")).collect::<Vec<_>>().join(", ");
             format!("value.property_id IN ({}) AND ", if ids.is_empty() { "''" } else { &ids })
@@ -535,7 +544,7 @@ impl Plan {
 
 impl PropertyType {
     fn makes_groups(self) -> bool {
-        !matches!(self, Self::Files | Self::Verification)
+        !matches!(self, Self::Files | Self::Verification | Self::Button)
     }
 }
 
@@ -576,8 +585,8 @@ impl RowSort {
             PropertyType::Person => named("user", "name", "target_user_id"),
             PropertyType::Files => named("memo_file", "name", "file_id"),
             PropertyType::Relation => named("memo_page", "title", "target_page_id"),
-            // A query knows them as what they come to.
-            PropertyType::Rollup | PropertyType::Formula => (String::new(), None),
+            // A query knows the first two as what they come to, and a button has nothing to sort by.
+            PropertyType::Rollup | PropertyType::Formula | PropertyType::Button => (String::new(), None),
         }
     }
 }
@@ -1028,6 +1037,45 @@ impl Memo {
             .await?;
         self.show_rows_to(user_id, &space, &mut rows).await?;
         Ok(found.with_rows(&rows.into_iter().map(|row| (row.page.id.clone(), row)).collect()))
+    }
+
+    /// Finds the rows of a source that fit all of some filters, as an automation sees them. With `among`, it only looks at those.
+    pub(in crate::memo) async fn matching(
+        &self,
+        user_id: &str,
+        source_id: Uuid,
+        filters: &[RowFilter],
+        view_id: Option<Uuid>,
+        among: Option<&[String]>,
+    ) -> Result<Vec<String>> {
+        let space = self.home(user_id, source_id, Role::Viewer).await?;
+        let hidden = self.rows_kept_from(user_id, &space, source_id, view_id).await?;
+        let calendar = self.calendar(user_id, None).await?;
+        let mut connection = self.database.acquire().await?;
+        let source = Source::find(&mut connection, &space.id, &source_id.to_string()).await?;
+        let mut view = match view_id {
+            Some(id) => Some(View::find(&mut connection, user_id, &space.id, &id.to_string()).await?),
+            None => None,
+        };
+        if let Some(view) = &mut view {
+            // What somebody has chosen for themselves does not change what happens.
+            view.preference = None;
+        }
+        let mut calculator = Calculator::new(&mut connection, &space.id, source.clone(), calendar, true).await?;
+        let seen = calculator.seen(&source);
+        let mut plan = Plan::new(&RowQuery::default(), view.as_ref(), &seen, calendar)?;
+        for filter in filters {
+            let mut filter = filter.clone();
+            // Without one of its conditions it would fit more rows than anybody wants.
+            if !filter.fit(&|id| seen.held(id)) {
+                return Err(AppError::MemoFilterInvalid);
+            }
+            plan.filter = plan.filter.and(filter);
+        }
+        plan.is_whole = true;
+        plan.hidden = hidden;
+        plan.among = among.map(<[String]>::to_vec);
+        plan.ids(&mut connection, (user_id, &space.id), &seen, &mut calculator).await
     }
 
     /// Finds the rows that somebody may not see who was let into a source, and makes sure that they may see the view.

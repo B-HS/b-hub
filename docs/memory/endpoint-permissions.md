@@ -48,6 +48,7 @@
 | `DELETE /api/memo/pages/:id/publication` | 로그인 |
 | `DELETE /api/memo/pages/:id/versions/:versionId` | 로그인 |
 | `DELETE /api/memo/trash` | 로그인 |
+| `DELETE /api/memo/automations/:id` | 로그인 |
 | `DELETE /api/memo/webhooks/:id` | 로그인 |
 | `DELETE /api/metrics/tokens/:id` | admin, operator |
 | `DELETE /api/rbms/auth/token/current` | 로그인 |
@@ -230,6 +231,7 @@
 | `GET /api/memo/forms/:id` | 공개 |
 | `GET /api/memo/link-preview` | 로그인 |
 | `GET /api/memo/pages` | 로그인 |
+| `GET /api/memo/pages/:id/automations` | 로그인 |
 | `GET /api/memo/pages/:id` | 로그인 |
 | `GET /api/memo/pages/:id/backlinks` | 로그인 |
 | `GET /api/memo/pages/:id/blocks` | 로그인 |
@@ -441,6 +443,7 @@
 | `PATCH /api/memo/pages/:id/versions/:versionId` | 로그인 |
 | `PATCH /api/memo/settings` | 로그인 |
 | `PATCH /api/memo/tags/:id` | 로그인 |
+| `PATCH /api/memo/automations/:id` | 로그인 |
 | `PATCH /api/memo/webhooks/:id` | 로그인 |
 | `PATCH /api/rbms/fe/me/ai/credentials/:provider` | 로그인 |
 | `PATCH /api/rbms/fe/me/folders/:folderId` | 로그인 |
@@ -651,6 +654,8 @@
 | `POST /api/memo/rag/work` | admin |
 | `POST /api/memo/tags/delete` | 로그인 |
 | `POST /api/memo/webhook-deliveries/:id/redeliver` | 로그인 |
+| `POST /api/memo/automations` | 로그인 |
+| `POST /api/memo/automations/:id/run` | 로그인 |
 | `POST /api/memo/webhooks` | 로그인 |
 | `POST /api/memo/webhooks/:id/secret` | 로그인 |
 | `POST /api/memo/webhooks/:id/test` | 로그인 |

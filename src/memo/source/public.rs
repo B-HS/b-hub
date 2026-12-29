@@ -121,6 +121,7 @@ impl PublicSource {
                         relation: None,
                         rollup: None,
                         formula: None,
+                        automation_id: None,
                         ..property.config
                     },
                     mirror_of: None,

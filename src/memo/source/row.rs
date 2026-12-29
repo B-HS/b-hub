@@ -20,6 +20,7 @@ use crate::{
         Memo,
         access::{Role, hidden_rows, show_to},
         activity::ActivityKind,
+        automation::Touch,
         comment::Naming,
         file,
         filter::Calendar,
@@ -118,6 +119,28 @@ impl Editor<'_> {
         )
         .execute(&mut *self.connection)
         .await?;
+        self.touch(page_id, &source.id, true, HashMap::new());
+        Ok(())
+    }
+
+    /// Notes what has happened to a row, for the automations of its source.
+    pub(in crate::memo) fn touch(&mut self, page_id: &str, source_id: &str, is_new: bool, before: HashMap<Uuid, Option<Value>>) {
+        self.space.touches.push(Touch {
+            source_id: source_id.to_owned(),
+            page_id: page_id.to_owned(),
+            actor: Some(self.user_id.to_owned()),
+            is_new,
+            before,
+        });
+    }
+
+    /// The same for the title, which counts as the property that shows it.
+    pub(in crate::memo) async fn touch_title(&mut self, page_id: &str, source_id: &str, before: String) -> sqlx::Result<()> {
+        let property = sqlx::query_scalar!("SELECT id FROM memo_property WHERE source_id = ? AND type = 'title'", source_id);
+        let property = property.fetch_optional(&mut *self.connection).await?;
+        if let Some(id) = property.and_then(|id| id.parse().ok()) {
+            self.touch(page_id, source_id, false, HashMap::from([(id, Some(Value::Text(before)))]));
+        }
         Ok(())
     }
 
@@ -410,6 +433,8 @@ impl Editor<'_> {
         let new = new.map(|(id, value)| (page_id.to_owned(), id.to_string(), value.clone()));
         value::insert(self.connection, new.collect()).await?;
         let changed: HashSet<_> = before.keys().chain(after.keys()).copied().collect();
+        let was = changed.iter().map(|id| (*id, before.get(id).cloned())).collect();
+        self.touch(page_id, &source.id, false, was);
         for id in changed {
             let property = source.property(id)?;
             if property.kind == PropertyType::Relation {
