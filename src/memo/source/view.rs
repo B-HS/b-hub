@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::{
     Source,
     chart::{Atlas, Chart, Dashboard},
+    form::Form,
     query::{Calculation, Grouping, RowSort},
 };
 use crate::{
@@ -52,6 +53,8 @@ pub enum ViewKind {
     Feed,
     Chart,
     Map,
+    /// Asks others for rows.
+    Form,
     /// Has no source of its own, but other views.
     Dashboard,
 }
@@ -114,6 +117,9 @@ pub struct ViewConfig {
     #[garde(dive)]
     #[serde(skip_serializing_if = "Option::is_none")]
     dashboard: Option<Dashboard>,
+    #[garde(dive)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) form: Option<Box<Form>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Validate)]
@@ -423,6 +429,8 @@ impl ViewConfig {
                 .collect(),
             properties: self.properties.into_iter().filter(|shown| shown.is_visible).collect(),
             dashboard: self.dashboard.map(Dashboard::for_visitors),
+            // They get it from its own address, if it is open for them.
+            form: None,
             ..self
         }
     }

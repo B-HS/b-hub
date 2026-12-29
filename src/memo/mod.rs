@@ -87,9 +87,10 @@ pub use sharing::{
     Acceptance, Accepted, Access, Decision, Inheritance, InviteWithToken, NewAccessRequest, NewInvite, ReceivedInvite, RoleChange,
 };
 pub use source::{
-    Conversion, CsvImport, CsvReceipt, Database, FormulaCheck, FormulaDraft, NewOption, NewProperty, NewSource, NewType, NewView,
-    OptionChanges, PropertyChanges, PublicRow, RelatedPages, RelationChange, Row, RowChanges, RowQuery, RowsFound, Source, SourceChanges,
-    SourceMove, StructureChange, TaskList, ValueChanges, View, ViewChange, ViewChanges, ViewPreference, VisitorQuery,
+    Conversion, CsvImport, CsvReceipt, Database, FormulaCheck, FormulaDraft, NewAnswers, NewOption, NewProperty, NewSource, NewType,
+    NewView, OpenForm, OptionChanges, PropertyChanges, PublicRow, RelatedPages, RelationChange, Row, RowChanges, RowQuery, RowsFound,
+    Source, SourceChanges, SourceMove, StructureChange, TaskList, Thanks, ValueChanges, View, ViewChange, ViewChanges, ViewPreference,
+    VisitorQuery,
 };
 pub use sync::Changes;
 pub use tag::{DeletedTags, Tag, TagChanges, TagDeletion};

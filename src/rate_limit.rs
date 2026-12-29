@@ -21,6 +21,7 @@ use crate::{api_limit::DEFAULT_PER_MINUTE, error::AppError, time::Timestamp};
 
 const MAX_TRACKED_CLIENTS: u64 = 100_000;
 const MINUTE: Duration = Duration::from_mins(1);
+const TEN_MINUTES: Duration = Duration::from_mins(10);
 const DAY: Duration = Duration::from_hours(24);
 const LIMIT_HEADER: &str = "x-ratelimit-limit";
 const MILLIS_PER_SECOND: i64 = 1000;
@@ -43,6 +44,8 @@ pub struct RateLimits {
     pub memo_updates: RateLimiter,
     /// Published pages and their pictures. One server asks for all visitors.
     pub memo_public: RateLimiter,
+    /// Answers to forms, which anybody may send.
+    pub memo_forms: RateLimiter,
     /// Questions about memos, which cost whoever asks them something.
     pub memo_asks: RateLimiter,
     pub blog_search: RateLimiter,
@@ -65,6 +68,7 @@ impl Default for RateLimits {
             memo_changes: RateLimiter::new(120, MINUTE),
             memo_updates: RateLimiter::new(300, MINUTE),
             memo_public: RateLimiter::new(600, MINUTE),
+            memo_forms: RateLimiter::new(20, TEN_MINUTES),
             memo_asks: RateLimiter::new(20, MINUTE),
             blog_search: RateLimiter::new(30, MINUTE),
             trender_search: RateLimiter::new(30, MINUTE),

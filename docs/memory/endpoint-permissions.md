@@ -227,6 +227,7 @@
 | `GET /api/memo/events` | 로그인 |
 | `GET /api/memo/files/:id` | 로그인 |
 | `GET /api/memo/files` | 로그인 |
+| `GET /api/memo/forms/:id` | 공개 |
 | `GET /api/memo/link-preview` | 로그인 |
 | `GET /api/memo/pages` | 로그인 |
 | `GET /api/memo/pages/:id` | 로그인 |
@@ -644,6 +645,7 @@
 | `POST /api/memo/presence` | 로그인 |
 | `POST /api/memo/public/:slug/duplicate` | 로그인 |
 | `POST /api/memo/public/:slug/query/:viewId` | 공개 |
+| `POST /api/memo/forms/:id/answers` | 공개 |
 | `POST /api/memo/pages/:id/blocks/:blockId/convert` | 로그인 |
 | `POST /api/memo/quick-notes` | 로그인 |
 | `POST /api/memo/rag/work` | admin |

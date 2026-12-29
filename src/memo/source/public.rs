@@ -318,7 +318,8 @@ impl Memo {
         let mut view = View::find(&mut connection, user_id, space_id, &id.to_string()).await?;
         let source_id = view.source_id.as_deref().ok_or(AppError::MemoViewNotFound)?;
         let source = Source::find(&mut connection, space_id, source_id).await?;
-        if source.trashed_at.is_some() {
+        // Whoever answers a form does not see what others have answered.
+        if source.trashed_at.is_some() || view.kind == ViewKind::Form {
             return Err(AppError::MemoViewNotFound);
         }
         // Otherwise the view stands in a text.

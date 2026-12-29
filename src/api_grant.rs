@@ -459,6 +459,8 @@ pub const OPEN: &[Endpoint] = endpoints! {
     GET "/api/memo/public/{slug}/pages/{id}",
     GET "/api/memo/public/{slug}/files/{fileId}",
     POST "/api/memo/public/{slug}/query/{viewId}",
+    GET "/api/memo/forms/{id}",
+    POST "/api/memo/forms/{id}/answers",
     GET "/api/health",
     GET "/api/health/ready",
     GET "/api/badge/fonts",

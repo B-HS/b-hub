@@ -144,6 +144,8 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: `${MEMO}/public/:slug/pages/:id`, access: 'public' },
     { method: 'GET', path: `${MEMO}/public/:slug/files/:fileId`, access: 'public' },
     { method: 'POST', path: `${MEMO}/public/:slug/query/:viewId`, access: 'public' },
+    { method: 'GET', path: `${MEMO}/forms/:id`, access: 'public' },
+    { method: 'POST', path: `${MEMO}/forms/:id/answers`, access: 'public' },
     {
         method: 'POST',
         path: `${MEMO}/pages/:id/blocks/:blockId/convert`,

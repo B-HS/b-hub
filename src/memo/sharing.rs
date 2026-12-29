@@ -210,6 +210,11 @@ enum Step<'a> {
         asked_by: &'a str,
         role: Option<Role>,
     },
+    /// Shows a row to whoever has filled in a form for it.
+    LetIn {
+        role: Role,
+        granted_by: &'a str,
+    },
 }
 
 /// What came of it that others have to hear of.
@@ -398,6 +403,18 @@ impl Memo {
         space.save(&mut transaction).await?;
         transaction.commit().await?;
         Ok(Ok((outcome, space)))
+    }
+
+    /// Lets somebody see what they have answered in a form of another user.
+    pub(super) async fn let_respondent_in(&self, user_id: &str, owner_id: &str, page_id: Uuid, role: Role) -> Result<()> {
+        // Everybody has a space, also those who have come for the page of somebody else.
+        self.space(user_id).await?;
+        let step = Step::LetIn {
+            role,
+            granted_by: owner_id,
+        };
+        self.take_step(user_id, owner_id, &page_id.to_string(), &step).await?;
+        Ok(())
     }
 
     /// Changes what somebody may do who may see the page already.
@@ -667,6 +684,7 @@ impl Clerk<'_> {
                 asked_by,
                 role,
             } => self.answer(request_id, asked_by, role).await,
+            Step::LetIn { role, granted_by } => self.let_in(self.user_id, role, granted_by).await,
         }
     }
 
