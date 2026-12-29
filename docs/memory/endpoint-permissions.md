@@ -220,6 +220,7 @@
 | `GET /api/me/overview` | 로그인 |
 | `GET /api/memo/bootstrap` | 로그인 |
 | `GET /api/memo/changes` | 로그인 |
+| `GET /api/memo/embeddings/pending` | 로그인 |
 | `GET /api/memo/events` | 로그인 |
 | `GET /api/memo/files/:id` | 로그인 |
 | `GET /api/memo/files` | 로그인 |
@@ -241,6 +242,8 @@
 | `GET /api/memo/publications` | 로그인 |
 | `GET /api/memo/publications/slug-check` | 로그인 |
 | `GET /api/memo/quick-notes/lookup` | 로그인 |
+| `GET /api/memo/rag/model` | admin |
+| `GET /api/memo/rag/settings` | 로그인 |
 | `GET /api/memo/search` | 로그인 |
 | `GET /api/memo/settings` | 로그인 |
 | `GET /api/memo/tags` | 로그인 |
@@ -554,9 +557,11 @@
 | `POST /api/memo/pages/:id/unarchive` | 로그인 |
 | `POST /api/memo/pages/:id/versions` | 로그인 |
 | `POST /api/memo/pages/:id/versions/:versionId/restore` | 로그인 |
+| `POST /api/memo/passages` | 로그인 |
 | `POST /api/memo/presence` | 로그인 |
 | `POST /api/memo/public/:slug/duplicate` | 로그인 |
 | `POST /api/memo/quick-notes` | 로그인 |
+| `POST /api/memo/rag/work` | admin |
 | `POST /api/memo/tags/delete` | 로그인 |
 | `POST /api/memo/webhook-deliveries/:id/redeliver` | 로그인 |
 | `POST /api/memo/webhooks` | 로그인 |
@@ -655,9 +660,13 @@
 | `PUT /api/lazy/profile` | 로그인 |
 | `PUT /api/mail/accounts/order` | 로그인 |
 | `PUT /api/mail/drafts/:id` | 로그인 |
+| `PUT /api/memo/embeddings` | 로그인 |
 | `PUT /api/memo/pages/:id/markdown` | 로그인 |
 | `PUT /api/memo/pages/:id/publication` | 로그인 |
 | `PUT /api/memo/pages/:id/state` | 로그인 |
+| `PUT /api/memo/rag/model` | admin |
+| `PUT /api/memo/rag/results` | admin |
+| `PUT /api/memo/rag/settings` | 로그인 |
 | `PUT /api/rbms/admin/ai/limits` | admin |
 | `PUT /api/rbms/admin/chart-blocklist` | admin |
 | `PUT /api/rbms/admin/chart-patterns/:md5` | admin |
