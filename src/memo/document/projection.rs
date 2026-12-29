@@ -15,7 +15,7 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{
-    block::{Block, Link, Outline, Titles},
+    block::{Block, Link, Outline, TextDigest, Titles},
     chunk::{self, Chunk},
     content::Document,
     lock::LOCKED,
@@ -37,7 +37,7 @@ use crate::{
 };
 
 /// Goes up when the tables get something else from the same documents. What was written by an older version is written again.
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 /// How long nobody writes before the tables follow.
 const QUIET: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 2000 });
 /// How long they may stay behind while somebody keeps writing.
@@ -219,7 +219,8 @@ impl Memo {
             return Ok(());
         };
         let current = sqlx::query!(
-            "SELECT projected_update_id, projection_version, schema_version, snippet FROM memo_document WHERE page_id = ? FOR UPDATE",
+            r#"SELECT projected_update_id, projection_version, schema_version, snippet, digest AS "digest: Json<TextDigest>"
+               FROM memo_document WHERE page_id = ? FOR UPDATE"#,
             projection.page_id
         )
         .fetch_one(&mut *transaction)
@@ -243,14 +244,17 @@ impl Memo {
         let user_id = space.user_id.clone();
         let has_other_tags = tag::write_tags(&mut transaction, &user_id, &projection.page_id, &projection.outline.tags).await?;
         self.write_named(&mut transaction, &mut space, projection).await?;
-        let is_shown_differently = has_other_tags || current.snippet != projection.snippet;
+        let digest = projection.outline.digest();
+        let is_shown_differently =
+            has_other_tags || current.snippet != projection.snippet || current.digest.map(|Json(digest)| digest) != digest;
         let reminders = &projection.outline.reminders;
         let has_other_reminders = schedule::write(&mut transaction, &mut space, &projection.page_id, Part::Body, reminders).await?;
         sqlx::query!(
-            "UPDATE memo_document SET projected_update_id = ?, projection_version = ?, snippet = ? WHERE page_id = ?",
+            "UPDATE memo_document SET projected_update_id = ?, projection_version = ?, snippet = ?, digest = ? WHERE page_id = ?",
             projection.update_id,
             VERSION,
             projection.snippet,
+            digest.map(Json),
             projection.page_id
         )
         .execute(&mut *transaction)

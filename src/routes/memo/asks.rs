@@ -204,6 +204,7 @@ mod tests {
         let messages = read(&server, &path).await;
         assert_eq!(messages.as_array().unwrap().len(), 4);
         assert_eq!(messages[0]["content"], "배포는 언제 하지?");
+        assert_eq!((messages[0].get("usedVectors"), &messages[1]["usedVectors"]), (None, &json!(false)));
         let list = read(&server, "/asks").await;
         assert_eq!(list["items"][0]["title"], "배포는 언제 하지?");
 

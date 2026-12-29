@@ -140,6 +140,8 @@ mod tests {
         );
         post(&server, &format!("/pages/{trip}/blocks"), json!({ "markdown": markdown })).await;
         wait_for_ids(&server, &format!("pageId={trip}&kind=image"), &[picture_id]).await;
+        let digest = json!({ "taskCount": 0, "doneCount": 0, "fileCount": 3, "imageId": picture_id });
+        assert_eq!(read(&server, &format!("/pages/{trip}")).await["digest"], digest);
         // Another device was offline when it has put this into the text.
         let late = post(&server, "/files/prepare", late).await["file"].clone();
         assert_eq!(late["pageIds"], json!([trip]));

@@ -239,6 +239,10 @@ pub mod tests {
         sleep(Duration::from_millis(200)).await;
         let done = status(&server, &webhook).await;
         assert_eq!((&done["status"], &done["nextAt"]), (&json!("delivered"), &Value::Null));
+        for (wanted, count) in [("delivered", 1), ("failed", 0)] {
+            let found = read(&server, &format!("/webhooks/{webhook}/deliveries?status={wanted}")).await;
+            assert_eq!(found["items"].as_array().unwrap().len(), count, "{wanted}");
+        }
         assert_eq!(read(&server, "/webhooks").await[0]["failingSince"], Value::Null);
 
         // Whoever says that the address is gone hears nothing anymore.

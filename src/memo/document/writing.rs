@@ -531,7 +531,7 @@ impl Memo {
         space.save(&mut transaction).await?;
         transaction.commit().await?;
         for (update, revision) in updates.iter().zip(revisions) {
-            self.live.written(update.page_id, revision, &update.content);
+            self.live.written(update.page_id, (revision, SCHEMA_VERSION), &update.content);
         }
         self.tell(&space);
         Ok(Ok(written))

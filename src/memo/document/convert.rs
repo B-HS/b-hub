@@ -7,7 +7,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::{
-    MAX_DOCUMENT_BYTES,
+    MAX_DOCUMENT_BYTES, SCHEMA_VERSION,
     block::{Outline, Titles},
     content::{Document, check_update},
     copy::compose,
@@ -200,7 +200,7 @@ impl Memo {
         .await?;
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.written(update.page_id, revision, &update.content);
+        self.live.written(update.page_id, (revision, SCHEMA_VERSION), &update.content);
         self.tell(&space);
         Ok(Ok(converted))
     }

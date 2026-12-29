@@ -3,7 +3,14 @@ use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
 
-use super::{document::Encryption, filter::Filter, notification::Notify, position::is_position, search::Sort, source::ValueChanges};
+use super::{
+    document::{Encryption, TextDigest},
+    filter::Filter,
+    notification::Notify,
+    position::is_position,
+    search::Sort,
+    source::ValueChanges,
+};
 use crate::{
     error::{AppError, Result},
     extract::{Patch, Reason},
@@ -189,6 +196,8 @@ pub struct Page {
     pub document_revision: Option<u32>,
     /// The beginning of the text, for lists.
     pub snippet: Option<String>,
+    /// How many tasks and files the text has, if it has any, and its first picture.
+    pub digest: Option<Json<TextDigest>>,
     /// The number of the last change. Clients that have a newer one ignore an answer that was late.
     pub seq: u64,
     pub created_at: Timestamp,
@@ -219,7 +228,8 @@ macro_rules! select_pages {
                       page.is_read_only AS "is_read_only!: bool",
                       page.encryption AS "encryption: sqlx::types::Json<crate::memo::document::Encryption>",
                       page.archived_at, page.trashed_at, page.trashed_at + INTERVAL 30 DAY AS "expires_at: crate::time::Timestamp", page.trash_root_id, page.revision AS "revision!",
-                      memo_document.revision AS "document_revision?", memo_document.snippet AS "snippet?", memo_change.seq AS "seq!",
+                      memo_document.revision AS "document_revision?", memo_document.snippet AS "snippet?",
+                      memo_document.digest AS "digest: sqlx::types::Json<crate::memo::document::TextDigest>", memo_change.seq AS "seq!",
                       page.created_at AS "created_at!", page.updated_at AS "updated_at!"
                FROM memo_page AS page
                JOIN memo_change ON memo_change.space_id = page.space_id AND memo_change.entity = 'page' AND memo_change.entity_id = page.id

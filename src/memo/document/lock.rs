@@ -227,7 +227,7 @@ impl Replacement {
         let projection_version = if matches!(self.change, Change::Unlock) { 0 } else { LOCKED };
         sqlx::query!(
             "INSERT INTO memo_document (page_id, state, schema_version, size, projection_version) VALUES (?, ?, ?, ?, ?) AS new
-             ON DUPLICATE KEY UPDATE state = new.state, schema_version = new.schema_version, size = new.size, snippet = '',
+             ON DUPLICATE KEY UPDATE state = new.state, schema_version = new.schema_version, size = new.size, snippet = '', digest = NULL,
                                      projection_version = new.projection_version, revision = memo_document.revision + 1",
             page_id,
             self.state,

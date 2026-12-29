@@ -117,6 +117,7 @@ CREATE TABLE `memo_document` (
 	`snippet` varchar(300) NOT NULL DEFAULT '',
 	`projected_update_id` bigint unsigned NOT NULL DEFAULT 0,
 	`projection_version` smallint unsigned NOT NULL DEFAULT 0,
+	`digest` json DEFAULT NULL,
 	PRIMARY KEY (`page_id`),
 	CONSTRAINT `memo_document_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
 );
@@ -173,6 +174,7 @@ CREATE TABLE `memo_link` (
 - `size` 는 상태와 아직 합치지 않은 조각을 더한 바이트다. 상태를 읽지 않고 한도를 견준다.
 - `projected_update_id` 는 읽기용 블록이 어느 조각까지 담았는지다. 서버가 도중에 끝나도 이 값으로 이어 만든다. `projection_version` 은 읽는 방법의 버전이다. 새 표를 채우게 되면 올리고, 낮은 문서를 다시 읽는다.
 - `snippet` 은 목록에 보일 글의 앞부분이다. 목록을 그릴 때 본문을 읽지 않게 한다.
+- `digest` 는 할 일과 첨부의 수, 첫 그림이다. 글을 읽기용으로 풀 때 함께 세어 두므로 목록이 블록이나 첨부의 표를 읽지 않는다.
 - `memo_document_update` 의 유일 제약이 두 번 보낸 조각을 막는다.
 - `memo_block`, `memo_link` 는 원본에서 다시 만들 수 있다. 백업에서 빼도 된다.
 - 블록의 id 는 문서에서 온 글자라 바이트로 견준다. 대소문자만 다른 두 id 가 한 행이 되지 않는다.
@@ -868,6 +870,7 @@ CREATE TABLE `memo_ask_message` (
 	`model_id` varchar(100) DEFAULT NULL,
 	`input_tokens` int unsigned DEFAULT NULL,
 	`output_tokens` int unsigned DEFAULT NULL,
+	`used_vectors` boolean DEFAULT NULL,
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
 	UNIQUE KEY `memo_ask_message_position_unique` (`ask_id`,`position`),

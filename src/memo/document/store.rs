@@ -356,7 +356,7 @@ impl Memo {
             Ok(receipt) => {
                 space.save(&mut transaction).await?;
                 transaction.commit().await?;
-                self.live.written(page_id, receipt.revision, &checked.content);
+                self.live.written(page_id, (receipt.revision, new.schema_version), &checked.content);
                 self.tell(&space);
                 Ok(Ok(receipt))
             }
