@@ -137,8 +137,12 @@ impl Operation {
     fn names(&self) -> Vec<Uuid> {
         match self {
             Self::Create { page } => page.parent_id.value().copied().into_iter().chain(page.source_id).collect(),
+            Self::Move { page_id, destination } => [*page_id]
+                .into_iter()
+                .chain(destination.parent_id())
+                .chain(destination.source_id())
+                .collect(),
             Self::Update { page_id, .. }
-            | Self::Move { page_id, .. }
             | Self::SetValues { page_id, .. }
             | Self::ChangeRelation { page_id, .. }
             | Self::Favorite { page_id, .. }

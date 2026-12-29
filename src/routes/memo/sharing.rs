@@ -189,7 +189,11 @@ mod tests {
         let accepted = guest(&server, Method::POST, "/invites/accept", json!({ "id": invite["id"] })).await;
         assert_eq!(accepted, (200, json!({ "pageId": folder, "role": "viewer" })));
         let shared = see(&server, "/pages?view=shared").await;
-        assert_eq!(titles(&shared["items"]), ["여행"]);
+        assert_eq!(
+            titles(&shared["items"]),
+            ["여행", "관리자 폴더"],
+            "what they share themselves is here too"
+        );
         assert_eq!(shared["items"][0]["parentId"], Value::Null, "what is above stays unknown");
         assert_eq!(shared["shares"][&folder]["role"], "viewer");
         assert_eq!(shared["shares"][&folder]["owner"]["name"], "일반 사용자");
@@ -418,7 +422,7 @@ mod tests {
 
         let link = post(&server, &invites, json!({ "role": "commenter" })).await;
         for actor in [Actor::Admin, Actor::Editor, Actor::User] {
-            assert_eq!(accept(actor, json!({ "token": link["token"] })).await.0, 200);
+            assert_eq!(accept(actor, json!({ "token": link["token"] })).await, (200, Value::Null));
         }
         let access = read(&server, &format!("/pages/{trip}/access")).await;
         assert_eq!(access["members"].as_array().unwrap().len(), 2, "the owner is none of them");
