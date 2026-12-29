@@ -1,16 +1,21 @@
 //! Publishing pages, and what visitors get of them. Visitors need no account.
 
 use axum::{
+    Router,
     extract::{Path, State},
     http::{
         HeaderMap, StatusCode,
         header::{CACHE_CONTROL, LOCATION},
     },
+    middleware::from_fn_with_state,
     response::{IntoResponse, Response},
+    routing::{get, post},
 };
 use uuid::Uuid;
 
+use super::limit_visitors;
 use crate::{
+    AppState,
     error::{AppError, Result},
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
     fingerprint::{etag, fingerprint, is_unchanged},
@@ -25,6 +30,17 @@ use crate::{
 const ASK_AGAIN: &str = "private, no-cache";
 /// What search engines must not show.
 const HIDDEN: (&str, &str) = ("x-robots-tag", "noindex");
+
+/// Pages that are published. Nobody has to sign in for them.
+pub fn router(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .route("/public", get(sites))
+        .route("/public/{slug}", get(show_site))
+        .route("/public/{slug}/pages/{id}", get(show_page))
+        .route("/public/{slug}/files/{fileId}", get(show_file))
+        .route("/public/{slug}/query/{viewId}", post(find_rows))
+        .route_layer(from_fn_with_state(state.clone(), limit_visitors))
+}
 
 pub async fn list(CurrentUser(user): CurrentUser, State(memo): State<Memo>) -> Result<Success<Vec<PublishedPage>>> {
     memo.publications(&user.id).await.map(Success)
@@ -48,20 +64,15 @@ pub async fn unpublish(CurrentUser(user): CurrentUser, State(memo): State<Memo>,
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn sites(State(memo): State<Memo>) -> Result<Success<Vec<ListedSite>>> {
+async fn sites(State(memo): State<Memo>) -> Result<Success<Vec<ListedSite>>> {
     memo.listed_sites().await.map(Success)
 }
 
-pub async fn show_site(
-    user: Option<CurrentUser>,
-    State(memo): State<Memo>,
-    Path(slug): Path<String>,
-    headers: HeaderMap,
-) -> Result<Response> {
+async fn show_site(user: Option<CurrentUser>, State(memo): State<Memo>, Path(slug): Path<String>, headers: HeaderMap) -> Result<Response> {
     show(&memo, &slug, None, user.is_some(), &headers).await
 }
 
-pub async fn show_page(
+async fn show_page(
     user: Option<CurrentUser>,
     State(memo): State<Memo>,
     Path((slug, page_id)): Path<(String, String)>,
@@ -89,7 +100,7 @@ async fn show(memo: &Memo, slug: &str, page_id: Option<Uuid>, is_signed_in: bool
 }
 
 /// Finds rows as a view of a published database has them.
-pub async fn find_rows(
+async fn find_rows(
     user: Option<CurrentUser>,
     State(memo): State<Memo>,
     Path((slug, view_id)): Path<(String, String)>,
@@ -101,11 +112,7 @@ pub async fn find_rows(
 }
 
 /// Leads to the content of a file. The address there works for a few minutes, so pages have this one instead.
-pub async fn show_file(
-    user: Option<CurrentUser>,
-    State(memo): State<Memo>,
-    Path((slug, file_id)): Path<(String, String)>,
-) -> Result<Response> {
+async fn show_file(user: Option<CurrentUser>, State(memo): State<Memo>, Path((slug, file_id)): Path<(String, String)>) -> Result<Response> {
     let file_id = file_id.parse().map_err(|_| AppError::MemoFileNotFound)?;
     let address = memo.public_file(&slug, file_id, user.is_some()).await?;
     let headers = [(LOCATION, address), (CACHE_CONTROL, "private, max-age=60".to_owned())];

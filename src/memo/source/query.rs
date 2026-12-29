@@ -1064,6 +1064,7 @@ async fn facts(connection: &mut MySqlConnection, source: &Source, property_ids: 
             from: Moment::Time(time),
             to: None,
             time_zone: None,
+            reminder: None,
         })
     };
     for page in pages.fetch_all(connection).await? {

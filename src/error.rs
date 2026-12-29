@@ -396,6 +396,12 @@ pub enum AppError {
     #[error("그 사이에 바뀌었습니다")]
     #[strum(props(status = 409))]
     MemoConflict,
+    #[error("예약을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoScheduleNotFound,
+    #[error("기기를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoDeviceNotFound,
     #[error("이미 쓰고 있는 id입니다")]
     #[strum(props(status = 409))]
     MemoIdTaken,
@@ -658,6 +664,11 @@ struct ErrorDetail {
 }
 
 impl AppError {
+    /// Whether trying again would end the same way.
+    pub fn is_lasting(&self) -> bool {
+        !matches!(self, Self::InternalError(_))
+    }
+
     /// Refuses input. The reason only goes to the log.
     pub fn invalid(reason: impl Into<String>) -> Self {
         Self::ValidationError(Invalid {

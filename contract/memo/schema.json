@@ -185,7 +185,7 @@
     },
     "dateMention": {
       "group": "inline",
-      "attributes": ["from", "to", "timeZone"],
+      "attributes": ["from", "to", "timeZone", "reminder", "reminderId"],
       "inline": true
     },
     "tag": {

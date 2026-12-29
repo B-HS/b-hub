@@ -1,0 +1,20 @@
+CREATE TABLE `memo_notification` (
+	`id` bigint unsigned NOT NULL AUTO_INCREMENT,
+	`user_id` varchar(36) NOT NULL,
+	`kind` enum('reminder','mention','comment','reply','reaction','invite','access_request','suggestion','assigned','automation','webhook','transfer') NOT NULL,
+	`page_id` varchar(36) DEFAULT NULL,
+	`schedule_id` varchar(36) DEFAULT NULL,
+	`actor_id` varchar(36) DEFAULT NULL,
+	`data` json DEFAULT NULL,
+	`read_at` timestamp(3) NULL DEFAULT NULL,
+	`archived_at` timestamp(3) NULL DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_notification_user_idx` (`user_id`,`archived_at`,`id`),
+	KEY `memo_notification_page_idx` (`page_id`),
+	KEY `memo_notification_schedule_idx` (`schedule_id`),
+	CONSTRAINT `memo_notification_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_notification_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_notification_schedule_fk` FOREIGN KEY (`schedule_id`) REFERENCES `memo_schedule` (`id`) ON DELETE SET NULL,
+	CONSTRAINT `memo_notification_actor_fk` FOREIGN KEY (`actor_id`) REFERENCES `user` (`id`) ON DELETE SET NULL
+);

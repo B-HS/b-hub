@@ -5,6 +5,7 @@ mod files;
 mod history;
 mod index;
 mod live;
+mod notifications;
 mod pages;
 mod publications;
 mod relations;
@@ -123,23 +124,13 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .merge(databases::router(state))
         .merge(relations::router(state))
         .merge(tasks::router(state))
+        .merge(notifications::router(state))
         .merge(views::router(state))
-        .merge(for_visitors(state))
+        .merge(publications::router(state))
         .merge(asking)
         .merge(writing)
         .merge(changing)
         .layer(from_fn(with_program))
-}
-
-/// Pages that are published. Nobody has to sign in for them.
-fn for_visitors(state: &AppState) -> Router<AppState> {
-    Router::new()
-        .route("/public", get(publications::sites))
-        .route("/public/{slug}", get(publications::show_site))
-        .route("/public/{slug}/pages/{id}", get(publications::show_page))
-        .route("/public/{slug}/files/{fileId}", get(publications::show_file))
-        .route("/public/{slug}/query/{viewId}", post(publications::find_rows))
-        .route_layer(from_fn_with_state(state.clone(), limit_visitors))
 }
 
 /// Notes the name of the token, for the history of what a program changes.

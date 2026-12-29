@@ -572,6 +572,7 @@ impl<'a, R: Rows> Run<'a, R> {
                     from,
                     to: None,
                     time_zone: None,
+                    reminder: None,
                 })
             })
         };
@@ -600,6 +601,7 @@ impl<'a, R: Rows> Run<'a, R> {
                         from,
                         to: date.to.and_then(shift),
                         time_zone: date.time_zone.clone(),
+                        reminder: None,
                     }),
                     _ => Fact::Nothing,
                 }
@@ -653,6 +655,7 @@ impl<'a, R: Rows> Run<'a, R> {
                 from,
                 to: Some(to),
                 time_zone: None,
+                reminder: None,
             }),
             _ => Fact::Nothing,
         }

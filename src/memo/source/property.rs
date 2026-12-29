@@ -663,7 +663,7 @@ impl Editor<'_> {
             "INSERT INTO memo_value (page_id, property_id, position, text, number, date_from, date_to, has_time, time_zone, option_id,
                                      target_page_id, target_user_id, file_id, content)
              SELECT value.page_id, ?, value.position, value.text, value.number, value.date_from, value.date_to, value.has_time,
-                    value.time_zone, copy.id, value.target_page_id, value.target_user_id, value.file_id, value.content
+                    value.time_zone, copy.id, value.target_page_id, value.target_user_id, value.file_id, NULL
              FROM memo_value AS value
              LEFT JOIN memo_option AS original ON original.id = value.option_id
              LEFT JOIN memo_option AS copy ON copy.property_id = ? AND copy.name = original.name

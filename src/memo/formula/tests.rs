@@ -36,6 +36,7 @@ impl Rows for Shelf {
                 from: Moment::try_from("2027-01-31".to_owned()).unwrap(),
                 to: None,
                 time_zone: None,
+                reminder: None,
             }),
             ("one", PRICE) => Fact::Number(12000.0),
             ("two", PRICE) => Fact::Number(9000.0),

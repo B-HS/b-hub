@@ -290,7 +290,7 @@ impl NewPage {
         self.id
     }
 
-    fn plain(id: Uuid, title: String) -> Self {
+    pub(super) fn plain(id: Uuid, title: String) -> Self {
         Self {
             id,
             kind: PageKind::Page,

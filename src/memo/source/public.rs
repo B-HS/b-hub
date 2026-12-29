@@ -240,6 +240,12 @@ async fn public_rows(
         .add_to(connection, source, &mut values, &page_ids, |id| visible.contains(&id))
         .await?;
     name_people(connection, values.values_mut()).await?;
+    for value in values.values_mut().flat_map(|values| values.values_mut()) {
+        // When the user wants to hear of something is nobody else's business.
+        if let Value::Date(date) = value {
+            date.reminder = None;
+        }
+    }
     let has = |kind: PropertyType| {
         source
             .living()

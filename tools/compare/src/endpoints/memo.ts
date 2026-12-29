@@ -13,8 +13,11 @@ const ADMIN_DATABASE = '6f1d2c3b-0000-4000-8000-000000000013'
 const ADMIN_SOURCE = '6f1d2c3b-0000-4000-8000-000000000014'
 const ADMIN_ROW = '6f1d2c3b-0000-4000-8000-000000000015'
 const ADMIN_PROPERTY = '6f1d2c3b-0000-4000-8000-000000000017'
+const ADMIN_RELATION = '6f1d2c3b-0000-4000-8000-000000000025'
 const ADMIN_OPTION = '6f1d2c3b-0000-4000-8000-000000000018'
 const ADMIN_VIEW = '6f1d2c3b-0000-4000-8000-000000000021'
+const ADMIN_SCHEDULE = '6f1d2c3b-0000-4000-8000-000000000023'
+const ADMIN_DEVICE = '6f1d2c3b-0000-4000-8000-000000000024'
 const FOREIGN_ASK = `${MEMO}/asks/6f1d2c3b-0000-4000-8000-000000000011`
 const FOREIGN_FILE = `${MEMO}/files/6f1d2c3b-0000-4000-8000-000000000004`
 const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
@@ -133,7 +136,7 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         method: 'POST',
         path: `${MEMO}/pages/:id/blocks/:blockId/convert`,
         access: 'login',
-        foreign: { path: `${FOREIGN_PAGE}/blocks/block-1/convert`, json: { kind: 'database' } },
+        foreign: { path: `${FOREIGN_PAGE}/blocks/block-1/convert`, json: { kind: 'database' }, ownerIsRefused: '시험 자료의 메모에 표가 없다' },
     },
     { method: 'POST', path: `${MEMO}/public/:slug/duplicate`, access: 'login', foreign: 'none' },
     { method: 'GET', path: `${MEMO}/publications`, access: 'login', foreign: { path: `${MEMO}/publications`, status: 200 } },
@@ -232,13 +235,35 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'PATCH', path: `${MEMO}/options/:id`, access: 'login', foreign: { path: `${MEMO}/options/${ADMIN_OPTION}`, json: { name: '선택지' } } },
     { method: 'DELETE', path: `${MEMO}/options/:id`, access: 'login', foreign: { path: `${MEMO}/options/${ADMIN_OPTION}` } },
     { method: 'PATCH', path: `${MEMO}/pages/:id/values`, access: 'login', foreign: { path: `${MEMO}/pages/${ADMIN_ROW}/values`, json: { values: { [ADMIN_PROPERTY]: null } } } },
-    { method: 'GET', path: `${MEMO}/pages/:id/values/:propertyId`, access: 'login', foreign: { path: `${MEMO}/pages/${ADMIN_ROW}/values/${ADMIN_PROPERTY}` } },
-    { method: 'PATCH', path: `${MEMO}/pages/:id/values/:propertyId`, access: 'login', foreign: { path: `${MEMO}/pages/${ADMIN_ROW}/values/${ADMIN_PROPERTY}`, json: { add: [ADMIN_ROW] } } },
+    { method: 'GET', path: `${MEMO}/pages/:id/values/:propertyId`, access: 'login', foreign: { path: `${MEMO}/pages/${ADMIN_ROW}/values/${ADMIN_RELATION}` } },
+    { method: 'PATCH', path: `${MEMO}/pages/:id/values/:propertyId`, access: 'login', foreign: { path: `${MEMO}/pages/${ADMIN_ROW}/values/${ADMIN_RELATION}`, json: { add: [ADMIN_ROW] } } },
     { method: 'POST', path: `${MEMO}/formulas/check`, access: 'login', foreign: { path: `${MEMO}/formulas/check`, json: { sourceId: ADMIN_SOURCE, expression: '1 + 1' } } },
     { method: 'GET', path: `${MEMO}/sources/:id/templates`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/templates` } },
     { method: 'GET', path: `${MEMO}/sources/:id/csv`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/csv` } },
     { method: 'POST', path: `${MEMO}/sources/:id/csv`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/csv`, json: { csv: 'a\n1' } } },
-    { method: 'GET', path: `${MEMO}/my-tasks`, access: 'login' },
+    { method: 'GET', path: `${MEMO}/my-tasks`, access: 'login', foreign: { path: `${MEMO}/my-tasks`, status: 200 } },
+    { method: 'GET', path: `${MEMO}/schedules`, access: 'login', foreign: { path: `${MEMO}/schedules`, status: 200 } },
+    { method: 'POST', path: `${MEMO}/schedules/:id/complete`, access: 'login', foreign: { path: `${MEMO}/schedules/${ADMIN_SCHEDULE}/complete` } },
+    {
+        method: 'POST',
+        path: `${MEMO}/schedules/:id/snooze`,
+        access: 'login',
+        foreign: { path: `${MEMO}/schedules/${ADMIN_SCHEDULE}/snooze`, json: { until: new Date(Date.now() + 3_600_000).toISOString() } },
+    },
+    {
+        method: 'PUT',
+        path: `${MEMO}/pages/:id/recurrence`,
+        access: 'login',
+        foreign: { path: `${MEMO}/pages/${ADMIN_ROW}/recurrence`, json: { startsAt: '2030-01-01T00:00:00.000Z', repeat: { freq: 'DAILY' } } },
+    },
+    { method: 'DELETE', path: `${MEMO}/pages/:id/recurrence`, access: 'login', foreign: { path: `${MEMO}/pages/${ADMIN_ROW}/recurrence` } },
+    { method: 'GET', path: `${MEMO}/notifications`, access: 'login', foreign: { path: `${MEMO}/notifications`, status: 200 } },
+    { method: 'POST', path: `${MEMO}/notifications/read`, access: 'login', foreign: { path: `${MEMO}/notifications/read`, json: { ids: [1] }, status: 200 } },
+    { method: 'POST', path: `${MEMO}/notifications/archive`, access: 'login', foreign: { path: `${MEMO}/notifications/archive`, json: { ids: [1] }, status: 200 } },
+    { method: 'GET', path: `${MEMO}/devices`, access: 'login', foreign: { path: `${MEMO}/devices`, status: 200 } },
+    { method: 'PUT', path: `${MEMO}/devices/:id`, access: 'login', foreign: { path: `${MEMO}/devices/${ADMIN_DEVICE}`, json: { platform: 'web' }, status: 409 } },
+    { method: 'DELETE', path: `${MEMO}/devices/:id`, access: 'login', foreign: { path: `${MEMO}/devices/${ADMIN_DEVICE}` } },
+    { method: 'POST', path: `${MEMO}/devices/:id/test`, access: 'login', foreign: { path: `${MEMO}/devices/${ADMIN_DEVICE}/test` } },
     { method: 'POST', path: `${MEMO}/sources/:id/query`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/query`, json: {} } },
     { method: 'POST', path: `${MEMO}/views`, access: 'login', foreign: { path: `${MEMO}/views`, json: { pageId: ADMIN_DATABASE, sourceId: ADMIN_SOURCE, type: 'table' } } },
     { method: 'PATCH', path: `${MEMO}/views/:id`, access: 'login', foreign: { path: `${MEMO}/views/${ADMIN_VIEW}`, json: { name: '보기' } } },

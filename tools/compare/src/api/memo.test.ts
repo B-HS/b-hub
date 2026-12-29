@@ -3,7 +3,7 @@ import { createClient } from './calendar'
 import { useHub } from './server'
 
 type Page = { id: string; title: string; parentId: string | null; position: string; revision: number; seq: number; trashedAt: string | null }
-type Overview = { seq: number; folders: Page[]; recentPages: Page[]; counts: { pages: number; trash: number } }
+type Overview = { seq: number; folders: Page[]; recentPages: Page[]; counts: { pages: number; trash: number; expired: number } }
 type Changes = { pages: Page[]; deleted: { entity: string; id: string }[]; nextCursor: string; hasMore: boolean }
 type Outcomes = { seq: number; results: { id: string; status: string; error?: { code: string } }[] }
 

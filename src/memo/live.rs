@@ -73,6 +73,11 @@ pub enum LiveEvent {
         update: String,
     },
     Presence(Presence),
+    /// Something that the user has to know of has come, or somebody has looked at it on another device.
+    Notified {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notification_id: Option<u64>,
+    },
     /// The hub ends the connection.
     Bye {},
 }
@@ -103,13 +108,14 @@ impl LiveEvent {
             Self::Changed { .. } => "changed",
             Self::Document { .. } => "document",
             Self::Presence(_) => "presence",
+            Self::Notified { .. } => "notification",
             Self::Bye {} => "bye",
         }
     }
 
     fn is_for(&self, listener: &Listener) -> bool {
         match self {
-            Self::Changed { .. } | Self::Bye {} => true,
+            Self::Changed { .. } | Self::Notified { .. } | Self::Bye {} => true,
             Self::Document { page_id, .. } => listener.pages.contains(page_id),
             Self::Presence(presence) => listener.pages.contains(&presence.page_id) && listener.client_id != Some(presence.client_id),
         }
@@ -171,6 +177,10 @@ impl Live {
         if let Some(courier) = &self.courier {
             courier.call(user_id);
         }
+    }
+
+    pub fn notified(&self, user_id: &str, notification_id: Option<u64>) {
+        self.send(user_id, &LiveEvent::Notified { notification_id });
     }
 
     pub fn written(&self, user_id: &str, page_id: Uuid, revision: u32, update: &[u8]) {

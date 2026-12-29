@@ -142,6 +142,7 @@ impl SourceSettings {
                 from,
                 to: None,
                 time_zone: matches!(from, Moment::Time(_)).then(|| calendar.zone.name().to_owned()),
+                reminder: None,
             })
         };
         let fill = |filling: &Filling| match filling {

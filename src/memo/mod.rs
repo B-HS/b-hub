@@ -3,6 +3,7 @@ mod ask;
 mod backlink;
 mod chunk;
 mod courier;
+mod device;
 mod document;
 mod file;
 mod filter;
@@ -13,12 +14,14 @@ mod link;
 mod list;
 mod live;
 mod mutation;
+mod notification;
 mod page;
 mod passage;
 mod position;
 mod publication;
 mod purge;
 mod quick_note;
+mod schedule;
 mod search;
 mod settings;
 mod source;
@@ -31,13 +34,22 @@ mod webhook;
 use std::{ops::Deref, sync::Arc};
 
 use sqlx::MySqlPool;
+use tokio::sync::Notify;
 
-use crate::{background::Background, cipher::Cipher, drive::Drive, outbound::Outbound};
+use crate::{
+    background::Background,
+    cipher::Cipher,
+    drive::Drive,
+    error::{AppError, Result},
+    outbound::Outbound,
+    web_push,
+};
 
 pub use activity::as_program;
 pub use ask::{Ask, AskChanges, AskEvent, AskList, AskMessage, AskQuery, NewAnswer, NewAsk, NewQuestion, Prompt, PromptRequest};
 pub use backlink::Backlink;
 use courier::Courier;
+pub use device::{DeviceList, DeviceState, Trial};
 use document::Projector;
 pub use document::{
     Block, BlockChanges, BlockConversion, BlockMove, ConvertedBlock, NewBlocks, NewText, NewUpdate, NewWrittenPage, Receipt,
@@ -56,11 +68,13 @@ use live::Live;
 pub use live::LiveEvent;
 pub use live::{Heard, Presence};
 pub use mutation::{Mutation, Operation, Outcomes};
+pub use notification::{NotificationList, NotificationQuery, NotificationSelection};
 pub use page::{Page, PageChanges};
 pub use passage::{PassageQuery, Passages};
 pub use publication::{ListedSite, NewPublication, Publication, PublishedPage, SlugCheck, SlugQuery};
 pub use purge::Purged;
 pub use quick_note::{FolderConversion, NewQuickNote, QuickNote, Visit};
+pub use schedule::{Schedule, TemplateRecurrence};
 pub use search::{Findings, Offset, Search, TextSearch};
 pub use settings::{Settings, SettingsChanges};
 pub use source::{
@@ -73,6 +87,8 @@ pub use tag::{DeletedTags, Tag, TagChanges, TagDeletion};
 pub use tree::Destination;
 pub use webhook::{Delivery, DeliveryList, DeliveryQuery, NewWebhook, Webhook, WebhookChanges, WebhookWithSecret};
 
+/// Whom push services can ask.
+const CONTACT: &str = "https://gumyo.net";
 /// How many pages the tree may have below each other.
 const MAX_DEPTH: usize = 50;
 /// How many pages a user may have, including those in the trash.
@@ -93,6 +109,10 @@ pub struct Parts {
     background: Background,
     drive: Drive,
     outbound: Outbound,
+    /// Wakes whoever looks after the time, because something may come earlier now.
+    bell: Notify,
+    /// Missing when no secret is configured. Then nobody hears of anything while everything is closed.
+    push_sender: Option<web_push::Sender>,
 }
 
 impl Memo {
@@ -107,7 +127,15 @@ impl Memo {
             background,
             drive,
             outbound,
+            bell: Notify::new(),
+            push_sender: secret.map(|secret| web_push::Sender::new(secret, CONTACT)),
         }))
+    }
+}
+
+impl Memo {
+    fn push_sender(&self) -> Result<&web_push::Sender> {
+        self.push_sender.as_ref().ok_or(AppError::ServiceNotConfigured)
     }
 }
 
