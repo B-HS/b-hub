@@ -1,13 +1,16 @@
+mod activity;
 mod backlink;
 mod document;
 mod file;
 mod filter;
+mod history;
 mod link;
 mod list;
 mod live;
 mod mutation;
 mod page;
 mod position;
+mod purge;
 mod quick_note;
 mod search;
 mod settings;
@@ -22,12 +25,14 @@ use sqlx::MySqlPool;
 
 use crate::{background::Background, drive::Drive, outbound::Outbound};
 
+pub use activity::as_program;
 pub use backlink::Backlink;
 use document::Projector;
 pub use document::{
     Block, BlockChanges, BlockMove, NewBlocks, NewText, NewUpdate, NewWrittenPage, Receipt, StoredDocument, TextChanges, Written,
 };
 pub use file::{File, FileChanges, FileDetail, FileList, FileQuery, NewFile, PreparedFile};
+pub use history::{History, HistoryQuery, Restoration, Version, VersionDetail, VersionName};
 pub use link::LinkPreview;
 pub use list::{Overview, PageDetail, PageList, PageQuery};
 use live::Live;
@@ -36,6 +41,7 @@ pub use live::LiveEvent;
 pub use live::{Heard, Presence};
 pub use mutation::{Mutation, Operation, Outcomes};
 pub use page::{Page, PageChanges};
+pub use purge::Purged;
 pub use quick_note::{NewQuickNote, QuickNote, SmartConversion, Visit};
 pub use search::{Findings, Search, TextSearch};
 pub use settings::{Settings, SettingsChanges};

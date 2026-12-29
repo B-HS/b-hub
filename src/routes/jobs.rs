@@ -9,7 +9,7 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{blog, drive, iidx, lazy, logs, luck, metrics, rbms, trip};
+use super::{blog, drive, iidx, lazy, logs, luck, memo, metrics, rbms, trip};
 use crate::{
     AppState,
     access::{action, resource},
@@ -28,7 +28,7 @@ use crate::{
 const JOB_OVERDUE: &str = "JOB_OVERDUE";
 
 /// Every job. An application adds its own to the list in its module.
-const JOBS: [&[Job]; 10] = [
+const JOBS: [&[Job]; 11] = [
     &drive::JOBS,
     &metrics::JOBS,
     &logs::JOBS,
@@ -38,6 +38,7 @@ const JOBS: [&[Job]; 10] = [
     &lazy::JOBS,
     &iidx::JOBS,
     &trip::JOBS,
+    &memo::JOBS,
     &rbms::JOBS,
 ];
 
@@ -357,7 +358,9 @@ mod tests {
             "drive/clean-uploads",
             "api/archive-metrics",
             "api/purge-logs",
-            "auth/purge-expired"
+            "auth/purge-expired",
+            "memo/settle",
+            "memo/purge"
         ]);
         assert_eq!(answer.body["data"]["result"], json!({ "runsDeleted": 0, "overdue": overdue }));
 
@@ -427,6 +430,7 @@ mod tests {
             (Domain::Lazy, &lazy::JOBS[..]),
             (Domain::Iidx, &iidx::JOBS[..]),
             (Domain::Trip, &trip::JOBS[..]),
+            (Domain::Memo, &memo::JOBS[..]),
             (Domain::Rbms, &rbms::JOBS[..]),
         ] {
             assert!(jobs.iter().all(|job| job.domain == app), "{app:?}");

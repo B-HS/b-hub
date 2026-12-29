@@ -23,6 +23,8 @@ pub struct Requester {
     pub user: User,
     /// What the token permits. Users who are signed in may do everything that their roles permit.
     granted: Option<Arc<[Permission]>>,
+    /// What the user has called the token.
+    program: Option<Arc<str>>,
 }
 
 /// The user of the [`Requester`], for what everybody may do with their own things.
@@ -44,6 +46,7 @@ impl From<Program> for Requester {
         Self {
             user: program.user,
             granted: Some(program.permissions.into()),
+            program: program.name.map(Into::into),
         }
     }
 }
@@ -66,6 +69,11 @@ impl Requester {
     /// Whether this is a program with a token.
     pub fn is_program(&self) -> bool {
         self.granted.is_some()
+    }
+
+    /// The name of the token, if this is a program. It is empty when the user has not given it one.
+    pub fn program(&self) -> Option<&str> {
+        self.granted.as_ref().map(|_| self.program.as_deref().unwrap_or_default())
     }
 
     /// Refuses a program whose token lacks a permission, or whose user has lost the role for it.
@@ -94,7 +102,11 @@ impl OptionalFromRequestParts<AppState> for Requester {
         if parts.extensions.get::<WithoutRole>().is_some() {
             user.role = None;
         }
-        Ok(Some(Self { user, granted: None }))
+        Ok(Some(Self {
+            user,
+            granted: None,
+            program: None,
+        }))
     }
 }
 

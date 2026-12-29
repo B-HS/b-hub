@@ -23,6 +23,7 @@ use crate::{
     heavy::{self, Lane},
     memo::{
         Memo,
+        activity::{self, ActivityKind},
         mutation::split,
         page::{Page, PageKind},
         space::Space,
@@ -131,6 +132,25 @@ impl Stored {
         }
     }
 
+    /// The document of a version, which is always in one piece.
+    pub fn from_state(state: Vec<u8>) -> Self {
+        Self {
+            size: u32::try_from(state.len()).unwrap_or(u32::MAX),
+            state,
+            ..Self::empty()
+        }
+    }
+
+    /// The document in one piece, and the files that it shows.
+    pub async fn whole(self) -> Result<(Vec<u8>, HashSet<Uuid>)> {
+        let whole = self.with(|state, updates| {
+            let document = Document::load(state, updates)?;
+            let files = Outline::read(&document.nodes(), &Titles::new()).files;
+            Ok((document.encode(), files))
+        });
+        whole.await
+    }
+
     /// Does something with the document where it does not keep others waiting.
     pub async fn with<T: Send + 'static>(self, work: impl FnOnce(&[u8], &[Vec<u8>]) -> Result<T> + Send + 'static) -> Result<T> {
         let lane = if self.size as usize >= LARGE_BYTES {
@@ -206,6 +226,7 @@ impl CheckedUpdate {
         )
         .execute(&mut *connection)
         .await?;
+        activity::note(connection, user_id, page_id, ActivityKind::Edited, None).await?;
         space.record(connection, page_id).await?;
         Ok(Receipt {
             revision: known.map_or(1, |known| known.revision + 1),
@@ -296,6 +317,15 @@ impl Memo {
     /// Writes what is on a page as Markdown. The title is not a part of it.
     pub async fn markdown(&self, user_id: &str, page_id: Uuid) -> Result<String> {
         let (nodes, titles) = self.nodes(user_id, page_id).await?;
+        Ok(markdown::write(&nodes, &titles))
+    }
+
+    /// Writes a version as Markdown.
+    pub(in crate::memo) async fn markdown_of(&self, user_id: &str, state: Vec<u8>) -> Result<String> {
+        let nodes = Stored::from_state(state)
+            .with(|state, updates| Ok(Document::load(state, updates)?.nodes()))
+            .await?;
+        let titles = self.titles(user_id, &mentioned_pages(&nodes)).await?;
         Ok(markdown::write(&nodes, &titles))
     }
 

@@ -21,6 +21,9 @@ HUB_FOLDER=/path/to/hub
 31-59 20 * * * bash "$HUB_FOLDER/run-job.sh" trip/run-ai-jobs 2>&1 | logger -t hub-job
 10 5 * * * bash "$HUB_FOLDER/run-job.sh" trip/purge-keys 2>&1 | logger -t hub-job
 15 5 * * * bash "$HUB_FOLDER/run-job.sh" trip/purge-pictures 2>&1 | logger -t hub-job
+*/5 0-19,21-23 * * * bash "$HUB_FOLDER/run-job.sh" memo/settle 2>&1 | logger -t hub-job
+35-59/5 20 * * * bash "$HUB_FOLDER/run-job.sh" memo/settle 2>&1 | logger -t hub-job
+35 5 * * * bash "$HUB_FOLDER/run-job.sh" memo/purge 2>&1 | logger -t hub-job
 # Notices jobs that did not succeed, so it comes last.
 40 5 * * * bash "$HUB_FOLDER/run-job.sh" api/review-jobs 2>&1 | logger -t hub-job
 

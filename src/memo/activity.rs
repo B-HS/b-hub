@@ -1,0 +1,129 @@
+//! Who has done what with a page, and with which program.
+
+use std::sync::Arc;
+
+use chrono::TimeDelta;
+use serde::Serialize;
+use serde_json::Value;
+use sqlx::{MySqlConnection, types::Json};
+use tokio::task_local;
+
+use crate::time::Timestamp;
+
+/// Doing the same again within this time only makes the entry longer.
+const SAME_WORK: TimeDelta = TimeDelta::minutes(10);
+const MAX_NAME_CHARS: usize = 100;
+
+task_local! {
+    /// The program that a request comes from, if it is not one of the user's own devices.
+    static PROGRAM: Option<Arc<str>>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case")]
+pub enum ActivityKind {
+    Created,
+    Edited,
+    Renamed,
+    Moved,
+    Trashed,
+    Restored,
+    Archived,
+    Unarchived,
+    VersionRestored,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case")]
+pub enum Source {
+    /// The user, on one of their devices.
+    App,
+    /// A program with a token of the user.
+    Token,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub kind: ActivityKind,
+    pub source: Source,
+    /// What the user has called the token of the program.
+    pub token_name: Option<String>,
+    pub user_name: Option<String>,
+    /// What it was before and after.
+    pub details: Option<Json<Value>>,
+    pub started_at: Timestamp,
+    pub ended_at: Timestamp,
+}
+
+/// Does something for a program with a token, so that everything that comes of it carries the name of the token.
+pub async fn as_program<T>(name: Option<&str>, work: impl Future<Output = T>) -> T {
+    let name = name.map(|name| name.chars().take(MAX_NAME_CHARS).collect::<String>().into());
+    PROGRAM.scope(name, work).await
+}
+
+/// Notes that a user has done something.
+pub async fn note(
+    connection: &mut MySqlConnection,
+    user_id: &str,
+    page_id: &str,
+    kind: ActivityKind,
+    details: Option<Value>,
+) -> sqlx::Result<()> {
+    let program = PROGRAM.try_with(Clone::clone).ok().flatten();
+    let source = if program.is_some() { Source::Token } else { Source::App };
+    let now = Timestamp::now();
+    let last = sqlx::query!(
+        r#"SELECT id, user_id, source AS "source: Source", token_name, kind AS "kind: String", ended_at, details AS "details: Json<Value>"
+           FROM memo_activity WHERE page_id = ? ORDER BY id DESC LIMIT 1"#,
+        page_id
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    let same = last.filter(|last| {
+        last.user_id.as_deref() == Some(user_id)
+            && last.source == source
+            && last.token_name.as_deref() == program.as_deref()
+            && is_same_kind(&last.kind, kind)
+            && now - last.ended_at < SAME_WORK
+    });
+    if let Some(same) = same {
+        // It still began where the first of them did.
+        let details = details.map(|mut details| {
+            if let Some(from) = same.details.as_ref().and_then(|Json(known)| known.get("from")) {
+                details["from"] = from.clone();
+            }
+            Json(details)
+        });
+        sqlx::query!(
+            "UPDATE memo_activity SET ended_at = ?, details = ? WHERE id = ?",
+            now,
+            details,
+            same.id
+        )
+        .execute(connection)
+        .await?;
+        return Ok(());
+    }
+    sqlx::query!(
+        "INSERT INTO memo_activity (page_id, user_id, source, token_name, kind, details, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        page_id,
+        user_id,
+        source,
+        program.as_deref(),
+        kind,
+        details.map(Json),
+        now,
+        now
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// The names of kinds that a later version has added are not known here.
+fn is_same_kind(name: &str, kind: ActivityKind) -> bool {
+    serde_json::to_value(kind).is_ok_and(|kind| kind == name)
+}

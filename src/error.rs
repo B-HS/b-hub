@@ -300,6 +300,12 @@ pub enum AppError {
     #[error("바꿀 글이 여러 곳에 있습니다")]
     #[strum(props(status = 409))]
     MemoTextAmbiguous,
+    #[error("그때의 메모를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoVersionNotFound,
+    #[error("휴지통에 있는 것만 완전히 지울 수 있습니다")]
+    #[strum(props(status = 409))]
+    MemoNotInTrash,
     #[error("태그를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     MemoTagNotFound,

@@ -369,16 +369,20 @@ impl Memo {
         let asset_id = retry_locked(|| self.forget_file(&space.id, &id)).await?;
         // Another file may have the same content.
         if let Some(asset_id) = asset_id.ok_or(AppError::MemoFileNotFound)? {
-            match self.drive.delete_asset(asset_id, user_id).await {
-                Ok(()) | Err(AppError::DriveAssetNotFound) => {}
-                Err(error) => return Err(error),
-            }
+            self.delete_content(user_id, asset_id).await?;
         }
         Ok(())
     }
 
+    pub(super) async fn delete_content(&self, user_id: &str, asset_id: i32) -> Result<()> {
+        match self.drive.delete_asset(asset_id, user_id).await {
+            Ok(()) | Err(AppError::DriveAssetNotFound) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Deletes what is known of a file. Returns its content if nothing else has it. `None` means that there is no such file.
-    async fn forget_file(&self, space_id: &str, id: &str) -> sqlx::Result<Option<Option<i32>>> {
+    pub(super) async fn forget_file(&self, space_id: &str, id: &str) -> sqlx::Result<Option<Option<i32>>> {
         let mut transaction = self.database.begin().await?;
         let asset_id = sqlx::query_scalar!(
             "SELECT asset_id FROM memo_file WHERE id = ? AND space_id = ? FOR UPDATE",
