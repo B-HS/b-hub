@@ -2,9 +2,7 @@
 
 use std::{io::Read, time::Duration};
 
-use encoding_rs::{Encoding, UTF_8};
 use flate2::read::GzDecoder;
-use regex::Regex;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, LOCATION, USER_AGENT};
 use url::Url;
 
@@ -18,6 +16,7 @@ use crate::{
     outbound,
     public_host::is_public,
     trender::Trender,
+    web_page,
 };
 
 const AGENT: &str = "hub-trender/1.0 (+https://trend.gumyo.net)";
@@ -27,8 +26,6 @@ const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 /// How everything starts that was compressed with gzip.
 const GZIP: [u8; 2] = [0x1f, 0x8b];
-/// Where a page names its encoding, unless the server did.
-const HEAD_BYTES: usize = 2048;
 
 /// Why something could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,21 +49,6 @@ fn unpack(content: &[u8]) -> Option<Vec<u8>> {
     let limit = MAX_PAGE_BYTES as u64 + 1;
     GzDecoder::new(content).take(limit).read_to_end(&mut unpacked).ok()?;
     (unpacked.len() <= MAX_PAGE_BYTES).then_some(unpacked)
-}
-
-/// Reads a page in the encoding that it names.
-fn decode(content: &[u8], content_type: Option<&str>) -> String {
-    let named = |text: &str, pattern: &str| {
-        let label = Regex::new(pattern).expect("the pattern is valid").captures(text)?;
-        Encoding::for_label(label[1].as_bytes())
-    };
-    let encoding = content_type
-        .and_then(|content_type| named(content_type, r#"(?i)charset=["']?([\w-]+)"#))
-        .or_else(|| {
-            let head = String::from_utf8_lossy(&content[..content.len().min(HEAD_BYTES)]);
-            named(&head, r#"(?i)<meta[^>]+charset=["']?([\w-]+)"#)
-        });
-    encoding.unwrap_or(UTF_8).decode(content).0.into_owned()
 }
 
 impl Trender {
@@ -113,7 +95,7 @@ impl Trender {
             let content_type = header(CONTENT_TYPE);
             let content = outbound::read(response, MAX_PAGE_BYTES).await.ok_or(Failure::Unavailable)?;
             let content = unpack(&content).ok_or(Failure::Unreadable)?;
-            return Ok(decode(&content, content_type.as_deref()));
+            return Ok(web_page::decode(&content, content_type.as_deref()));
         }
         Err(Failure::Unavailable)
     }
@@ -122,15 +104,6 @@ impl Trender {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_pages_in_their_encoding() {
-        let text = "한글";
-        let encoded = encoding_rs::EUC_KR.encode(text).0;
-        assert_eq!(decode(&encoded, Some("text/html; charset=EUC-KR")), text);
-        assert_eq!(decode(text.as_bytes(), Some("text/html; charset=unknown")), text);
-        assert_eq!(decode(text.as_bytes(), None), text);
-    }
 
     #[test]
     fn unpacks_what_was_compressed_without_asking() {

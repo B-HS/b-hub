@@ -150,7 +150,7 @@ mod tests {
             let before = self.doc.transact().state_vector();
             change(&mut self.doc.transact_mut(), &self.body);
             let update = self.doc.transact().encode_state_as_update_v1(&before);
-            json!({ "id": id(), "schemaVersion": 1, "update": BASE64_STANDARD.encode(update) })
+            json!({ "id": id(), "schemaVersion": 2, "update": BASE64_STANDARD.encode(update) })
         }
 
         fn paragraph(&self, block_id: &str, text: &str) -> Value {
@@ -276,7 +276,7 @@ mod tests {
             );
         }
         assert_eq!(
-            send(with("schemaVersion", json!(2))).await,
+            send(with("schemaVersion", json!(3))).await,
             refused(400, "VALIDATION_ERROR"),
             "the hub is older"
         );
@@ -289,12 +289,12 @@ mod tests {
             refused(400, "MEMO_INVALID_UPDATE")
         );
 
-        sqlx::query("UPDATE memo_document SET schema_version = 2")
+        sqlx::query("UPDATE memo_document SET schema_version = 3")
             .execute(&server.state.database)
             .await
             .unwrap();
         assert_eq!(send(editor.paragraph("c", "셋")).await, refused(409, "MEMO_CLIENT_OUTDATED"));
-        assert_eq!(read(&server, &format!("/pages/{page}/document")).await["schemaVersion"], 2);
+        assert_eq!(read(&server, &format!("/pages/{page}/document")).await["schemaVersion"], 3);
 
         let folder = create(&server, json!({ "kind": "folder", "title": "폴더" })).await;
         let update = || Editor::new().paragraph("a", "글");

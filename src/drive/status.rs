@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
 
-/// Files that lists show. Uploads that never got anywhere disappear after ten minutes. Those that were being stored stay for a
-/// day, because large files take long.
+/// Files that lists of the drive show. Those of memos are not among them, although they take up the same space. Uploads that never
+/// got anywhere disappear after ten minutes. Those that were being stored stay for a day, because large files take long.
 ///
 /// These conditions are written once, so that lists, sums and deletions agree on what is left of an upload.
-pub const LISTED: &str = "(upload_status = 'ready' \
+pub const LISTED: &str = "(purpose = 'drive' AND (upload_status = 'ready' \
      OR (upload_status IN ('preparing', 'failed') AND created_at >= NOW(3) - INTERVAL 10 MINUTE) \
-     OR (upload_status = 'uploading' AND updated_at >= NOW(3) - INTERVAL 1 DAY))";
+     OR (upload_status = 'uploading' AND updated_at >= NOW(3) - INTERVAL 1 DAY)))";
 /// Files that take up the space of their owner. Uploads reserve it for a day.
 pub const COUNTED: &str = "(upload_status = 'ready' \
      OR (upload_status IN ('preparing', 'uploading') AND updated_at >= NOW(3) - INTERVAL 1 DAY))";
@@ -15,6 +15,16 @@ pub const REPLACEABLE: &str = "(upload_status IN ('preparing', 'failed') \
      OR (upload_status = 'uploading' AND updated_at < NOW(3) - INTERVAL 1 DAY))";
 /// Uploads that broke off, which nobody sees any more.
 pub const ABANDONED: &str = "(upload_status != 'ready' AND updated_at < NOW(3) - INTERVAL 1 DAY)";
+
+/// What a file is there for. The same file can be there once for each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
+#[sqlx(rename_all = "lowercase")]
+pub enum Purpose {
+    /// The user has put it into a folder.
+    Drive,
+    /// It belongs to memos, which delete it when none of them has it anymore.
+    Memo,
+}
 
 /// How far the upload of a file has come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]

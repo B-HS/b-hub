@@ -1,5 +1,7 @@
 mod backlink;
 mod document;
+mod file;
+mod link;
 mod list;
 mod live;
 mod mutation;
@@ -9,15 +11,19 @@ mod space;
 mod sync;
 mod tree;
 
+use std::{ops::Deref, sync::Arc};
+
 use sqlx::MySqlPool;
 
-use crate::background::Background;
+use crate::{background::Background, drive::Drive, outbound::Outbound};
 
 pub use backlink::Backlink;
 use document::Projector;
 pub use document::{
     Block, BlockChanges, BlockMove, NewBlocks, NewText, NewUpdate, NewWrittenPage, Receipt, StoredDocument, TextChanges, Written,
 };
+pub use file::{File, FileChanges, FileDetail, FileList, FileQuery, NewFile, PreparedFile};
+pub use link::LinkPreview;
 pub use list::{Overview, PageDetail, PageList, PageQuery};
 use live::Live;
 #[cfg(test)]
@@ -34,21 +40,37 @@ const MAX_DEPTH: usize = 50;
 const MAX_PAGES: i64 = 50_000;
 
 /// Stores the memos of users, as a tree of folders and pages.
+///
+/// Every request has a copy of it, so it only points to what it consists of.
 #[derive(Clone)]
-pub struct Memo {
+pub struct Memo(Arc<Parts>);
+
+pub struct Parts {
     database: MySqlPool,
     projector: Projector,
     live: Live,
     background: Background,
+    drive: Drive,
+    outbound: Outbound,
 }
 
 impl Memo {
-    pub fn new(database: MySqlPool, background: Background) -> Self {
-        Self {
+    pub fn new(database: MySqlPool, background: Background, drive: Drive, outbound: Outbound) -> Self {
+        Self(Arc::new(Parts {
             database,
             projector: Projector::new(background.clone()),
             live: Live::default(),
             background,
-        }
+            drive,
+            outbound,
+        }))
+    }
+}
+
+impl Deref for Memo {
+    type Target = Parts;
+
+    fn deref(&self) -> &Parts {
+        &self.0
     }
 }

@@ -1,0 +1,443 @@
+//! Files in memos, such as pictures and recordings. The drive stores them, and this knows where they are used.
+
+use std::collections::HashSet;
+
+use base64::{Engine, prelude::BASE64_STANDARD};
+use garde::Validate;
+use serde::{Deserialize, Serialize};
+use sqlx::{MySqlConnection, types::Json};
+use uuid::Uuid;
+
+use super::{Memo, list::Cursor, space::Space};
+use crate::{
+    drive::{MemoUpload, NewUpload, PreparedUpload},
+    error::{AppError, Result, retry_locked},
+    extract::Reason,
+    time::Timestamp,
+};
+
+const DEFAULT_LIMIT: u32 = 50;
+const MAX_LIMIT: u32 = 100;
+const MAX_NAME_CHARS: usize = 255;
+/// What devices read in a picture, a document or a recording.
+const MAX_TEXT_BYTES: usize = 1024 * 1024;
+const MAX_SEGMENTS: usize = 10_000;
+const HASH_CHARS: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase")]
+pub enum FileKind {
+    Image,
+    Video,
+    Audio,
+    Pdf,
+    /// Papers that somebody has photographed.
+    Scan,
+    Drawing,
+    File,
+}
+
+/// A file that a client is about to send.
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct NewFile {
+    #[serde(default = "Uuid::new_v4")]
+    id: Uuid,
+    /// Follows from the type, unless it is a scan or a drawing.
+    kind: Option<FileKind>,
+    #[garde(length(chars, min = 1, max = MAX_NAME_CHARS))]
+    name: String,
+    #[garde(length(chars, max = 100))]
+    mime_type: String,
+    #[garde(range(min = 1))]
+    size_bytes: i64,
+    /// The SHA-256 of the content. What the user has in another memo is not sent again.
+    #[garde(custom(is_hash))]
+    file_hash: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration_ms: Option<u32>,
+}
+
+/// What is left out stays as it is.
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct FileChanges {
+    #[garde(inner(length(chars, min = 1, max = MAX_NAME_CHARS)))]
+    name: Option<String>,
+    /// What a device has read in it.
+    #[garde(inner(length(bytes, max = MAX_TEXT_BYTES)))]
+    text: Option<String>,
+    /// What a device has heard in it.
+    #[garde(dive)]
+    transcript: Option<Transcript>,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration_ms: Option<u32>,
+}
+
+/// What is said in a recording, in order.
+#[derive(Debug, Serialize, Deserialize, Validate)]
+#[garde(transparent)]
+pub struct Transcript(#[garde(length(max = MAX_SEGMENTS), dive)] Vec<Segment>);
+
+/// A part of what is said in a recording.
+#[derive(Debug, Serialize, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct Segment {
+    start_ms: u32,
+    end_ms: u32,
+    #[garde(length(chars, max = 5000))]
+    text: String,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct FileQuery {
+    kind: Option<FileKind>,
+    page_id: Option<Uuid>,
+    cursor: Option<Cursor>,
+    #[garde(inner(range(min = 1, max = MAX_LIMIT)))]
+    limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct File {
+    id: String,
+    kind: FileKind,
+    name: String,
+    mime_type: Option<String>,
+    size_bytes: Option<i64>,
+    /// How far the upload has come. Missing when the content is gone.
+    status: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration_ms: Option<u32>,
+    /// A small picture, ready to be shown.
+    thumbnail: Option<String>,
+    /// Whether a device has read or heard something in it.
+    has_text: bool,
+    /// The pages whose text has the file.
+    page_ids: Vec<String>,
+    created_at: Timestamp,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileList {
+    items: Vec<File>,
+    next_cursor: Option<Cursor>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDetail {
+    #[serde(flatten)]
+    file: File,
+    /// Works without a session, but only for a few minutes. Missing until the content is there.
+    url: Option<String>,
+    text: Option<String>,
+    transcript: Option<Json<Transcript>>,
+}
+
+#[derive(Serialize)]
+pub struct PreparedFile {
+    file: File,
+    /// Where the content goes. Missing when the hub has it already.
+    upload: Option<PreparedUpload>,
+}
+
+struct Row {
+    id: String,
+    kind: FileKind,
+    name: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration_ms: Option<u32>,
+    has_text: bool,
+    created_at: Timestamp,
+    page_ids: Json<Vec<String>>,
+    mime_type: Option<String>,
+    size_bytes: Option<i64>,
+    status: Option<String>,
+    thumbnail: Option<Vec<u8>>,
+}
+
+/// Looks for files in one space, whose number is always the first argument.
+macro_rules! select_files {
+    ($condition:literal, $space_id:expr $(, $argument:expr)* $(,)?) => {
+        sqlx::query_as!(
+            Row,
+            r#"SELECT file.id AS "id!", file.kind AS "kind!: FileKind", file.name AS "name!", file.width, file.height, file.duration_ms,
+                      file.text IS NOT NULL OR file.transcript IS NOT NULL AS "has_text!: bool", file.created_at AS "created_at!",
+                      (SELECT COALESCE(JSON_ARRAYAGG(used.page_id), JSON_ARRAY()) FROM memo_file_page AS used
+                       JOIN memo_page AS page ON page.id = used.page_id AND page.space_id = file.space_id WHERE used.file_id = file.id)
+                          AS "page_ids!: Json<Vec<String>>",
+                      asset.mime_type AS "mime_type?", asset.size_bytes AS "size_bytes?", asset.upload_status AS "status?",
+                      asset.thumbnail_blob AS "thumbnail?"
+               FROM memo_file AS file
+               LEFT JOIN cloud_assets AS asset ON asset.id = file.asset_id AND asset.upload_status != 'deleted'
+               WHERE file.space_id = ? AND "# + $condition,
+            $space_id
+            $(, $argument)*
+        )
+    };
+}
+
+fn is_hash(hash: &str, (): &()) -> garde::Result {
+    if hash.len() == HASH_CHARS && hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+        Ok(())
+    } else {
+        Err(Reason::InvalidFormat.into())
+    }
+}
+
+impl FileKind {
+    fn of(mime_type: &str) -> Self {
+        match mime_type.split('/').next() {
+            Some("image") => Self::Image,
+            Some("video") => Self::Video,
+            Some("audio") => Self::Audio,
+            _ if mime_type.starts_with("application/pdf") => Self::Pdf,
+            _ => Self::File,
+        }
+    }
+}
+
+impl From<Row> for File {
+    fn from(row: Row) -> Self {
+        let thumbnail = row.thumbnail.filter(|image| !image.is_empty());
+        Self {
+            id: row.id,
+            kind: row.kind,
+            name: row.name,
+            mime_type: row.mime_type,
+            size_bytes: row.size_bytes,
+            status: row.status,
+            width: row.width,
+            height: row.height,
+            duration_ms: row.duration_ms,
+            thumbnail: thumbnail.map(|image| format!("data:image/webp;base64,{}", BASE64_STANDARD.encode(image))),
+            has_text: row.has_text,
+            page_ids: row.page_ids.0,
+            created_at: row.created_at,
+        }
+    }
+}
+
+impl Memo {
+    /// Reserves space for a file and permits to send it. The client puts it into a text when that is done, or before.
+    pub async fn prepare_file(&self, user_id: &str, new: NewFile) -> Result<PreparedFile> {
+        let space = self.space(user_id).await?;
+        let id = new.id.to_string();
+        let owner = sqlx::query_scalar!("SELECT space_id FROM memo_file WHERE id = ?", id);
+        if owner.fetch_optional(&self.database).await?.is_some_and(|owner| owner != space.id) {
+            return Err(AppError::MemoIdTaken);
+        }
+        let kind = new.kind.unwrap_or_else(|| FileKind::of(&new.mime_type));
+        let upload = NewUpload::of_memo(new.name.clone(), new.mime_type, new.size_bytes, new.file_hash.clone());
+        let (asset_id, upload) = match self.drive.prepare_memo_file(user_id, upload).await? {
+            MemoUpload::New(upload) => (upload.asset_id, Some(upload)),
+            MemoUpload::Known(asset_id) => (asset_id, None),
+        };
+        // An upload of the same content that broke off has made way for this one.
+        sqlx::query!(
+            "UPDATE memo_file SET asset_id = ? WHERE space_id = ? AND file_hash = ?",
+            asset_id,
+            space.id,
+            new.file_hash
+        )
+        .execute(&self.database)
+        .await?;
+        sqlx::query!(
+            "INSERT INTO memo_file (id, space_id, asset_id, file_hash, kind, name, width, height, duration_ms, detached_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, IF(EXISTS (SELECT 1 FROM memo_file_page WHERE file_id = ?), NULL, NOW(3))) AS new
+             ON DUPLICATE KEY UPDATE asset_id = new.asset_id, file_hash = new.file_hash",
+            id,
+            space.id,
+            asset_id,
+            new.file_hash,
+            kind,
+            new.name,
+            new.width,
+            new.height,
+            new.duration_ms,
+            id
+        )
+        .execute(&self.database)
+        .await?;
+        Ok(PreparedFile {
+            file: self.find_file(&space, &id).await?,
+            upload,
+        })
+    }
+
+    async fn find_file(&self, space: &Space, id: &str) -> Result<File> {
+        let row = select_files!("file.id = ?", space.id, id).fetch_optional(&self.database).await?;
+        row.map(Into::into).ok_or(AppError::MemoFileNotFound)
+    }
+
+    /// Lists the files that are in a text, the latest first. Pages in the trash take theirs along.
+    pub async fn files(&self, user_id: &str, query: FileQuery) -> Result<FileList> {
+        let space = self.space(user_id).await?;
+        let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+        let page_id = query.page_id.map(|id| id.to_string());
+        let (time, id) = query.cursor.map_or((None, None), |cursor| (cursor.time(), Some(cursor.id())));
+        let rows = select_files!(
+            "EXISTS (
+                 SELECT 1 FROM memo_file_page AS used JOIN memo_page AS page ON page.id = used.page_id
+                 WHERE used.file_id = file.id AND page.space_id = file.space_id AND page.trashed_at IS NULL AND (? IS NULL OR page.id = ?)
+             ) AND (? IS NULL OR file.kind = ?) AND (? IS NULL OR (file.created_at, file.id) < (?, ?))
+             ORDER BY file.created_at DESC, file.id DESC LIMIT ?",
+            space.id,
+            page_id,
+            page_id,
+            query.kind,
+            query.kind,
+            time,
+            time,
+            id,
+            limit + 1
+        );
+        let mut items: Vec<File> = rows.fetch_all(&self.database).await?.into_iter().map(Into::into).collect();
+        let has_more = items.len() > limit as usize;
+        items.truncate(limit as usize);
+        let next_cursor = items
+            .last()
+            .filter(|_| has_more)
+            .and_then(|last| Cursor::at(last.created_at, &last.id));
+        Ok(FileList { items, next_cursor })
+    }
+
+    pub async fn file(&self, user_id: &str, id: Uuid) -> Result<FileDetail> {
+        let space = self.space(user_id).await?;
+        let id = id.to_string();
+        let file = self.find_file(&space, &id).await?;
+        let content = sqlx::query!(
+            r#"SELECT asset_id, text, transcript AS "transcript: Json<Transcript>" FROM memo_file WHERE id = ?"#,
+            id
+        )
+        .fetch_one(&self.database)
+        .await?;
+        let url = if file.status.as_deref() == Some("ready") {
+            Some(self.drive.asset(content.asset_id, user_id, true).await?.url)
+        } else {
+            None
+        };
+        Ok(FileDetail {
+            file,
+            url,
+            text: content.text,
+            transcript: content.transcript,
+        })
+    }
+
+    pub async fn change_file(&self, user_id: &str, id: Uuid, changes: FileChanges) -> Result<File> {
+        let space = self.space(user_id).await?;
+        let id = id.to_string();
+        sqlx::query!(
+            "UPDATE memo_file SET name = COALESCE(?, name), text = COALESCE(?, text), transcript = COALESCE(?, transcript),
+                                  width = COALESCE(?, width), height = COALESCE(?, height), duration_ms = COALESCE(?, duration_ms)
+             WHERE id = ? AND space_id = ?",
+            changes.name,
+            changes.text,
+            changes.transcript.map(Json),
+            changes.width,
+            changes.height,
+            changes.duration_ms,
+            id,
+            space.id
+        )
+        .execute(&self.database)
+        .await?;
+        self.find_file(&space, &id).await
+    }
+
+    /// Deletes a file from every page. The texts still name it, and clients show that it is gone.
+    pub async fn delete_file(&self, user_id: &str, id: Uuid) -> Result<()> {
+        let space = self.space(user_id).await?;
+        let id = id.to_string();
+        let asset_id = retry_locked(|| self.forget_file(&space.id, &id)).await?;
+        // Another file may have the same content.
+        if let Some(asset_id) = asset_id.ok_or(AppError::MemoFileNotFound)? {
+            match self.drive.delete_asset(asset_id, user_id).await {
+                Ok(()) | Err(AppError::DriveAssetNotFound) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes what is known of a file. Returns its content if nothing else has it. `None` means that there is no such file.
+    async fn forget_file(&self, space_id: &str, id: &str) -> sqlx::Result<Option<Option<i32>>> {
+        let mut transaction = self.database.begin().await?;
+        let asset_id = sqlx::query_scalar!(
+            "SELECT asset_id FROM memo_file WHERE id = ? AND space_id = ? FOR UPDATE",
+            id,
+            space_id
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some(asset_id) = asset_id else { return Ok(None) };
+        sqlx::query!("DELETE FROM memo_file WHERE id = ?", id)
+            .execute(&mut *transaction)
+            .await?;
+        let is_shared = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM memo_file WHERE asset_id = ? FOR SHARE) AS "is_shared: bool""#,
+            asset_id
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(Some((!is_shared).then_some(asset_id)))
+    }
+}
+
+/// Notes which files a page has now. A text can also name files that were deleted, or that a device has not prepared yet.
+///
+/// Files that no page has anymore are deleted after some time, because somebody may undo it.
+pub(super) async fn write_uses(connection: &mut MySqlConnection, page_id: &str, file_ids: &HashSet<Uuid>) -> sqlx::Result<()> {
+    let wanted: HashSet<_> = file_ids.iter().map(Uuid::to_string).collect();
+    let known: HashSet<_> = sqlx::query_scalar!("SELECT file_id FROM memo_file_page WHERE page_id = ?", page_id)
+        .fetch_all(&mut *connection)
+        .await?
+        .into_iter()
+        .collect();
+    let changed: Vec<_> = wanted.symmetric_difference(&known).collect();
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let changed = Json(changed);
+    let new = Json(wanted.difference(&known).collect::<Vec<_>>());
+    sqlx::query!(
+        "DELETE FROM memo_file_page WHERE page_id = ? AND file_id IN (
+             SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS changed
+         )",
+        page_id,
+        changed
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO memo_file_page (file_id, page_id)
+         SELECT id, ? FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS new",
+        page_id,
+        new
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "UPDATE memo_file SET detached_at = IF(EXISTS (SELECT 1 FROM memo_file_page WHERE file_id = memo_file.id), NULL, NOW(3))
+         WHERE id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS changed)",
+        changed
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}

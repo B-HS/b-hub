@@ -141,6 +141,22 @@ pub async fn send(request: RequestBuilder, progress: &Progress) -> Result<(Statu
     }
 }
 
+/// Reads the content of a successful answer, but not what comes after its first bytes.
+pub async fn read_start(response: Response, max_bytes: usize) -> Option<Vec<u8>> {
+    if response.status() != StatusCode::OK {
+        return None;
+    }
+    let mut content = Vec::new();
+    let mut chunks = std::pin::pin!(response.bytes_stream());
+    while content.len() < max_bytes
+        && let Some(chunk) = chunks.try_next().await.ok()?
+    {
+        content.extend_from_slice(&chunk);
+    }
+    content.truncate(max_bytes);
+    Some(content)
+}
+
 /// Reads the content of a successful answer, unless it is larger than expected.
 pub async fn read(response: Response, max_bytes: usize) -> Option<Bytes> {
     let is_larger = |length: u64| length > max_bytes as u64;

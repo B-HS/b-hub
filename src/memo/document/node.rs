@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use serde_json::{Map, Value};
 use yrs::{Any, Out, ReadTxn, Text, Xml, XmlElementRef, XmlFragment, XmlOut, XmlTextRef, types::Attrs, types::text::YChange};
@@ -27,7 +27,7 @@ pub struct Mark {
 }
 
 /// The blocks that have a name of their own. The others only hold them together.
-const NAMED: [&str; 19] = [
+const NAMED: [&str; 26] = [
     "paragraph",
     "heading",
     "blockquote",
@@ -46,6 +46,13 @@ const NAMED: [&str; 19] = [
     "childPage",
     "pageLink",
     "syncedBlock",
+    "image",
+    "video",
+    "audio",
+    "file",
+    "drawing",
+    "bookmark",
+    "embed",
     "unsupported",
 ];
 
@@ -100,7 +107,8 @@ impl Node {
         });
         Self {
             kind: element.try_tag().cloned().unwrap_or_default(),
-            attributes: attributes.collect(),
+            // The document has them in no order.
+            attributes: attributes.collect::<BTreeMap<_, _>>().into_iter().collect(),
             children: Self::read_all(transaction, element),
             ..Self::default()
         }

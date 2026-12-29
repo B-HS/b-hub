@@ -1,8 +1,10 @@
+import { SCHEMA_VERSION } from '../memo/document'
 import type { HubEndpoint } from './types'
 
 const MEMO = '/api/memo'
 /** A page of the administrator. */
 const ADMIN_PAGE = '6f1d2c3b-0000-4000-8000-000000000003'
+const FOREIGN_FILE = `${MEMO}/files/6f1d2c3b-0000-4000-8000-000000000004`
 const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
 
 /** Endpoints of the memos. */
@@ -27,6 +29,21 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
             status: 200,
         },
     },
+    { method: 'GET', path: `${MEMO}/files`, access: 'login', foreign: { path: `${MEMO}/files?pageId=${ADMIN_PAGE}`, status: 200 } },
+    { method: 'GET', path: `${MEMO}/files/:id`, access: 'login', foreign: { path: FOREIGN_FILE } },
+    { method: 'PATCH', path: `${MEMO}/files/:id`, access: 'login', foreign: { path: FOREIGN_FILE, json: { name: '이름' } } },
+    { method: 'DELETE', path: `${MEMO}/files/:id`, access: 'login', foreign: { path: FOREIGN_FILE } },
+    {
+        method: 'POST',
+        path: `${MEMO}/files/prepare`,
+        access: 'login',
+        foreign: {
+            path: `${MEMO}/files/prepare`,
+            json: { id: '6f1d2c3b-0000-4000-8000-000000000004', name: 'a.txt', mimeType: 'text/plain', sizeBytes: 1, fileHash: 'a'.repeat(64) },
+            status: 409,
+        },
+    },
+    { method: 'GET', path: `${MEMO}/link-preview`, access: 'login', foreign: 'none' },
     { method: 'GET', path: `${MEMO}/pages`, access: 'login', foreign: { path: `${MEMO}/pages`, status: 200 } },
     { method: 'POST', path: `${MEMO}/pages`, access: 'login', foreign: { path: `${MEMO}/pages`, json: { parentId: ADMIN_PAGE } } },
     { method: 'GET', path: `${MEMO}/pages/:id`, access: 'login', foreign: { path: FOREIGN_PAGE } },
@@ -38,7 +55,7 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         method: 'POST',
         path: `${MEMO}/pages/:id/document/updates`,
         access: 'login',
-        foreign: { path: `${FOREIGN_PAGE}/document/updates`, json: { id: crypto.randomUUID(), schemaVersion: 1, update: 'AAA=' } },
+        foreign: { path: `${FOREIGN_PAGE}/document/updates`, json: { id: crypto.randomUUID(), schemaVersion: SCHEMA_VERSION, update: 'AAA=' } },
     },
     { method: 'POST', path: `${MEMO}/pages/:id/duplicate`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/duplicate`, json: {} } },
     { method: 'POST', path: `${MEMO}/pages/:id/blocks`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/blocks`, json: { markdown: '글' } } },
@@ -46,7 +63,7 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         method: 'POST',
         path: `${MEMO}/pages/:id/blocks/move`,
         access: 'login',
-        foreign: { path: `${FOREIGN_PAGE}/blocks/move`, json: { blockIds: ['a'] } },
+        foreign: { path: `${FOREIGN_PAGE}/blocks/move`, json: { blockIds: ['c'] } },
     },
     {
         method: 'PATCH',
@@ -54,7 +71,7 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         access: 'login',
         foreign: { path: `${FOREIGN_PAGE}/blocks/a`, json: { text: '글' } },
     },
-    { method: 'DELETE', path: `${MEMO}/pages/:id/blocks/:blockId`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/blocks/a` } },
+    { method: 'DELETE', path: `${MEMO}/pages/:id/blocks/:blockId`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/blocks/b` } },
     { method: 'PUT', path: `${MEMO}/pages/:id/markdown`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/markdown`, json: { markdown: '글' } } },
     { method: 'PATCH', path: `${MEMO}/pages/:id/markdown`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/markdown`, json: { append: '글' } } },
     { method: 'PATCH', path: `${MEMO}/pages/:id`, access: 'login', foreign: { path: FOREIGN_PAGE, json: { title: '이름' } } },

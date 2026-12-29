@@ -41,6 +41,7 @@
 | `DELETE /api/mail/admin/uploads/:id` | admin |
 | `DELETE /api/mail/drafts/:id` | 로그인 |
 | `DELETE /api/mail/uploads/:uploadId` | 로그인 |
+| `DELETE /api/memo/files/:id` | 로그인 |
 | `DELETE /api/memo/pages/:id/blocks/:blockId` | 로그인 |
 | `DELETE /api/metrics/tokens/:id` | admin, operator |
 | `DELETE /api/rbms/auth/token/current` | 로그인 |
@@ -215,6 +216,9 @@
 | `GET /api/memo/bootstrap` | 로그인 |
 | `GET /api/memo/changes` | 로그인 |
 | `GET /api/memo/events` | 로그인 |
+| `GET /api/memo/files/:id` | 로그인 |
+| `GET /api/memo/files` | 로그인 |
+| `GET /api/memo/link-preview` | 로그인 |
 | `GET /api/memo/pages` | 로그인 |
 | `GET /api/memo/pages/:id` | 로그인 |
 | `GET /api/memo/pages/:id/backlinks` | 로그인 |
@@ -401,6 +405,7 @@
 | `PATCH /api/mail/accounts/:accountId` | 로그인 |
 | `PATCH /api/mail/accounts/:accountId/connection` | 로그인 |
 | `PATCH /api/mail/admin/accounts/:id` | admin |
+| `PATCH /api/memo/files/:id` | 로그인 |
 | `PATCH /api/memo/pages/:id` | 로그인 |
 | `PATCH /api/memo/pages/:id/blocks/:blockId` | 로그인 |
 | `PATCH /api/memo/pages/:id/markdown` | 로그인 |
@@ -508,6 +513,7 @@
 | `POST /api/mail/sync` | 로그인 |
 | `POST /api/mail/sync/historical` | 로그인 |
 | `POST /api/mail/uploads` | 로그인 |
+| `POST /api/memo/files/prepare` | 로그인 |
 | `POST /api/memo/mutations` | 로그인 |
 | `POST /api/memo/pages` | 로그인 |
 | `POST /api/memo/pages/:id/blocks` | 로그인 |

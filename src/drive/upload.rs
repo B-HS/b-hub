@@ -8,7 +8,7 @@ use super::{
     Drive,
     folder::check_place,
     kind,
-    status::{REPLACEABLE, UploadStatus},
+    status::{Purpose, REPLACEABLE, UploadStatus},
     tiers::{MAX_OBJECT_BYTES, Tiers, persist},
     usage::space,
 };
@@ -54,14 +54,34 @@ pub struct NewUpload {
     file_hash: String,
 }
 
+impl NewUpload {
+    pub fn of_memo(original_name: String, mime_type: String, size_bytes: i64, file_hash: String) -> Self {
+        Self {
+            original_name,
+            mime_type,
+            size_bytes,
+            folder_id: None,
+            file_hash,
+        }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedUpload {
-    asset_id: i32,
+    pub asset_id: i32,
     s3_key: String,
     upload_token: String,
     upload_status: UploadStatus,
     upload_url: String,
+}
+
+/// What has to happen before a memo can show a file.
+pub enum MemoUpload {
+    /// The browser sends it.
+    New(PreparedUpload),
+    /// It is there already.
+    Known(i32),
 }
 
 /// Where a file was stored. The default is nowhere.
@@ -98,6 +118,7 @@ pub(super) struct PendingUpload {
     pub mime_type: String,
     pub size_bytes: i64,
     pub status: UploadStatus,
+    purpose: Purpose,
 }
 
 /// A file with the same content as one that is about to be stored.
@@ -149,6 +170,19 @@ pub(super) fn new_key(user_id: &str, name: &str) -> String {
 impl Drive {
     /// Reserves space for a file and permits to send it.
     pub async fn prepare_upload(&self, user_id: &str, upload: NewUpload) -> Result<PreparedUpload> {
+        self.prepare(user_id, upload, Purpose::Drive).await
+    }
+
+    /// Does the same for a file of a memo. If the user has put the same file into another memo, nobody has to send it again.
+    pub async fn prepare_memo_file(&self, user_id: &str, upload: NewUpload) -> Result<MemoUpload> {
+        match self.prepare(user_id, upload, Purpose::Memo).await {
+            Ok(prepared) => Ok(MemoUpload::New(prepared)),
+            Err(AppError::DriveDuplicateFile(Some(file))) => Ok(MemoUpload::Known(file.asset_id)),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn prepare(&self, user_id: &str, upload: NewUpload, purpose: Purpose) -> Result<PreparedUpload> {
         let name = filename::sanitize(&upload.original_name);
         let mime_type = if upload.mime_type.is_empty() {
             kind::type_of(&name).to_owned()
@@ -160,7 +194,7 @@ impl Drive {
             return Err(AppError::DriveFileTooLarge);
         }
         check_place(&self.database, upload.folder_id.as_deref(), user_id).await?;
-        if let Some(file) = self.same_file(user_id, &upload.file_hash).await? {
+        if let Some(file) = self.same_file(user_id, purpose, &upload.file_hash).await? {
             self.replace_upload(file).await?;
         }
 
@@ -179,8 +213,8 @@ impl Drive {
         let inserted = sqlx::query!(
             "
             INSERT INTO cloud_assets (user_id, s3_key, original_name, mime_type, size_bytes, file_hash, folder_id, upload_status,
-                                      upload_token, storage_tiers)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '')
+                                      upload_token, storage_tiers, purpose)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
             ",
             user_id,
             s3_key,
@@ -190,7 +224,8 @@ impl Drive {
             file_hash,
             folder_id,
             UploadStatus::Preparing,
-            upload_token
+            upload_token,
+            purpose
         )
         .execute(&mut *transaction)
         .await;
@@ -198,7 +233,7 @@ impl Drive {
             Ok(inserted) => inserted,
             Err(error) => {
                 transaction.rollback().await?;
-                return Err(self.explain_duplicate(error, user_id, &file_hash).await);
+                return Err(self.explain_duplicate(error, user_id, purpose, &file_hash).await);
             }
         };
         transaction.commit().await?;
@@ -300,7 +335,12 @@ impl Drive {
                     self.reject_upload(&upload, google_drive_id).await?;
                 }
                 Err(self
-                    .explain_duplicate(error, &upload.user_id, stored.file_hash.as_deref().unwrap_or_default())
+                    .explain_duplicate(
+                        error,
+                        &upload.user_id,
+                        upload.purpose,
+                        stored.file_hash.as_deref().unwrap_or_default(),
+                    )
                     .await)
             }
         }
@@ -326,7 +366,7 @@ impl Drive {
         }
         let file_hash = hex::encode(Sha256::digest(&content));
         check_place(&self.database, folder_id.as_deref(), user_id).await?;
-        if let Some(file) = self.same_file(user_id, &file_hash).await? {
+        if let Some(file) = self.same_file(user_id, Purpose::Drive, &file_hash).await? {
             return Err(file.into());
         }
         if !space(&self.database, user_id, None).await?.has_room_for(size_bytes) {
@@ -375,7 +415,7 @@ impl Drive {
                 }
                 Err(error) => {
                     transaction.rollback().await?;
-                    Err(self.explain_duplicate(error, user_id, &file_hash).await)
+                    Err(self.explain_duplicate(error, user_id, Purpose::Drive, &file_hash).await)
                 }
             }
         };
@@ -460,7 +500,8 @@ impl Drive {
     pub(super) async fn pending_upload(&self, id: i32, token: &str) -> Result<PendingUpload> {
         let row = sqlx::query!(
             r#"
-            SELECT user_id, s3_key, mime_type, size_bytes, upload_token, upload_status AS "status: UploadStatus"
+            SELECT user_id, s3_key, mime_type, size_bytes, upload_token, upload_status AS "status: UploadStatus",
+                   purpose AS "purpose: Purpose"
             FROM cloud_assets
             WHERE id = ? AND upload_status != 'deleted'
             "#,
@@ -481,11 +522,12 @@ impl Drive {
             mime_type: row.mime_type,
             size_bytes: row.size_bytes,
             status: row.status,
+            purpose: row.purpose,
         })
     }
 
     /// Finds the file of a user that has the same content. Without a hash nothing is known about the content.
-    async fn same_file(&self, user_id: &str, file_hash: &str) -> Result<Option<SameFile>> {
+    async fn same_file(&self, user_id: &str, purpose: Purpose, file_hash: &str) -> Result<Option<SameFile>> {
         if file_hash.is_empty() {
             return Ok(None);
         }
@@ -494,6 +536,8 @@ impl Drive {
             .push(REPLACEABLE)
             .push(" AS is_replaceable FROM cloud_assets WHERE user_id = ")
             .push_bind(user_id)
+            .push(" AND purpose = ")
+            .push_bind(purpose)
             .push(" AND file_hash = ")
             .push_bind(file_hash);
         Ok(query.build_query_as().fetch_optional(&self.database).await?)
@@ -514,11 +558,11 @@ impl Drive {
     }
 
     /// Tells which file is there already when a file could not be stored because of that.
-    async fn explain_duplicate(&self, error: sqlx::Error, user_id: &str, file_hash: &str) -> AppError {
+    async fn explain_duplicate(&self, error: sqlx::Error, user_id: &str, purpose: Purpose, file_hash: &str) -> AppError {
         if !is_duplicate(&error) {
             return error.into();
         }
-        match self.same_file(user_id, file_hash).await {
+        match self.same_file(user_id, purpose, file_hash).await {
             Ok(Some(file)) => file.into(),
             Ok(None) => AppError::DriveDuplicateFile(None),
             Err(error) => error,

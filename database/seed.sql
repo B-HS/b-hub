@@ -385,3 +385,12 @@ INSERT INTO `memo_change` (`space_id`, `entity`, `entity_id`, `seq`, `page_id`) 
     ('compare-memo-space-user', 'page', '6f1d2c3b-0000-4000-8000-000000000001', 1, '6f1d2c3b-0000-4000-8000-000000000001'),
     ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000002', 1, '6f1d2c3b-0000-4000-8000-000000000002'),
     ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000003', 2, '6f1d2c3b-0000-4000-8000-000000000003');
+
+INSERT INTO `memo_document` (`page_id`, `state`, `size`, `revision`, `schema_version`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000003', X'010cf2a6c6b30c00070104626f647903097061726167726170680700f2a6c6b30c00060400f2a6c6b30c0112eab480eba6acec9e90ec9d9820eab88020612800f2a6c6b30c000269640177016187f2a6c6b30c0003097061726167726170680700f2a6c6b30c0b060400f2a6c6b30c0c12eab480eba6acec9e90ec9d9820eab88020622800f2a6c6b30c0b0269640177016287f2a6c6b30c0b03097061726167726170680700f2a6c6b30c16060400f2a6c6b30c1712eab480eba6acec9e90ec9d9820eab88020632800f2a6c6b30c160269640177016300', 216, 1, 1);
+
+INSERT INTO `memo_file` (`id`, `space_id`, `asset_id`, `file_hash`, `kind`, `name`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000004', 'compare-memo-space-admin', 0, REPEAT('a', 64), 'pdf', '관리자의 첨부.pdf');
+
+INSERT INTO `memo_file_page` (`file_id`, `page_id`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000004', '6f1d2c3b-0000-4000-8000-000000000003');

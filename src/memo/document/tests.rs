@@ -398,6 +398,14 @@ fn keeps_what_somebody_else_writes_meanwhile() {
 }
 
 #[test]
+fn exchanges_what_points_somewhere_else() {
+    let mut document = Page::of("준비 #여행 끝\n\nhttps://example.com/a\n\n$x$ 와 #집");
+    let wanted = "준비 #일본 끝\n\nhttps://example.com/b\n\n$y$ 와 #집\n";
+    assert!(document.put(wanted));
+    assert_eq!(document.markdown(), wanted);
+}
+
+#[test]
 fn keeps_colors_when_letters_change() {
     let mut page = Page::sample();
     let markdown = page.markdown();
@@ -449,7 +457,9 @@ fn reads_markdown_as_blocks() {
         ),
         ("- # 제목", &["bulletListItem ", "heading 제목"]),
         ("```\n```", &["codeBlock "]),
-        ("![그림](https://example.com/a.png)", &["paragraph 그림"]),
+        ("![그림](https://example.com/a.png)", &["image 그림"]),
+        ("앞 ![그림](https://example.com/a.png)", &["paragraph 앞 그림"]),
+        ("![그림](https://example.com/a.png) 뒤", &["paragraph 그림 뒤"]),
         ("1~2 3~4 ~~지움~~", &["paragraph 1~2 3~4 지움"]),
         ("", &[]),
     ] {
@@ -534,7 +544,7 @@ fn leaves_nothing_behind_that_the_editor_does_not_know() {
             .unwrap();
     }
     let markdown = page.markdown();
-    assert!(!markdown.contains("안쪽 목록") && !markdown.contains("왼쪽") && !markdown.contains("환전") && !markdown.contains("숙소"));
+    assert!(!markdown.contains("안쪽 목록") && !markdown.contains("왼쪽") && !markdown.contains("환전") && !markdown.contains("3박"));
     let nodes = page.nodes();
     let kinds: Vec<_> = nodes.iter().map(|node| &*node.kind).collect();
     assert!(!kinds.contains(&"table") && !kinds.contains(&"callout") && kinds.contains(&"columnList"));

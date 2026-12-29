@@ -22,11 +22,11 @@ use super::{
 use crate::{
     background::Background,
     error::{Result, retry_locked},
-    memo::{Memo, space::Space},
+    memo::{Memo, file, space::Space},
 };
 
 /// Goes up when the tables get something else from the same documents. What was written by an older version is written again.
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 /// How long nobody writes before the tables follow.
 const QUIET: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 2000 });
 /// How long they may stay behind while somebody keeps writing.
@@ -179,6 +179,7 @@ impl Memo {
         }
         projection.write_blocks(&mut transaction).await?;
         projection.write_links(&mut transaction).await?;
+        file::write_uses(&mut transaction, &projection.page_id, &projection.outline.files).await?;
         sqlx::query!(
             "UPDATE memo_document SET projected_update_id = ?, projection_version = ?, snippet = ? WHERE page_id = ?",
             projection.update_id,

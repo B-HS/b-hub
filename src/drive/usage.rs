@@ -77,7 +77,7 @@ impl Drive {
             .push(LISTED)
             .push(" OR ")
             .push(COUNTED)
-            .push(") AND user_id = ")
+            .push(") AND purpose = 'drive' AND user_id = ")
             .push_bind(user_id.to_owned());
         match folder_id {
             None => {}

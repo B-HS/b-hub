@@ -1,9 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "root": "body",
   "nodes": {
-    "doc": { "content": "block+" },
-    "text": { "group": "inline" },
+    "doc": {
+      "content": "block+"
+    },
+    "text": {
+      "group": "inline"
+    },
     "paragraph": {
       "content": "inline*",
       "group": "block",
@@ -31,7 +35,10 @@
       "group": "block",
       "attributes": ["id", "icon", "color", "background"]
     },
-    "horizontalRule": { "group": "block", "attributes": ["id"] },
+    "horizontalRule": {
+      "group": "block",
+      "attributes": ["id"]
+    },
     "codeBlock": {
       "content": "text*",
       "group": "block",
@@ -39,7 +46,10 @@
       "marks": "",
       "code": true
     },
-    "blockMath": { "group": "block", "attributes": ["id", "latex"] },
+    "blockMath": {
+      "group": "block",
+      "attributes": ["id", "latex"]
+    },
     "bulletList": {
       "content": "listItem+",
       "group": "block",
@@ -54,7 +64,10 @@
       "content": "paragraph block*",
       "attributes": ["id", "color", "background"]
     },
-    "taskList": { "content": "taskItem+", "group": "block" },
+    "taskList": {
+      "content": "taskItem+",
+      "group": "block"
+    },
     "taskItem": {
       "content": "paragraph block*",
       "attributes": ["id", "checked", "color", "background"]
@@ -64,18 +77,37 @@
       "group": "block",
       "attributes": ["id", "color", "background"]
     },
-    "detailsSummary": { "content": "inline*" },
-    "detailsContent": { "content": "block+" },
-    "columnList": { "content": "column{2,5}", "group": "block" },
-    "column": { "content": "block+", "attributes": ["width"] },
-    "tabList": { "content": "tab+", "group": "block", "attributes": ["id"] },
-    "tab": { "content": "block+", "attributes": ["id", "title", "icon"] },
+    "detailsSummary": {
+      "content": "inline*"
+    },
+    "detailsContent": {
+      "content": "block+"
+    },
+    "columnList": {
+      "content": "column{2,5}",
+      "group": "block"
+    },
+    "column": {
+      "content": "block+",
+      "attributes": ["width"]
+    },
+    "tabList": {
+      "content": "tab+",
+      "group": "block",
+      "attributes": ["id"]
+    },
+    "tab": {
+      "content": "block+",
+      "attributes": ["id", "title", "icon"]
+    },
     "table": {
       "content": "tableRow+",
       "group": "block",
       "attributes": ["id", "hasHeaderRow", "hasHeaderColumn", "isFullWidth"]
     },
-    "tableRow": { "content": "(tableCell | tableHeader)+" },
+    "tableRow": {
+      "content": "(tableCell | tableHeader)+"
+    },
     "tableHeader": {
       "content": "block+",
       "attributes": ["colspan", "rowspan", "colwidth", "color", "background"]
@@ -84,17 +116,63 @@
       "content": "block+",
       "attributes": ["colspan", "rowspan", "colwidth", "color", "background"]
     },
-    "tableOfContents": { "group": "block", "attributes": ["id", "color"] },
-    "breadcrumb": { "group": "block", "attributes": ["id"] },
-    "childPage": { "group": "block", "attributes": ["id", "pageId"] },
-    "pageLink": { "group": "block", "attributes": ["id", "pageId", "blockId"] },
+    "tableOfContents": {
+      "group": "block",
+      "attributes": ["id", "color"]
+    },
+    "breadcrumb": {
+      "group": "block",
+      "attributes": ["id"]
+    },
+    "childPage": {
+      "group": "block",
+      "attributes": ["id", "pageId"]
+    },
+    "pageLink": {
+      "group": "block",
+      "attributes": ["id", "pageId", "blockId"]
+    },
     "syncedBlock": {
       "content": "block*",
       "group": "block",
       "attributes": ["id", "sourcePageId", "sourceBlockId"]
     },
-    "unsupported": { "group": "block", "attributes": ["id", "type", "data"] },
-    "hardBreak": { "group": "inline", "inline": true },
+    "image": {
+      "group": "block",
+      "attributes": ["id", "fileId", "url", "caption", "width", "align"]
+    },
+    "video": {
+      "group": "block",
+      "attributes": ["id", "fileId", "url", "caption", "width", "align"]
+    },
+    "audio": {
+      "group": "block",
+      "attributes": ["id", "fileId", "caption"]
+    },
+    "file": {
+      "group": "block",
+      "attributes": ["id", "fileId", "name", "view"]
+    },
+    "drawing": {
+      "group": "block",
+      "attributes": ["id", "fileId", "sourceFileId", "width", "height"]
+    },
+    "bookmark": {
+      "group": "block",
+      "attributes": ["id", "url", "title", "description", "imageUrl"]
+    },
+    "embed": {
+      "group": "block",
+      "attributes": ["id", "url", "height"]
+    },
+    "unsupported": {
+      "group": "block",
+      "attributes": ["id", "type", "data"]
+    },
+    "hardBreak": {
+      "group": "inline",
+      "inline": true
+    },
     "inlineMath": {
       "group": "inline",
       "attributes": ["latex"],
@@ -110,16 +188,26 @@
       "attributes": ["from", "to", "timeZone"],
       "inline": true
     },
-    "tag": { "group": "inline", "attributes": ["name"], "inline": true }
+    "tag": {
+      "group": "inline",
+      "attributes": ["name"],
+      "inline": true
+    }
   },
   "marks": {
-    "link": { "attributes": ["href"] },
+    "link": {
+      "attributes": ["href"]
+    },
     "bold": {},
     "italic": {},
     "underline": {},
     "strike": {},
     "code": {},
-    "textStyle": { "attributes": ["color", "fontFamily", "fontSize"] },
-    "highlight": { "attributes": ["color"] }
+    "textStyle": {
+      "attributes": ["color", "fontFamily", "fontSize"]
+    },
+    "highlight": {
+      "attributes": ["color"]
+    }
   }
 }
