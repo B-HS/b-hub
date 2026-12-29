@@ -283,11 +283,14 @@ CREATE TABLE `memo_version` (
 	`name` varchar(100) DEFAULT NULL,
 	`title` varchar(1000) NOT NULL,
 	`state` longblob NOT NULL,
-	`property_values` json DEFAULT NULL,
+	`schema_version` smallint unsigned NOT NULL,
+	`revision` int unsigned NOT NULL,
+	`file_ids` json NOT NULL,
 	`created_by` varchar(36) DEFAULT NULL,
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
 	KEY `memo_version_page_idx` (`page_id`,`created_at`),
+	KEY `memo_version_created_idx` (`created_at`),
 	CONSTRAINT `memo_version_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_version_user_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE SET NULL
 );
@@ -311,7 +314,9 @@ CREATE TABLE `memo_activity` (
 ```
 
 - `state` 는 그때의 문서 전체다. 조각으로 나누지 않아서 하나를 지워도 다른 버전에 영향이 없다. 대신 크기를 차지하므로 `design.md` 11절의 규칙으로 줄인다.
-- `property_values` 는 데이터베이스의 행일 때 그때의 값이다.
+- `revision` 은 그때의 본문 번호다. 글과 제목이 마지막 버전과 같으면 새로 만들지 않는다. `schema_version` 은 그때 쓴 블록의 버전이다.
+- `file_ids` 는 그때의 본문에 있던 첨부다. 여기에 있는 첨부는 본문에서 빠졌어도 정리하지 않는다.
+- 데이터베이스의 행일 때 그때의 값은 H7 에서 열을 더해 담는다.
 - `memo_activity` 는 누가, 언제, 무엇으로(앱, 토큰, 자동화), 무엇을 했는지다. 같은 사람이 같은 일을 10분 안에 다시 하면 새 행을 만들지 않고 `ended_at` 만 고친다. 글자마다 한 행이 생기지 않는다.
 - `token_name` 은 그때의 토큰 이름을 베껴 둔 것이다. 토큰을 지워도 기록에 남는다. CLI 와 AI 에이전트가 고친 것을 사람이 고친 것과 가릴 수 있다.
 - 웹훅은 이 표에 적힐 때 함께 만들어진다. 이력에 있는 것과 웹훅으로 나간 것이 어긋나지 않는다.

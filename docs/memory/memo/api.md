@@ -29,15 +29,16 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`. `shared`, `archived` 는 그 기능의 PR 에서 더한다 | read | H1 |
+| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`. `archived`(보관한 것). `shared` 는 H15 에서 더한다 | read | H1 |
 | `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
 | `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 내 역할은 H15 부터 | read | H1 |
 | `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건 | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
 | `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2-2 |
 | `POST /pages/{id}/trash`, `/restore` | 휴지통으로, 되돌리기 | delete, write | H1 |
-| `DELETE /pages/{id}` | 휴지통에 있는 것을 완전히 지우기 | 없음 | H6 |
-| `POST /pages/{id}/archive`, `/unarchive` | 보관 | write | H6 |
+| `DELETE /pages/{id}` | 휴지통에 넣은 것을 하위까지 완전히 지우기. 함께 딸려 간 하위만 따로 지울 수는 없다(409 `MEMO_NOT_IN_TRASH`). 답은 `{ "pageCount" }` | 없음 | H6 |
+| `DELETE /trash` | 휴지통 비우기. 답은 같다 | 없음 | H6 |
+| `POST /pages/{id}/archive`, `/unarchive` | 보관과 되돌리기. 폴더를 보관하면 안의 것도 목록과 검색에서 빠진다. 읽기, 링크, `parentId` 로 여는 목록은 그대로 된다 | write | H6 |
 | `POST /pages/{id}/convert` | 폴더를 스마트 폴더로. `{ "tag": "요리" }` 를 보내면 안의 메모는 그 태그를 받고 기본 폴더로 간다. 되돌릴 수 없다. 안에 폴더가 있으면 409. 데이터베이스로 바꾸기는 H7 | write | H5, H7 |
 | `PUT /pages/{id}/state` | `favoritePosition`(즐겨찾기의 자리, `null` 이면 빼기), `isVisited`(지금 열었다). 나에게만. 알림의 정도는 H12 | write | H5 |
 | `POST /pages/query` | 글, 조건, 정렬로 찾기. `text`, `filter`, `sorts`, `timeZone`, `limit`, `cursor`. 스마트 폴더의 미리 보기도 이것이다 | read | H5 |
@@ -155,6 +156,16 @@
 | `GET /pages/{id}/versions/{versionId}/markdown` | 그때의 본문을 마크다운으로 | read | H6 |
 | `PATCH`, `DELETE /pages/{id}/versions/{versionId}` | 이름 바꾸기, 지우기 | 없음 | H6 |
 | `POST /pages/{id}/versions/{versionId}/restore` | 되돌리기. 새 수정으로 얹는다. `blockId` 를 주면 그 블록만 | write | H6 |
+
+- 목록 셋은 `cursor` 와 `limit`(기본 50, 최대 100)을 받고 새것부터 준다. `cursor` 는 앞의 답의 `nextCursor` 다.
+- `history` 의 항목은 `type` 으로 가른다. `activity` 는 `kind`, `source`(`app`, `token`), `tokenName`, `userName`, `details`, `startedAt`, `endedAt` 이다. `version` 은 `id`, `reason`(`auto`, `manual`, `restore`), `name`, `title`, `revision`, `userName`, `createdAt` 이다.
+- 같은 사람이 같은 프로그램으로 같은 일을 10분 안에 다시 하면 한 줄로 본다. 이름을 두 번 바꾸면 `details.from` 은 처음 이름이다.
+- `kind` 는 `created`, `edited`, `renamed`, `moved`, `trashed`, `restored`, `archived`, `unarchived`, `version_restored` 다. 더 늘어난다. 모르는 종류는 화면이 건너뛴다.
+- 버전 하나의 답에는 `schemaVersion` 과 `update`(그때의 문서 전체, base64)가 있다.
+- `POST versions` 는 글과 제목이 마지막 버전과 같으면 새로 만들지 않고 그 버전에 이름을 붙인다. 이름이 있는 버전은 지워지지 않고, 한 메모에 200개까지다(422). `PATCH` 로 `name` 을 `null` 로 바꾸면 다시 때가 되어 지워진다.
+- 되돌리기는 바로 앞의 메모를 `restore` 버전으로 남긴 뒤에 한다. 그래서 되돌린 것도 되돌릴 수 있다. 통째로 되돌리면 제목도 그때의 것이 된다. `id` 를 주면 같은 요청을 다시 보내도 한 번만 된다.
+- `blockId` 의 블록이 지금 있으면 그 자리에서 바뀌고, 지워졌으면 맨 끝에 돌아온다.
+- 토큰이 `PUT /pages/{id}/markdown` 으로 본문을 통째로 바꾸기 앞에도 버전을 남긴다.
 
 ### 데이터베이스
 
@@ -285,7 +296,7 @@ AI 의 연결은 있는 주소를 쓴다: `GET`, `POST /api/ai/providers`, `GET 
 
 하나가 거절돼도 나머지는 적용한다. 며칠 떨어져 있던 기기의 바꾸기 하나 때문에 모두를 잃지 않게 하기 위해서다. 앞의 것이 거절돼 뒤의 것이 뜻을 잃으면 뒤의 것도 저절로 거절된다. DB 오류처럼 다시 하면 되는 실패는 전체를 되돌리고 5xx 를 준다.
 
-바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.favorite`, `page.archive`, `tag.update`, `file.attach`, `file.update`, `value.set`, `option.create`, `view.update`, `preference.set`, `settings.update`. 지금은 앞의 여섯 가지만 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
+바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.favorite`, `page.archive`, `page.unarchive`, `tag.update`, `file.attach`, `file.update`, `value.set`, `option.create`, `view.update`, `preference.set`, `settings.update`. 지금은 앞의 여섯 가지만 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
 
 ## 4. 바뀐 것 받기와 실시간
 
@@ -416,6 +427,8 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_NO_FOLDER`, `MEMO_FOLDER_HAS_FOLDERS` | 스마트 폴더로 바꿀 수 없다 |
 | 409 | `MEMO_CONFLICT` | `revision` 이 다르다. 다시 읽고 보낸다 |
 | 409 | `MEMO_ID_TAKEN` | 남이 쓰는 id |
+| 404 | `MEMO_VERSION_NOT_FOUND` | 없는 버전 |
+| 409 | `MEMO_NOT_IN_TRASH` | 휴지통에 넣지 않은 것을 완전히 지우려 한다 |
 | 409 | `MEMO_PAGE_IN_TRASH` | 휴지통의 페이지로 옮기거나 그것을 배포하려 한다 |
 | 409 | `MEMO_SYSTEM_FOLDER` | 기본 폴더를 옮기거나 지우거나 이름을 바꾸려 한다 |
 | 409 | `MEMO_PAGE_READ_ONLY` | 읽기 전용으로 둔 페이지 |

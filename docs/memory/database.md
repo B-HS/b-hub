@@ -55,6 +55,8 @@
 | `20261229080501_memo_page_tag` | 어느 메모에 그 태그가 있는지 `memo_page_tag`. 본문에서 다시 만들 수 있다 | 없음 |
 | `20261229080502_memo_search` | 검색할 글 `memo_search`. 본문에서 다시 만들 수 있다 | 없음 |
 | `20261229080503_memo_page_state` | 사용자마다의 즐겨찾기와 마지막에 연 때 `memo_page_state` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229083000_memo_version` | 메모의 버전 `memo_version`. 그때의 문서 전체가 있어 메모의 표 가운데 가장 커진다 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229083001_memo_activity` | 누가 언제 무엇을 했는지 `memo_activity` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 
