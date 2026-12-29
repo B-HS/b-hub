@@ -196,7 +196,7 @@ impl Memo {
         space.record_choice(&mut transaction, Choice::Tags).await?;
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.changed(user_id, space.seq);
+        self.tell(&space);
         Ok(())
     }
 
@@ -261,7 +261,7 @@ impl Memo {
         }
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.changed(user_id, space.seq);
+        self.tell(&space);
         Ok(Ok(()))
     }
 }

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
 
-use super::{Memo, list::Cursor, search, space::Space};
+use super::{Memo, access::Role, list::Cursor, search, space::Space};
 use crate::{
     drive::{MemoUpload, NewUpload, PreparedUpload},
     error::{AppError, Result, retry_locked},
@@ -45,6 +45,8 @@ pub enum FileKind {
 pub struct NewFile {
     #[serde(default = "Uuid::new_v4")]
     id: Uuid,
+    /// The page that it is for. The file belongs to whoever has the page, and needs their storage.
+    page_id: Option<Uuid>,
     /// Follows from the type, unless it is a scan or a drawing.
     kind: Option<FileKind>,
     #[garde(length(chars, min = 1, max = MAX_NAME_CHARS))]
@@ -236,7 +238,10 @@ impl From<Row> for File {
 impl Memo {
     /// Reserves space for a file and permits to send it. The client puts it into a text when that is done, or before.
     pub async fn prepare_file(&self, user_id: &str, new: NewFile) -> Result<PreparedFile> {
-        let space = self.space(user_id).await?;
+        let space = match new.page_id {
+            Some(page_id) => self.open(user_id, &page_id.to_string(), Role::Editor).await?.space,
+            None => self.space(user_id).await?,
+        };
         let id = new.id.to_string();
         let owner = sqlx::query_scalar!("SELECT space_id FROM memo_file WHERE id = ?", id);
         if owner.fetch_optional(&self.database).await?.is_some_and(|owner| owner != space.id) {
@@ -244,7 +249,7 @@ impl Memo {
         }
         let kind = new.kind.unwrap_or_else(|| FileKind::of(&new.mime_type));
         let upload = NewUpload::of_memo(new.name.clone(), new.mime_type, new.size_bytes, new.file_hash.clone());
-        let (asset_id, upload) = match self.drive.prepare_memo_file(user_id, upload).await? {
+        let (asset_id, upload) = match self.drive.prepare_memo_file(&space.user_id, upload).await? {
             MemoUpload::New(upload) => (upload.asset_id, Some(upload)),
             MemoUpload::Known(asset_id) => (asset_id, None),
         };
@@ -281,6 +286,41 @@ impl Memo {
         })
     }
 
+    /// Finds the space of a file, if the user may do something with one of the pages that have it.
+    async fn space_of_file(&self, user_id: &str, id: &str, needed: Role) -> Result<Space> {
+        let own = self.space(user_id).await?;
+        let owner = sqlx::query_scalar!(
+            "SELECT space.user_id FROM memo_file AS file JOIN memo_space AS space ON space.id = file.space_id WHERE file.id = ?",
+            id
+        );
+        let owner = owner.fetch_optional(&self.database).await?.ok_or(AppError::MemoFileNotFound)?;
+        if owner == user_id {
+            return Ok(own);
+        }
+        let pages = sqlx::query_scalar!(
+            r#"SELECT page_id AS "page_id!" FROM memo_file_page WHERE file_id = ? UNION SELECT page_id FROM memo_value WHERE file_id = ?"#,
+            id,
+            id
+        );
+        for page_id in pages.fetch_all(&self.database).await? {
+            match self.open(user_id, &page_id, needed).await {
+                Ok(opened) => return Ok(opened.space),
+                Err(error) if error.is_lasting() => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(AppError::MemoFileNotFound)
+    }
+
+    /// Leaves out the pages that somebody else may not see.
+    async fn show_file_to(&self, user_id: &str, space: &Space, mut file: File) -> Result<File> {
+        if space.user_id != user_id {
+            let ids = file.page_ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect();
+            file.page_ids = self.visible_to(user_id, ids).await?.iter().map(Uuid::to_string).collect();
+        }
+        Ok(file)
+    }
+
     async fn find_file(&self, space: &Space, id: &str) -> Result<File> {
         let row = select_files!("file.id = ?", space.id, id).fetch_optional(&self.database).await?;
         row.map(Into::into).ok_or(AppError::MemoFileNotFound)
@@ -288,7 +328,10 @@ impl Memo {
 
     /// Lists the files that are in a text or a property, the latest first. Pages in the trash take theirs along.
     pub async fn files(&self, user_id: &str, query: FileQuery) -> Result<FileList> {
-        let space = self.space(user_id).await?;
+        let space = match query.page_id {
+            Some(page_id) => self.open(user_id, &page_id.to_string(), Role::Viewer).await?.space,
+            None => self.space(user_id).await?,
+        };
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
         let page_id = query.page_id.map(|id| id.to_string());
         let (time, id) = query.cursor.map_or((None, None), |cursor| (cursor.time(), Some(cursor.id())));
@@ -317,13 +360,17 @@ impl Memo {
             .last()
             .filter(|_| has_more)
             .and_then(|last| Cursor::at(last.created_at, &last.id));
-        Ok(FileList { items, next_cursor })
+        let mut shown = Vec::with_capacity(items.len());
+        for file in items {
+            shown.push(self.show_file_to(user_id, &space, file).await?);
+        }
+        Ok(FileList { items: shown, next_cursor })
     }
 
     pub async fn file(&self, user_id: &str, id: Uuid) -> Result<FileDetail> {
-        let space = self.space(user_id).await?;
         let id = id.to_string();
-        let file = self.find_file(&space, &id).await?;
+        let space = self.space_of_file(user_id, &id, Role::Viewer).await?;
+        let file = self.show_file_to(user_id, &space, self.find_file(&space, &id).await?).await?;
         let content = sqlx::query!(
             r#"SELECT asset_id, text, transcript AS "transcript: Json<Transcript>" FROM memo_file WHERE id = ?"#,
             id
@@ -331,7 +378,7 @@ impl Memo {
         .fetch_one(&self.database)
         .await?;
         let url = if file.status.as_deref() == Some("ready") {
-            Some(self.drive.asset(content.asset_id, user_id, true).await?.url)
+            Some(self.drive.asset(content.asset_id, &space.user_id, true).await?.url)
         } else {
             None
         };
@@ -344,8 +391,8 @@ impl Memo {
     }
 
     pub async fn change_file(&self, user_id: &str, id: Uuid, changes: FileChanges) -> Result<File> {
-        let space = self.space(user_id).await?;
         let id = id.to_string();
+        let space = self.space_of_file(user_id, &id, Role::Editor).await?;
         sqlx::query!(
             "UPDATE memo_file SET name = COALESCE(?, name), text = COALESCE(?, text), transcript = COALESCE(?, transcript),
                                   width = COALESCE(?, width), height = COALESCE(?, height), duration_ms = COALESCE(?, duration_ms)
@@ -364,7 +411,7 @@ impl Memo {
         let page_ids = sqlx::query_scalar!("SELECT page_id FROM memo_file_page WHERE file_id = ?", id);
         let page_ids = page_ids.fetch_all(&self.database).await?.into_iter().collect();
         search::write_file_texts(&mut *self.database.acquire().await?, &page_ids).await?;
-        self.find_file(&space, &id).await
+        self.show_file_to(user_id, &space, self.find_file(&space, &id).await?).await
     }
 
     /// Deletes a file from every page. The texts still name it, and clients show that it is gone.

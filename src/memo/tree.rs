@@ -5,7 +5,7 @@ use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
 
 use super::{
-    MAX_DEPTH, MAX_PAGES,
+    MAX_DEPTH, MAX_PAGES, access,
     activity::{self, ActivityKind},
     filter::Filter,
     page::{NewPage, Page, PageChanges, PageKind, SystemName, is_place, select_pages},
@@ -33,10 +33,25 @@ pub struct Destination {
     position: Option<String>,
 }
 
+impl Destination {
+    pub fn parent_id(&self) -> Option<Uuid> {
+        self.parent_id.value().copied()
+    }
+
+    pub fn source_id(&self) -> Option<Uuid> {
+        self.source_id
+    }
+
+    pub fn is_to_top(&self) -> bool {
+        matches!(self.parent_id, Patch::Clear)
+    }
+}
+
 /// Changes the tree of one space. Nobody else changes it in the meantime, so what was checked stays true.
 pub struct Editor<'a> {
     pub connection: &'a mut MySqlConnection,
     pub space: &'a mut Space,
+    /// Who changes it. That may be somebody else than the user whose space it is.
     pub user_id: &'a str,
 }
 
@@ -218,7 +233,8 @@ impl Editor<'_> {
     /// Puts a page among the favorites of the user, or takes it away from them.
     pub async fn set_favorite(&mut self, id: Uuid, position: Option<String>) -> Result<Page> {
         let page = self.find(&id.to_string()).await?;
-        if page.favorite_position == position {
+        // The page has what its owner has chosen.
+        if page.favorite_position == position && self.user_id == self.space.user_id {
             return Ok(page);
         }
         sqlx::query!(
@@ -291,6 +307,12 @@ impl Editor<'_> {
             None if parent_id == page.parent_id && !changes_source => return Ok(page),
             None => self.end_of(parent_id.as_deref()).await?,
         };
+        let changes_place = parent_id != page.parent_id;
+        let seen_through = if changes_place {
+            access::sources(self.connection, &page.id).await?
+        } else {
+            Vec::new()
+        };
         sqlx::query!(
             "UPDATE memo_page SET parent_id = ?, position = ?, revision = revision + 1 WHERE id = ?",
             parent_id,
@@ -299,6 +321,9 @@ impl Editor<'_> {
         )
         .execute(&mut *self.connection)
         .await?;
+        if changes_place && access::sources(self.connection, &page.id).await? != seen_through {
+            self.space.record_access(self.connection, &page.id).await?;
+        }
         if let Some(source) = source.filter(|_| changes_source) {
             if page.kind != PageKind::Page {
                 return Err(AppError::MemoRowsArePages);
@@ -307,7 +332,7 @@ impl Editor<'_> {
         } else if leaves_source {
             self.leave(&page.id).await?;
         }
-        if parent_id != page.parent_id {
+        if changes_place {
             let details = json!({ "from": page.parent_id, "to": parent_id });
             self.note(&page.id, ActivityKind::Moved, Some(details)).await?;
         }

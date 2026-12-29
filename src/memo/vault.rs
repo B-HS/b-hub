@@ -224,7 +224,7 @@ impl Memo {
         space.record_choice(&mut transaction, Choice::Settings).await?;
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.changed(user_id, space.seq);
+        self.tell(&space);
         self.vault(user_id).await
     }
 
@@ -255,7 +255,7 @@ impl Memo {
         space.record_choice(&mut transaction, Choice::Settings).await?;
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.changed(user_id, space.seq);
+        self.tell(&space);
         self.vault(user_id).await
     }
 }

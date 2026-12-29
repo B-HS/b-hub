@@ -423,6 +423,28 @@ pub enum AppError {
     #[error("다시 로그인한 지 10분 안에만 할 수 있습니다")]
     #[strum(props(status = 403))]
     MemoSignInAgain,
+    #[error("이 페이지에 그렇게 할 권한이 없습니다")]
+    #[strum(props(status = 403))]
+    MemoNotAllowed,
+    #[error("기본 폴더, 스마트 폴더, 잠긴 메모, 템플릿은 공유할 수 없습니다")]
+    #[strum(props(status = 409))]
+    MemoCannotShare,
+    #[error("함께 보는 사람이 아닙니다")]
+    #[strum(props(status = 404))]
+    MemoMemberNotFound,
+    /// It can only be changed there.
+    #[error("위의 폴더에서 받은 권한입니다")]
+    #[strum(props(status = 409))]
+    MemoAccessInherited,
+    #[error("초대나 요청을 찾을 수 없거나 끝났습니다")]
+    #[strum(props(status = 404))]
+    MemoInviteNotFound,
+    #[error("다른 이메일로 보낸 초대입니다")]
+    #[strum(props(status = 403))]
+    MemoInviteForOther,
+    #[error("다른 사람의 공간으로는 옮길 수 없습니다")]
+    #[strum(props(status = 409))]
+    MemoOtherSpace,
     #[error("이미 쓰고 있는 id입니다")]
     #[strum(props(status = 409))]
     MemoIdTaken,

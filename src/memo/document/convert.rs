@@ -18,6 +18,7 @@ use crate::{
     error::{AppError, Result, retry_locked},
     memo::{
         Memo,
+        access::Role,
         mutation::split,
         page::{NewPage, Page},
         source::NewTable,
@@ -96,9 +97,10 @@ impl Memo {
     ) -> Result<ConvertedBlock> {
         let id = conversion.id;
         if let Some(written) = self.known_writing(user_id, id).await? {
-            let page = self.found(user_id, &id.to_string()).await?;
+            let (page, _) = self.open_page(user_id, &id.to_string(), Role::Viewer).await?;
             return Ok(ConvertedBlock { page, written });
         }
+        let owner_id = self.open(user_id, &page_id.to_string(), Role::Editor).await?.space.user_id;
         let stored = self.stored(user_id, page_id).await?;
         let pages = self.pages_in(&stored).await?;
         let titles = self.titles(user_id, &pages).await?;
@@ -137,7 +139,7 @@ impl Memo {
         }
         let update = PageUpdate { page_id, content };
         let database = NewPage::database(id, page_id, conversion.title);
-        let store = || self.try_convert_block(user_id, &update, &database, &table, &rows, &new_block_id);
+        let store = || self.try_convert_block((user_id, &owner_id), &update, &database, &table, &rows, &new_block_id);
         let converted = retry_locked(store).await??;
         for text in rows.iter().filter_map(|row| row.text.as_ref()) {
             self.projector.schedule(self.clone(), text.page_id);
@@ -148,7 +150,7 @@ impl Memo {
 
     async fn try_convert_block(
         &self,
-        user_id: &str,
+        (user_id, owner_id): (&str, &str),
         update: &PageUpdate,
         database: &NewPage,
         table: &NewTable,
@@ -156,7 +158,7 @@ impl Memo {
         block_id: &str,
     ) -> sqlx::Result<Result<ConvertedBlock>> {
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut space = Space::lock(&mut transaction, owner_id).await?;
         let id = database.id();
         let page_id = update.page_id.to_string();
         let work = async {
@@ -198,8 +200,8 @@ impl Memo {
         .await?;
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.written(user_id, update.page_id, revision, &update.content);
-        self.live.changed(user_id, space.seq);
+        self.live.written(update.page_id, revision, &update.content);
+        self.tell(&space);
         Ok(Ok(converted))
     }
 }

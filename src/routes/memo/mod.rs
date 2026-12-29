@@ -10,6 +10,7 @@ mod pages;
 mod publications;
 mod relations;
 mod search;
+mod sharing;
 mod sync;
 mod tasks;
 #[cfg(test)]
@@ -129,6 +130,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .merge(notifications::router(state))
         .merge(views::router(state))
         .merge(publications::router(state))
+        .merge(sharing::router(state))
         .merge(transfer::router(state))
         .merge(vault::router(state))
         .merge(asking)

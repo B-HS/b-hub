@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::TimeDelta;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -6,10 +8,12 @@ use uuid::Uuid;
 
 use super::{
     MAX_DEPTH, Memo,
+    access::{Opened, Role, Share, roles, show_to},
     page::{Icon, Page, PageKind, select_pages},
     publication::Publication,
     settings::Settings,
     source::Values,
+    space::Space,
     tag::Tag,
 };
 use crate::{error::Result, time::Timestamp};
@@ -58,6 +62,8 @@ pub enum View {
     Recent,
     /// What was put away, without what went there together with it.
     Archived,
+    /// What others were invited to, and what the user was invited to by others.
+    Shared,
     /// What was put into the trash, without what went there together with it.
     Trash,
 }
@@ -80,6 +86,9 @@ pub struct PageQuery {
 pub struct PageList {
     items: Vec<Page>,
     next_cursor: Option<Cursor>,
+    /// Whose pages they are and what the user may do with them, for those of others.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    shares: HashMap<String, Share>,
 }
 
 /// The last page of a list that a client has. What the list is sorted by comes first.
@@ -103,6 +112,9 @@ pub struct PageDetail {
     /// What it has in the properties of its source, if it is a row.
     #[serde(skip_serializing_if = "Option::is_none")]
     values: Option<Values>,
+    /// Whose page it is and what the user may do with it, if it is not their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    share: Option<Share>,
 }
 
 #[derive(Debug, Serialize)]
@@ -160,7 +172,11 @@ impl PageList {
                 id: last.id.parse().ok()?,
             })
         });
-        Self { items, next_cursor }
+        Self {
+            items,
+            next_cursor,
+            shares: HashMap::new(),
+        }
     }
 }
 
@@ -207,7 +223,10 @@ impl Memo {
         let space = self.space(user_id).await?;
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
         if let Some(parent_id) = query.parent_id {
-            return self.children(user_id, &space.id, parent_id, query.cursor, limit).await;
+            return self.children(user_id, parent_id, query.cursor, limit).await;
+        }
+        if query.view == View::Shared {
+            return self.shared_pages(user_id, &space).await;
         }
         if query.view == View::Favorite {
             let (position, id) = query
@@ -246,7 +265,7 @@ impl Memo {
                 .await?,
                 |page| page.updated_at,
             ),
-            View::Favorite | View::Recent => (
+            View::Favorite | View::Shared | View::Recent => (
                 select_pages!(
                     "memo_page_state.visited_at IS NOT NULL AND page.trashed_at IS NULL
                      AND (? IS NULL OR (memo_page_state.visited_at, page.id) < (?, ?))
@@ -297,9 +316,10 @@ impl Memo {
     }
 
     /// Lists what is directly below a page. In the trash that is what went there together with it.
-    async fn children(&self, user_id: &str, space_id: &str, parent_id: Uuid, cursor: Option<Cursor>, limit: u32) -> Result<PageList> {
+    async fn children(&self, user_id: &str, parent_id: Uuid, cursor: Option<Cursor>, limit: u32) -> Result<PageList> {
+        let opened = self.open(user_id, &parent_id.to_string(), Role::Viewer).await?;
         let mut connection = self.database.acquire().await?;
-        let parent = Page::find(&mut connection, space_id, &parent_id.to_string()).await?;
+        let parent = Page::find(&mut connection, &opened.space.id, &parent_id.to_string()).await?;
         if parent.kind == PageKind::SmartFolder {
             drop(connection);
             let place = cursor.map_or(0, |cursor| cursor.key.parse().unwrap_or(0));
@@ -312,13 +332,17 @@ impl Memo {
                     id: last.id.parse().ok()?,
                 })
             });
-            return Ok(PageList { items, next_cursor });
+            return Ok(PageList {
+                items,
+                next_cursor,
+                shares: HashMap::new(),
+            });
         }
         let (position, id) = cursor.map_or((None, None), |cursor| (Some(cursor.key), Some(cursor.id.to_string())));
         let pages = select_pages!(
             "page.parent_id = ? AND page.trash_root_id <=> ? AND (? OR page.archived_at IS NULL) AND (? IS NULL OR (page.position, page.id) > (?, ?))
              ORDER BY page.position, page.id LIMIT ?",
-            space_id,
+            opened.space.id,
             parent.id,
             parent.trash_root_id,
             parent.archived_at.is_some() || parent.is_in_trash(),
@@ -329,16 +353,65 @@ impl Memo {
         )
         .fetch_all(&mut *connection)
         .await?;
-        Ok(PageList::new(pages, limit, |page| page.position.clone()))
+        drop(connection);
+        let mut list = PageList::new(pages, limit, |page| page.position.clone());
+        if !opened.is_own() {
+            self.show_list_to(user_id, &opened.space, &mut list).await?;
+        }
+        Ok(list)
+    }
+
+    /// Leaves out what somebody else may not see. The list goes on where it would have, so it may be shorter than what was asked for.
+    async fn show_list_to(&self, user_id: &str, space: &Space, list: &mut PageList) -> Result<()> {
+        let ids: Vec<_> = list.items.iter().map(|page| &*page.id).collect();
+        let shares = self.shares(user_id, space, &ids).await?;
+        list.items.retain(|page| shares.contains_key(&page.id));
+        show_to(&mut *self.database.acquire().await?, user_id, &mut list.items).await?;
+        list.shares.extend(shares);
+        Ok(())
+    }
+
+    /// Lists what the user shares with others, and what others share with the user. There are never many of them.
+    async fn shared_pages(&self, user_id: &str, space: &Space) -> Result<PageList> {
+        let own = select_pages!(
+            "page.trashed_at IS NULL AND EXISTS (SELECT 1 FROM memo_grant AS shared WHERE shared.page_id = page.id AND shared.role <> 'none')
+             ORDER BY page.updated_at DESC, page.id DESC",
+            space.id
+        );
+        let mut all = PageList {
+            items: own.fetch_all(&self.database).await?,
+            next_cursor: None,
+            shares: HashMap::new(),
+        };
+        for space in self.owners_for(user_id).await? {
+            let received = select_pages!(
+                "page.trashed_at IS NULL AND EXISTS (SELECT 1 FROM memo_grant AS shared WHERE shared.page_id = page.id AND shared.user_id = ? AND shared.role <> 'none')
+                 ORDER BY page.updated_at DESC, page.id DESC",
+                space.id,
+                user_id
+            );
+            let mut list = PageList {
+                items: received.fetch_all(&self.database).await?,
+                next_cursor: None,
+                shares: HashMap::new(),
+            };
+            self.show_list_to(user_id, &space, &mut list).await?;
+            all.items.append(&mut list.items);
+            all.shares.extend(list.shares);
+        }
+        all.items.sort_by_key(|page| std::cmp::Reverse(page.updated_at.millis()));
+        Ok(all)
     }
 
     pub async fn page(&self, user_id: &str, id: Uuid) -> Result<PageDetail> {
-        let space = self.space(user_id).await?;
+        let (page, opened) = self.open_page(user_id, &id.to_string(), Role::Viewer).await?;
+        if !opened.is_own() {
+            return self.page_of_another(user_id, page, &opened).await;
+        }
         let mut connection = self.database.acquire().await?;
-        let page = Page::find(&mut connection, &space.id, &id.to_string()).await?;
         let child_count = sqlx::query_scalar!(
             "SELECT COUNT(*) FROM memo_page WHERE space_id = ? AND parent_id = ? AND trash_root_id <=> ?",
-            space.id,
+            opened.space.id,
             page.id,
             page.trash_root_id
         )
@@ -357,6 +430,37 @@ impl Memo {
             path,
             page,
             child_count,
+            share: None,
+        })
+    }
+
+    /// The same for somebody who was let in. They see neither what is above that nor what was kept from them.
+    async fn page_of_another(&self, user_id: &str, page: Page, opened: &Opened) -> Result<PageDetail> {
+        let mut connection = self.database.acquire().await?;
+        let children = sqlx::query_scalar!(
+            "SELECT id FROM memo_page WHERE space_id = ? AND parent_id = ? AND trash_root_id <=> ?",
+            opened.space.id,
+            page.id,
+            page.trash_root_id
+        );
+        let children = children.fetch_all(&mut *connection).await?;
+        let children: Vec<_> = children.iter().map(|id| &**id).collect();
+        let child_count = roles(&mut connection, user_id, &children).await?.len();
+        let mut path = ancestors(&mut connection, page.parent_id.as_deref()).await?;
+        let above: Vec<_> = path.iter().map(|page| &*page.id).collect();
+        let visible = roles(&mut connection, user_id, &above).await?;
+        path.retain(|page| visible.contains_key(&page.id));
+        drop(connection);
+        Ok(PageDetail {
+            publication: None,
+            values: None,
+            path,
+            page,
+            child_count: i64::try_from(child_count).unwrap_or(i64::MAX),
+            share: Some(Share {
+                role: opened.role,
+                owner: self.owner_of(&opened.space).await?,
+            }),
         })
     }
 }

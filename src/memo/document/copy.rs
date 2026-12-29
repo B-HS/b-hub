@@ -25,7 +25,8 @@ use crate::{
     extract::Patch,
     heavy::{self, Lane},
     memo::{
-        MAX_DEPTH, Memo,
+        MAX_DEPTH, Memo, Operation,
+        access::{Role, roles},
         filter::Calendar,
         formula::Clock,
         mutation::split,
@@ -363,9 +364,9 @@ impl Memo {
 
     /// Lists a page and what is below it. Each of them comes after the one that it is in.
     async fn pages_to_copy(&self, user_id: &str, page_id: Uuid) -> Result<Vec<Page>> {
-        let space = self.space(user_id).await?;
+        let opened = self.open(user_id, &page_id.to_string(), Role::Viewer).await?;
         let mut connection = self.database.acquire().await?;
-        let first = Page::find(&mut connection, &space.id, &page_id.to_string()).await?;
+        let first = Page::find(&mut connection, &opened.space.id, &page_id.to_string()).await?;
         first.refuse_if_system()?;
         if first.is_in_trash() {
             return Err(AppError::MemoPageInTrash);
@@ -380,7 +381,7 @@ impl Memo {
                 )
                 SELECT id FROM below
              ) LIMIT ?",
-            space.id,
+            opened.space.id,
             first.id,
             MAX_DEPTH as u64,
             MAX_COPIED as u64
@@ -388,6 +389,11 @@ impl Memo {
         let mut below = below.fetch_all(&mut *connection).await?;
         if below.len() >= MAX_COPIED {
             return Err(AppError::MemoLimitReached);
+        }
+        if !opened.is_own() {
+            let ids: Vec<_> = below.iter().map(|page| &*page.id).collect();
+            let visible = roles(&mut connection, user_id, &ids).await?;
+            below.retain(|page| visible.contains_key(&page.id));
         }
         let mut pages = vec![first];
         let mut index = 0;
@@ -402,16 +408,22 @@ impl Memo {
     /// Creates pages, or none of them, and returns the first one.
     async fn create_all(&self, user_id: &str, pages: &[WrittenPage]) -> Result<Page> {
         self.space(user_id).await?;
-        let page = retry_locked(|| self.try_create_all(user_id, pages)).await??;
+        let first = pages.first().ok_or(AppError::MemoPageNotFound)?.page.clone();
+        let owner_id = self.owner_for(user_id, &Operation::Create { page: first }).await?;
+        let page = retry_locked(|| self.try_create_all(user_id, &owner_id, pages)).await??;
         for text in pages.iter().filter_map(|page| page.text.as_ref()) {
             self.projector.schedule(self.clone(), text.page_id);
         }
+        if owner_id == user_id {
+            return Ok(page);
+        }
+        let (page, _) = self.open_page(user_id, &page.id, Role::Viewer).await?;
         Ok(page)
     }
 
-    async fn try_create_all(&self, user_id: &str, pages: &[WrittenPage]) -> sqlx::Result<Result<Page>> {
+    async fn try_create_all(&self, user_id: &str, owner_id: &str, pages: &[WrittenPage]) -> sqlx::Result<Result<Page>> {
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut space = Space::lock(&mut transaction, owner_id).await?;
         let mut first = None;
         for page in pages {
             match split(page.create(&mut transaction, &mut space, user_id).await)? {
@@ -428,7 +440,7 @@ impl Memo {
         }
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.changed(user_id, space.seq);
+        self.tell(&space);
         Ok(first.ok_or(AppError::MemoPageNotFound))
     }
 }

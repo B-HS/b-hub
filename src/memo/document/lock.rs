@@ -282,10 +282,15 @@ impl Replacement {
                    WHERE above.id = ? OR memo_publication.options->'$.includesChildren' = TRUE
                ) OR EXISTS (
                    SELECT 1 FROM memo_page JOIN above ON above.id = memo_page.id WHERE memo_page.system_name = ?
+               ) OR EXISTS (
+                   SELECT 1 FROM memo_grant JOIN above ON above.id = memo_grant.page_id WHERE memo_grant.role <> 'none'
+               ) OR EXISTS (
+                   SELECT 1 FROM memo_invite JOIN above ON above.id = memo_invite.page_id WHERE memo_invite.kind = 'invite' AND memo_invite.expires_at > ?
                ) AS "is_shown!: bool""#,
             page.id,
             page.id,
-            SystemName::QuickNotes
+            SystemName::QuickNotes,
+            Timestamp::now()
         );
         if is_shown.fetch_one(connection).await? || !page.tags.is_empty() || page.is_template {
             return Err(AppError::MemoCannotLock);

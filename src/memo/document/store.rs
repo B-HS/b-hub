@@ -25,6 +25,7 @@ use crate::{
     heavy::{self, Lane},
     memo::{
         Memo,
+        access::Role,
         activity::{self, ActivityKind},
         mutation::split,
         page::{Page, PageKind},
@@ -300,7 +301,7 @@ impl Memo {
     }
 
     async fn locked_document(&self, user_id: &str, page_id: Uuid) -> Result<LockedDocument> {
-        let space = self.space(user_id).await?;
+        let space = self.open(user_id, &page_id.to_string(), Role::Viewer).await?.space;
         let document = sqlx::query!(
             r#"SELECT document.revision, document.state, page.encryption AS "encryption: Json<Encryption>"
                FROM memo_document AS document JOIN memo_page AS page ON page.id = document.page_id WHERE page.id = ? AND page.space_id = ?"#,
@@ -322,6 +323,7 @@ impl Memo {
     /// Stores what an editor has written, once it is sure that it fits to the rest. The tables follow a little later.
     pub async fn add_update(&self, user_id: &str, page_id: Uuid, new: NewUpdate) -> Result<Receipt> {
         let update = BASE64_STANDARD.decode(&new.update).map_err(|_| AppError::MemoInvalidUpdate)?;
+        let space = self.open(user_id, &page_id.to_string(), Role::Editor).await?.space;
         let stored = self.stored(user_id, page_id).await?;
         let limit = MAX_DOCUMENT_BYTES * if update.len() <= SMALL_UPDATE_BYTES { 2 } else { 1 };
         if update.len() > MAX_UPDATE_BYTES || stored.size as usize + update.len() > limit {
@@ -335,28 +337,27 @@ impl Memo {
             .with(move |state, updates| Ok(check_update(state, updates, &update)?.then_some(update)))
             .await?;
         let Some(content) = content else {
-            let Space { seq, .. } = self.space(user_id).await?;
-            return Ok(Receipt { revision, seq });
+            return Ok(Receipt { revision, seq: space.seq });
         };
         let checked = CheckedUpdate {
             id: new.id.to_string(),
             schema_version: new.schema_version,
             content,
         };
-        let receipt = retry_locked(|| self.try_add_update(user_id, page_id, &checked)).await??;
+        let receipt = retry_locked(|| self.try_add_update(user_id, &space.user_id, page_id, &checked)).await??;
         self.projector.schedule(self.clone(), page_id);
         Ok(receipt)
     }
 
-    async fn try_add_update(&self, user_id: &str, page_id: Uuid, checked: &CheckedUpdate) -> sqlx::Result<Result<Receipt>> {
+    async fn try_add_update(&self, user_id: &str, owner_id: &str, page_id: Uuid, checked: &CheckedUpdate) -> sqlx::Result<Result<Receipt>> {
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut space = Space::lock(&mut transaction, owner_id).await?;
         match split(checked.write(&mut transaction, &mut space, user_id, &page_id.to_string()).await)? {
             Ok(receipt) => {
                 space.save(&mut transaction).await?;
                 transaction.commit().await?;
-                self.live.written(user_id, page_id, receipt.revision, &checked.content);
-                self.live.changed(user_id, receipt.seq);
+                self.live.written(page_id, receipt.revision, &checked.content);
+                self.tell(&space);
                 Ok(Ok(receipt))
             }
             Err(refusal) => Ok(Err(refusal)),
@@ -394,7 +395,7 @@ impl Memo {
 
     /// Finds the document of a page. Those that nobody has written to are empty.
     pub(in crate::memo) async fn stored(&self, user_id: &str, id: Uuid) -> Result<Stored> {
-        let space = self.space(user_id).await?;
+        let space = self.open(user_id, &id.to_string(), Role::Viewer).await?.space;
         // Both parts of a document have to be from the same moment, because the one is written into the other from time to time.
         let mut transaction = self.database.begin().await?;
         let page_id = id.to_string();
@@ -412,18 +413,16 @@ impl Memo {
         Ok(stored)
     }
 
+    /// Reads the titles of pages. Those that the user may not see are missing.
     pub(in crate::memo) async fn titles(&self, user_id: &str, page_ids: &HashSet<Uuid>) -> Result<Titles> {
         if page_ids.is_empty() {
             return Ok(Titles::new());
         }
-        let ids: Vec<_> = page_ids.iter().map(Uuid::to_string).collect();
+        let ids = self.visible_to(user_id, page_ids.clone()).await?;
         let titles = sqlx::query!(
             r#"SELECT page.id, page.title FROM memo_page AS page
-               JOIN memo_space AS space ON space.id = page.space_id
-               JOIN JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS named ON named.id = page.id
-               WHERE space.user_id = ?"#,
-            Json(&ids),
-            user_id
+               JOIN JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS named ON named.id = page.id"#,
+            Json(&ids)
         );
         let titles = titles.fetch_all(&self.database).await?;
         Ok(titles.into_iter().map(|page| (page.id, page.title)).collect())

@@ -250,7 +250,9 @@ impl Memo {
 
 /// What the device shows. It passes the servers of others, though none of them can read it.
 fn message_of(notification: &Notification, hides_titles: bool) -> Value {
-    let title = notification.page_title.as_ref().filter(|_| !hides_titles);
+    // Whoever is invited does not see the page yet.
+    let invited_to = notification.data.as_ref().and_then(|data| data["title"].as_str());
+    let title = notification.page_title.as_deref().or(invited_to).filter(|_| !hides_titles);
     let title = title.map(|title| title.chars().take(MAX_TITLE_CHARS).collect::<String>());
     json!({
         "kind": notification.kind,

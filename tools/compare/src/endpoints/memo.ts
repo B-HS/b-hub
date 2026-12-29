@@ -19,6 +19,9 @@ const ADMIN_VIEW = '6f1d2c3b-0000-4000-8000-000000000021'
 const ADMIN_SCHEDULE = '6f1d2c3b-0000-4000-8000-000000000023'
 const ADMIN_DEVICE = '6f1d2c3b-0000-4000-8000-000000000024'
 const ADMIN_KEY = '6f1d2c3b-0000-4000-8000-000000000026'
+const ADMIN_SHARED = `${MEMO}/pages/${ADMIN_FOLDER}`
+const ADMIN_INVITE = '6f1d2c3b-0000-4000-8000-000000000027'
+const ADMIN_REQUEST = '6f1d2c3b-0000-4000-8000-000000000028'
 const SEALED = Buffer.alloc(60, 1).toString('base64')
 const VAULT = {
     derivation: { algorithm: 'PBKDF2-SHA256', iterations: 600_000, salt: Buffer.alloc(16, 1).toString('base64') },
@@ -51,7 +54,7 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
             status: 200,
         },
     },
-    { method: 'GET', path: `${MEMO}/files`, access: 'login', foreign: { path: `${MEMO}/files?pageId=${ADMIN_PAGE}`, status: 200 } },
+    { method: 'GET', path: `${MEMO}/files`, access: 'login', foreign: { path: `${MEMO}/files?pageId=${ADMIN_PAGE}` } },
     { method: 'GET', path: `${MEMO}/files/:id`, access: 'login', foreign: { path: FOREIGN_FILE } },
     { method: 'PATCH', path: `${MEMO}/files/:id`, access: 'login', foreign: { path: FOREIGN_FILE, json: { name: '이름' } } },
     { method: 'DELETE', path: `${MEMO}/files/:id`, access: 'login', foreign: { path: FOREIGN_FILE } },
@@ -251,6 +254,28 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: `${MEMO}/my-tasks`, access: 'login', foreign: { path: `${MEMO}/my-tasks`, status: 200 } },
     { method: 'POST', path: `${MEMO}/pages/import`, access: 'login', foreign: { path: `${MEMO}/pages/import`, json: { pages: [{ parentId: ADMIN_FOLDER, title: '이름' }] }, status: 200 } },
     { method: 'POST', path: `${MEMO}/pages/export`, access: 'login', foreign: { path: `${MEMO}/pages/export`, json: { ids: [ADMIN_PAGE] }, status: 200 } },
+    { method: 'GET', path: `${MEMO}/pages/:id/access`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/access` } },
+    {
+        method: 'PUT',
+        path: `${MEMO}/pages/:id/access/:userId`,
+        access: 'login',
+        foreign: { path: `${ADMIN_SHARED}/access/compare-user-other`, json: { role: 'editor' } },
+    },
+    { method: 'DELETE', path: `${MEMO}/pages/:id/access/:userId`, access: 'login', foreign: { path: `${ADMIN_SHARED}/access/compare-user-other` } },
+    { method: 'PUT', path: `${MEMO}/pages/:id/inheritance`, access: 'login', foreign: { path: `${ADMIN_SHARED}/inheritance`, json: { inherits: false } } },
+    { method: 'POST', path: `${MEMO}/pages/:id/invites`, access: 'login', foreign: { path: `${ADMIN_SHARED}/invites`, json: { role: 'viewer' } } },
+    // Everybody may ask, and the owner is told of it. The answer is the same for a page that is not there.
+    { method: 'POST', path: `${MEMO}/pages/:id/access-requests`, access: 'login', foreign: 'none' },
+    {
+        method: 'POST',
+        path: `${MEMO}/access-requests/:id`,
+        access: 'login',
+        foreign: { path: `${MEMO}/access-requests/${ADMIN_REQUEST}`, json: { role: 'viewer' } },
+    },
+    { method: 'GET', path: `${MEMO}/invites`, access: 'login', foreign: { path: `${MEMO}/invites`, status: 200 } },
+    // Belongs to whoever is invited, who changes the page of somebody else by it.
+    { method: 'POST', path: `${MEMO}/invites/accept`, access: 'login', foreign: 'none' },
+    { method: 'DELETE', path: `${MEMO}/invites/:id`, access: 'login', foreign: { path: `${MEMO}/invites/${ADMIN_INVITE}` } },
     { method: 'GET', path: `${MEMO}/vault`, access: 'login', foreign: { path: `${MEMO}/vault`, status: 200 } },
     { method: 'POST', path: `${MEMO}/vault`, access: 'login', foreign: 'none' },
     { method: 'PATCH', path: `${MEMO}/vault`, access: 'login', foreign: { path: `${MEMO}/vault`, json: { ...VAULT, revision: 1 } } },
