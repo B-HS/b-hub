@@ -608,6 +608,8 @@ async fn asks_once_even_with_two_servers() {
     let (one, two, ()) = join!(first.run_waiting_ai_jobs(), other.run_waiting_ai_jobs(), release);
     one.unwrap();
     two.unwrap();
+    // A server that is about to end begins no more jobs.
+    site.wait_for_questions(ids.len()).await;
     site.server.settle().await;
     second.background.finish(Duration::from_secs(10)).await;
     assert_eq!(site.stand_in.count_questions(), ids.len());
