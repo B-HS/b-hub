@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::{
     MAX_DEPTH, Memo,
     page::{Icon, Page, PageKind, select_pages},
+    publication::Publication,
     settings::Settings,
     tag::Tag,
 };
@@ -96,6 +97,7 @@ pub struct PageDetail {
     path: Vec<Ancestor>,
     /// How many pages are directly below it.
     child_count: i64,
+    publication: Option<Publication>,
 }
 
 #[derive(Debug, Serialize)]
@@ -337,8 +339,11 @@ impl Memo {
         )
         .fetch_one(&mut *connection)
         .await?;
+        let path = ancestors(&mut connection, page.parent_id.as_deref()).await?;
+        drop(connection);
         Ok(PageDetail {
-            path: ancestors(&mut connection, page.parent_id.as_deref()).await?,
+            publication: self.publication(user_id, &page.id).await?,
+            path,
             page,
             child_count,
         })

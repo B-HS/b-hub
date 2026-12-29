@@ -303,6 +303,15 @@ pub enum AppError {
     #[error("그때의 메모를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     MemoVersionNotFound,
+    #[error("이미 쓰고 있는 주소입니다")]
+    #[strum(props(status = 409))]
+    MemoSlugTaken,
+    #[error("기본 폴더와 스마트 폴더는 배포할 수 없습니다")]
+    #[strum(props(status = 409))]
+    MemoCannotPublish,
+    #[error("복제를 허용하지 않은 페이지입니다")]
+    #[strum(props(status = 403))]
+    MemoCannotCopy,
     #[error("휴지통에 있는 것만 완전히 지울 수 있습니다")]
     #[strum(props(status = 409))]
     MemoNotInTrash,

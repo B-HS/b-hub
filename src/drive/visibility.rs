@@ -9,6 +9,7 @@ use tokio::time::Instant;
 
 use super::{
     Drive,
+    asset::URL_LIFETIME,
     tiers::{GOOGLE_DRIVE, MAX_OBJECT_BYTES, StoredFile, Tiers},
 };
 use crate::{
@@ -19,6 +20,7 @@ use crate::{
 /// Clients get no answer after five minutes, so files that take longer to copy are given up before.
 const TIME_LIMIT: Duration = Duration::from_mins(4);
 const PUBLISHED: &str = "공개 전환";
+const SHOWN: &str = "배포한 메모";
 
 impl Drive {
     pub(super) fn visibility_deadline() -> Instant {
@@ -43,6 +45,20 @@ impl Drive {
             }
         };
         self.background.complete("visibility of a file", change).await
+    }
+
+    /// Where the content of a file is for a few minutes, for people without an account. What is only in the slower storage is brought back
+    /// first.
+    pub async fn shown_address(&self, id: i32, user_id: &str) -> Result<String> {
+        let mut file = self.stored_file(id, user_id).await?;
+        if !Tiers::parse(&file.storage_tiers).object_storage {
+            if file.size_bytes > MAX_OBJECT_BYTES || !self.promote(&file, SHOWN, Self::visibility_deadline()).await? {
+                return Err(AppError::DriveAssetNotFound);
+            }
+            file = self.stored_file(id, user_id).await?;
+        }
+        self.record_access(id);
+        Ok(self.storage.temporary_url(&file.s3_key, URL_LIFETIME)?.into())
     }
 
     pub(super) async fn stored_file(&self, id: i32, user_id: &str) -> Result<StoredFile> {

@@ -115,6 +115,8 @@ pub const GRANTS: &[Grant] = grants! {
         GET "/api/memo/pages/{id}",
         GET "/api/memo/pages/{id}/backlinks",
         GET "/api/memo/pages/{id}/history",
+        GET "/api/memo/publications",
+        GET "/api/memo/publications/slug-check",
         GET "/api/memo/pages/{id}/versions",
         GET "/api/memo/pages/{id}/versions/{versionId}/markdown",
         GET "/api/memo/pages/{id}/blocks",
@@ -133,6 +135,7 @@ pub const GRANTS: &[Grant] = grants! {
         POST "/api/memo/pages/{id}/versions",
         POST "/api/memo/pages/{id}/versions/{versionId}/restore",
         POST "/api/memo/pages/{id}/duplicate",
+        POST "/api/memo/public/{slug}/duplicate",
         POST "/api/memo/pages/{id}/convert",
         PUT "/api/memo/pages/{id}/state",
         POST "/api/memo/quick-notes",
@@ -149,6 +152,10 @@ pub const GRANTS: &[Grant] = grants! {
         DELETE "/api/memo/files/{id}",
         POST "/api/memo/tags/delete",
         POST "/api/memo/pages/{id}/trash",
+    }
+    own Memo Share {
+        PUT "/api/memo/pages/{id}/publication",
+        DELETE "/api/memo/pages/{id}/publication",
     }
     own Mail Read {
         GET "/api/mail/accounts",
@@ -377,6 +384,10 @@ pub const GRANTS: &[Grant] = grants! {
 
 /// What everybody may read. A program that sends its token everywhere gets the same answer here, unless its token shows it more.
 pub const OPEN: &[Endpoint] = endpoints! {
+    GET "/api/memo/public",
+    GET "/api/memo/public/{slug}",
+    GET "/api/memo/public/{slug}/pages/{id}",
+    GET "/api/memo/public/{slug}/files/{fileId}",
     GET "/api/health",
     GET "/api/health/ready",
     GET "/api/badge/fonts",

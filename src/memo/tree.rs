@@ -284,6 +284,14 @@ impl Editor<'_> {
         )
         .execute(&mut *self.connection)
         .await?;
+        // Whoever takes something out of the trash decides again whether others may see it.
+        sqlx::query!(
+            "DELETE publication FROM memo_publication AS publication JOIN memo_page AS page ON page.id = publication.page_id
+             WHERE page.trash_root_id = ?",
+            page.id
+        )
+        .execute(&mut *self.connection)
+        .await?;
         self.record_deleted_with(&page.id, &page.id).await?;
         self.note(&page.id, ActivityKind::Trashed, None).await?;
         self.find(&page.id).await
@@ -382,7 +390,7 @@ impl Editor<'_> {
         self.find(&page.id).await
     }
 
-    async fn note(&mut self, id: &str, kind: ActivityKind, details: Option<Value>) -> sqlx::Result<()> {
+    pub(super) async fn note(&mut self, id: &str, kind: ActivityKind, details: Option<Value>) -> sqlx::Result<()> {
         activity::note(self.connection, self.user_id, id, kind, details).await
     }
 
@@ -390,7 +398,7 @@ impl Editor<'_> {
         Page::find(self.connection, &self.space.id, id).await
     }
 
-    async fn record(&mut self, id: &str) -> Result<Page> {
+    pub(super) async fn record(&mut self, id: &str) -> Result<Page> {
         self.space.record(self.connection, id).await?;
         self.find(id).await
     }

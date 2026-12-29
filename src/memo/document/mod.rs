@@ -10,16 +10,20 @@ mod node;
 mod parse;
 mod place;
 mod projection;
+mod public;
 mod scan;
 mod store;
 #[cfg(test)]
 mod tests;
 mod writing;
 
-pub use block::Block;
-pub use copy::NewWrittenPage;
+pub use block::{Block, Titles};
+pub use content::Document;
+pub use copy::{NewWrittenPage, TakenPages};
+pub use node::Node;
 pub use parse::is_tag;
 pub use projection::Projector;
+pub use public::{keep_public, to_json};
 pub use store::{NewUpdate, Receipt, Stored, StoredDocument};
 pub use writing::{BlockChanges, BlockMove, NewBlocks, NewText, TextChanges, Written};
 

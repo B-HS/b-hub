@@ -41,6 +41,8 @@ pub struct RateLimits {
     pub memo_changes: RateLimiter,
     /// Editors send what was written about once a second.
     pub memo_updates: RateLimiter,
+    /// Published pages and their pictures. One server asks for all visitors.
+    pub memo_public: RateLimiter,
     pub blog_search: RateLimiter,
     pub trender_search: RateLimiter,
     pub luck: RateLimiter,
@@ -60,6 +62,7 @@ impl Default for RateLimits {
             mail_history: RateLimiter::new(120, MINUTE),
             memo_changes: RateLimiter::new(120, MINUTE),
             memo_updates: RateLimiter::new(300, MINUTE),
+            memo_public: RateLimiter::new(600, MINUTE),
             blog_search: RateLimiter::new(30, MINUTE),
             trender_search: RateLimiter::new(30, MINUTE),
             luck: RateLimiter::new(120, MINUTE),

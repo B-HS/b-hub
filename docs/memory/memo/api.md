@@ -160,7 +160,7 @@
 - 목록 셋은 `cursor` 와 `limit`(기본 50, 최대 100)을 받고 새것부터 준다. `cursor` 는 앞의 답의 `nextCursor` 다.
 - `history` 의 항목은 `type` 으로 가른다. `activity` 는 `kind`, `source`(`app`, `token`), `tokenName`, `userName`, `details`, `startedAt`, `endedAt` 이다. `version` 은 `id`, `reason`(`auto`, `manual`, `restore`), `name`, `title`, `revision`, `userName`, `createdAt` 이다.
 - 같은 사람이 같은 프로그램으로 같은 일을 10분 안에 다시 하면 한 줄로 본다. 이름을 두 번 바꾸면 `details.from` 은 처음 이름이다.
-- `kind` 는 `created`, `edited`, `renamed`, `moved`, `trashed`, `restored`, `archived`, `unarchived`, `version_restored` 다. 더 늘어난다. 모르는 종류는 화면이 건너뛴다.
+- `kind` 는 `created`, `edited`, `renamed`, `moved`, `trashed`, `restored`, `archived`, `unarchived`, `version_restored`, `published`, `unpublished` 다. 더 늘어난다. 모르는 종류는 화면이 건너뛴다.
 - 버전 하나의 답에는 `schemaVersion` 과 `update`(그때의 문서 전체, base64)가 있다.
 - `POST versions` 는 글과 제목이 마지막 버전과 같으면 새로 만들지 않고 그 버전에 이름을 붙인다. 이름이 있는 버전은 지워지지 않고, 한 메모에 200개까지다(422). `PATCH` 로 `name` 을 `null` 로 바꾸면 다시 때가 되어 지워진다. 이름 없이 남긴 것의 `reason` 은 `auto` 다.
 - 되돌리기는 바로 앞의 메모를 `restore` 버전으로 남긴 뒤에 한다. 그래서 되돌린 것도 되돌릴 수 있다. 통째로 되돌리면 제목도 그때의 것이 된다. `id` 를 주면 같은 요청을 다시 보내도 한 번만 된다.
@@ -217,12 +217,41 @@
 | `PATCH /threads/{id}` | 해결, 다시 열기, 제안을 받아들이거나 거절 | write | H16 |
 | `POST /threads/{id}/comments`, `PATCH`, `DELETE /comments/{id}` | 답글. 내 것만 고친다 | write, delete | H16 |
 | `PUT /comments/{id}/reactions/{emoji}`, `DELETE` | 반응 | write | H16 |
-| `PUT /pages/{id}/publication`, `DELETE` | 배포하기와 설정, 그만두기 | share | H17 |
+| `PUT /pages/{id}/publication`, `DELETE` | 배포하기와 설정, 그만두기. 설정은 통째로 바꾼다. `slug` 만 없으면 그대로다 | share | H17 |
 | `GET /publications`, `GET /publications/slug-check?slug=` | 내가 배포한 것 모두, 쓸 수 있는 주소인지 | read | H17 |
+| `GET /public` | 검색 엔진에 보이기로 한 것의 `slug` 와 `updatedAt`. `sitemap.xml` 을 만들 때 쓴다 | 없음 | H17 |
 | `GET /public/{slug}`, `GET /public/{slug}/pages/{id}` | 배포한 페이지. **로그인 없이** 부른다. `ETag` 가 있다 | 없음 | H17 |
 | `POST /public/{slug}/query/{viewId}` | 배포한 데이터베이스의 보기. 조건을 더할 수만 있다 | 없음 | H17 |
 | `GET /public/{slug}/files/{fileId}` | 첨부. 5분짜리 주소로 보낸다 | 없음 | H17 |
 | `POST /public/{slug}/duplicate` | 내 메모로 복제. 로그인이 필요하고 배포한 사람이 허용했을 때만 | write | H17 |
+
+배포의 설정이다. 모두 없어도 된다.
+
+```json
+{
+    "slug": "osaka",
+    "audience": "anyone",
+    "expiresAt": null,
+    "includesChildren": true,
+    "isIndexed": false,
+    "allowsDuplicate": false,
+    "showsPath": true,
+    "theme": "auto",
+    "title": "우리 여행",
+    "description": "11월 오사카",
+    "imageFileId": null
+}
+```
+
+- `slug` 는 영어 소문자와 숫자, 낱말 사이의 `-` 로 3~80자다. 정하지 않으면 제목의 영어와 무작위 글자 8자로 만든다. `audience` 는 `anyone` 이나 `signed_in`(hub 에 로그인한 사람)이다. `theme` 은 `auto`, `light`, `dark` 다. `title`, `description`, `imageFileId` 는 주소를 메신저에 붙였을 때 보이는 것이다.
+- 페이지마다 `isPublished` 가 있고, `GET /pages/{id}` 에는 배포의 설정 `publication` 이 있다. 하위 페이지는 배포한 페이지에 딸려 보여도 `isPublished` 가 `false` 다. 화면이 나무를 보고 알린다.
+- 배포한 페이지의 답은 `site`(설정과 뿌리 페이지), 페이지의 `title`, `icon`, `cover`, `style`, `updatedAt`, `content`, `path`, `children` 이다. `content` 는 편집기의 JSON(`contract/memo/document.json` 의 `content`)과 같은 모양이다. 페이지를 가리키는 블록에는 `title` 이 더 있다.
+- 배포하지 않은 페이지를 가리키는 블록과 언급은 답에 없고, 그 페이지로 가는 링크는 글자만 남는다. 모르는 종류의 블록과 리마인더도 없다.
+- `ETag` 가 있다. `If-None-Match` 로 물어 그대로면 304 다. 검색 엔진에 보이지 않기로 한 것에는 `x-robots-tag: noindex` 가 있다.
+- 로그인한 사람만 보는 페이지를 로그인하지 않고 부르면 401 이다. 없거나 끝났거나 그만둔 것은 404 다.
+- 첨부는 302 로 5분짜리 주소에 보낸다. 배포한 페이지의 본문이나 커버에 있는 것만 된다.
+- 복제는 `{ "id": "..." }` 를 받는다. 배포에서 보이는 것만 기본 폴더로 복제한다. 첨부는 배포한 사람의 것이라 따라오지 않는다. 답은 `{ "page", "pageCount", "missingFileCount" }` 다. 200장까지다.
+- 휴지통에 넣으면 배포도 끝난다. 되돌려도 다시 배포하지 않는다.
 
 ### 웹훅과 자동화
 
@@ -432,6 +461,8 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_SYSTEM_FOLDER` | 기본 폴더를 옮기거나 지우거나 이름을 바꾸려 한다 |
 | 409 | `MEMO_PAGE_READ_ONLY` | 읽기 전용으로 둔 페이지 |
 | 409 | `MEMO_SLUG_TAKEN` | 배포할 주소를 이미 쓴다 |
+| 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더나 스마트 폴더를 배포하려 한다 |
+| 403 | `MEMO_CANNOT_COPY` | 복제를 허용하지 않은 배포다 |
 | 409 | `MEMO_EMBEDDING_MODEL_UNUSED` | hub 가 쓰지 않는 모델의 벡터다 |
 | 409 | `MEMO_CLIENT_OUTDATED` | 화면의 스키마 버전이 낮다. 읽기만 된다 |
 | 409 | `MEMO_DOCUMENT_BEHIND` | 앞의 조각이 빠졌다. `GET document` 의 `stateVector` 뒤의 것을 모두 보낸다 |

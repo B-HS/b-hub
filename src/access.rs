@@ -84,6 +84,8 @@ named_by_types! {
         Ban,
         Impersonate,
         Revoke,
+        /// Lets others see something.
+        Share,
         /// Sends mail. Only programs need it, because users may always send their own.
         Send,
     }
@@ -106,6 +108,7 @@ impl Resource {
             Self::Session => &[Action::List, Action::Revoke, Action::Delete],
             Self::Dashboard => &[Action::Read],
             Self::Trender => &[Action::Read, Action::Write],
+            Self::Memo => &[Action::Read, Action::Write, Action::Delete, Action::Share],
             _ => &[Action::Read, Action::Write, Action::Delete],
         }
     }

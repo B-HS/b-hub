@@ -24,7 +24,7 @@ use crate::{
     time::Timestamp,
 };
 
-const URL_LIFETIME: Duration = Duration::from_mins(5);
+pub(super) const URL_LIFETIME: Duration = Duration::from_mins(5);
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -518,7 +518,7 @@ impl Drive {
     }
 
     /// Keeps track of when and how often files are opened. That is no change of the file.
-    fn record_access(&self, id: i32) {
+    pub(super) fn record_access(&self, id: i32) {
         let database = self.database.clone();
         let now = Timestamp::now();
         self.background.write("file access", async move {

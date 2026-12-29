@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use garde::Validate;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::MySqlConnection;
@@ -15,6 +15,7 @@ use super::{
     content::{Document, check_update},
     node::Node,
     parse::{TooDeep, find_mentions, parse},
+    public::drop_files,
     store::EMPTY,
     writing::PageUpdate,
 };
@@ -26,7 +27,8 @@ use crate::{
     memo::{
         MAX_DEPTH, Memo,
         mutation::split,
-        page::{NewPage, Page, PageKind, select_pages},
+        page::{Cover, NewPage, Page, PageKind, select_pages},
+        publication::ForeignPage,
         space::Space,
         tree::Editor,
     },
@@ -42,6 +44,16 @@ pub struct NewWrittenPage {
     page: NewPage,
     #[garde(inner(length(bytes, max = MAX_UPDATE_BYTES)))]
     markdown: Option<String>,
+}
+
+/// What somebody has copied from the publication of another user.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TakenPages {
+    page: Page,
+    page_count: usize,
+    /// How many files are missing in the copy, because they belong to the other user.
+    missing_file_count: usize,
 }
 
 /// A page that is about to be created, with everything that is written on it.
@@ -135,6 +147,52 @@ impl Memo {
             written.push(WrittenPage { page, text });
         }
         self.create_all(user_id, &written).await
+    }
+
+    /// Copies the publication of another user to the default folder, as far as visitors can see it.
+    pub async fn take(&self, user_id: &str, slug: &str, copy_id: Uuid) -> Result<TakenPages> {
+        let pages = self.pages_to_take(slug).await?;
+        if pages.len() > MAX_COPIED {
+            return Err(AppError::MemoLimitReached);
+        }
+        let first = pages.first().map(|page| page.page.id.clone()).ok_or(AppError::MemoPageNotFound)?;
+        let first = uuid(&first)?;
+        let copies: HashMap<_, _> = pages
+            .iter()
+            .map(|page| (page.page.id.clone(), copy_of(&page.page.id, first, copy_id)))
+            .collect();
+        let mut missing_file_count = 0;
+        let mut written = Vec::with_capacity(pages.len());
+        for ForeignPage {
+            page,
+            parent_id,
+            mut nodes,
+        } in pages
+        {
+            missing_file_count += drop_files(&mut nodes);
+            redirect(&mut nodes, &copies);
+            let id = copies[&page.id];
+            let cover = page.cover.map(|cover| cover.0);
+            missing_file_count += usize::from(matches!(cover, Some(Cover::File { .. })));
+            let copy = NewPage {
+                id,
+                kind: page.kind,
+                parent_id: parent_id.map_or(Patch::Keep, |id| Patch::Set(copies[&id])),
+                position: (id != copy_id).then_some(page.position),
+                title: page.title,
+                icon: page.icon.map(|icon| icon.0),
+                cover: cover.filter(|cover| !matches!(cover, Cover::File { .. })),
+                style: page.style.map(|style| style.0),
+                filter: None,
+            };
+            let text = compose(id, nodes).await?;
+            written.push(WrittenPage { page: copy, text });
+        }
+        Ok(TakenPages {
+            page: self.create_all(user_id, &written).await?,
+            page_count: written.len(),
+            missing_file_count,
+        })
     }
 
     /// Lists a page and what is below it. Each of them comes after the one that it is in.
