@@ -120,7 +120,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::{
-        routes::memo::tests::{create, id, post, read, refusal, refused, send, start},
+        routes::memo::{
+            databases::tests::{add, create_database},
+            tests::{create, id, post, read, refusal, refused, send, start},
+        },
         testing::{Actor, TestServer},
     };
 
@@ -457,6 +460,162 @@ mod tests {
             204
         );
         assert_eq!(see(&server, &format!("/pages/{trip}")).await["share"]["role"], "editor");
+        server.stop().await;
+    }
+
+    async fn changes(server: &TestServer, cursor: &str) -> Value {
+        see(server, &format!("/changes?cursor={cursor}")).await
+    }
+
+    #[tokio::test]
+    async fn tells_guests_what_has_changed() {
+        let server = start("memo_share_sync").await;
+        let folder = create(&server, json!({ "kind": "folder", "title": "여행" })).await;
+        let trip = create(&server, json!({ "title": "오사카", "parentId": folder })).await;
+        let secret = create(&server, json!({ "title": "비밀" })).await;
+        let before = see(&server, "/changes").await;
+        assert_eq!(before.get("received"), None);
+        let_in(&server, &folder, "viewer").await;
+
+        let first = changes(&server, before["nextCursor"].as_str().unwrap()).await;
+        let received = &first["received"][0];
+        assert_eq!(received["isReset"], true);
+        assert_eq!(received["owner"]["name"], "일반 사용자");
+        let mut known = titles(&received["pages"]);
+        known.sort_unstable();
+        assert_eq!(known, ["여행", "오사카"]);
+        assert_eq!(received["roles"], json!({ folder.clone(): "viewer", trip.clone(): "viewer" }));
+        let mut cursor = first["nextCursor"].as_str().unwrap().to_owned();
+        assert_eq!(changes(&server, &cursor).await.get("received"), None, "nothing is new");
+
+        for (page, title) in [(&trip, "교토"), (&secret, "더 비밀")] {
+            let answer = send(
+                &server,
+                Method::PATCH,
+                Actor::User,
+                &format!("/pages/{page}"),
+                &json!({ "title": title }),
+            )
+            .await;
+            assert_eq!(answer.status.as_u16(), 200);
+        }
+        let second = changes(&server, &cursor).await;
+        assert_eq!(second["received"][0]["isReset"], false);
+        assert_eq!(titles(&second["received"][0]["pages"]), ["교토"]);
+        assert!(!second.to_string().contains(&secret), "nobody hears of what is not shared");
+
+        // In small steps it is the same.
+        let mut found = Vec::new();
+        let mut step = String::new();
+        loop {
+            let answer = see(&server, &format!("/changes?limit=1{step}")).await;
+            for received in answer["received"].as_array().into_iter().flatten() {
+                found.extend(titles(&received["pages"]).into_iter().map(str::to_owned));
+            }
+            step = format!("&cursor={}", answer["nextCursor"].as_str().unwrap());
+            if answer["hasMore"] == false {
+                break;
+            }
+        }
+        found.sort_unstable();
+        assert_eq!(found, ["교토", "여행"]);
+
+        cursor = second["nextCursor"].as_str().unwrap().to_owned();
+        post(&server, &format!("/pages/{trip}/trash"), json!({})).await;
+        let third = changes(&server, &cursor).await;
+        assert_eq!(third["received"][0]["removed"], json!([trip]));
+        assert_eq!(third["received"][0]["pages"], json!([]));
+        cursor = third["nextCursor"].as_str().unwrap().to_owned();
+        let path = format!("/pages/{folder}/access/{GUEST}");
+        assert_eq!(
+            send(&server, Method::DELETE, Actor::User, &path, &json!({})).await.status.as_u16(),
+            204
+        );
+        let last = changes(&server, &cursor).await;
+        assert_eq!(last["leftSpaceIds"], json!([received["spaceId"]]));
+        cursor = last["nextCursor"].as_str().unwrap().to_owned();
+        assert_eq!(changes(&server, &cursor).await.get("leftSpaceIds"), None);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn opens_databases_to_guests() {
+        let server = start("memo_share_database").await;
+        let (database, source) = create_database(&server, "할 일").await;
+        let (_, hidden_source) = create_database(&server, "가계부").await;
+        let amount = add(&server, &source, json!({ "name": "금액", "type": "number" })).await;
+        let amount = amount["id"].as_str().unwrap();
+        let row = create(
+            &server,
+            json!({ "title": "장보기", "sourceId": source, "values": { amount: { "number": 3.0 } } }),
+        )
+        .await;
+        let gift = create(
+            &server,
+            json!({ "title": "선물", "sourceId": source, "values": { amount: { "number": 5.0 } } }),
+        )
+        .await;
+        let_in(&server, &database, "viewer").await;
+        let kept = json!({ "role": "none" });
+        let path = format!("/pages/{gift}/access/{GUEST}");
+        assert_eq!(send(&server, Method::PUT, Actor::User, &path, &kept).await.status.as_u16(), 200);
+
+        assert_eq!(see(&server, &format!("/databases/{database}")).await["sources"][0]["id"], source);
+        let query = json!({ "calculations": [{ "propertyId": amount, "function": "sum" }] });
+        let (status, rows) = guest(&server, Method::POST, &format!("/sources/{source}/query"), query).await;
+        assert_eq!((status, titles(&rows["items"])), (200, vec!["장보기"]));
+        assert_eq!(
+            (&rows["count"], &rows["calculations"][0]["value"]),
+            (&json!(1), &json!(3.0)),
+            "without what is hidden"
+        );
+        assert_eq!(
+            guest(&server, Method::POST, &format!("/sources/{hidden_source}/query"), json!({}))
+                .await
+                .0,
+            404
+        );
+        let detail = see(&server, &format!("/pages/{row}")).await;
+        assert_eq!(detail["values"][amount]["number"], 3.0);
+
+        let write = json!({ "rows": [{ "pageId": row, "values": { amount: { "number": 4.0 } } }] });
+        let rows = format!("/sources/{source}/values");
+        assert_eq!(
+            guest(&server, Method::PATCH, &rows, write.clone()).await,
+            (403, json!("MEMO_NOT_ALLOWED"))
+        );
+        let role = async |role: &str| {
+            let path = format!("/pages/{database}/access/{GUEST}");
+            let answer = send(&server, Method::PUT, Actor::User, &path, &json!({ "role": role })).await;
+            assert_eq!(answer.status.as_u16(), 200, "{}", answer.body);
+        };
+        role("content_editor").await;
+        assert_eq!(guest(&server, Method::PATCH, &rows, write).await.0, 200);
+        let of_gift = json!({ "rows": [{ "pageId": gift, "values": { amount: { "number": 0.0 } } }] });
+        assert_eq!(guest(&server, Method::PATCH, &rows, of_gift).await, missing());
+        let new = json!({ "title": "청소", "sourceId": source });
+        assert_eq!(guest(&server, Method::POST, "/pages", new).await.0, 201);
+        let properties = format!("/sources/{source}/properties");
+        let property = json!({ "name": "메모", "type": "text" });
+        assert_eq!(
+            guest(&server, Method::POST, &properties, property.clone()).await,
+            (403, json!("MEMO_NOT_ALLOWED"))
+        );
+        role("editor").await;
+        assert_eq!(guest(&server, Method::POST, &properties, property).await.0, 201);
+        let relation = json!({ "name": "가계부", "type": "relation", "config": { "relation": { "sourceId": hidden_source } } });
+        assert_eq!(
+            guest(&server, Method::POST, &properties, relation.clone()).await,
+            (403, json!("MEMO_NOT_ALLOWED"))
+        );
+
+        // What the owner has linked shows nothing of the other database.
+        add(&server, &source, relation).await;
+        let rollup = json!({ "name": "합", "type": "formula", "config": { "formula": { "expression": "1 + 1" } } });
+        assert_eq!(
+            guest(&server, Method::POST, &properties, rollup).await,
+            (403, json!("MEMO_NOT_ALLOWED"))
+        );
         server.stop().await;
     }
 }

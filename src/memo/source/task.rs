@@ -17,6 +17,7 @@ use crate::{
     error::{AppError, Result},
     memo::{
         MAX_DEPTH, Memo,
+        access::{Role, show_to},
         page::{Page, select_pages},
         search::Offset,
         tree::Editor,
@@ -243,7 +244,7 @@ impl Memo {
 
     /// Lists the templates of a source.
     pub async fn templates(&self, user_id: &str, source_id: Uuid) -> Result<Vec<Page>> {
-        let space = self.space(user_id).await?;
+        let space = self.home(user_id, source_id, Role::Viewer).await?;
         let mut connection = self.database.acquire().await?;
         let source = Source::find(&mut connection, &space.id, &source_id.to_string()).await?;
         let templates = select_pages!(
@@ -251,7 +252,11 @@ impl Memo {
             space.id,
             source.id
         );
-        Ok(templates.fetch_all(&mut *connection).await?)
+        let mut templates = templates.fetch_all(&mut *connection).await?;
+        if space.user_id != user_id {
+            show_to(&mut connection, user_id, &mut templates).await?;
+        }
+        Ok(templates)
     }
 }
 

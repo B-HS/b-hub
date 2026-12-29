@@ -25,10 +25,12 @@ use crate::{
     like,
     memo::{
         Memo,
+        access::{Role, hidden_rows},
         filter::{Calendar, RowFilter},
         page::Page,
         search::{Direction, MAX_OFFSET, Offset, Sort},
         settings::{TimeZone, WeekStart},
+        space::Space,
     },
 };
 
@@ -301,6 +303,8 @@ pub(super) struct Plan {
     is_whole: bool,
     place: u32,
     calendar: Calendar,
+    /// Rows that the user may not see, because somebody else has the source.
+    pub(super) hidden: HashSet<String>,
 }
 
 impl Plan {
@@ -360,6 +364,7 @@ impl Plan {
             is_whole: false,
             place: query.cursor.map_or(0, |Offset(place)| place),
             calendar,
+            hidden: HashSet::new(),
         })
     }
 
@@ -461,6 +466,12 @@ impl Plan {
             .push_bind(source.id.clone())
             .push(" AND page.trashed_at IS NULL AND page.archived_at IS NULL AND page.is_template = FALSE AND ");
         self.filter.0.push_to(&mut query, user_id, self.calendar);
+        if !self.hidden.is_empty() {
+            query
+                .push(" AND page.id NOT IN (SELECT id FROM JSON_TABLE(")
+                .push_bind(Json(&self.hidden))
+                .push(", '$[*]' COLUMNS (id varchar(36) PATH '$')) AS hidden)");
+        }
         let readable = self.readable.as_ref().map(|ids| {
             let ids = ids.iter().map(|id| format!("'{id}'")).collect::<Vec<_>>().join(", ");
             format!("value.property_id IN ({}) AND ", if ids.is_empty() { "''" } else { &ids })
@@ -978,7 +989,8 @@ pub(super) async fn name_people(connection: &mut MySqlConnection, rows: impl Ite
 impl Memo {
     /// Finds rows. A view of another source would only confuse whoever asks.
     pub async fn rows(&self, user_id: &str, source_id: Uuid, query: RowQuery) -> Result<RowsFound> {
-        let space = self.space(user_id).await?;
+        let space = self.home(user_id, source_id, Role::Viewer).await?;
+        let hidden = self.rows_kept_from(user_id, &space, source_id, query.view_id).await?;
         let calendar = self.calendar(user_id, query.time_zone).await?;
         let mut connection = self.database.acquire().await?;
         let source = Source::find(&mut connection, &space.id, &source_id.to_string()).await?;
@@ -991,13 +1003,35 @@ impl Memo {
         }
         let mut calculator = Calculator::new(&mut connection, &space.id, source.clone(), calendar, true).await?;
         let seen = calculator.seen(&source);
-        let plan = Plan::new(&query, view.as_ref(), &seen, calendar)?;
+        let mut plan = Plan::new(&query, view.as_ref(), &seen, calendar)?;
+        plan.hidden = hidden;
         let found = find_rows(&mut connection, (user_id, &space.id), &seen, &plan, &mut calculator, false).await?;
         drop(connection);
-        let rows = self
+        let mut rows = self
             .rows_in_order(&space.id, &found.all(), &source, query.properties.as_deref(), &mut calculator)
             .await?;
+        self.show_rows_to(user_id, &space, &mut rows).await?;
         Ok(found.with_rows(&rows.into_iter().map(|row| (row.page.id.clone(), row)).collect()))
+    }
+
+    /// Finds the rows that somebody may not see who was let into a source, and makes sure that they may see the view.
+    pub(super) async fn rows_kept_from(
+        &self,
+        user_id: &str,
+        space: &Space,
+        source_id: Uuid,
+        view_id: Option<Uuid>,
+    ) -> Result<HashSet<String>> {
+        if space.user_id == user_id {
+            return Ok(HashSet::new());
+        }
+        if let Some(view_id) = view_id
+            && self.home(user_id, view_id, Role::Viewer).await?.id != space.id
+        {
+            return Err(AppError::MemoViewNotFound);
+        }
+        let mut connection = self.database.acquire().await?;
+        Ok(hidden_rows(&mut connection, user_id, &source_id.to_string()).await?)
     }
 
     async fn rows_in_order(

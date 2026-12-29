@@ -132,8 +132,27 @@ pub(super) async fn sources(connection: &mut MySqlConnection, page_id: &str) -> 
     ids.fetch_all(connection).await
 }
 
+/// Finds the rows of a source that a user may not see who may see the others.
+pub(super) async fn hidden_rows(connection: &mut MySqlConnection, user_id: &str, source_id: &str) -> sqlx::Result<HashSet<String>> {
+    let suspects = sqlx::query_scalar!(
+        "SELECT page.id FROM memo_page AS page LEFT JOIN memo_grant ON memo_grant.page_id = page.id AND memo_grant.user_id = ?
+         WHERE page.source_id = ? AND (page.encryption IS NOT NULL OR page.inherits_access = FALSE OR memo_grant.role = 'none')",
+        user_id,
+        source_id
+    );
+    let suspects = suspects.fetch_all(&mut *connection).await?;
+    let ids: Vec<_> = suspects.iter().map(|id| &**id).collect();
+    let visible = roles(connection, user_id, &ids).await?;
+    Ok(suspects.into_iter().filter(|id| !visible.contains_key(id)).collect())
+}
+
 /// Lets a page look as it does to somebody else: with what they have chosen for themselves, and without the place that they cannot see.
-pub(super) async fn show_to(connection: &mut MySqlConnection, user_id: &str, pages: &mut [Page]) -> sqlx::Result<()> {
+pub(super) async fn show_to(
+    connection: &mut MySqlConnection,
+    user_id: &str,
+    pages: impl IntoIterator<Item = &mut Page>,
+) -> sqlx::Result<()> {
+    let mut pages: Vec<_> = pages.into_iter().collect();
     let ids: Vec<_> = pages.iter().map(|page| &*page.id).collect();
     let states = sqlx::query!(
         r#"SELECT page_id, favorite_position, visited_at AS "visited_at: Timestamp" FROM memo_page_state
@@ -145,7 +164,7 @@ pub(super) async fn show_to(connection: &mut MySqlConnection, user_id: &str, pag
     let mut states: HashMap<_, _> = states.into_iter().map(|state| (state.page_id.clone(), state)).collect();
     let parents: Vec<_> = pages.iter().filter_map(|page| page.parent_id.as_deref()).collect();
     let visible = roles(connection, user_id, &parents).await?;
-    for page in pages {
+    for page in &mut pages {
         let state = states.remove(&page.id);
         (page.favorite_position, page.visited_at) = state.map_or((None, None), |state| (state.favorite_position, state.visited_at));
         page.parent_id = page.parent_id.take().filter(|id| visible.contains_key(id));
@@ -196,13 +215,44 @@ impl Memo {
         }
     }
 
+    /// Finds the page that a source, a view, a property or an option belongs to.
+    pub(super) async fn home_of(&self, id: Uuid) -> sqlx::Result<Option<String>> {
+        let id = id.to_string();
+        let home = sqlx::query_scalar!(
+            r#"SELECT database_id AS "id!" FROM memo_source WHERE id = ?
+               UNION ALL SELECT page_id FROM memo_view WHERE id = ?
+               UNION ALL SELECT source.database_id FROM memo_property AS property JOIN memo_source AS source ON source.id = property.source_id
+                         WHERE property.id = ?
+               UNION ALL SELECT source.database_id FROM memo_option AS choice JOIN memo_property AS property ON property.id = choice.property_id
+                         JOIN memo_source AS source ON source.id = property.source_id WHERE choice.id = ?"#,
+            id,
+            id,
+            id,
+            id
+        );
+        home.fetch_optional(&self.database).await
+    }
+
+    /// Finds the space that a source, a view, a property or an option is in, if the user may do something with it. What they may not see
+    /// is looked for in their own space, where it is missing.
+    pub(super) async fn home(&self, user_id: &str, id: Uuid, needed: Role) -> Result<Space> {
+        let Some(page_id) = self.home_of(id).await? else {
+            return Ok(self.space(user_id).await?);
+        };
+        match self.open(user_id, &page_id, needed).await {
+            Ok(opened) => Ok(opened.space),
+            Err(AppError::MemoPageNotFound) => Ok(self.space(user_id).await?),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Reads a page that a user may see, as it looks to them.
     pub(super) async fn open_page(&self, user_id: &str, page_id: &str, needed: Role) -> Result<(Page, Opened)> {
         let opened = self.open(user_id, page_id, needed).await?;
         let mut connection = self.database.acquire().await?;
         let mut page = Page::find(&mut connection, &opened.space.id, page_id).await?;
         if !opened.is_own() {
-            show_to(&mut connection, user_id, std::slice::from_mut(&mut page)).await?;
+            show_to(&mut connection, user_id, [&mut page]).await?;
         }
         Ok((page, opened))
     }

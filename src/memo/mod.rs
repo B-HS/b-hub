@@ -22,6 +22,7 @@ mod position;
 mod publication;
 mod purge;
 mod quick_note;
+mod received;
 mod schedule;
 mod search;
 mod settings;

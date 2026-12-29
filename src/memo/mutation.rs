@@ -232,13 +232,8 @@ impl Memo {
             | Operation::Trash { page_id }
             | Operation::Restore { page_id } => (page_id.to_string(), Role::Editor),
             Operation::Favorite { page_id, .. } => (page_id.to_string(), Role::Viewer),
-            Operation::ChangeView { view_id, .. } | Operation::Prefer { view_id, .. } => {
-                let Some(page_id) = self.home_of(*view_id).await? else {
-                    return Err(AppError::MemoViewNotFound);
-                };
-                let is_change = matches!(operation, Operation::ChangeView { .. });
-                (page_id, if is_change { Role::Editor } else { Role::Viewer })
-            }
+            Operation::ChangeView { view_id, .. } => return Ok(self.home(user_id, *view_id, Role::Editor).await?.user_id),
+            Operation::Prefer { view_id, .. } => return Ok(self.home(user_id, *view_id, Role::Viewer).await?.user_id),
         };
         let opened = self.open(user_id, &page_id, needed).await?;
         if let Operation::Move { destination, .. } = operation {
@@ -283,17 +278,6 @@ impl Memo {
         } else {
             Err(AppError::MemoOtherSpace)
         }
-    }
-
-    /// Finds the page that a source or a view belongs to.
-    async fn home_of(&self, id: Uuid) -> sqlx::Result<Option<String>> {
-        let id = id.to_string();
-        let home = sqlx::query_scalar!(
-            r#"SELECT database_id AS "id!" FROM memo_source WHERE id = ? UNION ALL SELECT page_id FROM memo_view WHERE id = ?"#,
-            id,
-            id
-        );
-        home.fetch_optional(&self.database).await
     }
 
     async fn try_change(&self, user_id: &str, owner_id: &str, operation: Operation) -> sqlx::Result<Result<Page>> {

@@ -131,6 +131,12 @@ pub struct PropertyConfig {
     pub formula: Option<FormulaText>,
 }
 
+impl PropertyChanges {
+    pub(super) fn config(&self) -> Option<&PropertyConfig> {
+        self.config.as_ref()
+    }
+}
+
 /// Where a relation leads. It stays there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
