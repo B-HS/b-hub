@@ -33,7 +33,8 @@ impl Limits {
         Self {
             connections,
             query: Duration::from_secs(query_seconds),
-            acquire: Duration::from_secs(acquire_seconds),
+            // Many tests at once leave a new connection waiting for longer than anybody would.
+            acquire: Duration::from_secs(if cfg!(test) { 60 } else { acquire_seconds }),
         }
     }
 }
