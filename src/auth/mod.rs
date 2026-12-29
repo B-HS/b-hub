@@ -6,6 +6,7 @@
 
 mod account;
 mod admin;
+mod app;
 mod config;
 mod cookie;
 mod error;

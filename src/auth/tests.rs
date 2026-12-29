@@ -9,8 +9,10 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+use chrono::TimeDelta;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::raw_sql;
 use tokio::net::TcpListener;
 use url::Url;
@@ -19,9 +21,9 @@ use super::{
     Auth, AuthConfig, AuthError, ProviderCredentials, ProviderId, SignInRequest,
     config::tests::config,
     oauth::{Callback, Link},
-    session::SESSION_COOKIE,
+    session::{NewSession, SESSION_COOKIE},
 };
-use crate::{outbound::Outbound, testing::TestServer};
+use crate::{outbound::Outbound, testing::TestServer, time::Timestamp};
 
 const DESTINATION: &str = "https://example.test/done";
 const ADMIN_EMAIL: &str = "admin@example.test";
@@ -300,5 +302,95 @@ async fn limits_the_sign_ins_of_a_network() {
     }
     assert_eq!(sign_in("2001:db8:1:2:a:b:c:d").await, StatusCode::TOO_MANY_REQUESTS);
     assert_ne!(sign_in("2001:db8:1:3::1").await, StatusCode::TOO_MANY_REQUESTS);
+    server.stop().await;
+}
+
+struct Answer {
+    status: StatusCode,
+    body: Value,
+    user_id: Option<String>,
+}
+
+#[tokio::test]
+async fn gives_applications_a_session_of_their_own() {
+    let server = TestServer::start("auth_app").await;
+    let post = async |path: &str, session: Option<&str>, body: Value| {
+        let mut headers = HeaderMap::from_iter([
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (header::ORIGIN, HeaderValue::from_static("https://memo.gumyo.net")),
+        ]);
+        if let Some(token) = session {
+            headers.extend(cookies([&server.state.auth.session_cookie(token)]));
+        }
+        let answer = server.post(path, headers, body.to_string().into_bytes()).await;
+        let session = server
+            .state
+            .auth
+            .require_session(&cookies(answer.headers.get_all(header::SET_COOKIE)))
+            .await;
+        Answer {
+            status: answer.status,
+            user_id: session.ok().map(|session| session.user.id),
+            body: answer.body,
+        }
+    };
+    let own = server.state.auth.create_session(USER, &HeaderMap::new()).await.unwrap();
+    let verifier = "a secret that only the application knows";
+    let challenge = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
+    let start = async || {
+        let started = post("/api/auth/app/start", Some(&own), json!({ "challenge": challenge })).await;
+        assert_eq!((started.status, started.user_id), (StatusCode::OK, None), "{}", started.body);
+        started.body["code"].as_str().unwrap().to_owned()
+    };
+    let exchange =
+        async |code: &str, verifier: &str| post("/api/auth/app/exchange", None, json!({ "code": code, "verifier": verifier })).await;
+    let refused = |answer: Answer| {
+        assert_eq!((answer.status, answer.user_id), (StatusCode::BAD_REQUEST, None));
+        assert_eq!(answer.body["code"], "INVALID_CODE");
+    };
+
+    let code = start().await;
+    let exchanged = exchange(&code, verifier).await;
+    assert_eq!((exchanged.status, exchanged.user_id.as_deref()), (StatusCode::OK, Some(USER)));
+    assert_eq!(
+        server
+            .state
+            .auth
+            .sessions(USER)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|session| session.token == own)
+            .count(),
+        1
+    );
+    refused(exchange(&code, verifier).await);
+
+    // Whoever catches the code does not know the secret, and it is worth nothing afterwards.
+    let code = start().await;
+    refused(exchange(&code, "another secret").await);
+    refused(exchange(&code, verifier).await);
+
+    let code = start().await;
+    let past = Timestamp::now() - TimeDelta::seconds(1);
+    let aged = sqlx::query!("UPDATE verification SET expires_at = ? WHERE identifier LIKE 'app:%'", past);
+    aged.execute(&server.database).await.unwrap();
+    refused(exchange(&code, verifier).await);
+
+    let code = start().await;
+    server.state.auth.revoke_session(USER, &own).await.unwrap();
+    refused(exchange(&code, verifier).await);
+
+    let anonymous = post("/api/auth/app/start", None, json!({ "challenge": challenge })).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    let new = NewSession {
+        user_id: USER,
+        lifetime: TimeDelta::hours(1),
+        impersonated_by: Some(ADMIN),
+        headers: &HeaderMap::new(),
+    };
+    let borrowed = server.state.auth.insert_session(new).await.unwrap();
+    let answer = post("/api/auth/app/start", Some(&borrowed.token), json!({ "challenge": challenge })).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
     server.stop().await;
 }

@@ -8,6 +8,8 @@ export const ACCOUNT_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: '/api/me/overview', access: 'login', foreign: { path: '/api/me/overview', status: 200 } },
     { method: 'DELETE', path: '/api/auth/token/:id', access: 'login', foreign: { path: '/api/auth/token/1' } },
     { method: 'GET', path: '/api/auth/token/permissions', access: 'login', foreign: 'none' },
+    { method: 'POST', path: '/api/auth/app/start', access: 'login', foreign: 'none' },
+    { method: 'POST', path: '/api/auth/app/exchange', access: 'public' },
 
     { method: 'GET', path: '/api/admin/dashboard', access: ['admin', 'editor', 'operator'] },
     { method: 'GET', path: '/api/admin/users', access: ADMIN },

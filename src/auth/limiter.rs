@@ -13,6 +13,7 @@ const SIGN_IN_PREFIX: &str = "/sign-in";
 /// Each of these requests stores something. Those for all sites count together.
 const MAX_HANDOVERS: u32 = 10;
 const HANDOVER_PREFIX: &str = "/sso";
+const APP_PREFIX: &str = "/app/";
 
 /// Limits how often a client may call each endpoint.
 #[derive(Default)]
@@ -33,6 +34,8 @@ impl Limiter {
             (path, MAX_SIGN_INS)
         } else if path.starts_with(HANDOVER_PREFIX) {
             (HANDOVER_PREFIX, MAX_HANDOVERS)
+        } else if path.starts_with(APP_PREFIX) {
+            (path, MAX_HANDOVERS)
         } else {
             (path, MAX_REQUESTS)
         };
