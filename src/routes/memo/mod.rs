@@ -3,6 +3,7 @@ mod files;
 mod history;
 mod live;
 mod pages;
+mod publications;
 mod search;
 mod sync;
 #[cfg(test)]
@@ -20,9 +21,9 @@ use axum::{
 
 use crate::{
     AppState,
-    extract::Requester,
+    extract::{ForwardedFor, Requester},
     memo::as_program,
-    rate_limit::{RateLimiter, RateLimits},
+    rate_limit::{RateLimiter, RateLimits, client_key},
 };
 
 pub fn router(state: &AppState) -> Router<AppState> {
@@ -43,6 +44,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
     let changing = Router::new()
         .route("/mutations", post(sync::mutate))
         .route("/pages/{id}/duplicate", post(pages::duplicate))
+        .route("/public/{slug}/duplicate", post(publications::take))
         .route("/pages/{id}/convert", post(pages::convert))
         .route("/pages/{id}/versions", post(history::add))
         .route("/pages/{id}/versions/{versionId}/restore", post(history::restore))
@@ -54,6 +56,12 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/files/prepare", post(files::prepare))
         .route("/link-preview", get(files::preview_link))
         .route_layer(from_fn_with_state(state.clone(), limit));
+    let public = Router::new()
+        .route("/public", get(publications::sites))
+        .route("/public/{slug}", get(publications::show_site))
+        .route("/public/{slug}/pages/{id}", get(publications::show_page))
+        .route("/public/{slug}/files/{fileId}", get(publications::show_file))
+        .route_layer(from_fn_with_state(state.clone(), limit_visitors));
     Router::new()
         .route("/bootstrap", get(sync::bootstrap))
         .route("/changes", get(sync::changes))
@@ -83,6 +91,13 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/pages/{id}/blocks", get(documents::blocks))
         .route("/pages/{id}/markdown", get(documents::markdown))
         .route("/pages/{id}/backlinks", get(documents::backlinks))
+        .route(
+            "/pages/{id}/publication",
+            put(publications::publish).delete(publications::unpublish),
+        )
+        .route("/publications", get(publications::list))
+        .route("/publications/slug-check", get(publications::check_slug))
+        .merge(public)
         .merge(writing)
         .merge(changing)
         .layer(from_fn(with_program))
@@ -106,6 +121,12 @@ async fn limit(user: Requester, State(limits): State<Arc<RateLimits>>, request: 
 /// Editors send what was written every second.
 async fn limit_writing(user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
     enforce(&limits.memo_updates, user, request, next).await
+}
+
+/// The server that draws the pages asks for all of its visitors.
+async fn limit_visitors(client: ForwardedFor, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
+    let usage = limits.memo_public.count(&client_key(client.address()));
+    usage.enforce(request, next).await
 }
 
 async fn enforce(limiter: &RateLimiter, user: Requester, mut request: Request, next: Next) -> Response {

@@ -17,7 +17,7 @@ pub struct NewCopy {
     /// Names the copy, so that sending the request again does not make another.
     #[serde(default = "Uuid::new_v4")]
     #[garde(skip)]
-    id: Uuid,
+    pub(super) id: Uuid,
 }
 
 pub async fn list(

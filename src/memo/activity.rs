@@ -32,6 +32,8 @@ pub enum ActivityKind {
     Archived,
     Unarchived,
     VersionRestored,
+    Published,
+    Unpublished,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]

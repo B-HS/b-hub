@@ -1,20 +1,21 @@
 //! Reads the document that `contract/memo` has, which the editor has made. The application reads the same files.
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use yrs::{
     Doc, ReadTxn, StateVector, Text, Transact, WriteTxn, Xml, XmlElementPrelim, XmlElementRef, XmlFragment, XmlFragmentRef, XmlTextPrelim,
 };
 
 use super::{
-    MAX_BLOCKS, ROOT, SCHEMA_VERSION,
+    MAX_BLOCKS, PAGE_ADDRESS, ROOT, SCHEMA_VERSION,
     block::{Outline, Titles},
     content::{Document, Refusal, check_update, decode_state_vector},
     edit::Editor,
     markdown,
-    node::{Node, TEXT},
+    node::{Mark, Node},
     parse::{find_mentions, parse},
     place::{Missing, Place},
+    public::{keep_public, to_json},
 };
 
 const SAMPLE: &str = include_str!("../../../contract/memo/document.yjs.txt");
@@ -35,40 +36,10 @@ fn titles() -> Titles {
     .into()
 }
 
-/// The form in which the editor itself shows a document.
-fn to_json(node: &Node) -> Value {
-    let mut object = Map::from_iter([("type".to_owned(), json!(&*node.kind))]);
-    if &*node.kind == TEXT {
-        object.insert("text".to_owned(), json!(node.text));
-    }
-    if !node.attributes.is_empty() {
-        object.insert("attrs".to_owned(), json!(node.attributes));
-    }
-    if !node.children.is_empty() {
-        object.insert("content".to_owned(), node.children.iter().map(to_json).collect());
-    }
-    let marks: Vec<_> = node
-        .marks
-        .iter()
-        .map(|mark| {
-            if mark.attributes.is_empty() {
-                json!({ "type": mark.kind })
-            } else {
-                json!({ "type": mark.kind, "attrs": mark.attributes })
-            }
-        })
-        .collect();
-    if !marks.is_empty() {
-        object.insert("marks".to_owned(), json!(marks));
-    }
-    object.into()
-}
-
 #[test]
 fn reads_what_the_editor_has_written() {
-    let expected: Value = serde_json::from_str(include_str!("../../../contract/memo/document.json")).unwrap();
-    let nodes: Vec<_> = sample().iter().map(to_json).collect();
-    assert_eq!(json!({ "type": "doc", "content": nodes }), expected);
+    let document: Value = serde_json::from_str(include_str!("../../../contract/memo/document.json")).unwrap();
+    assert_eq!(to_json(&sample(), &Titles::new()), document["content"]);
 }
 
 #[test]
@@ -87,6 +58,37 @@ fn lists_the_blocks_of_the_sample() {
 fn writes_the_sample_as_markdown() {
     let text = markdown::write(&sample(), &titles());
     assert_eq!(text, include_str!("../../../contract/memo/document.md"), "{text}");
+}
+
+#[test]
+fn shows_visitors_only_what_is_public() {
+    let (public, hidden) = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
+    let titles = Titles::from([(public.to_owned(), "여권".to_owned())]);
+    let mut nodes = sample();
+    keep_public(&mut nodes, &titles);
+    let json = to_json(&nodes, &titles);
+    let text = json.to_string();
+    assert!(text.contains(public) && text.contains(r#""title":"여권""#));
+    for secret in [hidden, "unsupported", "hologram"] {
+        assert!(!text.contains(secret), "{secret}");
+    }
+
+    let link = |id: &str| Mark::new("link").with("href", json!(format!("{PAGE_ADDRESS}{id}#a")));
+    let mut letters = vec![
+        Node::letters("하나", vec![link(public), Mark::new("comment")]),
+        Node::letters("둘", vec![link(hidden), Mark::new("bold")]),
+        Node::letters("셋", vec![Mark::new("link").with("href", json!("https://example.com"))]),
+        Node::new("dateMention")
+            .with("from", json!("2026-12-29"))
+            .with("reminder", json!("PT1H")),
+    ];
+    keep_public(&mut letters, &titles);
+    let kinds = |node: &Node| node.marks.iter().map(|mark| mark.kind.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        letters.iter().map(kinds).collect::<Vec<_>>(),
+        [vec!["link"], vec!["bold"], vec!["link"], vec![]]
+    );
+    assert_eq!(letters[3].attributes.keys().collect::<Vec<_>>(), ["from"]);
 }
 
 #[test]
