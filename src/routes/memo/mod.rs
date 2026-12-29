@@ -41,25 +41,6 @@ use crate::{
     rate_limit::{RateLimiter, RateLimits, client_key},
 };
 
-/// What people and programs write in a text.
-fn writing(state: &AppState) -> Router<AppState> {
-    Router::new()
-        .route("/presence", post(live::show_presence))
-        .route("/pages/{id}/document/updates", post(documents::add_update))
-        .route("/pages/{id}/blocks", post(documents::insert_blocks))
-        .route("/pages/{id}/blocks/move", post(documents::move_blocks))
-        .route(
-            "/pages/{id}/blocks/{blockId}",
-            patch(documents::change_block).delete(documents::delete_block),
-        )
-        .route("/pages/{id}/blocks/{blockId}/convert", post(documents::convert_block))
-        .route(
-            "/pages/{id}/markdown",
-            put(documents::replace_markdown).patch(documents::change_markdown),
-        )
-        .route_layer(from_fn_with_state(state.clone(), limit_writing))
-}
-
 pub fn router(state: &AppState) -> Router<AppState> {
     let changing = Router::new()
         .route("/mutations", post(sync::mutate))
@@ -144,7 +125,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .merge(transfer::router(state))
         .merge(vault::router(state))
         .merge(asking)
-        .merge(writing(state))
+        .merge(documents::router(state))
         .merge(changing)
         .layer(from_fn(with_program))
 }

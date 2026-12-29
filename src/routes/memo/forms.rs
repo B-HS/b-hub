@@ -23,10 +23,12 @@ use crate::{
 };
 
 pub fn router(state: &AppState) -> Router<AppState> {
-    let answers = post(answer).route_layer(from_fn_with_state(state.clone(), limit_answers));
     Router::new()
         .route("/forms/{id}", get(show))
-        .route("/forms/{id}/answers", answers)
+        .route(
+            "/forms/{id}/answers",
+            post(answer).route_layer(from_fn_with_state(state.clone(), limit_answers)),
+        )
         .route_layer(from_fn_with_state(state.clone(), limit_visitors))
 }
 
