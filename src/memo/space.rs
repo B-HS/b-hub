@@ -14,6 +14,7 @@ const DEFAULT_FOLDER: &str = "메모";
 #[derive(Clone, Debug)]
 pub struct Space {
     pub id: String,
+    pub user_id: String,
     /// Counts the changes. Whoever changes something keeps this row locked until the end, so they become visible in this order.
     pub seq: u64,
     /// What was deleted up to here has been forgotten.
@@ -53,7 +54,7 @@ impl Space {
     pub async fn lock_of_page(connection: &mut MySqlConnection, page_id: &str) -> sqlx::Result<Option<Self>> {
         sqlx::query_as!(
             Self,
-            "SELECT id, seq, forgotten_seq FROM memo_space WHERE id = (SELECT space_id FROM memo_page WHERE id = ?) FOR UPDATE",
+            "SELECT id, user_id, seq, forgotten_seq FROM memo_space WHERE id = (SELECT space_id FROM memo_page WHERE id = ?) FOR UPDATE",
             page_id
         )
         .fetch_optional(connection)
@@ -64,7 +65,7 @@ impl Space {
     pub async fn lock(connection: &mut MySqlConnection, user_id: &str) -> sqlx::Result<Self> {
         sqlx::query_as!(
             Self,
-            "SELECT id, seq, forgotten_seq FROM memo_space WHERE user_id = ? FOR UPDATE",
+            "SELECT id, user_id, seq, forgotten_seq FROM memo_space WHERE user_id = ? FOR UPDATE",
             user_id
         )
         .fetch_one(connection)
@@ -87,14 +88,19 @@ impl Memo {
     }
 
     async fn find_space(&self, user_id: &str) -> sqlx::Result<Option<Space>> {
-        sqlx::query_as!(Space, "SELECT id, seq, forgotten_seq FROM memo_space WHERE user_id = ?", user_id)
-            .fetch_optional(&self.database)
-            .await
+        sqlx::query_as!(
+            Space,
+            "SELECT id, user_id, seq, forgotten_seq FROM memo_space WHERE user_id = ?",
+            user_id
+        )
+        .fetch_optional(&self.database)
+        .await
     }
 
     async fn create_space(&self, user_id: &str) -> sqlx::Result<()> {
         let mut space = Space {
             id: Uuid::new_v4().to_string(),
+            user_id: user_id.to_owned(),
             seq: 0,
             forgotten_seq: 0,
         };

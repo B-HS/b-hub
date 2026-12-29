@@ -279,6 +279,8 @@ impl Memo {
             Ok(receipt) => {
                 space.save(&mut transaction).await?;
                 transaction.commit().await?;
+                self.live.written(user_id, page_id, receipt.revision, &checked.content);
+                self.live.changed(user_id, receipt.seq);
                 Ok(Ok(receipt))
             }
             Err(refusal) => Ok(Err(refusal)),

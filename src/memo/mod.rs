@@ -1,6 +1,7 @@
 mod backlink;
 mod document;
 mod list;
+mod live;
 mod mutation;
 mod page;
 mod position;
@@ -18,6 +19,10 @@ pub use document::{
     Block, BlockChanges, BlockMove, NewBlocks, NewText, NewUpdate, NewWrittenPage, Receipt, StoredDocument, TextChanges, Written,
 };
 pub use list::{Overview, PageDetail, PageList, PageQuery};
+use live::Live;
+#[cfg(test)]
+pub use live::LiveEvent;
+pub use live::{Heard, Presence};
 pub use mutation::{Mutation, Operation, Outcomes};
 pub use page::{Page, PageChanges};
 pub use sync::Changes;
@@ -33,13 +38,17 @@ const MAX_PAGES: i64 = 50_000;
 pub struct Memo {
     database: MySqlPool,
     projector: Projector,
+    live: Live,
+    background: Background,
 }
 
 impl Memo {
     pub fn new(database: MySqlPool, background: Background) -> Self {
         Self {
             database,
-            projector: Projector::new(background),
+            projector: Projector::new(background.clone()),
+            live: Live::default(),
+            background,
         }
     }
 }

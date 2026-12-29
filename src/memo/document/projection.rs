@@ -195,7 +195,11 @@ impl Memo {
             space.record(&mut transaction, &projection.page_id).await?;
             space.save(&mut transaction).await?;
         }
-        transaction.commit().await
+        transaction.commit().await?;
+        if current.snippet != projection.snippet {
+            self.live.changed(&space.user_id, space.seq);
+        }
+        Ok(())
     }
 }
 
