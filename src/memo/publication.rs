@@ -571,12 +571,13 @@ impl Memo {
         };
         let places: HashMap<&str, &Shown> = shown.iter().map(|page| (&*page.id, page)).collect();
         let owner = (&*found.user_id, &*found.space_id);
+        let calendar = self.calendar(&found.user_id, None).await?;
         let mut connection = self.database.acquire().await?;
         let Exhibition { views, mut sources } = exhibit(&mut connection, owner, &id, |id| places.contains_key(id)).await?;
         let mut row = None;
         // Nobody has published the database of a row that is published alone.
         if id != root_id
-            && let Some((source, own)) = exhibit_row(&mut connection, owner, &page).await?
+            && let Some((source, own)) = exhibit_row(&mut connection, owner, &page, calendar).await?
         {
             if !sources.iter().any(|known| known.is(&source)) {
                 sources.push(source);
@@ -585,7 +586,7 @@ impl Memo {
         }
         drop(connection);
         let children = self.shown_below(&found, &id).await?;
-        let options = found.publication.options;
+        let options = found.publication.options.clone();
         let mut path = Vec::new();
         let mut above = Some(&*id).filter(|id| options.shows_path && *id != root_id);
         while let Some(parent) = above.and_then(|id| places[id].parent_id.as_deref()).and_then(|id| places.get(id)) {
@@ -593,6 +594,9 @@ impl Memo {
             above = Some(&*parent.id).filter(|id| *id != root_id);
         }
         path.reverse();
+        if let Some(row) = &mut row {
+            self.name_related(&found, &shown, vec![row]).await?;
+        }
         Ok(PublicPage {
             children,
             path,
@@ -630,7 +634,24 @@ impl Memo {
         if !places.iter().all(|id| shown.iter().any(|page| page.id == *id)) {
             return Err(AppError::MemoViewNotFound);
         }
-        self.rows_for_visitors((&found.user_id, &found.space_id), &view, query).await
+        let mut rows = self.rows_for_visitors((&found.user_id, &found.space_id), &view, query).await?;
+        self.name_related(&found, &shown, rows.rows_mut()).await?;
+        Ok(rows)
+    }
+
+    /// Names the pages that rows lead to, as far as they are a part of the publication.
+    async fn name_related(&self, found: &Found, shown: &[Shown], rows: Vec<&mut PublicRow>) -> Result<()> {
+        let ids: HashSet<_> = rows.iter().flat_map(|row| row.related()).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut shown = shown.to_vec();
+        self.add_shown(found, &mut shown, ids.into_iter()).await?;
+        let titles = shown.iter().map(|page| (page.id.clone(), page.title.clone())).collect();
+        for row in rows {
+            row.keep_related(&titles);
+        }
+        Ok(())
     }
 
     /// Where a visitor finds the content of a file for a few minutes. It has to be on a page that they may see.

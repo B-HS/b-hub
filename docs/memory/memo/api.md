@@ -182,11 +182,12 @@
 | `POST /properties/{id}/options`, `PATCH`, `DELETE /options/{id}` | 선택지. 다른 선택지의 이름으로 바꾸면 둘을 합친다 | write, delete | H7 |
 | `PATCH /pages/{id}/values` | 한 행의 값 여러 개. `{ "values": { "<속성 id>": 값 } }` | write | H7 |
 | `PATCH /sources/{id}/values` | 여러 행의 값. `{ "rows": [{ "pageId", "values" }] }`. 행 500개까지이고, 하나라도 거절되면 모두 그대로다 | write | H7 |
-| `GET /pages/{id}/values/{propertyId}` | 관계처럼 많은 값을 나눠 받기 | read | H9 |
+| `GET /pages/{id}/values/{propertyId}` | 관계가 가리키는 행 모두. 100개씩, `{ "count", "items": [{ "id", "title", "icon" }], "nextCursor" }`. 휴지통의 행은 뺀다 | read | H9 |
+| `PATCH /pages/{id}/values/{propertyId}` | 관계에 더하고 빼기. `{ "add": [], "remove": [] }`. 나머지는 그대로다 | write | H9 |
 | `POST /sources/{id}/query` | 조건, 정렬, 묶기, 계산. 아래의 "데이터베이스의 조회" | read | H8 |
 | `POST /views`, `PATCH`, `DELETE /views/{id}`, `POST /views/{id}/duplicate` | 보기. 데이터베이스의 마지막 하나는 지울 수 없다 | write, delete | H8 |
 | `PUT /views/{id}/preference`, `DELETE` | 나만의 조건과 정렬 | write | H8 |
-| `POST /formulas/check` | 수식의 오류, 결과의 종류, 한 행의 값 | 없음 | H9 |
+| `POST /formulas/check` | 수식의 오류, 결과의 종류, 한 행의 값. 저장하지 않는다 | read | H9 |
 | `GET /sources/{id}/templates`, `PUT /sources/{id}/default-template` | 템플릿. 템플릿 자체는 `is_template` 인 페이지다 | read, write | H10 |
 | `PUT /pages/{id}/recurrence` | 반복 템플릿 | write | H10 |
 | `GET /my-tasks` | 나에게 온 일. 할 일로 정한 소스에서 | read | H10 |
@@ -234,8 +235,34 @@
 | `date` | `{ "date": { "from": "2027-02-03", "to": null, "timeZone": null } }`. 시각이면 `2027-02-03T04:00:00.000Z` 와 `Asia/Seoul`. `from` 과 `to` 는 둘 다 날짜거나 둘 다 시각이다 |
 | `person` | `{ "person": ["<사용자 id>"] }`. 공유(H15) 전에는 나만 넣을 수 있다 |
 | `files` | `{ "files": ["<첨부 id>"] }`. 먼저 `/files/prepare` 로 올린다 |
+| `relation` | `{ "relation": ["<행의 페이지 id>"] }`. 1,000개까지. 행에는 처음 100개만 온다 |
+| `rollup`, `formula` | 읽기만 된다. `{ "formula": { "number": 3 } }` 처럼 안에 결과가 있다. 결과는 `text`, `number`, `checkbox`, `date`, `person`, `page`, `list` 다 |
 
-`title`, `unique_id`, `created_time`, `created_by`, `edited_time`, `edited_by` 는 페이지에서 읽는다. 값으로 쓰면 400 이다. `relation`, `rollup`, `formula` 는 H9 에서 더한다.
+`title`, `unique_id`, `created_time`, `created_by`, `edited_time`, `edited_by` 는 페이지에서 읽는다. 값으로 쓰면 400 이다.
+
+관계는 다른 소스의 행을 가리킨다.
+
+- `POST /sources/{id}/properties` 에 `{ "name": "프로젝트", "type": "relation", "config": { "relation": { "sourceId": "..." } }, "mirror": { "name": "할 일" } }` 를 보낸다. `mirror` 를 주면 저쪽 소스에도 이 관계를 거꾸로 보이는 속성이 생긴다. 같은 소스를 가리켜도 된다.
+- 거꾸로 보이는 속성은 `mirrorOf` 에 원래 관계의 id 가 있다. 값은 원래 관계에만 저장하고, 어느 쪽에서 고쳐도 같은 것이 바뀐다. 바뀐 저쪽 행도 `/changes` 에 온다.
+- `config.isSingle` 이면 한 행만 가리킨다. 거꾸로 보이는 쪽에서 더하면 그 행은 앞의 것에서 빠진다.
+- 나중에 `PATCH /properties/{id}` 의 `mirror` 로 저쪽을 만들고, `null` 로 없앤다. 가리키는 소스는 바꿀 수 없다. 관계를 지우면 저쪽도 함께 지워지고 함께 되살아난다.
+- 값을 통째로 보내면 바꾸기다. 여러 기기가 함께 쓰거나 100개가 넘으면 `PATCH /pages/{id}/values/{propertyId}` 나 `/mutations` 의 `relation.change` 로 더하고 뺀다.
+- 휴지통에 간 행도 `values` 에는 남는다. 화면은 가진 페이지의 `trashedAt` 을 보고 숨긴다. 되살리면 다시 보인다.
+
+롤업은 관계가 가리키는 행의 값을 모은다. `{ "rollup": { "relationId", "propertyId", "function" } }`. `function` 은 `show_original`, `show_unique` 와 조회의 계산 가운데 상태마다 세는 둘을 뺀 나머지다.
+
+수식은 `{ "formula": { "expression": "prop(\"값\") * 1.1" } }` 다. 이름과 뜻은 Notion 의 수식과 같다.
+
+- 속성은 `prop("이름")`, 다른 행의 속성은 `page.prop("이름")` 으로 읽는다. 저장할 때 이름을 속성의 id 로 바꾸므로 이름을 고쳐도 깨지지 않는다. 화면은 id 를 이름으로 보인다.
+- 점 표기(`prop("책").map(current.prop("값")).sum()`), `if`, `ifs`, `let`, `lets`, `? :`, `and`, `or`, `not`, `/* 설명 */` 이 된다.
+- 글: `length`, `substring`, `contains`, `test`, `match`, `replace`, `replaceAll`, `lower`, `upper`, `trim`, `repeat`, `padStart`, `padEnd`, `format`, `formatNumber`, `link`, `style`, `unstyle`, `split`, `join`. 꾸밈과 링크는 글자만 남긴다.
+- 숫자: `add` 부터 `pow` 까지의 셈, `min`, `max`, `sum`, `median`, `mean`, `abs`, `round`, `ceil`, `floor`, `sqrt`, `cbrt`, `exp`, `ln`, `log10`, `log2`, `sign`, `pi`, `e`, `toNumber`.
+- 날짜: `now`, `today`, `minute`, `hour`, `day`(월요일이 1), `date`, `week`, `month`, `year`, `dateAdd`, `dateSubtract`, `dateBetween`, `dateRange`, `dateStart`, `dateEnd`, `timestamp`, `fromTimestamp`, `formatDate`, `parseDate`.
+- 목록: `at`, `first`, `last`, `slice`, `concat`, `sort`, `reverse`, `unique`, `includes`, `find`, `findIndex`, `filter`, `some`, `every`, `map`, `flat`, `count`. 안에서 `current` 와 `index` 를 쓴다. 사람과 페이지: `name`, `email`, `id`.
+- 틀린 수식과 스스로를 읽는 수식은 400 `MEMO_FORMULA_INVALID` 다. 어디가 틀렸는지는 `POST /formulas/check` 에 `{ "sourceId", "expression", "pageId" }` 를 보내 안다. 답은 `{ "error": { "message", "position" }, "result": { "type": "number" }, "expression", "value" }` 다. `position` 은 JavaScript 가 글자를 세는 단위다.
+- 다른 롤업과 수식을 15단까지 읽는다. 한 행의 계산이 너무 길거나 답이 없으면 값이 비어 있다.
+
+롤업과 수식의 값은 저장하지 않는다. `GET /pages/{id}`, 값을 바꾼 답, `POST /sources/{id}/query` 에만 있고 `/changes` 에는 없다. 다른 행이나 시각이 바뀌면 저절로 달라지기 때문이다. 화면은 보이는 행을 조회해서 채운다.
 
 표나 목록의 블록은 데이터베이스로 바꿀 수 있다. 답은 `{ "page", "revision", "seq", "blockIds" }` 이고 `page` 가 새 데이터베이스다.
 
@@ -319,6 +346,7 @@
 - 사람은 id 대신 이름으로 준다.
 - 조회에는 `filter`, `sorts`, `text`, `groupKeys`, `timeZone`, `limit`, `cursor` 를 보낼 수 있다. `filter` 는 보기의 조건에 더해지고, 보이는 속성으로만 거르고 정렬할 수 있다. 아니면 400 `MEMO_FILTER_INVALID` 다. 숨긴 값을 조건으로 알아내지 못하게 하기 위해서다.
 - 파일 속성의 첨부는 그 속성이 보일 때만 열린다.
+- 관계의 값에는 함께 배포한 행만 있고, 그 제목이 `related` 에 있다. 수식은 결과만 보이고 식은 보내지 않는다. `email` 은 비어 있다.
 - 복제를 허락해도 데이터베이스는 복제하지 않는다. 데이터베이스만 배포했으면 409 `MEMO_CANNOT_COPY` 다.
 
 배포의 설정이다. 모두 없어도 된다.
@@ -444,7 +472,7 @@ AI 의 연결은 있는 주소를 쓴다: `GET`, `POST /api/ai/providers`, `GET 
 
 하나가 거절돼도 나머지는 적용한다. 며칠 떨어져 있던 기기의 바꾸기 하나 때문에 모두를 잃지 않게 하기 위해서다. 앞의 것이 거절돼 뒤의 것이 뜻을 잃으면 뒤의 것도 저절로 거절된다. DB 오류처럼 다시 하면 되는 실패는 전체를 되돌리고 5xx 를 준다.
 
-바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.favorite`, `page.archive`, `page.unarchive`, `tag.update`, `file.attach`, `file.update`, `value.set`, `view.update`, `preference.set`, `settings.update`. 지금은 `page.` 으로 시작하는 것과 `value.set`(`pageId`, `values`), `view.update`(`viewId`, `changes`), `preference.set`(`viewId`, `preference`)이 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 데이터베이스의 구조, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
+바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.favorite`, `page.archive`, `page.unarchive`, `tag.update`, `file.attach`, `file.update`, `value.set`, `relation.change`, `view.update`, `preference.set`, `settings.update`. 지금은 `page.` 으로 시작하는 것과 `value.set`, `relation.change`(`pageId`, `values`), `view.update`(`viewId`, `changes`), `preference.set`(`viewId`, `preference`)이 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 데이터베이스의 구조, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
 
 ## 4. 바뀐 것 받기와 실시간
 
@@ -534,7 +562,8 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 사람, 만든 사람, 고친 사람 | `any_of`, `all_of`, `none_of`, `empty`, `not_empty`. 값에 `me` 를 쓸 수 있다 |
 | 날짜, 만든 시각, 고친 시각 | `is`, `before`, `after`, `on_or_before`, `on_or_after`, `between`, `within`. 날짜는 `empty`, `not_empty` 도 |
 | 파일 | `empty`, `not_empty` |
-| 관계, 롤업, 수식 | H9 에서 더한다 |
+| 관계 | `any_of`, `all_of`, `none_of`, `empty`, `not_empty`. 값은 행의 페이지 id 다 |
+| 롤업, 수식 | 결과의 종류에 맞는 것. 목록은 이어 쓴 글자로 본다. 그 소스의 행이 10,000개를 넘으면 422 `MEMO_LIMIT_REACHED` |
 
 - `is_not`, `none_of`, `not_contains`, `!=` 에는 빈 행도 맞는다.
 - 날짜의 `side` 로 어느 쪽을 볼지 고른다. `start`(기본), `end`, `any`(시작과 끝 사이 어느 때든). 달력은 `any` 와 `between` 으로 그 달에 걸친 것을 모두 받는다.
@@ -596,7 +625,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 400 | `MEMO_INVALID_UPDATE` | 본문의 조각이 풀리지 않는다. 다시 보내도 같다 |
 | 400 | `MEMO_TREE_CYCLE` | 자기 아래로 옮기려 한다 |
 | 400 | `MEMO_TREE_TOO_DEEP` | 50단을 넘는다 |
-| 400 | `MEMO_FORMULA_INVALID` | 수식의 오류. `fields` 에 자리 |
+| 400 | `MEMO_FORMULA_INVALID` | 수식이나 롤업이 틀렸거나 스스로를 읽는다. 자리는 `/formulas/check` 로 안다 |
 | 403 | `MEMO_ROLE_REQUIRED` | 볼 수는 있지만 이 일은 못 한다 |
 | 404 | `MEMO_PAGE_NOT_FOUND` 등 | 없거나 볼 수 없다 |
 | 404 | `MEMO_BLOCK_NOT_FOUND` | 그 id 의 블록이 없거나, 글이나 체크 칸이 없는 블록이다. 없는 제목을 가리켜도 같다 |

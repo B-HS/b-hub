@@ -375,6 +375,9 @@ pub enum AppError {
     #[error("속성에 맞지 않는 조건입니다")]
     #[strum(props(status = 400))]
     MemoFilterInvalid,
+    #[error("수식에 틀린 곳이 있거나, 스스로를 읽습니다")]
+    #[strum(props(status = 400))]
+    MemoFormulaInvalid,
     #[error("제목 속성은 지우거나 종류를 바꿀 수 없고, 제목은 페이지에서 고칩니다")]
     #[strum(props(status = 409))]
     MemoTitleProperty,

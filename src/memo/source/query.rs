@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::{
     Source,
+    calculate::{Calculator, MAX_CALCULATED_ROWS},
     property::{Property, PropertyType, StatusGroup},
     row::Row,
     value::{DateValue, Moment, Value, Values, values_in, values_of},
@@ -40,6 +41,14 @@ const MAX_TEXT_CHARS: usize = 200;
 const MAX_SORTS: usize = 10;
 const MAX_CALCULATIONS: usize = 200;
 const MAX_PROPERTIES: usize = 200;
+
+/// How a query reads what was worked out for it. It has the names that the columns have in `memo_value`.
+const MADE: &str = ", '$[*]' COLUMNS (
+    page_id varchar(36) PATH '$.page_id', property_id varchar(36) PATH '$.property_id', position int PATH '$.position',
+    text mediumtext PATH '$.text', number double PATH '$.number', date_from datetime(3) PATH '$.date_from',
+    date_to datetime(3) PATH '$.date_to', has_time int PATH '$.has_time', target_user_id varchar(36) PATH '$.target_user_id',
+    target_page_id varchar(36) PATH '$.target_page_id'
+)) AS line) ";
 
 /// Which rows somebody wants to see, and how. What is missing here comes from the view.
 #[derive(Clone, Debug, Default, Deserialize, Validate)]
@@ -150,7 +159,7 @@ pub struct Calculation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Function {
+pub enum Function {
     Count,
     CountValues,
     CountUnique,
@@ -199,6 +208,14 @@ pub struct RowsFound<R = Row> {
     next_cursor: Option<Offset>,
 }
 
+impl<R> RowsFound<R> {
+    /// Every row, whichever group it is in.
+    pub fn rows_mut(&mut self) -> Vec<&mut R> {
+        let grouped = self.groups.iter_mut().flatten().flat_map(Group::rows_mut);
+        self.items.iter_mut().chain(grouped).collect()
+    }
+}
+
 /// Groups without a row are not among the answers.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -212,6 +229,13 @@ struct Group<R> {
     groups: Option<Vec<Group<R>>>,
     items: Vec<R>,
     next_cursor: Option<Offset>,
+}
+
+impl<R> Group<R> {
+    fn rows_mut(&mut self) -> Vec<&mut R> {
+        let inner = self.groups.iter_mut().flatten().flat_map(Self::rows_mut);
+        self.items.iter_mut().chain(inner).collect()
+    }
 }
 
 /// What a group is called. They are in the order in which groups stand, and the one without anything is always the last.
@@ -283,10 +307,10 @@ impl Plan {
         let empty = ViewConfig::default();
         let config = view.map_or(&empty, |view| &*view.config);
         let own = view.and_then(|view| view.preference.as_deref());
-        let kind_of = |id| source.kind_of(id);
+        let held = |id| source.held(id);
         let filter = if let Some(filter) = &query.filter {
             let mut filter = filter.clone();
-            if !filter.fit(&kind_of) {
+            if !filter.fit(&held) {
                 return Err(AppError::MemoFilterInvalid);
             }
             filter
@@ -294,7 +318,7 @@ impl Plan {
             let own = own.and_then(|own| own.filter.as_ref());
             let mut filter = own.or(config.filter.as_ref()).cloned().unwrap_or_default();
             // A property may be gone since the user has chosen this.
-            filter.fit(&kind_of);
+            filter.fit(&held);
             filter
         };
         let sorts = query.sorts.as_ref().or_else(|| own.and_then(|own| own.sorts.as_ref()));
@@ -348,8 +372,8 @@ impl Plan {
         };
         let mut plan = Self::new(&own, Some(&view), source, calendar)?;
         if let Some(mut filter) = query.filter {
-            let kind_of = |id| source.kind_of(id).filter(|_| visible.contains(&id));
-            if !filter.fit(&kind_of) || !filter.is_only_about_properties() {
+            let held = |id| source.held(id).filter(|_| visible.contains(&id));
+            if !filter.fit(&held) || !filter.is_only_about_properties() {
                 return Err(AppError::MemoFilterInvalid);
             }
             plan.filter = plan.filter.and(filter);
@@ -371,9 +395,40 @@ impl Plan {
         !self.groupings.is_empty() || !self.calculations.is_empty()
     }
 
+    /// What it filters and sorts by, as far as that is not stored with the rows.
+    fn made(&self, source: &Source) -> Vec<Uuid> {
+        let sorts = self.sorts.iter().filter_map(|sort| {
+            if let RowSort::Property { property_id, .. } = sort {
+                Some(*property_id)
+            } else {
+                None
+            }
+        });
+        let ids: HashSet<_> = sorts.chain(self.filter.property_ids()).collect();
+        ids.into_iter()
+            .filter(|id| source.held(*id).is_some_and(|held| held.is_made))
+            .collect()
+    }
+
     /// Finds the pages of the rows in their order.
-    async fn ids(&self, connection: &mut MySqlConnection, user_id: &str, space_id: &str, source: &Source) -> Result<Vec<String>> {
-        let mut query = QueryBuilder::new("SELECT page.id FROM memo_page AS page");
+    async fn ids(
+        &self,
+        connection: &mut MySqlConnection,
+        (user_id, space_id): (&str, &str),
+        source: &Source,
+        calculator: &mut Calculator,
+    ) -> Result<Vec<String>> {
+        let mut query = QueryBuilder::new("");
+        let made = self.made(source);
+        if !made.is_empty() {
+            let ids = rows_of(connection, source).await?;
+            let lines = calculator.table(connection, source, &made, &ids).await?;
+            query
+                .push("WITH made AS (SELECT * FROM JSON_TABLE(")
+                .push_bind(Json(lines))
+                .push(MADE);
+        }
+        query.push("SELECT page.id FROM memo_page AS page");
         if self.filter.0.needs_text() {
             query.push(" LEFT JOIN memo_search AS search ON search.page_id = page.id");
         }
@@ -457,8 +512,9 @@ impl RowSort {
             return (String::new(), None);
         };
         let own = |column: &str| (String::new(), Some(column.to_owned()));
+        let table = if property.is_made { "made" } else { "memo_value" };
         let joined = format!(
-            " LEFT JOIN memo_value AS sort_{index} ON sort_{index}.page_id = page.id AND sort_{index}.property_id = '{}' AND sort_{index}.position = 0",
+            " LEFT JOIN {table} AS sort_{index} ON sort_{index}.page_id = page.id AND sort_{index}.property_id = '{}' AND sort_{index}.position = 0",
             property.id
         );
         // What the value names has a name or a place itself.
@@ -481,6 +537,9 @@ impl RowSort {
             PropertyType::Select | PropertyType::MultiSelect | PropertyType::Status => named("memo_option", "position", "option_id"),
             PropertyType::Person => named("user", "name", "target_user_id"),
             PropertyType::Files => named("memo_file", "name", "file_id"),
+            PropertyType::Relation => named("memo_page", "title", "target_page_id"),
+            // A query knows them as what they come to.
+            PropertyType::Rollup | PropertyType::Formula => (String::new(), None),
         }
     }
 }
@@ -522,6 +581,8 @@ impl Grouping {
                 vec![if text.is_empty() { Key::Nothing(()) } else { Key::Text(text) }]
             }
             Value::Checkbox(is_checked) => vec![Key::Flag(*is_checked)],
+            Value::Relation(ids) => ids.iter().map(|id| Key::Text(id.to_string())).collect(),
+            Value::Rollup(made) | Value::Formula(made) => vec![Key::Text(made.write())],
             Value::Files(_) => Vec::new(),
         };
         if keys.is_empty() { nothing() } else { keys }
@@ -569,7 +630,16 @@ impl Calculation {
 }
 
 impl Function {
-    fn of(self, property: &Property, values: &[Option<&Value>], calendar: Calendar) -> serde_json::Value {
+    /// Whether it tells something about each group of a status.
+    pub(super) fn is_per_group(self) -> bool {
+        matches!(self, Self::CountPerGroup | Self::PercentPerGroup)
+    }
+
+    pub(super) fn finds_dates(self) -> bool {
+        matches!(self, Self::Earliest | Self::Latest)
+    }
+
+    pub(super) fn of(self, property: &Property, values: &[Option<&Value>], calendar: Calendar) -> serde_json::Value {
         let there = || values.iter().copied().flatten();
         let count = there().count();
         let empty = values.len() - count;
@@ -803,9 +873,10 @@ pub(super) async fn find_rows(
     (user_id, space_id): (&str, &str),
     source: &Source,
     plan: &Plan,
+    calculator: &mut Calculator,
     has_names: bool,
 ) -> Result<IdsFound> {
-    let ids = plan.ids(connection, user_id, space_id, source).await?;
+    let ids = plan.ids(connection, (user_id, space_id), source, calculator).await?;
     if !plan.needs_all() {
         let limit = plan.limit.unwrap_or(DEFAULT_LIMIT);
         let has_more = ids.len() > limit as usize && plan.place + limit <= MAX_OFFSET;
@@ -819,7 +890,15 @@ pub(super) async fn find_rows(
     }
     let grouped = plan.groupings.iter().map(|grouping| grouping.property_id);
     let calculated = plan.calculations.iter().map(|calculation| calculation.property_id);
-    let mut facts = facts(connection, source, &grouped.chain(calculated).collect()).await?;
+    let wanted: HashSet<_> = grouped.chain(calculated).collect();
+    let is_made = |id: &Uuid| source.held(*id).is_some_and(|held| held.is_made);
+    let (made, stored): (Vec<_>, Vec<_>) = wanted.into_iter().partition(is_made);
+    let mut facts = facts(connection, source, &stored.into_iter().collect()).await?;
+    if !made.is_empty() {
+        for (page_id, id, value) in calculator.plain(connection, &made, &ids).await? {
+            facts.entry(page_id).or_default().insert(id, value);
+        }
+    }
     if has_names {
         name_people(connection, facts.values_mut()).await?;
     }
@@ -854,11 +933,17 @@ pub(super) async fn find_rows(
 
 /// Puts the names of people where their ids are, which are only for those who have an account.
 pub(super) async fn name_people(connection: &mut MySqlConnection, rows: impl Iterator<Item = &mut Values>) -> sqlx::Result<()> {
-    let mut people: Vec<_> = rows
-        .flat_map(BTreeMap::values_mut)
-        .filter_map(|value| if let Value::Person(ids) = value { Some(ids) } else { None })
-        .collect();
-    let ids: HashSet<_> = people.iter().flat_map(|ids| ids.iter().cloned()).collect();
+    let mut people = Vec::new();
+    let mut made = Vec::new();
+    for value in rows.flat_map(BTreeMap::values_mut) {
+        match value {
+            Value::Person(ids) => people.push(ids),
+            Value::Rollup(value) | Value::Formula(value) => made.extend(value.people()),
+            _ => {}
+        }
+    }
+    let ids = people.iter().flat_map(|ids| ids.iter().cloned());
+    let ids: HashSet<_> = ids.chain(made.iter().map(|id| (*id).clone())).collect();
     if ids.is_empty() {
         return Ok(());
     }
@@ -871,6 +956,9 @@ pub(super) async fn name_people(connection: &mut MySqlConnection, rows: impl Ite
     for ids in &mut people {
         **ids = ids.iter().filter_map(|id| names.get(id).cloned()).collect();
     }
+    for id in made {
+        *id = names.get(id).cloned().unwrap_or_default();
+    }
     Ok(())
 }
 
@@ -878,8 +966,7 @@ impl Memo {
     /// Finds rows. A view of another source would only confuse whoever asks.
     pub async fn rows(&self, user_id: &str, source_id: Uuid, query: RowQuery) -> Result<RowsFound> {
         let space = self.space(user_id).await?;
-        let settings = self.settings(user_id).await?;
-        let calendar = Calendar::new(query.time_zone.unwrap_or(settings.time_zone), settings.week_starts_on);
+        let calendar = self.calendar(user_id, query.time_zone).await?;
         let mut connection = self.database.acquire().await?;
         let source = Source::find(&mut connection, &space.id, &source_id.to_string()).await?;
         let view = match query.view_id {
@@ -889,33 +976,41 @@ impl Memo {
         if view.as_ref().is_some_and(|view| view.source_id.as_ref() != Some(&source.id)) {
             return Err(AppError::MemoViewNotFound);
         }
-        let plan = Plan::new(&query, view.as_ref(), &source, calendar)?;
-        let found = find_rows(&mut connection, (user_id, &space.id), &source, &plan, false).await?;
+        let mut calculator = Calculator::new(&mut connection, &space.id, source.clone(), calendar, true).await?;
+        let seen = calculator.seen(&source);
+        let plan = Plan::new(&query, view.as_ref(), &seen, calendar)?;
+        let found = find_rows(&mut connection, (user_id, &space.id), &seen, &plan, &mut calculator, false).await?;
         drop(connection);
         let rows = self
-            .rows_in_order(&space.id, &found.all(), &source, query.properties.as_deref())
+            .rows_in_order(&space.id, &found.all(), &source, query.properties.as_deref(), &mut calculator)
             .await?;
         Ok(found.with_rows(&rows.into_iter().map(|row| (row.page.id.clone(), row)).collect()))
     }
 
-    async fn rows_in_order(&self, space_id: &str, ids: &[String], source: &Source, properties: Option<&[Uuid]>) -> Result<Vec<Row>> {
+    async fn rows_in_order(
+        &self,
+        space_id: &str,
+        ids: &[String],
+        source: &Source,
+        properties: Option<&[Uuid]>,
+        calculator: &mut Calculator,
+    ) -> Result<Vec<Row>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
         let pages: Vec<Page> = self.pages_in_order(space_id, ids).await?;
         let mut connection = self.database.acquire().await?;
-        let ids: Vec<_> = ids.iter().map(|id| &**id).collect();
-        let mut values = match properties {
-            Some([]) => HashMap::new(),
-            Some(wanted) => {
-                let mut values = values_of(&mut connection, &ids).await?;
-                for values in values.values_mut() {
-                    values.retain(|id, _| wanted.contains(id));
-                }
-                values
+        let is_wanted = |id: Uuid| properties.is_none_or(|wanted| wanted.contains(&id));
+        let mut values = if properties == Some(&[]) {
+            HashMap::new()
+        } else {
+            let mut values = values_of(&mut connection, &ids.iter().map(|id| &**id).collect::<Vec<_>>()).await?;
+            for values in values.values_mut() {
+                values.retain(|id, _| is_wanted(*id));
             }
-            None => values_of(&mut connection, &ids).await?,
+            values
         };
+        calculator.add_to(&mut connection, source, &mut values, ids, is_wanted).await?;
         let rows = pages.into_iter().filter(|page| page.source_id.as_ref() == Some(&source.id));
         let rows = rows.map(|page| Row {
             values: values.remove(&page.id).unwrap_or_default(),
@@ -923,6 +1018,20 @@ impl Memo {
         });
         Ok(rows.collect())
     }
+}
+
+/// Every row of a source that a view can show. There is a limit, because all of them are looked at.
+async fn rows_of(connection: &mut MySqlConnection, source: &Source) -> Result<Vec<String>> {
+    let ids = sqlx::query_scalar!(
+        "SELECT id FROM memo_page WHERE source_id = ? AND trashed_at IS NULL AND archived_at IS NULL AND is_template = FALSE LIMIT ?",
+        source.id,
+        MAX_CALCULATED_ROWS as u64 + 1
+    );
+    let ids = ids.fetch_all(connection).await?;
+    if ids.len() > MAX_CALCULATED_ROWS {
+        return Err(AppError::MemoLimitReached);
+    }
+    Ok(ids)
 }
 
 /// What all rows of a source have in some properties, with those that the pages know themselves.

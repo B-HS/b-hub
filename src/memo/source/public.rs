@@ -8,10 +8,11 @@ use uuid::Uuid;
 
 use super::{
     Source,
+    calculate::Calculator,
     property::{Property, PropertyConfig, PropertyType},
     query::{Plan, RowsFound, VisitorQuery, find_rows, name_people},
     sources_of,
-    value::{Values, values_of},
+    value::{Value, Values, values_of},
     view::{View, ViewConfig, ViewKind, views_of},
 };
 use crate::{
@@ -70,6 +71,25 @@ pub struct PublicRow {
     updated_by: Option<String>,
     /// People are here by their names.
     values: Values,
+    /// What the pages are called that the values lead to. Pages that are not public are not among them.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    related: HashMap<String, String>,
+}
+
+impl PublicRow {
+    /// The pages that the values lead to.
+    pub fn related(&self) -> Vec<String> {
+        self.values.values().flat_map(Value::pages).collect()
+    }
+
+    /// Leaves only those pages in the values that a visitor may see.
+    pub fn keep_related(&mut self, titles: &HashMap<String, String>) {
+        let known = |id: String| titles.get(&id).map(|title| (id, title.clone()));
+        self.related = self.related().into_iter().filter_map(known).collect();
+        for value in self.values.values_mut() {
+            value.retain_pages(&|id| titles.contains_key(id));
+        }
+    }
 }
 
 /// What a page has of databases.
@@ -96,8 +116,13 @@ impl PublicSource {
                 .map(|property| Property {
                     config: PropertyConfig {
                         default: None,
+                        // They name properties that nobody sees.
+                        relation: None,
+                        rollup: None,
+                        formula: None,
                         ..property.config
                     },
+                    mirror_of: None,
                     ..property
                 })
                 .collect(),
@@ -170,12 +195,16 @@ pub async fn exhibit_row(
     connection: &mut MySqlConnection,
     (user_id, space_id): (&str, &str),
     page: &Page,
+    calendar: Calendar,
 ) -> Result<Option<(PublicSource, PublicRow)>> {
     let Some(source_id) = &page.source_id else { return Ok(None) };
     let source = Source::find(connection, space_id, source_id).await?;
     let views = views_of(connection, user_id, space_id, &source.database_id).await?;
     let visible = visible_in(&views, &source);
-    let row = public_rows(connection, vec![page.clone()], &source, &visible).await?.pop();
+    let mut calculator = Calculator::new(connection, space_id, source.clone(), calendar, false).await?;
+    let row = public_rows(connection, vec![page.clone()], &source, &visible, &mut calculator)
+        .await?
+        .pop();
     Ok(row.map(|row| (PublicSource::of(&source, &visible), row)))
 }
 
@@ -199,12 +228,17 @@ async fn public_rows(
     pages: Vec<Page>,
     source: &Source,
     visible: &HashSet<Uuid>,
+    calculator: &mut Calculator,
 ) -> Result<Vec<PublicRow>> {
     let ids: Vec<_> = pages.iter().map(|page| &*page.id).collect();
     let mut values = values_of(connection, &ids).await?;
     for values in values.values_mut() {
         values.retain(|id, _| visible.contains(id));
     }
+    let page_ids: Vec<_> = pages.iter().map(|page| page.id.clone()).collect();
+    calculator
+        .add_to(connection, source, &mut values, &page_ids, |id| visible.contains(&id))
+        .await?;
     name_people(connection, values.values_mut()).await?;
     let has = |kind: PropertyType| {
         source
@@ -237,6 +271,7 @@ async fn public_rows(
             title: page.title,
             icon: page.icon,
             cover: page.cover,
+            related: HashMap::new(),
         }
     });
     Ok(rows.collect())
@@ -250,18 +285,19 @@ impl Memo {
         view: &View,
         query: VisitorQuery,
     ) -> Result<RowsFound<PublicRow>> {
-        let settings = self.settings(user_id).await?;
-        let calendar = Calendar::new(query.time_zone.unwrap_or(settings.time_zone), settings.week_starts_on);
+        let calendar = self.calendar(user_id, query.time_zone).await?;
         let mut connection = self.database.acquire().await?;
         let source_id = view.source_id.as_deref().ok_or(AppError::MemoViewNotFound)?;
         let source = Source::find(&mut connection, space_id, source_id).await?;
         let visible = visible_in([view], &source);
-        let plan = Plan::for_visitors(query, view, &source, &visible, calendar)?;
-        let found = find_rows(&mut connection, (user_id, space_id), &source, &plan, true).await?;
+        let mut calculator = Calculator::new(&mut connection, space_id, source.clone(), calendar, false).await?;
+        let seen = calculator.seen(&source);
+        let plan = Plan::for_visitors(query, view, &seen, &visible, calendar)?;
+        let found = find_rows(&mut connection, (user_id, space_id), &seen, &plan, &mut calculator, true).await?;
         drop(connection);
         let pages = self.pages_in_order(space_id, &found.all()).await?;
         let mut connection = self.database.acquire().await?;
-        let rows = public_rows(&mut connection, pages, &source, &visible).await?;
+        let rows = public_rows(&mut connection, pages, &source, &visible, &mut calculator).await?;
         Ok(found.with_rows(&rows.into_iter().map(|row| (row.id.clone(), row)).collect()))
     }
 

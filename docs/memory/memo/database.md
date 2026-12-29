@@ -409,12 +409,13 @@ CREATE TABLE `memo_value` (
 | 숫자, 체크박스 | `number` (체크박스는 0과 1) |
 | 날짜 | `date_from`, `date_to`, `has_time`, `time_zone`. 시각이 있으면 UTC, 없으면 그날의 0시다 |
 | 선택, 다중 선택, 상태 | `option_id`. 여러 개면 `position` 마다 한 행 |
-| 관계 | `target_page_id` |
+| 관계 | `target_page_id`. 여러 개면 `position` 마다 한 행. 거꾸로 보이는 속성은 저장하지 않는다 |
 | 사람 | `target_user_id` |
 | 파일 | `file_id`. 여러 개면 `position` 마다 한 행. 첨부가 쓰이는지 이 열로 안다 |
 | 장소, 확인 | `content` |
 | 수식, 롤업, 만든 시각, 만든 사람, 고친 시각, 고친 사람, 일련번호 | 저장하지 않는다. 읽을 때 계산하거나 `memo_page` 에서 읽는다 |
 
+- 거꾸로 보이는 관계는 `memo_property.mirror_of` 에 원래 관계의 id 가 있다(H9). 원래 관계를 완전히 지우면 함께 없어진다.
 - 제목은 `memo_page.title` 이다. `memo_value` 에 두지 않는다.
 - `position` 은 여러 개인 값의 순서다. 0부터 채운다.
 - 행이 소스를 떠나도 `memo_value` 는 지우지 않는다. 읽을 때 지금의 소스에 있는 속성의 값만 고른다. 그래서 잘못 옮긴 행을 되돌리면 값이 돌아온다.

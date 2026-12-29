@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::{
     MAX_ROWS, Source,
     property::{NewOption, PropertyType},
-    value::{self, Value, ValueChanges, Values, files_of, values_of},
+    value::{self, Value, ValueChanges, Values, all_values_of, files_of, values_of},
 };
 use crate::{
     error::{AppError, Result, retry_locked},
@@ -37,6 +37,12 @@ pub struct Row {
     #[serde(flatten)]
     pub(super) page: Page,
     pub(super) values: Values,
+}
+
+impl Row {
+    pub fn into_values(self) -> Values {
+        self.values
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Validate)]
@@ -108,7 +114,9 @@ impl Editor<'_> {
         for (id, value) in old_values {
             let Ok(property) = old.property(id) else { continue };
             let name = property.name.to_lowercase();
-            let is_same = |other: &&super::property::Property| other.kind == property.kind && other.name.to_lowercase() == name;
+            let is_same = |other: &&super::property::Property| {
+                other.kind == property.kind && other.name.to_lowercase() == name && other.config.relation == property.config.relation
+            };
             let Some(other) = source.living().find(is_same) else {
                 continue;
             };
@@ -159,7 +167,7 @@ impl Editor<'_> {
         if !self.values(copy_id).await?.is_empty() {
             return Ok(());
         }
-        let values = self.values(page_id).await?;
+        let mut values = self.values(page_id).await?;
         let copy = Page::find(self.connection, &self.space.id, copy_id).await?;
         let Some(source_id) = copy.source_id else { return Ok(()) };
         let source = self.source(&source_id).await?;
@@ -169,6 +177,27 @@ impl Editor<'_> {
             if source.property(id).is_ok() { id } else { copied }
         };
         let is_same = values.keys().any(|id| source.property(*id).is_ok());
+        if is_same {
+            for property in source.living() {
+                let Some(target) = property.config.relation.filter(|_| property.mirror_of.is_some()) else {
+                    continue;
+                };
+                let relation_id = property.mirror_of.as_deref().unwrap_or_default();
+                let relation = self.property(&target.source_id.to_string(), relation_id).await?;
+                // A row that leads to only one other one would leave the original for the copy.
+                if relation.config.is_single == Some(true) {
+                    values.remove(&property.id.parse().unwrap_or_default());
+                }
+            }
+        } else {
+            self.copy_targets(&mut values, name).await?;
+            // The other side of the relation has them already, or gets them with its own copy.
+            values.retain(|id, _| {
+                source
+                    .property(name(&id.to_string()))
+                    .is_ok_and(|property| property.mirror_of.is_none())
+            });
+        }
         let changes = values.into_iter().filter_map(|(id, value)| {
             let value = if is_same {
                 value
@@ -198,6 +227,9 @@ impl Editor<'_> {
                 return Err(AppError::MemoValueInvalid);
             }
             files.extend(value.files().iter().map(Uuid::to_string));
+            if self.possible_targets(property, value.related()).await?.len() < value.related().len() {
+                return Err(AppError::MemoValueInvalid);
+            }
             // Nobody else can see the page yet.
             if let Value::Person(ids) = value
                 && ids.iter().any(|id| id != self.user_id)
@@ -226,8 +258,15 @@ impl Editor<'_> {
         let old = self.values(page_id).await?;
         let changes = changes.into_iter().map(|(id, value)| (id, value.filter(|value| !value.is_empty())));
         let changes: Vec<_> = changes.filter(|(id, value)| old.get(id) != value.as_ref()).collect();
-        let ids: Vec<_> = changes.iter().map(|(id, _)| id.to_string()).collect();
-        if ids.is_empty() {
+        // What a relation shows from the other side is stored in the other rows.
+        let is_stored = |id: &Uuid| source.property(*id).is_ok_and(|property| property.mirror_of.is_none());
+        let ids: Vec<_> = changes
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|id| is_stored(id))
+            .map(Uuid::to_string)
+            .collect();
+        if changes.is_empty() {
             return Ok((Values::new(), Values::new()));
         }
         sqlx::query!(
@@ -239,8 +278,22 @@ impl Editor<'_> {
         .await?;
         let before: Values = changes.iter().filter_map(|(id, _)| Some((*id, old.get(id)?.clone()))).collect();
         let after: Values = changes.into_iter().filter_map(|(id, value)| Some((id, value?))).collect();
-        let new = after.iter().map(|(id, value)| (page_id.to_owned(), id.to_string(), value.clone()));
+        let new = after.iter().filter(|(id, _)| is_stored(id));
+        let new = new.map(|(id, value)| (page_id.to_owned(), id.to_string(), value.clone()));
         value::insert(self.connection, new.collect()).await?;
+        let changed: HashSet<_> = before.keys().chain(after.keys()).copied().collect();
+        for id in changed {
+            let property = source.property(id)?;
+            if property.kind == PropertyType::Relation {
+                let side = |values: &Values| values.get(&id).map_or_default(|value| value.related().to_vec());
+                let (old, new) = (side(&before), side(&after));
+                if property.mirror_of.is_some() {
+                    self.write_mirrored(page_id, property, &old, &new).await?;
+                } else {
+                    self.follow(page_id, property, &old, &new).await?;
+                }
+            }
+        }
         let files: HashSet<_> = files_of(&before).chain(files_of(&after)).map(Uuid::to_string).collect();
         if !files.is_empty() {
             file::note_uses(self.connection, &Json(files.iter().collect())).await?;
@@ -291,7 +344,12 @@ impl Editor<'_> {
         let mut changes = ValueChanges::new();
         for property in source.living().filter(|property| property.kind.is_written()) {
             let Ok(id) = property.id.parse() else { continue };
-            let one = ValueChanges::from([(id, values.remove(&id))]);
+            let mut value = values.remove(&id);
+            if let Some(Value::Relation(ids)) = &mut value {
+                let possible = self.possible_targets(property, ids).await?;
+                ids.retain(|id| possible.contains(id));
+            }
+            let one = ValueChanges::from([(id, value)]);
             // Its option or its files may be gone, and then it stays as it is.
             if self.check_values(&source, &one).await.is_ok() {
                 changes.extend(one);
@@ -357,8 +415,10 @@ impl Editor<'_> {
 
 impl Memo {
     pub async fn change_rows(&self, user_id: &str, source_id: Uuid, changes: RowChanges) -> Result<Vec<Row>> {
-        self.space(user_id).await?;
-        retry_locked(|| self.try_change_rows(user_id, source_id, changes.clone())).await?
+        let space = self.space(user_id).await?;
+        let mut rows = retry_locked(|| self.try_change_rows(user_id, source_id, changes.clone())).await??;
+        self.calculate(user_id, &space.id, &mut rows).await?;
+        Ok(rows)
     }
 
     async fn try_change_rows(&self, user_id: &str, source_id: Uuid, changes: RowChanges) -> sqlx::Result<Result<Vec<Row>>> {
@@ -404,21 +464,29 @@ impl Memo {
     /// Changes one row, and tells what it has afterwards.
     pub async fn change_values(&self, user_id: &str, page_id: Uuid, values: ValueChanges) -> Result<Row> {
         let page = self.change(user_id, crate::memo::Operation::SetValues { page_id, values }).await?;
-        self.row(page).await
+        self.row(user_id, page).await
     }
 
-    pub(in crate::memo) async fn row(&self, page: Page) -> Result<Row> {
-        let values = self.values_of_page(&page).await?.unwrap_or_default();
-        Ok(Row { page, values })
+    /// A page with its values, and with what its source works out from them.
+    pub(in crate::memo) async fn row(&self, user_id: &str, page: Page) -> Result<Row> {
+        let space = self.space(user_id).await?;
+        let mut connection = self.database.acquire().await?;
+        let mut values = values_of(&mut connection, &[&page.id]).await?;
+        drop(connection);
+        let values = values.remove(&page.id).unwrap_or_default();
+        let mut rows = [Row { page, values }];
+        self.calculate(user_id, &space.id, &mut rows).await?;
+        let [row] = rows;
+        Ok(row)
     }
 
-    /// What a page has in the properties of its source, if it is in one.
+    /// Everything that somebody has written into the properties of a page, if it is in a source.
     pub(in crate::memo) async fn values_of_page(&self, page: &Page) -> Result<Option<Values>> {
         if page.source_id.is_none() {
             return Ok(None);
         }
         let mut connection = self.database.acquire().await?;
-        let mut values = values_of(&mut connection, &[&page.id]).await?;
+        let mut values = all_values_of(&mut connection, &[&page.id]).await?;
         Ok(Some(values.remove(&page.id).unwrap_or_default()))
     }
 }

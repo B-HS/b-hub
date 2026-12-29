@@ -7,6 +7,7 @@ mod index;
 mod live;
 mod pages;
 mod publications;
+mod relations;
 mod search;
 mod sync;
 #[cfg(test)]
@@ -126,6 +127,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/webhooks/{id}/secret", post(webhooks::renew_secret))
         .route("/webhooks/{id}/deliveries", get(webhooks::deliveries))
         .merge(databases::router(state))
+        .merge(relations::router(state))
         .merge(views::router(state))
         .merge(public)
         .merge(asking)

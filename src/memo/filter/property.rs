@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{Calendar, DateTest, FlagTest, SetTest, TextTest, push_period};
 use crate::{
-    memo::source::{PropertyType, StatusGroup},
+    memo::source::{Held, PropertyType, StatusGroup},
     time::Timestamp,
 };
 
@@ -28,6 +28,9 @@ pub struct PropertyRule {
     side: Side,
     #[serde(skip)]
     test: Option<PropertyTest>,
+    /// Whether what the rows have was worked out for this query.
+    #[serde(skip)]
+    is_made: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +58,7 @@ pub enum PropertyTest {
     Date(DateTest),
     HasDate(Presence),
     HasFiles(Presence),
+    Related(SetTest<Uuid>),
     /// When the page was made or changed.
     PageTime(&'static str, DateTest),
     PagePerson(&'static str, SetTest<String>),
@@ -112,7 +116,8 @@ impl PropertyRule {
     }
 
     /// Reads the test as the type of the property wants it, and tells whether that was possible.
-    pub(super) fn fit(&mut self, kind: PropertyType) -> bool {
+    pub(super) fn fit(&mut self, Held { kind, is_made }: Held) -> bool {
+        self.is_made = is_made;
         let texts = || self.read::<TextTest>().filter(TextTest::is_short);
         let dates = || self.read::<DateTest>().filter(DateTest::is_short);
         let people = || self.read::<SetTest<String>>().filter(SetTest::is_short);
@@ -131,6 +136,9 @@ impl PropertyRule {
             PropertyType::Person => people().map(PropertyTest::People),
             PropertyType::Date => self.read().map(PropertyTest::HasDate).or_else(|| dates().map(PropertyTest::Date)),
             PropertyType::Files => self.read().map(PropertyTest::HasFiles),
+            PropertyType::Relation => self.read().filter(SetTest::is_short).map(PropertyTest::Related),
+            // What they come to is not known here, only when the rows are asked for.
+            PropertyType::Rollup | PropertyType::Formula => return true,
             PropertyType::CreatedTime => dates().map(|test| PropertyTest::PageTime("page.created_at", test)),
             PropertyType::EditedTime => dates().map(|test| PropertyTest::PageTime("page.updated_at", test)),
             PropertyType::CreatedBy => people().map(|test| PropertyTest::PagePerson("page.created_by", test)),
@@ -142,7 +150,8 @@ impl PropertyRule {
     /// Adds what is true for the rows that it finds. The query calls the page of the row `page`.
     pub(super) fn push_to(&self, query: &mut QueryBuilder<MySql>, user_id: &str, calendar: Calendar) {
         let id = self.property_id;
-        let rows = format!("FROM memo_value AS value WHERE value.page_id = page.id AND value.property_id = '{id}'");
+        let table = if self.is_made { "made" } else { "memo_value" };
+        let rows = format!("FROM {table} AS value WHERE value.page_id = page.id AND value.property_id = '{id}'");
         let first = |column: &str| format!("(SELECT value.{column} {rows} AND value.position = 0)");
         let presence = |query: &mut QueryBuilder<MySql>, presence: Presence| {
             query.push(match presence {
@@ -170,6 +179,7 @@ impl PropertyRule {
                     .push(")");
             }
             Some(PropertyTest::Options(test)) => test.push_to(query, &rows, "value.option_id", ToString::to_string),
+            Some(PropertyTest::Related(test)) => test.push_to(query, &rows, "value.target_page_id", ToString::to_string),
             Some(PropertyTest::Groups(test)) => {
                 let (GroupTest::GroupAnyOf(groups) | GroupTest::GroupNoneOf(groups)) = test;
                 if matches!(test, GroupTest::GroupNoneOf(_)) {

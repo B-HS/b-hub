@@ -11,7 +11,7 @@ use super::{
     Source,
     property::{Property, PropertyType},
 };
-use crate::time::Timestamp;
+use crate::{memo::formula::Fact, time::Timestamp};
 
 pub(super) const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_ADDRESS_BYTES: usize = 2048;
@@ -19,6 +19,10 @@ const MAX_EMAIL_BYTES: usize = 320;
 const MAX_PHONE_CHARS: usize = 50;
 /// How many options, people or files one property of a row has.
 const MAX_ITEMS: usize = 100;
+/// How many rows a relation of one row leads to.
+const MAX_RELATED: usize = 1000;
+/// How many of these come along with the row. The others are for those who ask for them.
+pub(super) const RELATED_SHOWN: usize = 100;
 /// So many cells go into one statement, which has a limit for its placeholders.
 const CELLS_AT_ONCE: usize = 1000;
 
@@ -42,6 +46,23 @@ pub enum Value {
     Url(String),
     Email(String),
     Phone(String),
+    Relation(Vec<Uuid>),
+    /// These two are worked out by the hub, and nobody can write them.
+    Rollup(Made),
+    Formula(Made),
+}
+
+/// What a formula or a rollup comes to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Made {
+    Text(String),
+    Number(f64),
+    Checkbox(bool),
+    Date(DateValue),
+    Person(String),
+    Page(String),
+    List(Vec<Made>),
 }
 
 /// A day or a moment, or everything between two of them.
@@ -74,6 +95,7 @@ pub struct Cell {
     has_time: bool,
     time_zone: Option<String>,
     option_id: Option<String>,
+    target_page_id: Option<String>,
     target_user_id: Option<String>,
     file_id: Option<String>,
 }
@@ -141,6 +163,69 @@ impl DateValue {
     }
 }
 
+impl Made {
+    /// What a formula has come to, if that is anything.
+    pub(super) fn of(fact: &Fact) -> Option<Self> {
+        Some(match fact {
+            Fact::Nothing => return None,
+            Fact::Text(text) => Self::Text(text.clone()),
+            Fact::Number(number) => Self::Number(*number),
+            Fact::Flag(is_true) => Self::Checkbox(*is_true),
+            Fact::Date(date) => Self::Date(date.clone()),
+            Fact::Person(id) => Self::Person(id.clone()),
+            Fact::Page(id) => Self::Page(id.clone()),
+            Fact::List(items) => Self::List(items.iter().filter_map(Self::of).collect()),
+        })
+    }
+
+    /// Everything that is not a list itself.
+    pub(super) fn items(&self) -> Vec<&Self> {
+        if let Self::List(items) = self {
+            items.iter().flat_map(Self::items).collect()
+        } else {
+            vec![self]
+        }
+    }
+
+    fn retain_pages(&mut self, is_wanted: &impl Fn(&str) -> bool) {
+        match self {
+            Self::List(items) => {
+                items.retain(|item| !matches!(item, Self::Page(id) if !is_wanted(id)));
+                for item in items {
+                    item.retain_pages(is_wanted);
+                }
+            }
+            Self::Page(id) if !is_wanted(id) => *self = Self::List(Vec::new()),
+            _ => {}
+        }
+    }
+
+    /// The ids of everybody in it.
+    pub(super) fn people(&mut self) -> Vec<&mut String> {
+        match self {
+            Self::Person(id) => vec![id],
+            Self::List(items) => items.iter_mut().flat_map(Self::people).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn write(&self) -> String {
+        match self {
+            Self::Text(text) | Self::Person(text) | Self::Page(text) => text.clone(),
+            Self::Number(number) => number.to_string(),
+            Self::Checkbox(is_checked) => is_checked.to_string(),
+            Self::Date(date) => date.write(),
+            Self::List(_) => self.items().into_iter().map(Self::write).collect::<Vec<_>>().join(", "),
+        }
+    }
+}
+
+impl DateValue {
+    fn write(&self) -> String {
+        format!("{} {:?}", String::from(self.from), self.to.map(String::from))
+    }
+}
+
 fn is_unique<T: std::hash::Hash + Eq>(items: &[T]) -> bool {
     items.len() <= MAX_ITEMS && items.iter().collect::<HashSet<_>>().len() == items.len()
 }
@@ -160,25 +245,59 @@ impl Value {
             Self::Url(_) => PropertyType::Url,
             Self::Email(_) => PropertyType::Email,
             Self::Phone(_) => PropertyType::Phone,
+            Self::Relation(_) => PropertyType::Relation,
+            Self::Rollup(_) => PropertyType::Rollup,
+            Self::Formula(_) => PropertyType::Formula,
         }
+    }
+
+    /// The same as if somebody had written it, so that rows are compared and counted by it.
+    pub(super) fn plain(fact: &Fact) -> Option<Self> {
+        let value = match fact {
+            Fact::Nothing => return None,
+            Fact::Text(text) => Self::Text(text.clone()),
+            Fact::Number(number) => Self::Number(*number),
+            Fact::Flag(is_true) => Self::Checkbox(*is_true),
+            Fact::Date(date) => Self::Date(date.clone()),
+            Fact::Person(id) => Self::Person(vec![id.clone()]),
+            Fact::Page(id) => Self::Relation(vec![id.parse().ok()?]),
+            Fact::List(items) => {
+                let people = items
+                    .iter()
+                    .map(|item| if let Fact::Person(id) = item { Some(id.clone()) } else { None });
+                let pages = items
+                    .iter()
+                    .map(|item| if let Fact::Page(id) = item { id.parse().ok() } else { None });
+                if let Some(ids) = people.collect() {
+                    Self::Person(ids)
+                } else if let Some(ids) = pages.collect() {
+                    Self::Relation(ids)
+                } else {
+                    Self::Formula(Made::of(fact)?)
+                }
+            }
+        };
+        (!value.is_empty()).then_some(value)
     }
 
     /// Whether it says as much as no value at all.
     pub fn is_empty(&self) -> bool {
         match self {
             Self::Text(text) | Self::Url(text) | Self::Email(text) | Self::Phone(text) => text.is_empty(),
-            Self::MultiSelect(ids) | Self::Files(ids) => ids.is_empty(),
+            Self::MultiSelect(ids) | Self::Files(ids) | Self::Relation(ids) => ids.is_empty(),
+            Self::Rollup(Made::List(items)) | Self::Formula(Made::List(items)) => items.is_empty(),
             Self::Person(ids) => ids.is_empty(),
             Self::Checkbox(is_checked) => !is_checked,
-            Self::Number(_) | Self::Select(_) | Self::Status(_) | Self::Date(_) => false,
+            Self::Number(_) | Self::Select(_) | Self::Status(_) | Self::Date(_) | Self::Rollup(_) | Self::Formula(_) => false,
         }
     }
 
     /// How many options, people or files it consists of.
     pub(super) fn count(&self) -> usize {
         match self {
-            Self::MultiSelect(ids) | Self::Files(ids) => ids.len(),
+            Self::MultiSelect(ids) | Self::Files(ids) | Self::Relation(ids) => ids.len(),
             Self::Person(ids) => ids.len(),
+            Self::Rollup(made) | Self::Formula(made) => made.items().len(),
             _ => 1,
         }
     }
@@ -190,9 +309,10 @@ impl Value {
             Self::Number(number) => vec![number.to_string()],
             Self::Checkbox(is_checked) => vec![is_checked.to_string()],
             Self::Select(id) | Self::Status(id) => vec![id.to_string()],
-            Self::MultiSelect(ids) | Self::Files(ids) => ids.iter().map(Uuid::to_string).collect(),
+            Self::MultiSelect(ids) | Self::Files(ids) | Self::Relation(ids) => ids.iter().map(Uuid::to_string).collect(),
+            Self::Rollup(made) | Self::Formula(made) => made.items().into_iter().map(Made::write).collect(),
             Self::Person(ids) => ids.clone(),
-            Self::Date(date) => vec![format!("{} {:?}", String::from(date.from), date.to.map(String::from))],
+            Self::Date(date) => vec![date.write()],
         }
     }
 
@@ -211,12 +331,43 @@ impl Value {
                 Self::Date(date) => date.is_valid(),
                 Self::Person(ids) => is_unique(ids),
                 Self::Files(ids) => is_unique(ids),
+                Self::Relation(ids) => {
+                    let most = if property.config.is_single == Some(true) { 1 } else { MAX_RELATED };
+                    ids.len() <= most && ids.iter().collect::<HashSet<_>>().len() == ids.len()
+                }
                 Self::Checkbox(_) => true,
+                Self::Rollup(_) | Self::Formula(_) => false,
             }
     }
 
     pub fn files(&self) -> &[Uuid] {
         if let Self::Files(ids) = self { ids } else { &[] }
+    }
+
+    /// Every page that it leads to, also through what was worked out.
+    pub(super) fn pages(&self) -> Vec<String> {
+        match self {
+            Self::Relation(ids) => ids.iter().map(Uuid::to_string).collect(),
+            Self::Rollup(made) | Self::Formula(made) => {
+                let pages = made.items().into_iter();
+                pages
+                    .filter_map(|item| if let Made::Page(id) = item { Some(id.clone()) } else { None })
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn retain_pages(&mut self, is_wanted: &impl Fn(&str) -> bool) {
+        match self {
+            Self::Relation(ids) => ids.retain(|id| is_wanted(&id.to_string())),
+            Self::Rollup(made) | Self::Formula(made) => made.retain_pages(is_wanted),
+            _ => {}
+        }
+    }
+
+    pub fn related(&self) -> &[Uuid] {
+        if let Self::Relation(ids) = self { ids } else { &[] }
     }
 
     /// Names other options, for the copy of a property. An option without a copy is left out.
@@ -273,6 +424,14 @@ impl Value {
                 });
                 cells.collect()
             }
+            Self::Relation(ids) => {
+                let cells = ids.into_iter().map(|id| Cell {
+                    target_page_id: Some(id.to_string()),
+                    ..Cell::default()
+                });
+                cells.collect()
+            }
+            Self::Rollup(_) | Self::Formula(_) => Vec::new(),
         }
     }
 
@@ -291,6 +450,7 @@ impl Value {
             PropertyType::Status => Self::Status(*ids(|cell| cell.option_id.as_ref()).first()?),
             PropertyType::MultiSelect => Self::MultiSelect(ids(|cell| cell.option_id.as_ref())),
             PropertyType::Files => Self::Files(ids(|cell| cell.file_id.as_ref())),
+            PropertyType::Relation => Self::Relation(ids(|cell| cell.target_page_id.as_ref())),
             PropertyType::Person => Self::Person(cells.iter().filter_map(|cell| cell.target_user_id.clone()).collect()),
             PropertyType::Date => Self::Date(DateValue {
                 from: Moment::read(first.date_from?, first.has_time),
@@ -298,6 +458,8 @@ impl Value {
                 time_zone: first.time_zone.clone(),
             }),
             PropertyType::Title
+            | PropertyType::Rollup
+            | PropertyType::Formula
             | PropertyType::UniqueId
             | PropertyType::CreatedTime
             | PropertyType::CreatedBy
@@ -324,21 +486,34 @@ macro_rules! to_cell {
             has_time: $row.has_time,
             time_zone: $row.time_zone,
             option_id: $row.option_id,
+            target_page_id: $row.target_page_id,
             target_user_id: $row.target_user_id,
             file_id: $row.file_id,
         }
     };
 }
 
-/// Reads the values of rows, as far as they belong to the source that each of them is in now.
+/// Reads the values of rows, as far as they belong to the source that each of them is in now. Of the rows that a relation leads to, only the
+/// first ones are among them.
 pub async fn values_of(connection: &mut MySqlConnection, page_ids: &[&str]) -> sqlx::Result<HashMap<String, Values>> {
+    let mut rows = all_values_of(connection, page_ids).await?;
+    for value in rows.values_mut().flat_map(BTreeMap::values_mut) {
+        if let Value::Relation(ids) = value {
+            ids.truncate(RELATED_SHOWN);
+        }
+    }
+    Ok(rows)
+}
+
+/// Reads the values of rows with everything that their relations lead to.
+pub async fn all_values_of(connection: &mut MySqlConnection, page_ids: &[&str]) -> sqlx::Result<HashMap<String, Values>> {
     if page_ids.is_empty() {
         return Ok(HashMap::new());
     }
     let cells = sqlx::query!(
         r#"SELECT value.page_id, value.property_id, property.type AS "kind: PropertyType", value.text, value.number,
                   value.date_from, value.date_to, value.has_time AS "has_time: bool", value.time_zone, value.option_id,
-                  value.target_user_id, value.file_id
+                  value.target_page_id, value.target_user_id, value.file_id
            FROM memo_value AS value
            JOIN memo_property AS property ON property.id = value.property_id AND property.deleted_at IS NULL
            JOIN memo_page AS page ON page.id = value.page_id AND page.source_id = property.source_id
@@ -347,7 +522,7 @@ pub async fn values_of(connection: &mut MySqlConnection, page_ids: &[&str]) -> s
         Json(page_ids)
     );
     let mut pages: HashMap<String, HashMap<String, (PropertyType, Vec<Cell>)>> = HashMap::new();
-    for cell in cells.fetch_all(connection).await? {
+    for cell in cells.fetch_all(&mut *connection).await? {
         let properties = pages.entry(cell.page_id).or_default();
         let (_, cells) = properties.entry(cell.property_id).or_insert_with(|| (cell.kind, Vec::new()));
         cells.push(to_cell!(cell));
@@ -358,7 +533,28 @@ pub async fn values_of(connection: &mut MySqlConnection, page_ids: &[&str]) -> s
             .filter_map(|(id, (kind, cells))| Some((id.parse().ok()?, Value::read(kind, &cells)?)));
         (page_id, values.collect())
     });
-    Ok(read.collect())
+    let mut read: HashMap<String, Values> = read.collect();
+    let mirrored = sqlx::query!(
+        r#"SELECT page.id AS page_id, mirror.id AS property_id, value.page_id AS target_id
+           FROM memo_page AS page
+           JOIN memo_property AS mirror ON mirror.source_id = page.source_id AND mirror.deleted_at IS NULL AND mirror.mirror_of IS NOT NULL
+           JOIN memo_property AS original ON original.id = mirror.mirror_of
+           JOIN memo_value AS value ON value.target_page_id = page.id AND value.property_id = original.id
+           JOIN memo_page AS origin ON origin.id = value.page_id AND origin.source_id = original.source_id
+           WHERE page.id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)
+           ORDER BY origin.position, origin.id"#,
+        Json(page_ids)
+    );
+    for row in mirrored.fetch_all(connection).await? {
+        let (Ok(property_id), Ok(target_id)) = (row.property_id.parse(), row.target_id.parse()) else {
+            continue;
+        };
+        let values = read.entry(row.page_id).or_default();
+        if let Value::Relation(ids) = values.entry(property_id).or_insert_with(|| Value::Relation(Vec::new())) {
+            ids.push(target_id);
+        }
+    }
+    Ok(read)
 }
 
 /// Reads what all rows of a source have in some properties. Pages that have left the source may be among them, because looking at every
@@ -373,7 +569,7 @@ pub(super) async fn values_in(
         let Some(kind) = source.kind_of(*id) else { continue };
         let cells = sqlx::query!(
             r#"SELECT page_id, position, text, number, date_from, date_to, has_time AS "has_time: bool", time_zone, option_id,
-                      target_user_id, file_id
+                      target_page_id, target_user_id, file_id
                FROM memo_value WHERE property_id = ?"#,
             id.to_string()
         );
@@ -392,6 +588,30 @@ pub(super) async fn values_in(
     Ok(rows)
 }
 
+/// Reads what some pages have in one property that is stored with them.
+pub(super) async fn values_among(
+    connection: &mut MySqlConnection,
+    property: &Property,
+    page_ids: &[&str],
+) -> sqlx::Result<HashMap<String, Value>> {
+    let cells = sqlx::query!(
+        r#"SELECT page_id, text, number, date_from, date_to, has_time AS "has_time: bool", time_zone, option_id, target_page_id,
+                  target_user_id, file_id
+           FROM memo_value WHERE property_id = ? AND page_id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)
+           ORDER BY page_id, position"#,
+        property.id,
+        Json(page_ids)
+    );
+    let mut pages: HashMap<String, Vec<Cell>> = HashMap::new();
+    for cell in cells.fetch_all(connection).await? {
+        pages.entry(cell.page_id).or_default().push(to_cell!(cell));
+    }
+    let values = pages
+        .into_iter()
+        .filter_map(|(id, cells)| Some((id, Value::read(property.kind, &cells)?)));
+    Ok(values.collect())
+}
+
 /// Writes values for rows that have none in these properties yet.
 pub async fn insert(connection: &mut MySqlConnection, values: Vec<(String, String, Value)>) -> sqlx::Result<()> {
     let cells: Vec<_> = values
@@ -405,7 +625,7 @@ pub async fn insert(connection: &mut MySqlConnection, values: Vec<(String, Strin
     for cells in cells.chunks(CELLS_AT_ONCE) {
         let mut query = QueryBuilder::new(
             "INSERT INTO memo_value (page_id, property_id, position, text, number, date_from, date_to, has_time, time_zone, option_id, \
-             target_user_id, file_id) ",
+             target_page_id, target_user_id, file_id) ",
         );
         query.push_values(cells, |mut row, (page_id, property_id, position, cell)| {
             row.push_bind(page_id)
@@ -418,6 +638,7 @@ pub async fn insert(connection: &mut MySqlConnection, values: Vec<(String, Strin
                 .push_bind(cell.has_time)
                 .push_bind(&cell.time_zone)
                 .push_bind(&cell.option_id)
+                .push_bind(&cell.target_page_id)
                 .push_bind(&cell.target_user_id)
                 .push_bind(&cell.file_id);
         });
@@ -467,6 +688,7 @@ mod tests {
             Value::Select(id),
             Value::MultiSelect(vec![id, Uuid::new_v4()]),
             Value::Files(vec![id]),
+            Value::Relation(vec![id, Uuid::new_v4()]),
             Value::Person(vec!["user".to_owned()]),
             serde_json::from_value(json!({ "date": { "from": "2027-02-03", "to": "2027-02-05", "timeZone": null } })).unwrap(),
             serde_json::from_value(json!({ "date": { "from": "2027-02-03T01:00:00.000Z", "to": null, "timeZone": "Asia/Seoul" } }))
