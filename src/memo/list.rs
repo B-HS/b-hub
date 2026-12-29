@@ -346,9 +346,14 @@ impl Memo {
         .await?;
         let path = ancestors(&mut connection, page.parent_id.as_deref()).await?;
         drop(connection);
+        let values = if page.source_id.is_some() {
+            Some(self.row(user_id, page.clone()).await?.into_values())
+        } else {
+            None
+        };
         Ok(PageDetail {
             publication: self.publication(user_id, &page.id).await?,
-            values: self.values_of_page(&page).await?,
+            values,
             path,
             page,
             child_count,

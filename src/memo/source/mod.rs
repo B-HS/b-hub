@@ -1,9 +1,11 @@
 //! Databases. One is a page of its own kind that holds sources. A source has properties, and its rows are pages below the database.
 
+mod calculate;
 mod convert;
 mod property;
 mod public;
 mod query;
+mod relation;
 mod row;
 mod table;
 mod value;
@@ -31,13 +33,15 @@ use crate::{
     time::Timestamp,
 };
 
+pub use calculate::{FormulaCheck, FormulaDraft};
 pub use convert::{Conversion, NewType};
-pub use property::{NewOption, NewProperty, OptionChanges, PropertyChanges, PropertyType, StatusGroup};
+pub use property::{Held, NewOption, NewProperty, OptionChanges, PropertyChanges, PropertyType, StatusGroup};
 pub use public::{Exhibition, PublicRow, PublicSource, PublicView, exhibit, exhibit_row, public_properties};
 pub use query::{RowQuery, RowsFound, VisitorQuery};
+pub use relation::{RelatedPages, RelationChange};
 pub use row::{Row, RowChanges};
 pub use table::NewTable;
-pub use value::{ValueChanges, Values, files_of, values_of};
+pub use value::{DateValue, Moment, ValueChanges, Values, files_of, values_of};
 pub use view::{NewView, View, ViewChange, ViewChanges, ViewPreference, changed_views};
 
 const MAX_SOURCES: usize = 20;
@@ -228,6 +232,16 @@ pub async fn changed_sources(connection: &mut MySqlConnection, space_id: &str, a
 
 async fn sources_of(connection: &mut MySqlConnection, space_id: &str, database_id: &str) -> sqlx::Result<Vec<Source>> {
     let rows = select_sources!("source.database_id = ?", space_id, database_id);
+    Ok(read_sources!(connection, rows))
+}
+
+/// Reads several sources.
+async fn sources_among(connection: &mut MySqlConnection, space_id: &str, ids: &[Uuid]) -> sqlx::Result<Vec<Source>> {
+    let rows = select_sources!(
+        "source.id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)",
+        space_id,
+        Json(ids)
+    );
     Ok(read_sources!(connection, rows))
 }
 

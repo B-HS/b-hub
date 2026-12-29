@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use super::{
     DELETED_KEPT, Source,
-    value::{Value, Values, values_of},
+    query::Function,
+    value::{Value, Values, all_values_of},
 };
 use crate::{
     error::{AppError, Result},
@@ -26,6 +27,7 @@ const MAX_OPTION_DESCRIPTION_CHARS: usize = 255;
 const MAX_PROPERTIES: usize = 200;
 pub(super) const MAX_OPTIONS: usize = 500;
 const MAX_PREFIX_BYTES: usize = 10;
+const MAX_FORMULA_CHARS: usize = 10_000;
 /// What the property is called at first that is the title of the rows.
 const TITLE: &str = "이름";
 
@@ -47,6 +49,11 @@ pub enum PropertyType {
     Url,
     Email,
     Phone,
+    /// Rows of a source, which may be the same one.
+    Relation,
+    /// Something of the rows that a relation leads to.
+    Rollup,
+    Formula,
     /// The number of the row, which never changes and never comes back.
     UniqueId,
     CreatedTime,
@@ -64,8 +71,25 @@ impl PropertyType {
     pub fn is_written(self) -> bool {
         !matches!(
             self,
-            Self::Title | Self::UniqueId | Self::CreatedTime | Self::CreatedBy | Self::EditedTime | Self::EditedBy
+            Self::Title
+                | Self::Rollup
+                | Self::Formula
+                | Self::UniqueId
+                | Self::CreatedTime
+                | Self::CreatedBy
+                | Self::EditedTime
+                | Self::EditedBy
         )
+    }
+
+    /// Whether it is worked out from other properties whenever somebody asks.
+    pub fn is_calculated(self) -> bool {
+        matches!(self, Self::Rollup | Self::Formula)
+    }
+
+    /// Whether it means nothing without saying where it looks.
+    fn needs_config(self) -> bool {
+        matches!(self, Self::Relation | Self::Rollup | Self::Formula)
     }
 }
 
@@ -93,11 +117,53 @@ pub struct PropertyConfig {
     #[garde(inner(length(bytes, min = 1, max = MAX_PREFIX_BYTES), alphanumeric))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
-    /// Only lets clients choose one person.
+    /// Only lets clients choose one person. A relation leads to one row at most with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_single: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<RelationTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollup: Option<Rollup>,
+    #[garde(dive)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula: Option<FormulaText>,
+}
+
+/// Where a relation leads. It stays there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RelationTarget {
+    pub source_id: Uuid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Rollup {
+    /// A relation of the same source.
+    pub relation_id: Uuid,
+    /// A property of the rows there.
+    pub property_id: Uuid,
+    pub function: Summary,
+}
+
+/// What a rollup makes of what the rows have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Summary {
+    ShowOriginal,
+    ShowUnique,
+    #[serde(untagged)]
+    Calculate(Function),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Validate)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FormulaText {
+    /// With the ids of the properties, however they were named when somebody wrote it.
+    #[garde(length(chars, min = 1, max = MAX_FORMULA_CHARS))]
+    pub expression: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Validate)]
@@ -183,9 +249,31 @@ pub struct Property {
     pub config: PropertyConfig,
     pub description: Option<String>,
     pub position: String,
+    /// The relation that this one shows from the other side. Only that one is stored.
+    pub mirror_of: Option<String>,
     /// Deleted ones can be brought back for a while, with everything that the rows have in them.
     pub deleted_at: Option<Timestamp>,
     pub options: Vec<ChoiceOption>,
+    /// Whether queries find it among what was worked out for them, and not in the table. See [`super::calculate`].
+    #[serde(skip)]
+    pub is_made: bool,
+}
+
+/// What the other side of a relation is called.
+#[derive(Clone, Debug, Deserialize, Validate)]
+#[garde(allow_unvalidated)]
+pub struct NewMirror {
+    #[serde(default = "Uuid::new_v4")]
+    pub(super) id: Uuid,
+    #[garde(length(chars, min = 1, max = MAX_NAME_CHARS))]
+    pub(super) name: String,
+}
+
+/// Where a query finds what rows have in a property, and what that is.
+#[derive(Clone, Copy, Debug)]
+pub struct Held {
+    pub kind: PropertyType,
+    pub is_made: bool,
 }
 
 /// Something to choose in a property.
@@ -222,6 +310,10 @@ pub struct NewProperty {
     #[garde(length(max = MAX_OPTIONS), dive)]
     #[serde(default)]
     pub(super) options: Vec<NewOption>,
+    /// Lets the source that a relation leads to show it as well.
+    #[garde(dive)]
+    #[serde(default)]
+    pub(super) mirror: Option<NewMirror>,
 }
 
 #[derive(Clone, Debug, Deserialize, Validate)]
@@ -255,6 +347,10 @@ pub struct PropertyChanges {
     description: Patch<String>,
     #[garde(inner(custom(is_place)))]
     position: Option<String>,
+    /// `null` takes the other side of a relation away.
+    #[garde(dive)]
+    #[serde(default)]
+    mirror: Patch<NewMirror>,
 }
 
 #[derive(Clone, Debug, Deserialize, Validate)]
@@ -297,6 +393,7 @@ impl NewProperty {
             description: None,
             position: None,
             options: Vec::new(),
+            mirror: None,
         }
     }
 }
@@ -337,10 +434,13 @@ impl Property {
     fn check_config(&self) -> Result<()> {
         let config = &self.config;
         let has_dates = matches!(self.kind, PropertyType::Date | PropertyType::CreatedTime | PropertyType::EditedTime);
-        let fits = (config.number.is_none() || self.kind == PropertyType::Number)
-            && (config.date.is_none() || has_dates)
+        let fits = (config.number.is_none() || self.kind == PropertyType::Number || self.kind.is_calculated())
+            && (config.date.is_none() || has_dates || self.kind.is_calculated())
+            && config.relation.is_some() == (self.kind == PropertyType::Relation)
+            && config.rollup.is_some() == (self.kind == PropertyType::Rollup)
+            && config.formula.is_some() == (self.kind == PropertyType::Formula)
             && (config.prefix.is_none() || self.kind == PropertyType::UniqueId)
-            && (config.is_single.is_none() || self.kind == PropertyType::Person)
+            && (config.is_single.is_none() || matches!(self.kind, PropertyType::Person | PropertyType::Relation))
             // Files belong to one row.
             && config.default.as_ref().is_none_or(|value| value.fits(self) && value.files().is_empty());
         if fits { Ok(()) } else { Err(AppError::MemoPropertyConfig) }
@@ -440,7 +540,7 @@ impl Editor<'_> {
         if new.kind == PropertyType::Title {
             return Err(AppError::MemoTitleProperty);
         }
-        if !new.kind.has_options() && !new.options.is_empty() {
+        if (!new.kind.has_options() && !new.options.is_empty()) || (new.kind != PropertyType::Relation && new.mirror.is_some()) {
             return Err(AppError::MemoPropertyConfig);
         }
         source.check_room()?;
@@ -454,7 +554,14 @@ impl Editor<'_> {
         let options = if is_plain_status { &of_status } else { &new.options };
         self.insert_options(&property, options).await?;
         property.options = self.property(&source.id, &property.id).await?.options;
-        property.check_config()
+        property.check_config()?;
+        if new.kind.needs_config() {
+            self.check_references(&source.id, &property).await?;
+        }
+        if let Some(mirror) = &new.mirror {
+            self.add_mirror(&source.id, &property, mirror).await?;
+        }
+        Ok(())
     }
 
     pub(super) async fn change_property(&mut self, source: &Source, id: Uuid, changes: PropertyChanges) -> Result<()> {
@@ -463,7 +570,12 @@ impl Editor<'_> {
             source.check_name(&name, Some(&property.id))?;
             property.name = name;
         }
+        let mut has_other_config = false;
         if let Some(config) = changes.config {
+            if property.config.relation != config.relation {
+                return Err(AppError::MemoPropertyConfig);
+            }
+            has_other_config = true;
             property.config = config;
             property.check_config()?;
         }
@@ -471,13 +583,21 @@ impl Editor<'_> {
             "UPDATE memo_property SET name = ?, config = ?, description = ?, position = ? WHERE id = ?",
             property.name,
             Json(&property.config),
-            changes.description.or_keep(property.description),
-            changes.position.unwrap_or(property.position),
+            changes.description.or_keep(property.description.clone()),
+            changes.position.as_ref().unwrap_or(&property.position),
             property.id
         )
         .execute(&mut *self.connection)
         .await?;
-        Ok(())
+        if has_other_config && property.kind.needs_config() {
+            self.check_references(&source.id, &property).await?;
+        }
+        match changes.mirror {
+            Patch::Keep => Ok(()),
+            _ if property.kind != PropertyType::Relation || property.mirror_of.is_some() => Err(AppError::MemoPropertyConfig),
+            Patch::Clear => self.delete_mirror(&property.id, Timestamp::now()).await,
+            Patch::Set(mirror) => self.add_mirror(&source.id, &property, &mirror).await,
+        }
     }
 
     /// Hides a property with everything that the rows have in it.
@@ -487,18 +607,15 @@ impl Editor<'_> {
             return Err(AppError::MemoTitleProperty);
         }
         self.forget_old_properties(&source.id).await?;
-        sqlx::query!(
-            "UPDATE memo_property SET deleted_at = ? WHERE id = ?",
-            Timestamp::now(),
-            property.id
-        )
-        .execute(&mut *self.connection)
-        .await?;
-        Ok(())
+        let now = Timestamp::now();
+        sqlx::query!("UPDATE memo_property SET deleted_at = ? WHERE id = ?", now, property.id)
+            .execute(&mut *self.connection)
+            .await?;
+        self.delete_mirror(&property.id, now).await
     }
 
     /// Deletes for good what was deleted too long ago to be brought back.
-    async fn forget_old_properties(&mut self, source_id: &str) -> Result<()> {
+    pub(super) async fn forget_old_properties(&mut self, source_id: &str) -> Result<()> {
         sqlx::query!(
             "DELETE FROM memo_property WHERE source_id = ? AND deleted_at < ?",
             source_id,
@@ -521,6 +638,7 @@ impl Editor<'_> {
         sqlx::query!("UPDATE memo_property SET deleted_at = NULL, name = ? WHERE id = ?", name, id)
             .execute(&mut *self.connection)
             .await?;
+        self.restore_other_side(property).await?;
         self.record_rows_with(&id).await
     }
 
@@ -537,11 +655,15 @@ impl Editor<'_> {
         let name = free_name(&property.name, |name| source.has_name(name));
         self.copy_property(&source.id, property, copy_id, name, source.end_of_properties(), Uuid::new_v4)
             .await?;
+        if let Some(mirror_of) = &property.mirror_of {
+            self.copy_mirrored(mirror_of, copy_id).await?;
+            return self.record_rows_with(&copy_id.to_string()).await;
+        }
         sqlx::query!(
             "INSERT INTO memo_value (page_id, property_id, position, text, number, date_from, date_to, has_time, time_zone, option_id,
-                                     target_user_id, file_id, content)
+                                     target_page_id, target_user_id, file_id, content)
              SELECT value.page_id, ?, value.position, value.text, value.number, value.date_from, value.date_to, value.has_time,
-                    value.time_zone, copy.id, value.target_user_id, value.file_id, value.content
+                    value.time_zone, copy.id, value.target_page_id, value.target_user_id, value.file_id, value.content
              FROM memo_value AS value
              LEFT JOIN memo_option AS original ON original.id = value.option_id
              LEFT JOIN memo_option AS copy ON copy.property_id = ? AND copy.name = original.name
@@ -591,6 +713,7 @@ impl Editor<'_> {
             description: property.description.clone(),
             position: None,
             options: Vec::new(),
+            mirror: None,
         };
         self.insert_property(source_id, &new, position).await?;
         let copy = Property {
@@ -679,7 +802,7 @@ impl Editor<'_> {
         Ok(self.record_all(&ids).await?)
     }
 
-    async fn property(&mut self, source_id: &str, id: &str) -> Result<Property> {
+    pub(super) async fn property(&mut self, source_id: &str, id: &str) -> Result<Property> {
         let mut properties = properties_of(self.connection, &[source_id]).await?;
         let found = properties.iter().position(|(_, property)| property.id == id);
         found
@@ -689,7 +812,10 @@ impl Editor<'_> {
 
     /// Reads what one row has now.
     pub(in crate::memo) async fn values(&mut self, page_id: &str) -> Result<Values> {
-        Ok(values_of(self.connection, &[page_id]).await?.remove(page_id).unwrap_or_default())
+        Ok(all_values_of(self.connection, &[page_id])
+            .await?
+            .remove(page_id)
+            .unwrap_or_default())
     }
 }
 
@@ -697,7 +823,8 @@ impl Editor<'_> {
 pub(super) async fn properties_of(connection: &mut MySqlConnection, source_ids: &[&str]) -> sqlx::Result<Vec<(String, Property)>> {
     let ids = Json(source_ids);
     let rows = sqlx::query!(
-        r#"SELECT id, source_id, name, type AS "kind: PropertyType", config AS "config: Json<PropertyConfig>", description, position, deleted_at
+        r#"SELECT id, source_id, name, type AS "kind: PropertyType", config AS "config: Json<PropertyConfig>", description, position, mirror_of,
+                  deleted_at
            FROM memo_property WHERE source_id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)
            ORDER BY position, id"#,
         ids
@@ -730,7 +857,9 @@ pub(super) async fn properties_of(connection: &mut MySqlConnection, source_ids: 
             config: row.config.map_or_default(|Json(config)| config),
             description: row.description,
             position: row.position,
+            mirror_of: row.mirror_of,
             deleted_at: row.deleted_at,
+            is_made: false,
         };
         (row.source_id, property)
     });
@@ -749,6 +878,15 @@ impl Source {
         self.property(id).ok().map(|property| property.kind)
     }
 
+    /// What conditions have to know of a property.
+    pub(super) fn held(&self, id: Uuid) -> Option<Held> {
+        let property = self.property(id).ok()?;
+        Some(Held {
+            kind: property.kind,
+            is_made: property.is_made,
+        })
+    }
+
     fn option(&self, id: Uuid) -> Result<(&Property, &ChoiceOption)> {
         let id = id.to_string();
         let found = self
@@ -761,12 +899,12 @@ impl Source {
         self.properties.iter().filter(|property| !property.is_deleted())
     }
 
-    fn has_name(&self, name: &str) -> bool {
+    pub(super) fn has_name(&self, name: &str) -> bool {
         let name = name.to_lowercase();
         self.living().any(|property| property.name.to_lowercase() == name)
     }
 
-    fn check_name(&self, name: &str, own_id: Option<&str>) -> Result<()> {
+    pub(super) fn check_name(&self, name: &str, own_id: Option<&str>) -> Result<()> {
         let name = name.to_lowercase();
         let is_taken = |property: &Property| property.name.to_lowercase() == name && Some(&*property.id) != own_id;
         if self.living().any(is_taken) {
@@ -776,7 +914,7 @@ impl Source {
         }
     }
 
-    fn check_room(&self) -> Result<()> {
+    pub(super) fn check_room(&self) -> Result<()> {
         if self.living().count() >= MAX_PROPERTIES {
             Err(AppError::MemoLimitReached)
         } else {
@@ -784,7 +922,7 @@ impl Source {
         }
     }
 
-    fn end_of_properties(&self) -> String {
+    pub(super) fn end_of_properties(&self) -> String {
         position::after(self.properties.iter().map(|property| &*property.position).max())
     }
 }

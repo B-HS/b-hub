@@ -93,8 +93,6 @@ impl WrittenPage {
             let name = |id: &str| copy_of(id, original.first, original.first_copy);
             if page.kind == PageKind::Database {
                 editor.copy_sources(&original.page_id, &page.id, &name).await?;
-            } else {
-                editor.copy_values(&original.page_id, &page.id, &name).await?;
             }
         }
         let Some(text) = self.text.as_ref().filter(|_| page.document_revision.is_none()) else {
@@ -104,19 +102,21 @@ impl WrittenPage {
         Page::find(connection, &space.id, &page.id).await
     }
 
-    async fn copy_views(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str) -> Result<()> {
-        let Some(original) = self.original.as_ref().filter(|_| self.page.kind != PageKind::Database) else {
-            return Ok(());
-        };
+    /// Gives the copy what leads to other pages and sources, or is in properties that do. Databases have to come first.
+    async fn copy_references(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str) -> Result<()> {
+        let Some(original) = &self.original else { return Ok(()) };
         let mut editor = Editor {
             connection,
             space,
             user_id,
         };
         let name = |id: &str| copy_of(id, original.first, original.first_copy);
-        editor
-            .copy_embedded_views(&original.page_id, &self.page.id.to_string(), &name)
-            .await
+        let id = self.page.id.to_string();
+        if self.page.kind == PageKind::Database {
+            return editor.copy_references(&original.page_id, &id, &name).await;
+        }
+        editor.copy_values(&original.page_id, &id, &name).await?;
+        editor.copy_embedded_views(&original.page_id, &id, &name).await
     }
 }
 
@@ -317,9 +317,10 @@ impl Memo {
                 Err(refusal) => return Ok(Err(refusal)),
             }
         }
-        // The sources that the views show may be among the copies, so all of them have to be there.
-        for page in pages {
-            if let Err(refusal) = split(page.copy_views(&mut transaction, &mut space, user_id).await)? {
+        // What the copies lead to may be among them, so all of them have to be there.
+        let (databases, others): (Vec<_>, Vec<_>) = pages.iter().partition(|page| page.page.kind == PageKind::Database);
+        for page in databases.into_iter().chain(others) {
+            if let Err(refusal) = split(page.copy_references(&mut transaction, &mut space, user_id).await)? {
                 return Ok(Err(refusal));
             }
         }

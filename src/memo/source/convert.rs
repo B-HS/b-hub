@@ -119,7 +119,7 @@ impl Value {
             Self::Select(id) | Self::Status(id) => name(id),
             Self::MultiSelect(ids) => Some(ids.iter().filter_map(name).collect::<Vec<_>>().join(SEPARATOR)),
             Self::Date(date) => Some(write_date(date)),
-            Self::Person(_) | Self::Files(_) => None,
+            Self::Person(_) | Self::Files(_) | Self::Relation(_) | Self::Rollup(_) | Self::Formula(_) => None,
         }
     }
 
@@ -217,6 +217,10 @@ impl Editor<'_> {
         if property.kind == PropertyType::Title || kind == PropertyType::Title {
             return Err(AppError::MemoTitleProperty);
         }
+        // A new type says nothing about where it looks, and the other side of a relation would be left alone.
+        if property.kind == PropertyType::Relation || kind == PropertyType::Relation || kind.is_calculated() {
+            return Err(AppError::MemoPropertyConfig);
+        }
         Ok(())
     }
 
@@ -304,8 +308,10 @@ mod tests {
             config: PropertyConfig::default(),
             description: None,
             position: "a0".to_owned(),
+            mirror_of: None,
             deleted_at: None,
             options: options.collect(),
+            is_made: false,
         }
     }
 

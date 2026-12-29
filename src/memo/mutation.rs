@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::{
     Memo,
     page::{NewPage, Page, PageChanges, is_place},
-    source::{ValueChanges, ViewChanges, ViewPreference},
+    source::{RelationChange, ValueChanges, ViewChanges, ViewPreference},
     space::Space,
     tree::{Destination, Editor},
 };
@@ -52,6 +52,15 @@ pub enum Operation {
         page_id: Uuid,
         #[garde(length(max = 200))]
         values: ValueChanges,
+    },
+    /// Lets a relation of a row lead to more or fewer rows, and leaves those alone that others have added.
+    #[serde(rename = "relation.change")]
+    ChangeRelation {
+        page_id: Uuid,
+        property_id: Uuid,
+        #[serde(flatten)]
+        #[garde(dive)]
+        change: RelationChange,
     },
     #[serde(rename = "view.update")]
     ChangeView {
@@ -127,6 +136,11 @@ impl Operation {
             Self::Update { page_id, changes } => editor.update(page_id, changes).await,
             Self::Move { page_id, destination } => editor.relocate(page_id, destination).await,
             Self::SetValues { page_id, values } => editor.set_values(page_id, values).await,
+            Self::ChangeRelation {
+                page_id,
+                property_id,
+                change,
+            } => editor.change_relation(page_id, property_id, change).await,
             Self::ChangeView { view_id, changes } => editor.change_view(view_id, changes).await,
             Self::Prefer { view_id, preference } => editor.prefer(view_id, preference).await,
             Self::Favorite { page_id, position } => editor.set_favorite(page_id, position).await,

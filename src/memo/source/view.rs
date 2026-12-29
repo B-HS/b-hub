@@ -337,9 +337,9 @@ impl ViewConfig {
 
     /// Takes away the conditions that the source has no use for anymore. Returns whether there was nothing to take away.
     pub(super) fn fit(&mut self, source: &Source) -> bool {
-        let mut is_fine = self.filter.as_mut().is_none_or(|filter| filter.fit(&|id| source.kind_of(id)));
+        let mut is_fine = self.filter.as_mut().is_none_or(|filter| filter.fit(&|id| source.held(id)));
         self.colors.retain_mut(|rule| {
-            let fits = rule.filter.fit(&|id| source.kind_of(id));
+            let fits = rule.filter.fit(&|id| source.held(id));
             is_fine &= fits;
             fits
         });
@@ -710,7 +710,7 @@ impl Editor<'_> {
         if let Some(mut preference) = preference {
             if let (Some(filter), Some(source_id)) = (&mut preference.filter, &view.source_id) {
                 let source = self.source(source_id).await?;
-                if !filter.fit(&|id| source.kind_of(id)) {
+                if !filter.fit(&|id| source.held(id)) {
                     return Err(AppError::MemoFilterInvalid);
                 }
             }

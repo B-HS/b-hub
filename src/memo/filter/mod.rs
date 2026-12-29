@@ -13,7 +13,7 @@ use super::{
     MAX_DEPTH,
     file::FileKind,
     settings::{TimeZone, WeekStart},
-    source::PropertyType,
+    source::Held,
 };
 use crate::{extract::Reason, like, time::Timestamp};
 
@@ -328,7 +328,7 @@ impl Filter {
         !self.conditions.is_empty()
     }
 
-    fn fit(&mut self, kind_of: &impl Fn(Uuid) -> Option<PropertyType>, is_fine: &mut bool) {
+    fn fit(&mut self, kind_of: &impl Fn(Uuid) -> Option<Held>, is_fine: &mut bool) {
         self.conditions.retain_mut(|rule| match rule {
             Rule::Group(filter) => {
                 let had_any = !filter.conditions.is_empty();
@@ -337,7 +337,7 @@ impl Filter {
                 !(had_any && filter.conditions.is_empty())
             }
             Rule::Property(rule) => {
-                let fits = kind_of(rule.property_id).is_some_and(|kind| rule.fit(kind));
+                let fits = kind_of(rule.property_id).is_some_and(|held| rule.fit(held));
                 *is_fine &= fits;
                 fits
             }
@@ -502,7 +502,7 @@ impl RowFilter {
     }
 
     /// Reads the conditions for properties as their types want it. Returns whether all of them fit. Those that do not are taken away.
-    pub fn fit(&mut self, kind_of: &impl Fn(Uuid) -> Option<PropertyType>) -> bool {
+    pub fn fit(&mut self, kind_of: &impl Fn(Uuid) -> Option<Held>) -> bool {
         let mut is_fine = true;
         self.0.fit(kind_of, &mut is_fine);
         is_fine
