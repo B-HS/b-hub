@@ -265,6 +265,17 @@
 | `POST /pages/{id}/buttons/{blockId}/run` | 버튼 누르기. 누른 사람의 권한으로 한다 | write | H19 |
 | `GET /public/forms/{viewId}`, `POST` | 양식 보기와 내기. 공개한 양식은 로그인 없이 | 없음 | H20 |
 
+```json
+{ "name": "알림", "url": "https://hooks.example.com/memo", "events": ["page.created", "page.updated"], "pageId": null }
+```
+
+- `events` 는 `page.created`, `page.updated`, `page.moved`, `page.trashed`, `page.restored`, `page.published`, `page.unpublished` 다. `reminder.due`, `comment.created` 는 그 기능의 PR 에서 더한다. 보내는 모양과 서명은 `features.md` 3절에 있다.
+- `pageId` 가 있으면 그 페이지와 하위의 것만 보낸다. 폴더를 휴지통에 넣으면 폴더의 사건 하나만 나간다.
+- 만들기와 `secret` 바꾸기의 답에만 `secret` 이 있다. `PATCH` 는 `name`, `url`, `events`, `isActive` 를 바꾼다. 꺼진 웹훅은 `isActive` 로 다시 켠다.
+- `test` 는 `ping` 을 바로 보내고 그 기록을 준다. `redeliver` 도 바로 보낸다. `webhook-id` 가 처음과 같다.
+- 보낸 기록은 `id`, `event`, `payload`, `status`(`waiting`, `sending`, `delivered`, `failed`), `attempts`, `nextAt`, `responseStatus`, `failure`, `durationMs`, `createdAt` 이다. `cursor` 와 `limit` 을 받는다.
+- hub 에 `AI_ENCRYPTION_KEY` 가 없으면 만들 수 없다(`SERVICE_NOT_CONFIGURED`).
+
 웹훅의 주소는 토큰으로 열지 않는다. 새어 나간 토큰 하나로 앞으로의 변화를 계속 받아 볼 수 있게 되기 때문이다.
 
 ### AI 질문
@@ -456,6 +467,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_CONFLICT` | `revision` 이 다르다. 다시 읽고 보낸다 |
 | 409 | `MEMO_ID_TAKEN` | 남이 쓰는 id |
 | 404 | `MEMO_VERSION_NOT_FOUND` | 없는 버전 |
+| 404 | `MEMO_WEBHOOK_NOT_FOUND` | 없는 웹훅이나 보낸 기록 |
 | 409 | `MEMO_NOT_IN_TRASH` | 휴지통에 넣지 않은 것을 완전히 지우려 한다 |
 | 409 | `MEMO_PAGE_IN_TRASH` | 휴지통의 페이지로 옮기거나 그것을 배포하려 한다 |
 | 409 | `MEMO_SYSTEM_FOLDER` | 기본 폴더를 옮기거나 지우거나 이름을 바꾸려 한다 |
