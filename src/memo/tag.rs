@@ -173,7 +173,7 @@ impl Memo {
             page_count: pages.len(),
             smart_folders,
         };
-        if deletion.is_trial {
+        if deletion.is_trial || names.is_empty() {
             return Ok(deleted);
         }
         self.change_smart_folders(user_id, &names, None).await?;
