@@ -1,15 +1,18 @@
 mod activity;
 mod backlink;
+mod chunk;
 mod courier;
 mod document;
 mod file;
 mod filter;
 mod history;
+mod index;
 mod link;
 mod list;
 mod live;
 mod mutation;
 mod page;
+mod passage;
 mod position;
 mod publication;
 mod purge;
@@ -38,6 +41,10 @@ pub use document::{
 };
 pub use file::{File, FileChanges, FileDetail, FileList, FileQuery, NewFile, PreparedFile};
 pub use history::{History, HistoryQuery, Restoration, Version, VersionDetail, VersionName};
+use index::Desk;
+pub use index::{
+    IndexChoice, IndexModels, IndexReceipt, IndexResults, IndexSettings, ModelChoice, PendingChunks, PendingQuery, Work, WorkRequest,
+};
 pub use link::LinkPreview;
 pub use list::{Overview, PageDetail, PageList, PageQuery};
 use live::Live;
@@ -46,6 +53,7 @@ pub use live::LiveEvent;
 pub use live::{Heard, Presence};
 pub use mutation::{Mutation, Operation, Outcomes};
 pub use page::{Page, PageChanges};
+pub use passage::{PassageQuery, Passages};
 pub use publication::{ListedSite, NewPublication, Publication, PublishedPage, SlugCheck, SlugQuery};
 pub use purge::Purged;
 pub use quick_note::{NewQuickNote, QuickNote, SmartConversion, Visit};
@@ -72,6 +80,7 @@ pub struct Parts {
     projector: Projector,
     live: Live,
     courier: Courier,
+    desk: Desk,
     background: Background,
     drive: Drive,
     outbound: Outbound,
@@ -85,6 +94,7 @@ impl Memo {
             projector: Projector::new(background.clone()),
             live: Live::new(courier.clone()),
             courier,
+            desk: Desk::default(),
             background,
             drive,
             outbound,

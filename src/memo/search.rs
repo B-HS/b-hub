@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{MySql, MySqlConnection, QueryBuilder, types::Json};
 
 use super::{
-    Memo,
+    Memo, chunk,
     filter::{Calendar, Filter},
     page::{Page, select_pages},
     settings::TimeZone,
@@ -283,9 +283,9 @@ pub(super) async fn write_title(connection: &mut MySqlConnection, page_id: &str,
         page_id,
         title
     )
-    .execute(connection)
+    .execute(&mut *connection)
     .await?;
-    Ok(())
+    chunk::write_title(connection, page_id, title).await
 }
 
 /// Notes what is written on a page.

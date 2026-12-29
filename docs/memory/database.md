@@ -60,6 +60,10 @@
 | `20261229093000_memo_publication` | 누구나 보는 메모의 주소와 설정 `memo_publication` | 없음 |
 | `20261229103000_memo_webhook` | 메모의 변화를 알릴 주소 `memo_webhook`. 비밀은 `AI_ENCRYPTION_KEY` 로 암호화한다 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261229103001_memo_webhook_delivery` | 보낸 것과 보낼 것 `memo_webhook_delivery`. 30일 뒤에 지운다 | 없음 |
+| `20261229113000_memo_chunk` | 질문에 답할 때 찾는 본문의 조각 `memo_chunk` | 없음 |
+| `20261229113001_memo_embedding` | 조각의 벡터 `memo_embedding` | 없음 |
+| `20261229113002_memo_index` | 색인을 켠 사용자와 만드는 곳 `memo_index` | 없음 |
+| `20261229113003_memo_index_model` | hub 가 쓰는 색인 모델 `memo_index_model` | 없음 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 

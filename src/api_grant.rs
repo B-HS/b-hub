@@ -117,6 +117,8 @@ pub const GRANTS: &[Grant] = grants! {
         GET "/api/memo/pages/{id}/history",
         GET "/api/memo/publications",
         GET "/api/memo/publications/slug-check",
+        POST "/api/memo/passages",
+        GET "/api/memo/rag/settings",
         GET "/api/memo/pages/{id}/versions",
         GET "/api/memo/pages/{id}/versions/{versionId}/markdown",
         GET "/api/memo/pages/{id}/blocks",
@@ -332,6 +334,15 @@ pub const GRANTS: &[Grant] = grants! {
     all Message Delete {
         DELETE "/api/blog/messages/{id}",
         DELETE "/api/blog/admin/messages/{id}",
+    }
+    all Memo Write {
+        GET "/api/memo/rag/model",
+        PUT "/api/memo/rag/model",
+    }
+    // For the index server, which gets to see parts of the memos of everybody who has agreed to it, and nothing else.
+    all Memo Index {
+        POST "/api/memo/rag/work",
+        PUT "/api/memo/rag/results",
     }
     all Resume Write {
         PATCH "/api/resume/web",

@@ -761,7 +761,8 @@ CREATE TABLE `memo_chunk` (
 	`content` text NOT NULL,
 	`content_hash` binary(32) NOT NULL,
 	PRIMARY KEY (`id`),
-	UNIQUE KEY `memo_chunk_position_unique` (`page_id`,`position`),
+	KEY `memo_chunk_page_idx` (`page_id`,`position`),
+	FULLTEXT KEY `memo_chunk_content_idx` (`content`) WITH PARSER ngram,
 	CONSTRAINT `memo_chunk_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
 );
 
@@ -773,11 +774,32 @@ CREATE TABLE `memo_embedding` (
 	PRIMARY KEY (`chunk_id`,`model`),
 	CONSTRAINT `memo_embedding_chunk_fk` FOREIGN KEY (`chunk_id`) REFERENCES `memo_chunk` (`id`) ON DELETE CASCADE
 );
+
+CREATE TABLE `memo_index` (
+	`space_id` varchar(36) NOT NULL,
+	`indexer` enum('server','device') NOT NULL,
+	`agreed_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`space_id`),
+	KEY `memo_index_indexer_idx` (`indexer`),
+	CONSTRAINT `memo_index_space_fk` FOREIGN KEY (`space_id`) REFERENCES `memo_space` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_index_model` (
+	`role` enum('current','next') NOT NULL,
+	`name` varchar(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`chosen_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`seen_at` timestamp(3) NULL DEFAULT NULL,
+	PRIMARY KEY (`role`)
+);
 ```
 
-- `memo_chunk` 는 hub 가 읽기용 블록에서 만든다. 제목의 경로를 앞에 붙이고 1,200자 안팎으로 나눈다. 원본에서 다시 만들 수 있다.
-- `memo_embedding` 은 RAG 서버가 만들어 올린 벡터다. 1,024차원이고 차원마다 `int8` 하나라 한 조각에 1,024바이트다. 모델을 바꾸는 동안에는 한 조각에 옛것과 새것이 함께 있다.
-- `content_hash` 가 조각의 것과 다르면 옛 글의 벡터다. 찾을 때 빼고, RAG 서버에 다시 만들라고 준다.
+- `memo_chunk` 는 hub 가 읽기용 블록에서 만든다. 위에 있는 제목들을 앞에 붙이고 1,200자 안팎으로 나눈다. 원본에서 다시 만들 수 있다. 글이 그대로인 조각은 자리가 바뀌어도 행을 남겨 벡터를 다시 만들지 않는다.
+- `content_hash` 는 페이지의 제목과 조각을 함께 센 것이다. 제목을 바꾸면 그 페이지의 조각을 모두 다시 색인한다.
+- `memo_embedding` 은 RAG 서버나 사용자의 컴퓨터가 만들어 올린 벡터다. 1,024차원이고 차원마다 `int8` 하나라 한 조각에 1,024바이트다. 모델을 바꾸는 동안에는 한 조각에 옛것과 새것이 함께 있다.
+- `memo_embedding` 의 `content_hash` 가 조각의 것과 다르면 옛 글의 벡터다. 찾을 때 빼고, 다시 만들라고 준다. 벡터가 비었으면 모델이 받지 못한 조각이다.
+- `memo_index` 에 행이 없는 사용자는 색인하지 않는다. 끄면 행과 벡터를 지운다.
+- `memo_index_model` 의 `current` 로 찾고, `next` 는 다 만들면 `current` 가 된다. 행이 없으면 `nlpai-lab/KURE-v1` 이다.
+- 어느 서버가 어떤 조각을 맡았는지와 기다리는 질문은 메모리에만 둔다. hub 를 다시 켜면 조각을 다시 줄 뿐이다.
 - MySQL 의 `VECTOR` 형을 쓰지 않는다. 거리를 재는 `DISTANCE()` 가 Community 판에 없다. hub 가 읽어서 직접 견준다.
 
 ## 19. 질문 (H23)
