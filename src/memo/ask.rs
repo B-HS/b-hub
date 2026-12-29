@@ -190,6 +190,7 @@ pub struct NewAnswer {
     #[serde(default)]
     sources: Vec<Source>,
     /// This as well.
+    #[garde(skip)]
     used_vectors: Option<bool>,
 }
 
