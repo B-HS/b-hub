@@ -214,8 +214,8 @@ mod tests {
         let old = create(&server, json!({ "title": "지울 것" })).await;
         let kept = create(&server, json!({ "title": "남을 것" })).await;
         for (page, files) in [(&old, vec![&gone.0, &shared.0]), (&kept, vec![&shared.0])] {
-            let markdown: String = files.iter().map(|id| format!("![](/app/f/{id})\n\n")).collect();
-            post(&server, &format!("/pages/{page}/blocks"), json!({ "markdown": markdown })).await;
+            let lines: Vec<_> = files.iter().map(|id| format!("![](/app/f/{id})")).collect();
+            post(&server, &format!("/pages/{page}/blocks"), json!({ "markdown": lines.join("\n\n") })).await;
         }
         wait_for_ids(&server, &format!("pageId={kept}"), &[&shared.0]).await;
         for _ in 0..ATTEMPTS {

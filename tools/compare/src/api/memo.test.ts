@@ -48,7 +48,7 @@ describe('메모를 두 기기에서 쓰기', () => {
         expect(data).toMatchObject({ counts: { pages: 0, trash: 1 }, seq: sent.data.seq + 3 })
         expect((await changes(received.nextCursor)).pages.every(({ trashedAt }) => trashedAt !== null)).toBe(true)
         await call('POST', `${MEMO}/pages/${folder}/restore`)
-        expect((await call<Overview>('GET', `${MEMO}/bootstrap`)).data.counts).toEqual({ pages: 2, trash: 0 })
+        expect((await call<Overview>('GET', `${MEMO}/bootstrap`)).data.counts).toEqual({ pages: 2, trash: 0, expired: 0 })
     })
     test('지우는 권한이 없는 토큰은 묶음으로도 지우지 못한다', async () => {
         const issue = (permissions: string[]) => call<{ token: string }>('POST', '/api/auth/token', { permissions })
