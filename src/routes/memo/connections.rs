@@ -215,13 +215,13 @@ mod tests {
         assert_eq!(events(&server, &page).await, expected);
 
         // All of them two days later.
-        calendar(
-            &server,
-            Method::PATCH,
-            &path,
-            json!({ "startDate": "2027-01-06", "endDate": "2027-01-06" }),
-        )
-        .await;
+        let change = json!({ "scope": "all", "occurrenceDate": "2027-01-04", "startDate": "2027-01-06", "endDate": "2027-01-06" });
+        calendar(&server, Method::PATCH, &path, change).await;
+        assert!(events(&server, &page).await.contains(&on(&event, "2027-01-08")));
+
+        // The first ones are left out, and the others stay where they are.
+        let change = json!({ "startDate": "2027-01-08", "endDate": "2027-01-08" });
+        calendar(&server, Method::PATCH, &path, change).await;
         assert!(events(&server, &page).await.contains(&on(&event, "2027-01-08")));
         server.stop().await;
     }
