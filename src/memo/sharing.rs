@@ -803,12 +803,12 @@ impl Clerk<'_> {
 
     /// Somebody who may do more already keeps that.
     async fn let_in(&mut self, member_id: &str, role: Role, granted_by: &str) -> Result<Outcome> {
-        let known = sqlx::query_scalar!(
+        let known = sqlx::query!(
             r#"SELECT role AS "role: Role" FROM memo_grant WHERE page_id = ? AND user_id = ?"#,
             self.page_id,
             member_id
         );
-        let known = known.fetch_optional(&mut *self.connection).await?;
+        let known = known.fetch_optional(&mut *self.connection).await?.map(|known| known.role);
         if known.is_none() {
             refuse_if_full(self.connection, self.page_id).await?;
         }
