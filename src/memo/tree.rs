@@ -5,8 +5,9 @@ use uuid::Uuid;
 
 use super::{
     MAX_DEPTH, MAX_PAGES,
-    page::{NewPage, Page, PageChanges, PageKind, is_place, select_pages},
-    position,
+    filter::Filter,
+    page::{NewPage, Page, PageChanges, PageKind, SystemName, is_place, select_pages},
+    position, search,
     space::Space,
 };
 use crate::{
@@ -55,9 +56,15 @@ impl Editor<'_> {
             return Err(AppError::MemoLimitReached);
         }
 
+        if (new.kind == PageKind::SmartFolder) != new.filter.is_some() {
+            return Err(AppError::MemoNoSmartFolder);
+        }
         let parent_id = match (new.parent_id, new.kind) {
             (Patch::Set(parent_id), _) => {
                 let parent = self.find(&parent_id.to_string()).await?;
+                if parent.kind == PageKind::SmartFolder {
+                    return Err(AppError::MemoSmartFolderIsNoPlace);
+                }
                 // The folder may have been deleted on another device while this one was offline. What was written must not get lost.
                 Some(if parent.is_in_trash() {
                     self.default_folder().await?
@@ -66,7 +73,7 @@ impl Editor<'_> {
                 })
             }
             (Patch::Keep, PageKind::Page) => Some(self.default_folder().await?),
-            (Patch::Keep, PageKind::Folder) | (Patch::Clear, _) => None,
+            (Patch::Keep, PageKind::Folder | PageKind::SmartFolder) | (Patch::Clear, _) => None,
         };
         if self.way_up(parent_id.as_deref()).await?.len() >= MAX_DEPTH {
             return Err(AppError::MemoTreeTooDeep);
@@ -76,8 +83,8 @@ impl Editor<'_> {
             None => self.end_of(parent_id.as_deref()).await?,
         };
         sqlx::query!(
-            "INSERT INTO memo_page (id, space_id, parent_id, kind, position, title, icon, created_by, updated_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO memo_page (id, space_id, parent_id, kind, position, title, icon, cover, style, filter, created_by, updated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             id,
             self.space.id,
             parent_id,
@@ -85,11 +92,15 @@ impl Editor<'_> {
             position,
             new.title,
             new.icon.map(Json),
+            new.cover.map(Json),
+            new.style.map(Json),
+            new.filter.map(Json),
             self.user_id,
             self.user_id
         )
         .execute(&mut *self.connection)
         .await?;
+        search::write_title(self.connection, &id, &new.title).await?;
         self.record(&id).await
     }
 
@@ -99,10 +110,14 @@ impl Editor<'_> {
             return Ok(page);
         };
         sqlx::query!(
-            "UPDATE memo_page SET title = ?, icon = ?, is_pinned = ?, is_read_only = ?, updated_at = ?, updated_by = ?, revision = revision + 1
+            "UPDATE memo_page SET title = ?, icon = ?, cover = ?, style = ?, filter = ?, is_pinned = ?, is_read_only = ?, updated_at = ?,
+                                  updated_by = ?, revision = revision + 1
              WHERE id = ?",
             changed.title,
             changed.icon,
+            changed.cover,
+            changed.style,
+            changed.filter,
             changed.is_pinned,
             changed.is_read_only,
             changed.updated_at,
@@ -111,7 +126,98 @@ impl Editor<'_> {
         )
         .execute(&mut *self.connection)
         .await?;
+        if changed.title != page.title {
+            search::write_title(self.connection, &page.id, &changed.title).await?;
+        }
         self.record(&page.id).await
+    }
+
+    /// Lets a smart folder show something else.
+    pub async fn change_filter(&mut self, id: &str, filter: &Filter) -> Result<()> {
+        sqlx::query!(
+            "UPDATE memo_page SET filter = ?, revision = revision + 1 WHERE id = ? AND space_id = ?",
+            Json(filter),
+            id,
+            self.space.id
+        )
+        .execute(&mut *self.connection)
+        .await?;
+        Ok(self.space.record(self.connection, id).await?)
+    }
+
+    /// Lets a folder show the pages with some tag from now on. What is in it goes to the default folder.
+    pub async fn make_smart(&mut self, id: Uuid, filter: &Filter) -> Result<Page> {
+        let folder = self.find(&id.to_string()).await?;
+        folder.refuse_if_system()?;
+        if folder.kind != PageKind::Folder {
+            return Err(AppError::MemoNoFolder);
+        }
+        let below = select_pages!("page.parent_id = ? ORDER BY page.position, page.id", self.space.id, folder.id);
+        let below = below.fetch_all(&mut *self.connection).await?;
+        if below.iter().any(|page| page.kind != PageKind::Page) {
+            return Err(AppError::MemoFolderHasFolders);
+        }
+        let notes = self.default_folder().await?;
+        for page in below {
+            let position = self.end_of(Some(&notes)).await?;
+            sqlx::query!(
+                "UPDATE memo_page SET parent_id = ?, position = ?, revision = revision + 1 WHERE id = ?",
+                notes,
+                position,
+                page.id
+            )
+            .execute(&mut *self.connection)
+            .await?;
+            self.space.record(self.connection, &page.id).await?;
+        }
+        sqlx::query!("UPDATE memo_page SET kind = 'smart_folder' WHERE id = ?", folder.id)
+            .execute(&mut *self.connection)
+            .await?;
+        self.change_filter(&folder.id, filter).await?;
+        self.find(&folder.id).await
+    }
+
+    /// Puts a page among the favorites of the user, or takes it away from them.
+    pub async fn set_favorite(&mut self, id: Uuid, position: Option<String>) -> Result<Page> {
+        let page = self.find(&id.to_string()).await?;
+        if page.favorite_position == position {
+            return Ok(page);
+        }
+        sqlx::query!(
+            "INSERT INTO memo_page_state (user_id, page_id, favorite_position) VALUES (?, ?, ?) AS new
+             ON DUPLICATE KEY UPDATE favorite_position = new.favorite_position",
+            self.user_id,
+            page.id,
+            position
+        )
+        .execute(&mut *self.connection)
+        .await?;
+        self.record(&page.id).await
+    }
+
+    /// Finds a folder that the hub makes itself, or makes it.
+    pub async fn system_folder(&mut self, name: SystemName, title: &str) -> Result<String> {
+        let folder = select_pages!("page.system_name = ?", self.space.id, name);
+        if let Some(folder) = folder.fetch_optional(&mut *self.connection).await? {
+            return Ok(folder.id);
+        }
+        let id = Uuid::new_v4().to_string();
+        let position = self.end_of(None).await?;
+        sqlx::query!(
+            "INSERT INTO memo_page (id, space_id, kind, system_name, position, title, created_by, updated_by)
+             VALUES (?, ?, 'folder', ?, ?, ?, ?, ?)",
+            id,
+            self.space.id,
+            name,
+            position,
+            title,
+            self.user_id,
+            self.user_id
+        )
+        .execute(&mut *self.connection)
+        .await?;
+        self.space.record(self.connection, &id).await?;
+        Ok(id)
     }
 
     /// Moves a page with everything below it, or only changes its place among its neighbors.
@@ -279,6 +385,9 @@ impl Editor<'_> {
         let parent = self.find(&parent_id.to_string()).await?;
         if parent.is_in_trash() {
             return Err(AppError::MemoPageInTrash);
+        }
+        if parent.kind == PageKind::SmartFolder {
+            return Err(AppError::MemoSmartFolderIsNoPlace);
         }
         let way = self.way_up(Some(&parent.id)).await?;
         if way.contains(&page.id) {

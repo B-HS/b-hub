@@ -225,6 +225,10 @@
 | `GET /api/memo/pages/:id/blocks` | 로그인 |
 | `GET /api/memo/pages/:id/document` | 로그인 |
 | `GET /api/memo/pages/:id/markdown` | 로그인 |
+| `GET /api/memo/quick-notes/lookup` | 로그인 |
+| `GET /api/memo/search` | 로그인 |
+| `GET /api/memo/settings` | 로그인 |
+| `GET /api/memo/tags` | 로그인 |
 | `GET /api/metrics/devices` | admin, operator |
 | `GET /api/metrics/logs` | admin, operator |
 | `GET /api/metrics/series` | admin, operator |
@@ -409,6 +413,8 @@
 | `PATCH /api/memo/pages/:id` | 로그인 |
 | `PATCH /api/memo/pages/:id/blocks/:blockId` | 로그인 |
 | `PATCH /api/memo/pages/:id/markdown` | 로그인 |
+| `PATCH /api/memo/settings` | 로그인 |
+| `PATCH /api/memo/tags/:id` | 로그인 |
 | `PATCH /api/rbms/fe/me/ai/credentials/:provider` | 로그인 |
 | `PATCH /api/rbms/fe/me/folders/:folderId` | 로그인 |
 | `PATCH /api/resume/:id` | 로그인 |
@@ -515,6 +521,8 @@
 | `POST /api/mail/uploads` | 로그인 |
 | `POST /api/memo/files/prepare` | 로그인 |
 | `POST /api/memo/mutations` | 로그인 |
+| `POST /api/memo/pages/:id/convert` | 로그인 |
+| `POST /api/memo/pages/query` | 로그인 |
 | `POST /api/memo/pages` | 로그인 |
 | `POST /api/memo/pages/:id/blocks` | 로그인 |
 | `POST /api/memo/pages/:id/blocks/move` | 로그인 |
@@ -524,6 +532,8 @@
 | `POST /api/memo/pages/:id/restore` | 로그인 |
 | `POST /api/memo/pages/:id/trash` | 로그인 |
 | `POST /api/memo/presence` | 로그인 |
+| `POST /api/memo/quick-notes` | 로그인 |
+| `POST /api/memo/tags/delete` | 로그인 |
 | `POST /api/metrics/ingest` | 키·토큰 |
 | `POST /api/metrics/ingest/batch` | 키·토큰 |
 | `POST /api/metrics/tokens` | admin, operator |
@@ -618,6 +628,7 @@
 | `PUT /api/mail/accounts/order` | 로그인 |
 | `PUT /api/mail/drafts/:id` | 로그인 |
 | `PUT /api/memo/pages/:id/markdown` | 로그인 |
+| `PUT /api/memo/pages/:id/state` | 로그인 |
 | `PUT /api/rbms/admin/ai/limits` | admin |
 | `PUT /api/rbms/admin/chart-blocklist` | admin |
 | `PUT /api/rbms/admin/chart-patterns/:md5` | admin |

@@ -6,6 +6,9 @@ use serde::Serialize;
 use super::{
     Memo,
     page::{Page, select_pages},
+    settings::Settings,
+    space::Choice,
+    tag::Tag,
 };
 use crate::error::{AppError, Result};
 
@@ -25,6 +28,11 @@ pub struct Changes {
     pages: Vec<Page>,
     /// What is gone for good. Pages in the trash are among the others.
     deleted: Vec<Deleted>,
+    /// All of them, if the name or the color of one has changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tags: Option<Vec<Tag>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<Settings>,
     next_cursor: String,
     has_more: bool,
 }
@@ -96,8 +104,17 @@ impl Memo {
         if !has_more {
             cursor.base = cursor.base.max(cursor.seq);
         }
+        let has = |choice: Choice| changes.iter().any(|change| change.entity == choice.name());
+        let tags = if has(Choice::Tags) { Some(self.tags(user_id).await?) } else { None };
+        let settings = if has(Choice::Settings) {
+            Some(self.settings(user_id).await?)
+        } else {
+            None
+        };
         Ok(Changes {
             pages,
+            tags,
+            settings,
             deleted: changes
                 .into_iter()
                 .filter(|change| change.is_deleted)

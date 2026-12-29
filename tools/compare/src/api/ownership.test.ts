@@ -37,9 +37,10 @@ const KNOWN_ENDPOINTS: HubEndpoint[] = [
 ]
 /**
  * Everybody may change these by using the hub at all. The hub keeps the profile of a player who looks at a page that needs it, and what it
- * has answered to changes of memos, even when it refused them.
+ * has answered to changes of memos, even when it refused them. What memos are searched by follows on its own a moment after somebody has
+ * changed one.
  */
-const IGNORED_TABLES = new Set(['session', 'rbms_play_profile', 'memo_mutation'])
+const IGNORED_TABLES = new Set(['session', 'rbms_play_profile', 'memo_mutation', 'memo_search'])
 const NOT_FOUND = 404
 const FIRST_ERROR = 400
 const INTERNAL_ERROR = 500

@@ -107,6 +107,11 @@ pub const GRANTS: &[Grant] = grants! {
         GET "/api/memo/files",
         GET "/api/memo/files/{id}",
         GET "/api/memo/pages",
+        POST "/api/memo/pages/query",
+        GET "/api/memo/quick-notes/lookup",
+        GET "/api/memo/search",
+        GET "/api/memo/settings",
+        GET "/api/memo/tags",
         GET "/api/memo/pages/{id}",
         GET "/api/memo/pages/{id}/backlinks",
         GET "/api/memo/pages/{id}/blocks",
@@ -121,6 +126,11 @@ pub const GRANTS: &[Grant] = grants! {
         POST "/api/memo/pages/{id}/move",
         POST "/api/memo/pages/{id}/restore",
         POST "/api/memo/pages/{id}/duplicate",
+        POST "/api/memo/pages/{id}/convert",
+        PUT "/api/memo/pages/{id}/state",
+        POST "/api/memo/quick-notes",
+        PATCH "/api/memo/settings",
+        PATCH "/api/memo/tags/{id}",
         POST "/api/memo/pages/{id}/blocks",
         PATCH "/api/memo/pages/{id}/blocks/{blockId}",
         DELETE "/api/memo/pages/{id}/blocks/{blockId}",
@@ -130,6 +140,7 @@ pub const GRANTS: &[Grant] = grants! {
     }
     own Memo Delete {
         DELETE "/api/memo/files/{id}",
+        POST "/api/memo/tags/delete",
         POST "/api/memo/pages/{id}/trash",
     }
     own Mail Read {

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
 
-use super::{Memo, list::Cursor, space::Space};
+use super::{Memo, list::Cursor, search, space::Space};
 use crate::{
     drive::{MemoUpload, NewUpload, PreparedUpload},
     error::{AppError, Result, retry_locked},
@@ -356,6 +356,9 @@ impl Memo {
         )
         .execute(&self.database)
         .await?;
+        let page_ids = sqlx::query_scalar!("SELECT page_id FROM memo_file_page WHERE file_id = ?", id);
+        let page_ids = page_ids.fetch_all(&self.database).await?.into_iter().collect();
+        search::write_file_texts(&mut *self.database.acquire().await?, &page_ids).await?;
         self.find_file(&space, &id).await
     }
 

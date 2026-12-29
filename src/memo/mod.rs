@@ -1,14 +1,19 @@
 mod backlink;
 mod document;
 mod file;
+mod filter;
 mod link;
 mod list;
 mod live;
 mod mutation;
 mod page;
 mod position;
+mod quick_note;
+mod search;
+mod settings;
 mod space;
 mod sync;
+mod tag;
 mod tree;
 
 use std::{ops::Deref, sync::Arc};
@@ -31,7 +36,11 @@ pub use live::LiveEvent;
 pub use live::{Heard, Presence};
 pub use mutation::{Mutation, Operation, Outcomes};
 pub use page::{Page, PageChanges};
+pub use quick_note::{NewQuickNote, QuickNote, SmartConversion, Visit};
+pub use search::{Findings, Search, TextSearch};
+pub use settings::{Settings, SettingsChanges};
 pub use sync::Changes;
+pub use tag::{DeletedTags, Tag, TagChanges, TagDeletion};
 pub use tree::Destination;
 
 /// How many pages the tree may have below each other.

@@ -300,6 +300,21 @@ pub enum AppError {
     #[error("바꿀 글이 여러 곳에 있습니다")]
     #[strum(props(status = 409))]
     MemoTextAmbiguous,
+    #[error("태그를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoTagNotFound,
+    #[error("조건은 스마트 폴더에만 있습니다")]
+    #[strum(props(status = 409))]
+    MemoNoSmartFolder,
+    #[error("스마트 폴더에는 넣을 수 없습니다")]
+    #[strum(props(status = 409))]
+    MemoSmartFolderIsNoPlace,
+    #[error("폴더만 할 수 있습니다")]
+    #[strum(props(status = 409))]
+    MemoNoFolder,
+    #[error("안에 폴더가 있습니다")]
+    #[strum(props(status = 409))]
+    MemoFolderHasFolders,
     #[error("첨부한 파일을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     MemoFileNotFound,

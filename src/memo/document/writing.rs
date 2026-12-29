@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{
     MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES, SCHEMA_VERSION,
-    block::{Titles, mentioned_pages},
+    block::{Titles, exchange_tags, mentioned_pages},
     content::{Document, check_update},
     markdown,
     node::Node,
@@ -141,6 +141,11 @@ enum Change {
         nodes: Vec<Node>,
     },
     Replace(Replacement),
+    /// Gives tags another name, or takes them away.
+    Retag {
+        names: Vec<String>,
+        new: Option<String>,
+    },
 }
 
 /// Why a change cannot happen.
@@ -211,7 +216,11 @@ impl Change {
                 nodes: parse(&replacement.apply(&text)?)?,
             };
         }
-        if let Self::Insert { nodes, .. } | Self::Rewrite { nodes } | Self::Edit { nodes: Some(nodes), .. } = &mut self {
+        if let Self::Retag { names, new } = &self {
+            let mut nodes = document.nodes();
+            exchange_tags(&mut nodes, names, new.as_deref());
+            self = Self::Rewrite { nodes };
+        } else if let Self::Insert { nodes, .. } | Self::Rewrite { nodes } | Self::Edit { nodes: Some(nodes), .. } = &mut self {
             find_mentions(nodes, titles);
         }
         let (names, update) = document.change(titles, |editor, body| -> Result<_, Missing> {
@@ -244,7 +253,7 @@ impl Change {
                     editor.insert_at(body, &place, nodes)?;
                 }
                 Self::Rewrite { nodes } => editor.rewrite(body, &nodes),
-                Self::Replace(_) => {}
+                Self::Replace(_) | Self::Retag { .. } => {}
             }
             Ok(Vec::new())
         });
@@ -307,6 +316,27 @@ impl Memo {
             (None, None) => return Err(AppError::MemoTextNotFound),
         };
         self.edit(user_id, page_id, changes.id, None, change).await
+    }
+
+    /// Gives tags in a text another name, or takes them away.
+    pub(in crate::memo) async fn exchange_tags(
+        &self,
+        user_id: &str,
+        page_id: Uuid,
+        names: Vec<String>,
+        new: Option<String>,
+    ) -> Result<Written> {
+        self.edit(user_id, page_id, Uuid::new_v4(), None, Change::Retag { names, new })
+            .await
+    }
+
+    /// Adds something at the end of a text.
+    pub(in crate::memo) async fn append(&self, user_id: &str, page_id: Uuid, id: Uuid, markdown: &str) -> Result<Written> {
+        let change = Change::Insert {
+            nodes: parse(markdown).map_err(Refusal::from)?,
+            place: Place::End,
+        };
+        self.edit(user_id, page_id, id, None, change).await
     }
 
     /// Moves blocks within a page or to another one, where they keep their names.

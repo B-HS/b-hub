@@ -374,17 +374,19 @@ INSERT INTO `trender_legacy_marks` (`legacy_user_id`, `kind`, `target_id`) VALUE
     ('legacy-user-0002', 'article_bookmark', 3), ('legacy-user-0002', 'article_bookmark', 8), ('legacy-user-0002', 'article_view', 4);
 
 INSERT INTO `memo_space` (`id`, `user_id`, `seq`, `settings`) VALUES
-    ('compare-memo-space-user', 'compare-user-normal', 1, '{}'), ('compare-memo-space-admin', 'compare-user-admin', 2, '{}');
+    ('compare-memo-space-user', 'compare-user-normal', 1, '{}'), ('compare-memo-space-admin', 'compare-user-admin', 3, '{}');
 
 INSERT INTO `memo_page` (`id`, `space_id`, `parent_id`, `kind`, `system_name`, `position`, `title`, `created_by`, `updated_by`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000001', 'compare-memo-space-user', NULL, 'folder', 'notes', 'a0', '메모', 'compare-user-normal', 'compare-user-normal'),
     ('6f1d2c3b-0000-4000-8000-000000000002', 'compare-memo-space-admin', NULL, 'folder', 'notes', 'a0', '메모', 'compare-user-admin', 'compare-user-admin'),
-    ('6f1d2c3b-0000-4000-8000-000000000003', 'compare-memo-space-admin', '6f1d2c3b-0000-4000-8000-000000000002', 'page', NULL, 'a0', '관리자 메모', 'compare-user-admin', 'compare-user-admin');
+    ('6f1d2c3b-0000-4000-8000-000000000003', 'compare-memo-space-admin', '6f1d2c3b-0000-4000-8000-000000000002', 'page', NULL, 'a0', '관리자 메모', 'compare-user-admin', 'compare-user-admin'),
+    ('6f1d2c3b-0000-4000-8000-000000000005', 'compare-memo-space-admin', NULL, 'folder', NULL, 'a1', '관리자 폴더', 'compare-user-admin', 'compare-user-admin');
 
 INSERT INTO `memo_change` (`space_id`, `entity`, `entity_id`, `seq`, `page_id`) VALUES
     ('compare-memo-space-user', 'page', '6f1d2c3b-0000-4000-8000-000000000001', 1, '6f1d2c3b-0000-4000-8000-000000000001'),
     ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000002', 1, '6f1d2c3b-0000-4000-8000-000000000002'),
-    ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000003', 2, '6f1d2c3b-0000-4000-8000-000000000003');
+    ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000003', 2, '6f1d2c3b-0000-4000-8000-000000000003'),
+    ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000005', 3, '6f1d2c3b-0000-4000-8000-000000000005');
 
 INSERT INTO `memo_document` (`page_id`, `state`, `size`, `revision`, `schema_version`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000003', X'010cf2a6c6b30c00070104626f647903097061726167726170680700f2a6c6b30c00060400f2a6c6b30c0112eab480eba6acec9e90ec9d9820eab88020612800f2a6c6b30c000269640177016187f2a6c6b30c0003097061726167726170680700f2a6c6b30c0b060400f2a6c6b30c0c12eab480eba6acec9e90ec9d9820eab88020622800f2a6c6b30c0b0269640177016287f2a6c6b30c0b03097061726167726170680700f2a6c6b30c16060400f2a6c6b30c1712eab480eba6acec9e90ec9d9820eab88020632800f2a6c6b30c160269640177016300', 216, 1, 1);
@@ -394,3 +396,12 @@ INSERT INTO `memo_file` (`id`, `space_id`, `asset_id`, `file_hash`, `kind`, `nam
 
 INSERT INTO `memo_file_page` (`file_id`, `page_id`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000004', '6f1d2c3b-0000-4000-8000-000000000003');
+
+INSERT INTO `memo_tag` (`id`, `user_id`, `name`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000006', 'compare-user-admin', '관리자의태그');
+
+INSERT INTO `memo_page_tag` (`page_id`, `tag_id`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000003', '6f1d2c3b-0000-4000-8000-000000000006');
+
+INSERT INTO `memo_search` (`page_id`, `title`, `body`, `file_text`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000003', '관리자 메모', 'memo 관리자의 글', '');
