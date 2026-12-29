@@ -14,7 +14,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
-use serde_json::Number;
+use serde_json::{Number, Value, json};
 use sqlx::error::DatabaseError;
 use strum::EnumProperty;
 
@@ -255,6 +255,35 @@ pub enum AppError {
     #[error("업로드 이벤트 처리에 실패했습니다")]
     #[strum(props(status = 500))]
     DriveUploadEventFailed,
+
+    #[error("페이지를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoPageNotFound,
+    #[error("휴지통에 있는 페이지입니다")]
+    #[strum(props(status = 409))]
+    MemoPageInTrash,
+    #[error("읽기 전용 페이지입니다")]
+    #[strum(props(status = 409))]
+    MemoPageReadOnly,
+    #[error("기본 폴더는 바꾸거나 옮기거나 지울 수 없습니다")]
+    #[strum(props(status = 409))]
+    MemoSystemFolder,
+    #[error("페이지를 자기 아래로 옮길 수 없습니다")]
+    #[strum(props(status = 400))]
+    MemoTreeCycle,
+    #[error("페이지를 더 깊이 넣을 수 없습니다")]
+    #[strum(props(status = 400))]
+    MemoTreeTooDeep,
+    #[error("이미 쓰고 있는 id입니다")]
+    #[strum(props(status = 409))]
+    MemoIdTaken,
+    #[error("페이지를 더 만들 수 없습니다")]
+    #[strum(props(status = 422))]
+    MemoLimitReached,
+    /// The client has to read everything again.
+    #[error("동기화 위치가 만료되었습니다")]
+    #[strum(props(status = 410))]
+    MemoCursorExpired,
 
     #[error("메일 계정을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
@@ -564,6 +593,20 @@ impl AppError {
             code,
             message: message.to_owned(),
             fields: Vec::new(),
+            existing: None,
+        })
+    }
+
+    /// What a client is told about one of several things that it asked for at once.
+    pub fn describe(&self) -> Value {
+        let fields = match self {
+            Self::ValidationError(invalid) => invalid.fields.clone(),
+            _ => Vec::new(),
+        };
+        json!(ErrorDetail {
+            code: self.code(),
+            message: self.to_string(),
+            fields,
             existing: None,
         })
     }

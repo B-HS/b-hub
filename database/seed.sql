@@ -372,3 +372,16 @@ INSERT INTO `trender_legacy_marks` (`legacy_user_id`, `kind`, `target_id`) VALUE
     ('legacy-user-0001', 'report_bookmark', 2), ('legacy-user-0001', 'report_bookmark', 99),
     ('legacy-user-0001', 'article_view', 1), ('legacy-user-0001', 'article_view', 4),
     ('legacy-user-0002', 'article_bookmark', 3), ('legacy-user-0002', 'article_bookmark', 8), ('legacy-user-0002', 'article_view', 4);
+
+INSERT INTO `memo_space` (`id`, `user_id`, `seq`, `settings`) VALUES
+    ('compare-memo-space-user', 'compare-user-normal', 1, '{}'), ('compare-memo-space-admin', 'compare-user-admin', 2, '{}');
+
+INSERT INTO `memo_page` (`id`, `space_id`, `parent_id`, `kind`, `system_name`, `position`, `title`, `created_by`, `updated_by`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000001', 'compare-memo-space-user', NULL, 'folder', 'notes', 'a0', '메모', 'compare-user-normal', 'compare-user-normal'),
+    ('6f1d2c3b-0000-4000-8000-000000000002', 'compare-memo-space-admin', NULL, 'folder', 'notes', 'a0', '메모', 'compare-user-admin', 'compare-user-admin'),
+    ('6f1d2c3b-0000-4000-8000-000000000003', 'compare-memo-space-admin', '6f1d2c3b-0000-4000-8000-000000000002', 'page', NULL, 'a0', '관리자 메모', 'compare-user-admin', 'compare-user-admin');
+
+INSERT INTO `memo_change` (`space_id`, `entity`, `entity_id`, `seq`, `page_id`) VALUES
+    ('compare-memo-space-user', 'page', '6f1d2c3b-0000-4000-8000-000000000001', 1, '6f1d2c3b-0000-4000-8000-000000000001'),
+    ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000002', 1, '6f1d2c3b-0000-4000-8000-000000000002'),
+    ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000003', 2, '6f1d2c3b-0000-4000-8000-000000000003');

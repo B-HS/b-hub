@@ -1,0 +1,115 @@
+use sqlx::MySqlConnection;
+use uuid::Uuid;
+
+use super::{Memo, position};
+use crate::{
+    error::{is_duplicate, retry_locked},
+    time::Timestamp,
+};
+
+/// The folder for pages that nobody has put anywhere. Clients show its name in their own language.
+const DEFAULT_FOLDER: &str = "메모";
+
+/// Everything that a user has. There is one for each, and it is made when it is first needed.
+#[derive(Clone, Debug)]
+pub struct Space {
+    pub id: String,
+    /// Counts the changes. Whoever changes something keeps this row locked until the end, so they become visible in this order.
+    pub seq: u64,
+    /// What was deleted up to here has been forgotten.
+    pub forgotten_seq: u64,
+}
+
+impl Space {
+    /// Notes that a page has changed.
+    pub async fn record(&mut self, connection: &mut MySqlConnection, page_id: &str) -> sqlx::Result<()> {
+        self.seq += 1;
+        let now = Timestamp::now();
+        sqlx::query!(
+            "
+            INSERT INTO memo_change (space_id, entity, entity_id, seq, page_id, changed_at) VALUES (?, 'page', ?, ?, ?, ?) AS new
+            ON DUPLICATE KEY UPDATE seq = new.seq, is_deleted = FALSE, changed_at = new.changed_at
+            ",
+            self.id,
+            page_id,
+            self.seq,
+            page_id,
+            now
+        )
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
+
+    /// Stores how far the changes were counted.
+    pub async fn save(&self, connection: &mut MySqlConnection) -> sqlx::Result<()> {
+        sqlx::query!("UPDATE memo_space SET seq = ? WHERE id = ?", self.seq, self.id)
+            .execute(connection)
+            .await?;
+        Ok(())
+    }
+
+    /// Finds the space of a user for a change, and lets no other change begin before this one is over.
+    pub async fn lock(connection: &mut MySqlConnection, user_id: &str) -> sqlx::Result<Self> {
+        sqlx::query_as!(
+            Self,
+            "SELECT id, seq, forgotten_seq FROM memo_space WHERE user_id = ? FOR UPDATE",
+            user_id
+        )
+        .fetch_one(connection)
+        .await
+    }
+}
+
+impl Memo {
+    /// Finds the space of a user, or makes it with the folder that every space has.
+    pub(super) async fn space(&self, user_id: &str) -> sqlx::Result<Space> {
+        if let Some(space) = self.find_space(user_id).await? {
+            return Ok(space);
+        }
+        match retry_locked(|| self.create_space(user_id)).await {
+            // Another request of the same user was faster.
+            Err(error) if !is_duplicate(&error) => return Err(error),
+            _ => {}
+        }
+        self.find_space(user_id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    async fn find_space(&self, user_id: &str) -> sqlx::Result<Option<Space>> {
+        sqlx::query_as!(Space, "SELECT id, seq, forgotten_seq FROM memo_space WHERE user_id = ?", user_id)
+            .fetch_optional(&self.database)
+            .await
+    }
+
+    async fn create_space(&self, user_id: &str) -> sqlx::Result<()> {
+        let mut space = Space {
+            id: Uuid::new_v4().to_string(),
+            seq: 0,
+            forgotten_seq: 0,
+        };
+        let mut transaction = self.database.begin().await?;
+        sqlx::query!(
+            "INSERT INTO memo_space (id, user_id, settings) VALUES (?, ?, '{}')",
+            space.id,
+            user_id
+        )
+        .execute(&mut *transaction)
+        .await?;
+        let folder_id = Uuid::new_v4().to_string();
+        sqlx::query!(
+            "INSERT INTO memo_page (id, space_id, kind, system_name, position, title, created_by, updated_by)
+             VALUES (?, ?, 'folder', 'notes', ?, ?, ?, ?)",
+            folder_id,
+            space.id,
+            position::after(None),
+            DEFAULT_FOLDER,
+            user_id,
+            user_id
+        )
+        .execute(&mut *transaction)
+        .await?;
+        space.record(&mut transaction, &folder_id).await?;
+        space.save(&mut transaction).await?;
+        transaction.commit().await
+    }
+}

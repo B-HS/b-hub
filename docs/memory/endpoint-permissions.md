@@ -211,6 +211,10 @@
 | `GET /api/mail/sync/status` | 로그인 |
 | `GET /api/mail/uploads` | 로그인 |
 | `GET /api/me/overview` | 로그인 |
+| `GET /api/memo/bootstrap` | 로그인 |
+| `GET /api/memo/changes` | 로그인 |
+| `GET /api/memo/pages` | 로그인 |
+| `GET /api/memo/pages/:id` | 로그인 |
 | `GET /api/metrics/devices` | admin, operator |
 | `GET /api/metrics/logs` | admin, operator |
 | `GET /api/metrics/series` | admin, operator |
@@ -391,6 +395,7 @@
 | `PATCH /api/mail/accounts/:accountId` | 로그인 |
 | `PATCH /api/mail/accounts/:accountId/connection` | 로그인 |
 | `PATCH /api/mail/admin/accounts/:id` | admin |
+| `PATCH /api/memo/pages/:id` | 로그인 |
 | `PATCH /api/rbms/fe/me/ai/credentials/:provider` | 로그인 |
 | `PATCH /api/rbms/fe/me/folders/:folderId` | 로그인 |
 | `PATCH /api/resume/:id` | 로그인 |
@@ -495,6 +500,11 @@
 | `POST /api/mail/sync` | 로그인 |
 | `POST /api/mail/sync/historical` | 로그인 |
 | `POST /api/mail/uploads` | 로그인 |
+| `POST /api/memo/mutations` | 로그인 |
+| `POST /api/memo/pages` | 로그인 |
+| `POST /api/memo/pages/:id/move` | 로그인 |
+| `POST /api/memo/pages/:id/restore` | 로그인 |
+| `POST /api/memo/pages/:id/trash` | 로그인 |
 | `POST /api/metrics/ingest` | 키·토큰 |
 | `POST /api/metrics/ingest/batch` | 키·토큰 |
 | `POST /api/metrics/tokens` | admin, operator |

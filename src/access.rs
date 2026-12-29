@@ -55,6 +55,7 @@ named_by_types! {
         DeviceKey,
         Metrics,
         Mail,
+        Memo,
         Calendar,
         Drive,
         Spotify,

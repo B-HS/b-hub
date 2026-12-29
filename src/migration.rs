@@ -318,7 +318,7 @@ mod tests {
     use crate::testing::{create_empty_database, drop_database};
 
     /// What the names of the files and of the tables that they create start with.
-    const APPS: [&str; 7] = ["hub", "trender", "luck", "lazy", "iidx", "trip", "rbms"];
+    const APPS: [&str; 8] = ["hub", "memo", "trender", "luck", "lazy", "iidx", "trip", "rbms"];
     const BASELINE: i64 = 20_261_226_000_000;
     const STRUCTURE: &str = include_str!("../database/structure.sql");
 

@@ -19,6 +19,7 @@ const CORE: Limits = Limits::new(12, 10, 5);
 const RBMS: Limits = Limits::new(6, 4, 3);
 const TRIP: Limits = Limits::new(5, 5, 3);
 const IIDX: Limits = Limits::new(4, 5, 3);
+const MEMO: Limits = Limits::new(6, 5, 3);
 const SMALL: Limits = Limits::new(2, 5, 3);
 const JOBS: Limits = Limits::new(3, 120, 30);
 
@@ -43,6 +44,8 @@ pub struct AppDatabases {
     pub rbms: MySqlPool,
     pub trip: MySqlPool,
     pub iidx: MySqlPool,
+    /// Not for an application, but lists of memos can take long, and nobody should wait for them to sign in.
+    pub memo: MySqlPool,
     /// For applications that rarely need the database, which are lazy and luck.
     pub small: MySqlPool,
     pub jobs: MySqlPool,
@@ -54,6 +57,7 @@ impl AppDatabases {
             rbms: connect(database_url, &RBMS)?,
             trip: connect(database_url, &TRIP)?,
             iidx: connect(database_url, &IIDX)?,
+            memo: connect(database_url, &MEMO)?,
             small: connect(database_url, &SMALL)?,
             jobs: connect(database_url, &JOBS)?,
         })
@@ -150,6 +154,7 @@ mod tests {
             (apps.rbms, 6, 4000),
             (apps.trip, 5, 5000),
             (apps.iidx, 4, 5000),
+            (apps.memo, 6, 5000),
             (apps.small, 2, 5000),
             (apps.jobs, 3, 120_000),
         ] {

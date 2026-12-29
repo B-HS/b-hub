@@ -15,6 +15,7 @@ mod logs;
 mod luck;
 mod mail;
 mod me;
+mod memo;
 mod metrics;
 mod rbms;
 mod resume;
@@ -91,6 +92,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/logs", logs::router())
         .nest("/mail", mail::router(&state))
         .nest("/me", me::router())
+        .nest("/memo", memo::router(&state))
         .nest("/metrics", metrics::router())
         .nest("/resume", resume::router())
         .nest("/spotify", spotify::router(state.clone()))
