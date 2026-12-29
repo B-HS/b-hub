@@ -326,7 +326,7 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 }
 ```
 
-- `type` 은 `table`, `board`, `list`, `gallery`, `calendar`, `timeline`, `feed`, `chart`, `map`, `dashboard` 다. `form` 은 H20-2 에서 더한다. 뒤의 네 가지는 아래의 "차트, 지도, 대시보드" 에 있다.
+- `type` 은 `table`, `board`, `list`, `gallery`, `calendar`, `timeline`, `feed`, `chart`, `map`, `form`, `dashboard` 다. 뒤의 다섯 가지는 아래의 "차트, 지도, 대시보드" 와 "양식" 에 있다.
 - 소스를 만들면 그 소스의 표 보기가 함께 생긴다. 소스를 지우거나 옮겨서 보일 것이 없어지면 남은 소스의 표 보기를 만든다.
 - `config` 는 통째로 바꾼다. 나머지 칸: `subgroup`, `colors`(조건에 맞는 행의 색, 20개까지), `pageSize`(10~100), `opensIn`(`side`, `center`, `full`), `frozenColumns`, `datePropertyId`, `endPropertyId`, `scale`(`hours`, `day`, `week`, `two_weeks`, `month`, `quarter`, `year`), `hasTable`.
 - 속성을 지우거나 종류를 바꾸면 그 속성의 조건을 보기에서 뺀다. 정렬, 묶기, 계산에 남은 것은 없는 것으로 본다.
@@ -363,6 +363,32 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 - **대시보드.** 보기 여럿을 한 화면에 둔다. `sourceId` 없이 만들고, 그 위의 보기는 `blockId` 에 대시보드의 `id` 를 주어 만든다. `config.dashboard` 는 `{ "rows": [{ "height": "small", "widgets": [{ "viewId", "width" }] }], "filters": [{ "sourceId", "filter" }] }` 다. 폭은 12칸이고 한 줄에 4개, 모두 12개까지다. 대시보드 안의 대시보드는 안 된다.
 - **함께 쓰는 조건.** `filters` 는 화면이 그 소스를 조회할 때 `also` 로 보낸다. `also` 는 보기의 조건과 내 조건에 더해지고 덮어쓰지 않는다. 배포한 대시보드에서는 조건을 내보내지 않고 hub 가 붙인다.
 - 대시보드를 지우면 그 위의 보기도 지우고, 복제하면 함께 복제한다. 다른 종류의 보기를 대시보드로 바꾸거나 대시보드를 다른 종류로 바꿀 수는 없다.
+
+#### 양식
+
+양식은 소스의 보기다. 질문 하나가 속성 하나이고, 낸 답 하나가 행 하나다. 보기의 `config.form` 에 둔다.
+
+```json
+{
+  "isOpen": true, "closesAt": null, "audience": "anyone",
+  "title": "토요일 모임", "description": "", "submitLabel": "보내기",
+  "doneTitle": "고맙습니다", "doneText": "", "isAnonymous": false, "respondentRole": "viewer",
+  "questions": [
+    { "propertyId": "51d0...", "text": "이름이 뭐예요?", "isRequired": true },
+    { "propertyId": "77aa...", "isRequired": false, "isDropdown": false },
+    { "propertyId": "aa01...", "isRequired": true, "maxChoices": 1, "shownIf": { "propertyId": "77aa...", "anyOf": ["true"] } }
+  ]
+}
+```
+
+- 새 양식은 닫혀 있다. `isOpen` 을 켜야 답을 받는다. 닫았거나 `closesAt` 이 지나면 409 `MEMO_FORM_CLOSED` 다. 주인은 닫혀 있어도 볼 수 있다.
+- `audience` 는 `anyone`, `signed_in`(이 hub 의 계정), `members`(데이터베이스를 함께 보는 사람)다. `anyone` 이 아니면 로그인하지 않은 사람은 401 이다.
+- 물을 수 있는 속성은 제목, 글, 숫자, 선택, 여러 선택, 상태, 날짜, 체크, 주소, 메일, 전화, 장소다. 사람, 관계, 첨부는 물을 수 없다. 모르는 사람이 남의 공간에 파일을 올리지 못하게 한다.
+- `text` 가 없으면 속성의 이름을 묻는다. `isLong`, `isDropdown`, `maxChoices` 는 칸의 모양이다. `shownIf` 는 앞에 있는 질문의 답이 `anyOf` 가운데 하나일 때만 묻는다. 선택지의 id 나 `true`, `false` 를 적는다.
+- `GET /forms/{id}` 는 묻는 것만 준다. 묻지 않는 속성과 다른 사람의 답은 보이지 않는다. 배포한 페이지에서도 양식 보기의 행은 주지 않는다(404 `MEMO_VIEW_NOT_FOUND`).
+- 답은 `POST /forms/{id}/answers` 에 `{ "id", "title", "values" }` 다. 제목 속성의 답은 `title` 이다. 같은 `id` 를 다시 보내도 행은 하나다. 묻지 않은 것은 버리고, 빠진 답은 400 의 `fields` 에 `values.<속성 id>` 로 온다.
+- 주소마다 10분에 20번까지 낸다. 행은 `POST /pages` 로 만든 것과 같아서 웹훅과 실시간 소식도 똑같이 나간다.
+- 로그인한 사람이 내면 `createdBy` 에 남는다. `isAnonymous` 를 켜면 남지 않는다. `respondentRole` 이 `viewer`, `commenter`, `editor` 면 낸 사람을 자기 답의 페이지에 초대하고 답의 `pageId` 로 알려 준다.
 
 ### 앱, 잠금, 알림
 
@@ -575,7 +601,7 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 | `GET /webhooks/{id}/deliveries`, `POST /webhook-deliveries/{id}/redeliver` | 보낸 기록, 다시 보내기. 기록은 `status`(`waiting`, `sending`, `delivered`, `failed`), `cursor`, `limit` 으로 거른다 | 없음 | H18 |
 | `POST /sources/{id}/automations`, `PATCH`, `DELETE /automations/{id}` | 자동화 | 없음 | H19 |
 | `POST /pages/{id}/buttons/{blockId}/run` | 버튼 누르기. 누른 사람의 권한으로 한다 | write | H19 |
-| `GET /public/forms/{viewId}`, `POST` | 양식 보기와 내기. 공개한 양식은 로그인 없이 | 없음 | H20 |
+| `GET /forms/{viewId}`, `POST /forms/{viewId}/answers` | 양식 보기와 내기. 누구나에게 연 양식은 로그인 없이 | 없음 | H20-2 |
 
 ```json
 { "name": "알림", "url": "https://hooks.example.com/memo", "events": ["page.created", "page.updated"], "pageId": null }
@@ -884,6 +910,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_PAGE_NOT_LOCKED` | 잠기지 않은 페이지에 할 수 없는 일 |
 | 409 | `MEMO_CANNOT_LOCK` | 공유하거나 배포했거나, 태그나 댓글이 있거나, 빠른 메모나 템플릿이다 |
 | 404 | `MEMO_COMMENT_NOT_FOUND` | 그런 대화나 댓글이 없거나 볼 수 없다 |
+| 409 | `MEMO_FORM_CLOSED` | 닫았거나 끝난 양식이다 |
 | 409 | `MEMO_SUGGESTION_STALE` | 제안한 뒤에 그 블록의 글이 바뀌었다 |
 | 404 | `MEMO_VAULT_NOT_FOUND` | 잠금 열쇠가 없거나 지금의 열쇠가 아니다 |
 | 409 | `MEMO_VAULT_EXISTS` | 잠금 비밀번호가 이미 있다 |

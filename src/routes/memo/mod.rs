@@ -3,6 +3,7 @@ mod comments;
 mod databases;
 mod documents;
 mod files;
+mod forms;
 mod history;
 mod index;
 mod live;
@@ -132,6 +133,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .merge(notifications::router(state))
         .merge(views::router(state))
         .merge(publications::router(state))
+        .merge(forms::router(state))
         .merge(sharing::router(state))
         .merge(transfer::router(state))
         .merge(vault::router(state))

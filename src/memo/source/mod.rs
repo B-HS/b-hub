@@ -4,6 +4,7 @@ mod calculate;
 mod chart;
 mod convert;
 mod csv;
+mod form;
 mod property;
 mod public;
 mod query;
@@ -39,6 +40,7 @@ use crate::{
 pub use calculate::{FormulaCheck, FormulaDraft};
 pub use convert::{Conversion, NewType};
 pub use csv::{CsvImport, CsvReceipt};
+pub use form::{NewAnswers, OpenForm, Thanks};
 pub use property::{Held, NewOption, NewProperty, OptionChanges, PropertyChanges, PropertyType, StatusGroup};
 pub use public::{Exhibition, PublicRow, PublicSource, PublicView, exhibit, exhibit_row, public_properties};
 pub use query::{RowQuery, RowsFound, VisitorQuery};

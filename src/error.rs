@@ -452,6 +452,9 @@ pub enum AppError {
     #[error("제안한 뒤에 원래 글이 바뀌었습니다")]
     #[strum(props(status = 409))]
     MemoSuggestionStale,
+    #[error("지금은 답을 받지 않는 양식입니다")]
+    #[strum(props(status = 409))]
+    MemoFormClosed,
     #[error("이미 쓰고 있는 id입니다")]
     #[strum(props(status = 409))]
     MemoIdTaken,
