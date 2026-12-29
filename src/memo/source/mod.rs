@@ -41,7 +41,7 @@ pub use calculate::{FormulaCheck, FormulaDraft};
 pub use convert::{Conversion, NewType};
 pub use csv::{CsvImport, CsvReceipt};
 pub use form::{NewAnswers, OpenForm, Thanks};
-pub use property::{Held, NewOption, NewProperty, OptionChanges, PropertyChanges, PropertyType, StatusGroup};
+pub use property::{Held, NewOption, NewProperty, OptionChanges, Property, PropertyChanges, PropertyType, StatusGroup};
 pub use public::{Exhibition, PublicRow, PublicSource, PublicView, exhibit, exhibit_row, public_properties};
 pub use query::{RowQuery, RowsFound, VisitorQuery};
 pub use relation::{RelatedPages, RelationChange};
@@ -49,7 +49,7 @@ pub use row::{Row, RowChanges, TemplateFilling};
 pub use settings::SourceSettings;
 pub use table::NewTable;
 pub use task::TaskList;
-pub use value::{DateValue, Moment, ValueChanges, Values, files_of, values_of};
+pub use value::{DateValue, Made, Moment, Value, ValueChanges, Values, files_of, values_of};
 pub use view::{NewView, View, ViewChange, ViewChanges, ViewPreference, changed_views};
 
 const MAX_SOURCES: usize = 20;
@@ -257,7 +257,7 @@ async fn sources_among(connection: &mut MySqlConnection, space_id: &str, ids: &[
 }
 
 impl Source {
-    async fn find(connection: &mut MySqlConnection, space_id: &str, id: &str) -> Result<Self> {
+    pub(in crate::memo) async fn find(connection: &mut MySqlConnection, space_id: &str, id: &str) -> Result<Self> {
         let rows = select_sources!("source.id = ?", space_id, id);
         read_sources!(connection, rows).pop().ok_or(AppError::MemoSourceNotFound)
     }

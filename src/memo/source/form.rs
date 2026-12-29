@@ -434,6 +434,9 @@ impl Memo {
         }
         if respondent.is_none() {
             // The owner has not written it, and nobody knows who has.
+            for touch in &mut space.touches {
+                touch.actor = None;
+            }
             sqlx::query!("UPDATE memo_page SET created_by = NULL, updated_by = NULL WHERE id = ?", id)
                 .execute(&mut *transaction)
                 .await?;

@@ -113,7 +113,7 @@ pub enum Part<'a> {
 
 /// When something happens for the first time, and how it goes on.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Timing {
+pub(super) struct Timing {
     starts_at: Timestamp,
     zone: Tz,
     /// Whether it goes by the clock of the user, wherever they are. Reminders of whole days do.
@@ -301,8 +301,18 @@ impl Timing {
         })
     }
 
+    /// Something that a user has given a rule for.
+    pub(super) fn repeated(starts_at: Timestamp, zone: Tz, repeat: Recurrence) -> Self {
+        Self {
+            starts_at,
+            zone,
+            is_local: false,
+            repeat: Some(repeat),
+        }
+    }
+
     /// When it happens next after a moment. It repeats at the same time of the day, whatever the clocks are set to.
-    fn next(&self, after: Timestamp) -> Option<Timestamp> {
+    pub(super) fn next(&self, after: Timestamp) -> Option<Timestamp> {
         let Some(repeat) = &self.repeat else {
             return Some(self.starts_at).filter(|starts_at| *starts_at > after);
         };
@@ -650,7 +660,9 @@ impl Memo {
             }
         }
         let next = sqlx::query_scalar!(r#"SELECT MIN(next_at) AS "next_at: Timestamp" FROM memo_schedule WHERE next_at IS NOT NULL"#);
-        Ok(next.fetch_one(&self.database).await?)
+        let next = next.fetch_one(&self.database).await?;
+        let of_automations = self.run_due().await?;
+        Ok(next.into_iter().chain(of_automations).min())
     }
 
     async fn ring(&self, due: Due) -> Result<()> {

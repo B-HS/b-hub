@@ -64,6 +64,8 @@ pub enum PropertyType {
     Place,
     /// Who has said that the row is right, and until when.
     Verification,
+    /// Does something with the row when somebody presses it. See [`crate::memo::automation`].
+    Button,
 }
 
 impl PropertyType {
@@ -83,6 +85,7 @@ impl PropertyType {
                 | Self::CreatedBy
                 | Self::EditedTime
                 | Self::EditedBy
+                | Self::Button
         )
     }
 
@@ -133,6 +136,9 @@ pub struct PropertyConfig {
     #[garde(dive)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula: Option<FormulaText>,
+    /// What a button does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_id: Option<Uuid>,
 }
 
 impl PropertyChanges {
@@ -878,7 +884,7 @@ pub(super) async fn properties_of(connection: &mut MySqlConnection, source_ids: 
 
 impl Source {
     /// One that is not deleted.
-    pub(super) fn property(&self, id: Uuid) -> Result<&Property> {
+    pub(in crate::memo) fn property(&self, id: Uuid) -> Result<&Property> {
         let id = id.to_string();
         let found = self.living().find(|property| property.id == id);
         found.ok_or(AppError::MemoPropertyNotFound)
@@ -889,7 +895,7 @@ impl Source {
     }
 
     /// What conditions have to know of a property.
-    pub(super) fn held(&self, id: Uuid) -> Option<Held> {
+    pub(in crate::memo) fn held(&self, id: Uuid) -> Option<Held> {
         let property = self.property(id).ok()?;
         Some(Held {
             kind: property.kind,

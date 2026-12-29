@@ -1,4 +1,5 @@
 mod asks;
+mod automations;
 mod comments;
 mod databases;
 mod documents;
@@ -41,21 +42,6 @@ use crate::{
 };
 
 pub fn router(state: &AppState) -> Router<AppState> {
-    let writing = Router::new()
-        .route("/presence", post(live::show_presence))
-        .route("/pages/{id}/document/updates", post(documents::add_update))
-        .route("/pages/{id}/blocks", post(documents::insert_blocks))
-        .route("/pages/{id}/blocks/move", post(documents::move_blocks))
-        .route(
-            "/pages/{id}/blocks/{blockId}",
-            patch(documents::change_block).delete(documents::delete_block),
-        )
-        .route("/pages/{id}/blocks/{blockId}/convert", post(documents::convert_block))
-        .route(
-            "/pages/{id}/markdown",
-            put(documents::replace_markdown).patch(documents::change_markdown),
-        )
-        .route_layer(from_fn_with_state(state.clone(), limit_writing));
     let changing = Router::new()
         .route("/mutations", post(sync::mutate))
         .route("/pages/{id}/duplicate", post(pages::duplicate))
@@ -134,11 +120,12 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .merge(views::router(state))
         .merge(publications::router(state))
         .merge(forms::router(state))
+        .merge(automations::router(state))
         .merge(sharing::router(state))
         .merge(transfer::router(state))
         .merge(vault::router(state))
         .merge(asking)
-        .merge(writing)
+        .merge(documents::router(state))
         .merge(changing)
         .layer(from_fn(with_program))
 }

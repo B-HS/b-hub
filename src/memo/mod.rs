@@ -1,6 +1,7 @@
 mod access;
 mod activity;
 mod ask;
+mod automation;
 mod backlink;
 mod chunk;
 mod comment;
@@ -52,6 +53,8 @@ use crate::{
 
 pub use activity::as_program;
 pub use ask::{Ask, AskChanges, AskEvent, AskList, AskMessage, AskQuery, NewAnswer, NewAsk, NewQuestion, Prompt, PromptRequest};
+use automation::Watch;
+pub use automation::{Automation, AutomationChanges, NewAutomation, Press, Ran};
 pub use backlink::Backlink;
 pub use comment::{CommentText, NewComment, NewThread, Thread, ThreadChange, ThreadList, ThreadQuery};
 use courier::Courier;
@@ -116,6 +119,7 @@ pub struct Parts {
     projector: Projector,
     live: Live,
     courier: Courier,
+    watch: Watch,
     desk: Desk,
     background: Background,
     drive: Drive,
@@ -134,6 +138,7 @@ impl Memo {
             projector: Projector::new(background.clone()),
             live: Live::new(courier.clone()),
             courier,
+            watch: Watch::new(background.clone()),
             desk: Desk::default(),
             background,
             drive,

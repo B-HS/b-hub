@@ -189,7 +189,7 @@ impl Calendar {
         }
     }
 
-    fn today(self) -> NaiveDate {
+    pub fn today(self) -> NaiveDate {
         self.now.with_timezone(&self.zone).date_naive()
     }
 

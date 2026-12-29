@@ -63,13 +63,15 @@ const ATTEMPTS = [...KNOWN_ENDPOINTS, ...HUB_ENDPOINTS].flatMap(({ method, path,
 /** Sends the request and reports what came of it, apart from the answer itself. */
 const send = async (hub: Hub, attempt: Attempt, actor: 'admin' | 'user'): Promise<Outcome> => {
     const { method, path, json, visitors } = attempt
+    const { headers, ...identity } = identify(attempt, actor)
     if (visitors) await restoreSessions(hub.sql)
     await visitors?.restoreSessions?.(hub.sql)
     const before: TableRows = await hub.readTables()
     hub.takeUpstreamRequests()
     const { status, text } = await hub.request(path, {
         method,
-        ...identify(attempt, actor),
+        ...identity,
+        headers: { ...headers, ...attempt.headers },
         ...(visitors ? { origin: visitors.origin } : {}),
         ...(method === 'GET' ? {} : { json: json ?? {} }),
     })

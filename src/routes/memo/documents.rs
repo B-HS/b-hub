@@ -1,9 +1,17 @@
-use axum::{extract::State, http::StatusCode};
+use axum::{
+    Router,
+    extract::State,
+    http::StatusCode,
+    middleware::from_fn_with_state,
+    routing::{patch, post, put},
+};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::{limit_writing, live::show_presence};
 use crate::{
+    AppState,
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
     memo::{
@@ -27,6 +35,19 @@ pub struct DocumentQuery {
 #[derive(Serialize)]
 pub struct Markdown {
     markdown: String,
+}
+
+/// What people and programs write in a text.
+pub fn router(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .route("/presence", post(show_presence))
+        .route("/pages/{id}/document/updates", post(add_update))
+        .route("/pages/{id}/blocks", post(insert_blocks))
+        .route("/pages/{id}/blocks/move", post(move_blocks))
+        .route("/pages/{id}/blocks/{blockId}", patch(change_block).delete(delete_block))
+        .route("/pages/{id}/blocks/{blockId}/convert", post(convert_block))
+        .route("/pages/{id}/markdown", put(replace_markdown).patch(change_markdown))
+        .route_layer(from_fn_with_state(state.clone(), limit_writing))
 }
 
 pub async fn show(
