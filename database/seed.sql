@@ -412,3 +412,6 @@ INSERT INTO `memo_page_tag` (`page_id`, `tag_id`) VALUES
 
 INSERT INTO `memo_search` (`page_id`, `title`, `body`, `file_text`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000003', '관리자 메모', 'memo 관리자의 글', '');
+
+INSERT INTO `memo_publication` (`page_id`, `slug`, `audience`, `options`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000003', 'admin-page', 'signed_in', '{}');
