@@ -291,6 +291,18 @@ pub enum AppError {
     #[error("새 버전의 앱이 필요합니다")]
     #[strum(props(status = 409))]
     MemoClientOutdated,
+    #[error("블록을 찾을 수 없거나 고칠 수 없는 블록입니다")]
+    #[strum(props(status = 404))]
+    MemoBlockNotFound,
+    #[error("바꿀 글을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoTextNotFound,
+    #[error("바꿀 글이 여러 곳에 있습니다")]
+    #[strum(props(status = 409))]
+    MemoTextAmbiguous,
+    #[error("그 사이에 바뀌었습니다")]
+    #[strum(props(status = 409))]
+    MemoConflict,
     #[error("이미 쓰고 있는 id입니다")]
     #[strum(props(status = 409))]
     MemoIdTaken,

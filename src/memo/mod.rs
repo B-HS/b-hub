@@ -14,10 +14,12 @@ use crate::background::Background;
 
 pub use backlink::Backlink;
 use document::Projector;
-pub use document::{Block, NewUpdate, Receipt, StoredDocument};
+pub use document::{
+    Block, BlockChanges, BlockMove, NewBlocks, NewText, NewUpdate, NewWrittenPage, Receipt, StoredDocument, TextChanges, Written,
+};
 pub use list::{Overview, PageDetail, PageList, PageQuery};
 pub use mutation::{Mutation, Operation, Outcomes};
-pub use page::{NewPage, Page, PageChanges};
+pub use page::{Page, PageChanges};
 pub use sync::Changes;
 pub use tree::Destination;
 

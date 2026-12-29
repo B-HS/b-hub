@@ -6,10 +6,11 @@ use super::{
     PAGE_ADDRESS,
     block::{Titles, period, target_of, title_of},
     node::{Mark, Node, TEXT},
+    parse::{TAGS, is_tag},
 };
 
 /// What a mention says when nobody may see the title of the page, or it is gone.
-const UNKNOWN_PAGE: &str = "페이지";
+pub const UNKNOWN_PAGE: &str = "페이지";
 const MIN_FENCE: usize = 3;
 
 pub fn write(nodes: &[Node], titles: &Titles) -> String {
@@ -20,8 +21,9 @@ pub fn write(nodes: &[Node], titles: &Titles) -> String {
     text
 }
 
-struct Writer<'a> {
-    titles: &'a Titles,
+/// Writes parts of documents. Pages that are named get their titles.
+pub struct Writer<'a> {
+    pub titles: &'a Titles,
 }
 
 impl Writer<'_> {
@@ -29,6 +31,17 @@ impl Writer<'_> {
     fn blocks(&self, nodes: &[Node]) -> String {
         let blocks = nodes.iter().map(|node| self.block(node));
         blocks.filter(|block| !block.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// What can be seen of something in a document, even if it is only a part of a block. Two that look the same are the same.
+    pub fn part(&self, node: &Node) -> String {
+        match &*node.kind {
+            "taskItem" => format!("[{}] {}", if node.is("checked") { "x" } else { " " }, self.blocks(&node.children)),
+            "listItem" => self.blocks(&node.children),
+            "tableRow" => self.row(node).join("|"),
+            _ if super::block::is_inline(node) => self.inline(std::slice::from_ref(node)),
+            _ => self.block(node),
+        }
     }
 
     fn block(&self, node: &Node) -> String {
@@ -61,18 +74,29 @@ impl Writer<'_> {
                 let content: Vec<_> = content.iter().map(|content| self.blocks(&content.children)).collect();
                 format!("<details>\n<summary>{summary}</summary>\n\n{}\n\n</details>", content.join("\n\n"))
             }
-            "tab" => {
-                let title = escape(node.string("title").unwrap_or_default());
-                [format!("**{title}**"), self.blocks(&node.children)].join("\n\n")
-            }
             "table" => self.table(node),
             "childPage" | "pageLink" => self.page_link(node),
             "syncedBlock" if node.children.is_empty() => self.page_link(node),
+            "columnList" | "column" | "tabList" | "tab" | "syncedBlock" => self.tagged(node),
             // Clients make these from the rest of the page.
             "tableOfContents" | "breadcrumb" | "unsupported" => String::new(),
             _ if node.children.iter().any(super::block::is_inline) => self.inline(&node.children),
             _ => self.blocks(&node.children),
         }
+    }
+
+    /// Writes a block that Markdown has no signs for between two tags, so that it can be read again. Others show what is in it.
+    fn tagged(&self, node: &Node) -> String {
+        let Some((tag, _)) = TAGS.iter().find(|(_, kind)| **kind == *node.kind) else {
+            return self.blocks(&node.children);
+        };
+        let attribute = match &*node.kind {
+            "tab" => node.string("title").map(|title| format!(" title=\"{}\"", quote(title))),
+            "column" => node.attributes.get("width").map(|width| format!(" width=\"{width}\"")),
+            _ => None,
+        };
+        let content = self.blocks(&node.children);
+        format!("<{tag}{}>\n\n{content}\n\n</{tag}>", attribute.unwrap_or_default())
     }
 
     fn list(&self, list: &Node) -> String {
@@ -159,7 +183,7 @@ impl Writer<'_> {
         self.inline(nodes).replace("\\\n", " ").replace('\n', " ")
     }
 
-    fn inline(&self, nodes: &[Node]) -> String {
+    pub fn inline(&self, nodes: &[Node]) -> String {
         let mut text = String::new();
         let mut open: Vec<&Mark> = Vec::new();
         for node in nodes {
@@ -195,7 +219,7 @@ impl Writer<'_> {
             "hardBreak" => "\\\n".to_owned(),
             "inlineMath" => format!("${}$", node.string("latex").unwrap_or_default()),
             "tag" => format!("#{}", node.string("name").unwrap_or_default()),
-            "dateMention" => period(node).replace('~', "\\~"),
+            "dateMention" => period(node),
             "pageMention" => self.page_link(node),
             _ => String::new(),
         }
@@ -247,6 +271,16 @@ fn address(address: &str) -> String {
     }
 }
 
+/// Text between the quotation marks of a tag.
+fn quote(text: &str) -> String {
+    let text = text
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    text.replace('\n', " ")
+}
+
 fn code(text: &str) -> String {
     let fence = "`".repeat(longest_run(text, '`') + 1);
     let space = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
@@ -262,9 +296,10 @@ fn escape(text: &str) -> String {
         let after = letters.peek().copied().unwrap_or(' ');
         let is_special = match letter {
             '\\' | '`' | '*' | '[' | ']' | '<' | '$' => true,
-            // It only means something at the edge of a word.
+            // These only mean something at the edge of a word.
             '_' => !(before.is_alphanumeric() && after.is_alphanumeric()),
-            '~' => before == '~' || after == '~',
+            '~' => !(before.is_alphanumeric() && after.is_alphanumeric() || before == ' ' && after == ' '),
+            '#' => before.is_whitespace() && is_tag(&letters.clone().take_while(|letter| is_tag_letter(*letter)).collect::<String>()),
             _ => false,
         };
         if is_special {
@@ -293,6 +328,11 @@ fn escape_beginning(text: String) -> String {
     };
     let (before, after) = text.split_at(place);
     format!("{before}\\{after}")
+}
+
+/// Tags of tags, such as `#work/meeting`, belong to the name.
+pub fn is_tag_letter(letter: char) -> bool {
+    letter.is_alphanumeric() || matches!(letter, '_' | '-' | '/')
 }
 
 fn longest_run(text: &str, letter: char) -> usize {

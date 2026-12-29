@@ -3,17 +3,24 @@
 
 mod block;
 mod content;
+mod copy;
+mod edit;
 mod markdown;
 mod node;
+mod parse;
+mod place;
 mod projection;
 mod scan;
 mod store;
 #[cfg(test)]
 mod tests;
+mod writing;
 
 pub use block::Block;
+pub use copy::NewWrittenPage;
 pub use projection::Projector;
 pub use store::{NewUpdate, Receipt, StoredDocument};
+pub use writing::{BlockChanges, BlockMove, NewBlocks, NewText, TextChanges, Written};
 
 /// Which blocks there are, and what they have. `contract/memo/schema.json` has them. An editor that does not know some of them would
 /// delete them, so it must not write to a document that a newer one has written to.

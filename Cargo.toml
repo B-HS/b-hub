@@ -51,6 +51,7 @@ moxcms = "0.8.2"
 # Tells how much of the disk is free.
 nix = { version = "0.31.4", default-features = false, features = ["fs"] }
 percent-encoding = "2.3.2"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 regex = "1.13.2"
 reqwest = { version = "0.13.5", features = ["form", "json", "query", "stream"] }
 roxmltree = "0.21.3"

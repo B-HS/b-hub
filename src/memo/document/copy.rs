@@ -1,0 +1,241 @@
+//! Creates pages that have a text from the beginning: written by a program, or copied from others.
+
+use std::collections::HashMap;
+
+use garde::Validate;
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use sqlx::MySqlConnection;
+use uuid::Uuid;
+
+use super::{
+    MAX_UPDATE_BYTES, PAGE_ADDRESS,
+    block::{Titles, mentioned_pages},
+    content::{Document, check_update},
+    node::Node,
+    parse::{TooDeep, find_mentions, parse},
+    store::EMPTY,
+    writing::PageUpdate,
+};
+use crate::{
+    domain::Domain,
+    error::{AppError, Result, retry_locked},
+    extract::Patch,
+    heavy::{self, Lane},
+    memo::{
+        MAX_DEPTH, Memo,
+        mutation::split,
+        page::{NewPage, Page, PageKind, select_pages},
+        space::Space,
+        tree::Editor,
+    },
+};
+
+/// How many pages are copied at once.
+const MAX_COPIED: usize = 200;
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct NewWrittenPage {
+    #[serde(flatten)]
+    #[garde(dive)]
+    page: NewPage,
+    #[garde(inner(length(bytes, max = MAX_UPDATE_BYTES)))]
+    markdown: Option<String>,
+}
+
+/// A page that is about to be created, with everything that is written on it.
+struct WrittenPage {
+    page: NewPage,
+    text: Option<PageUpdate>,
+}
+
+impl WrittenPage {
+    /// Creates the page. If it is there already with a text, the request was sent before.
+    async fn create(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str) -> Result<Page> {
+        let mut editor = Editor {
+            connection: &mut *connection,
+            space: &mut *space,
+            user_id,
+        };
+        let page = editor.create(self.page.clone()).await?;
+        let Some(text) = self.text.as_ref().filter(|_| page.document_revision.is_none()) else {
+            return Ok(page);
+        };
+        text.write(connection, space, user_id, Uuid::new_v4()).await?;
+        Page::find(connection, &space.id, &page.id).await
+    }
+}
+
+impl Memo {
+    pub async fn create(&self, user_id: &str, new: NewWrittenPage) -> Result<Page> {
+        let text = match new.markdown {
+            Some(_) if new.page.kind != PageKind::Page => return Err(AppError::MemoPageHasNoText),
+            Some(markdown) => {
+                let mut nodes = parse(&markdown).map_err(|TooDeep| AppError::MemoDocumentTooLarge)?;
+                let titles = self.titles(user_id, &mentioned_pages(&nodes)).await?;
+                find_mentions(&mut nodes, &titles);
+                compose(new.page.id, nodes).await?
+            }
+            None => None,
+        };
+        self.create_all(user_id, &[WrittenPage { page: new.page, text }]).await
+    }
+
+    /// Copies a page with everything below it. The copy goes to the end of the same place. Links among the copied pages lead to the
+    /// copies, and everything else stays as it is.
+    pub async fn duplicate(&self, user_id: &str, page_id: Uuid, copy_id: Uuid) -> Result<Page> {
+        let pages = self.pages_to_copy(user_id, page_id).await?;
+        let copies: HashMap<_, _> = pages
+            .iter()
+            .map(|page| (page.id.clone(), copy_of(&page.id, page_id, copy_id)))
+            .collect();
+        let mut written = Vec::with_capacity(pages.len());
+        for page in pages {
+            let is_first = page.id == page_id.to_string();
+            // The first copy stands next to the original, and the others are below it.
+            let parent_id = match page.parent_id {
+                Some(id) if is_first => Patch::Set(uuid(&id)?),
+                Some(id) => Patch::Set(copies[&id]),
+                None => Patch::Clear,
+            };
+            let id = copies[&page.id];
+            let text = if page.document_revision.is_some() {
+                let stored = self.stored(user_id, uuid(&page.id)?).await?;
+                let copies = copies.clone();
+                let nodes = stored.with(move |state, updates| {
+                    let mut nodes = Document::load(state, updates)?.nodes();
+                    redirect(&mut nodes, &copies);
+                    Ok(nodes)
+                });
+                compose(id, nodes.await?).await?
+            } else {
+                None
+            };
+            let page = NewPage {
+                id,
+                kind: page.kind,
+                parent_id,
+                position: (!is_first).then_some(page.position),
+                title: page.title,
+                icon: page.icon.map(|icon| icon.0),
+            };
+            written.push(WrittenPage { page, text });
+        }
+        self.create_all(user_id, &written).await
+    }
+
+    /// Lists a page and what is below it. Each of them comes after the one that it is in.
+    async fn pages_to_copy(&self, user_id: &str, page_id: Uuid) -> Result<Vec<Page>> {
+        let space = self.space(user_id).await?;
+        let mut connection = self.database.acquire().await?;
+        let first = Page::find(&mut connection, &space.id, &page_id.to_string()).await?;
+        first.refuse_if_system()?;
+        if first.is_in_trash() {
+            return Err(AppError::MemoPageInTrash);
+        }
+        let below = select_pages!(
+            "page.id IN (
+                WITH RECURSIVE below (id, depth) AS (
+                    SELECT id, 1 FROM memo_page WHERE parent_id = ? AND trashed_at IS NULL
+                    UNION ALL
+                    SELECT child.id, below.depth + 1 FROM memo_page AS child JOIN below ON child.parent_id = below.id
+                    WHERE child.trashed_at IS NULL AND below.depth < ?
+                )
+                SELECT id FROM below
+             ) LIMIT ?",
+            space.id,
+            first.id,
+            MAX_DEPTH as u64,
+            MAX_COPIED as u64
+        );
+        let mut below = below.fetch_all(&mut *connection).await?;
+        if below.len() >= MAX_COPIED {
+            return Err(AppError::MemoLimitReached);
+        }
+        let mut pages = vec![first];
+        let mut index = 0;
+        while index < pages.len() {
+            let parent_id = Some(pages[index].id.clone());
+            pages.extend(below.extract_if(.., |page| page.parent_id == parent_id));
+            index += 1;
+        }
+        Ok(pages)
+    }
+
+    /// Creates pages, or none of them, and returns the first one.
+    async fn create_all(&self, user_id: &str, pages: &[WrittenPage]) -> Result<Page> {
+        self.space(user_id).await?;
+        let page = retry_locked(|| self.try_create_all(user_id, pages)).await??;
+        for text in pages.iter().filter_map(|page| page.text.as_ref()) {
+            self.projector.schedule(self.clone(), text.page_id);
+        }
+        Ok(page)
+    }
+
+    async fn try_create_all(&self, user_id: &str, pages: &[WrittenPage]) -> sqlx::Result<Result<Page>> {
+        let mut transaction = self.database.begin().await?;
+        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut first = None;
+        for page in pages {
+            match split(page.create(&mut transaction, &mut space, user_id).await)? {
+                Ok(page) => first = first.or(Some(page)),
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+        }
+        space.save(&mut transaction).await?;
+        transaction.commit().await?;
+        Ok(first.ok_or(AppError::MemoPageNotFound))
+    }
+}
+
+/// Makes a new document. A text without anything in it needs none.
+async fn compose(page_id: Uuid, nodes: Vec<Node>) -> Result<Option<PageUpdate>> {
+    if nodes.is_empty() {
+        return Ok(None);
+    }
+    let work = move || {
+        let document = Document::load(&EMPTY, &[])?;
+        let ((), content) = document.change(&Titles::new(), |editor, body| editor.insert(body, 0, &nodes));
+        check_update(&EMPTY, &[], &content)?;
+        Ok(PageUpdate { page_id, content })
+    };
+    heavy::run(Domain::Memo, Lane::Shared, work).await?.map(Some)
+}
+
+fn uuid(id: &str) -> Result<Uuid> {
+    Uuid::parse_str(id).map_err(|error| AppError::InternalError(error.into()))
+}
+
+/// The name of a copy. It is always the same for the same request, so that sending it again copies nothing twice.
+fn copy_of(id: &str, first: Uuid, first_copy: Uuid) -> Uuid {
+    if id == first.to_string() {
+        return first_copy;
+    }
+    let digest = Sha256::digest(format!("{first_copy}/{id}"));
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
+
+/// Lets everything that leads to a copied page lead to the copy.
+fn redirect(nodes: &mut [Node], copies: &HashMap<String, Uuid>) {
+    for node in nodes {
+        for name in ["pageId", "sourcePageId"] {
+            if let Some(copy) = node.string(name).and_then(|id| copies.get(id)).copied() {
+                node.attributes.insert(name.to_owned(), json!(copy));
+            }
+        }
+        for mark in &mut node.marks {
+            let address = mark.string("href").and_then(|address| {
+                let place = address.strip_prefix(PAGE_ADDRESS)?;
+                let (id, rest) = place.split_at(place.find('#').unwrap_or(place.len()));
+                Some(format!("{PAGE_ADDRESS}{}{rest}", copies.get(id)?))
+            });
+            if let Some(address) = address {
+                mark.attributes.insert("href".to_owned(), json!(address));
+            }
+        }
+        redirect(&mut node.children, copies);
+    }
+}
