@@ -1,11 +1,11 @@
 //! What a user has chosen for all of their memos. The hub needs some of it itself, and keeps the rest for the clients.
 
-use std::str::FromStr;
+use std::{collections::BTreeSet, str::FromStr};
 
 use chrono_tz::Tz;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sqlx::types::Json;
 
 use super::{
@@ -47,6 +47,9 @@ pub struct Settings {
     pub mutes_mentions: bool,
     /// Whatever else clients want to have on all devices, by names of their own.
     client: Map<String, Value>,
+    /// The names of those that the user has chosen, also if that is what they would be anyway. Clients have values of their own for the
+    /// others.
+    chosen: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,23 +143,37 @@ fn is_short(client: &Map<String, Value>, (): &()) -> garde::Result {
 }
 
 impl Settings {
+    /// Counts what is not as it would be anyway among the chosen, because nobody has noted that in the beginning.
+    fn note_chosen(&mut self) {
+        let (own, others) = (json!(self), json!(Self::default()));
+        let names = own.as_object().into_iter().flatten();
+        let is_setting = |name: &str| !matches!(name, "client" | "chosen");
+        let names = names.filter(|(name, value)| is_setting(name) && others.get(name) != Some(value));
+        self.chosen.extend(names.map(|(name, _)| name.clone()));
+    }
+
     fn change(&mut self, changes: SettingsChanges) {
-        fn set<T>(setting: &mut T, wanted: Option<T>) {
-            if let Some(wanted) = wanted {
-                *setting = wanted;
-            }
+        let chosen = &mut self.chosen;
+        let mut choose = |name: &str| chosen.insert(name.to_owned());
+        macro_rules! set {
+            ($setting:ident, $name:literal) => {
+                if let Some(wanted) = changes.$setting {
+                    self.$setting = wanted;
+                    choose($name);
+                }
+            };
         }
-        set(&mut self.time_zone, changes.time_zone);
-        set(&mut self.week_starts_on, changes.week_starts_on);
-        set(&mut self.default_sort, changes.default_sort);
-        set(&mut self.groups_by_date, changes.groups_by_date);
-        set(&mut self.first_line, changes.first_line);
-        set(&mut self.sorts_checked_items, changes.sorts_checked_items);
-        set(&mut self.detects_tags, changes.detects_tags);
-        set(&mut self.math_results, changes.math_results);
-        set(&mut self.continues_quick_note, changes.continues_quick_note);
-        set(&mut self.hides_titles, changes.hides_titles);
-        set(&mut self.mutes_mentions, changes.mutes_mentions);
+        set!(time_zone, "timeZone");
+        set!(week_starts_on, "weekStartsOn");
+        set!(default_sort, "defaultSort");
+        set!(groups_by_date, "groupsByDate");
+        set!(first_line, "firstLine");
+        set!(sorts_checked_items, "sortsCheckedItems");
+        set!(detects_tags, "detectsTags");
+        set!(math_results, "mathResults");
+        set!(continues_quick_note, "continuesQuickNote");
+        set!(hides_titles, "hidesTitles");
+        set!(mutes_mentions, "mutesMentions");
         for (name, value) in changes.client {
             if value.is_null() {
                 self.client.shift_remove(&name);
@@ -174,7 +191,9 @@ impl Memo {
             r#"SELECT settings AS "settings: Json<Settings>" FROM memo_space WHERE id = ?"#,
             space.id
         );
-        Ok(settings.fetch_one(&self.database).await?.0)
+        let Json(mut settings) = settings.fetch_one(&self.database).await?;
+        settings.note_chosen();
+        Ok(settings)
     }
 
     pub async fn change_settings(&self, user_id: &str, changes: SettingsChanges) -> Result<Settings> {
@@ -187,6 +206,7 @@ impl Memo {
         .fetch_one(&mut *transaction)
         .await?;
         let mut settings = row.settings.0;
+        settings.note_chosen();
         let zone = settings.time_zone;
         settings.change(changes);
         // What came in is short, but there may be more of it every time.
@@ -231,6 +251,20 @@ mod tests {
         assert_eq!(settings["weekStartsOn"], "monday");
         assert_eq!(settings["defaultSort"], "editedAt");
         assert_eq!(settings["client"], json!({ "sidebar": { "width": 280 } }));
+        assert_eq!(settings["chosen"], json!(["timeZone", "weekStartsOn"]));
         assert!(serde_json::from_value::<SettingsChanges>(json!({ "timeZone": "Mars/Base" })).is_err());
+    }
+
+    #[test]
+    fn tells_what_was_chosen_from_what_nobody_has_touched() {
+        let mut settings: Settings = serde_json::from_value(json!({ "groupsByDate": false, "detectsTags": true })).unwrap();
+        settings.note_chosen();
+        assert_eq!(json!(settings)["chosen"], json!(["detectsTags"]));
+        settings.change(serde_json::from_value(json!({ "groupsByDate": false })).unwrap());
+        assert_eq!(
+            json!(settings)["chosen"],
+            json!(["detectsTags", "groupsByDate"]),
+            "off is a choice as well"
+        );
     }
 }

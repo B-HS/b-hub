@@ -22,7 +22,7 @@ mod tests;
 mod transfer;
 mod writing;
 
-pub use block::{Block, Titles};
+pub use block::{Block, TextDigest, Titles};
 pub use chunk::Chunk;
 pub use content::Document;
 pub use convert::{BlockConversion, ConvertedBlock};

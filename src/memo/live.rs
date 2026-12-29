@@ -69,7 +69,13 @@ pub enum LiveEvent {
     /// Something has changed in the space of somebody who shares a page with the user.
     Shared { owner_id: String, seq: u64 },
     /// Something that was written on a page, as [`super::NewUpdate`] has it.
-    Document { page_id: Uuid, revision: u32, update: String },
+    Document {
+        page_id: Uuid,
+        revision: u32,
+        /// Clients that know an older one have to stop writing.
+        schema_version: u16,
+        update: String,
+    },
     Presence {
         user_id: String,
         #[serde(flatten)]
@@ -192,12 +198,17 @@ impl Live {
         self.send(user_id, &LiveEvent::Notified { notification_id });
     }
 
-    pub fn written(&self, page_id: Uuid, revision: u32, update: &[u8]) {
+    pub fn written(&self, page_id: Uuid, (revision, schema_version): (u32, u16), update: &[u8]) {
         let is_open = |listener: &Listener| listener.pages.contains(&page_id);
         // Mostly nobody else has the page open.
         if self.listeners().values().flatten().any(is_open) {
             let update = BASE64_STANDARD.encode(update);
-            self.send_all(&LiveEvent::Document { page_id, revision, update });
+            self.send_all(&LiveEvent::Document {
+                page_id,
+                revision,
+                schema_version,
+                update,
+            });
         }
     }
 

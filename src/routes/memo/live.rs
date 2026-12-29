@@ -130,6 +130,7 @@ mod tests {
             (&document[0], &document[1]["pageId"], &document[1]["revision"]),
             (&json!("document"), &json!(page), &json!(1))
         );
+        assert_eq!(document[1]["schemaVersion"], 2);
         assert_ne!(document[1]["update"], "");
         let changed = json!(["changed", { "seq": written["seq"] }]);
         assert_eq!(next(&mut on_page).await, changed);

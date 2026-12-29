@@ -109,6 +109,9 @@ pub struct AskMessage {
     model_id: Option<String>,
     input_tokens: Option<u32>,
     output_tokens: Option<u32>,
+    /// Whether the sources were found by what they mean, or by their words alone. Missing where nobody knows it anymore.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    used_vectors: Option<bool>,
     created_at: Timestamp,
 }
 
@@ -186,6 +189,9 @@ pub struct NewAnswer {
     #[garde(length(max = MAX_SOURCES as usize), dive)]
     #[serde(default)]
     sources: Vec<Source>,
+    /// This as well.
+    #[garde(skip)]
+    used_vectors: Option<bool>,
 }
 
 /// How far an answer is.
@@ -205,6 +211,7 @@ struct Exchange<'a> {
     model_id: Option<&'a str>,
     input_tokens: Option<u32>,
     output_tokens: Option<u32>,
+    used_vectors: Option<bool>,
 }
 
 macro_rules! select_asks {
@@ -335,7 +342,7 @@ impl Memo {
         let ask = self.ask(user_id, id).await?;
         let rows = sqlx::query!(
             r#"SELECT id, role, content, sources AS "sources: Json<Vec<Source>>", provider, model_id, input_tokens, output_tokens,
-                      created_at AS "created_at: Timestamp"
+                      used_vectors AS "used_vectors: bool", created_at AS "created_at: Timestamp"
                FROM memo_ask_message WHERE ask_id = ? ORDER BY position"#,
             ask.id
         );
@@ -351,6 +358,7 @@ impl Memo {
                 model_id: row.model_id,
                 input_tokens: row.input_tokens,
                 output_tokens: row.output_tokens,
+                used_vectors: row.used_vectors,
                 created_at: row.created_at,
             })
             .collect();
@@ -477,6 +485,7 @@ impl Memo {
                 model_id: None,
                 input_tokens: None,
                 output_tokens: None,
+                used_vectors: Some(found.used_vectors),
             };
             let model_id;
             if let Some(events) = events {
@@ -511,6 +520,7 @@ impl Memo {
             model_id: Some(&answer.model_id),
             input_tokens: None,
             output_tokens: None,
+            used_vectors: answer.used_vectors,
         };
         self.store_exchange(user_id, id, exchange).await
     }
@@ -550,12 +560,13 @@ impl Memo {
             model_id: exchange.model_id.map(str::to_owned),
             input_tokens: exchange.input_tokens,
             output_tokens: exchange.output_tokens,
+            used_vectors: exchange.used_vectors,
             created_at: now,
         };
         sqlx::query!(
             "INSERT INTO memo_ask_message
-                 (id, ask_id, position, role, content, sources, provider, model_id, input_tokens, output_tokens, created_at)
-             VALUES (?, ?, ?, 'user', ?, NULL, NULL, NULL, NULL, NULL, ?), (?, ?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?)",
+                 (id, ask_id, position, role, content, sources, provider, model_id, input_tokens, output_tokens, used_vectors, created_at)
+             VALUES (?, ?, ?, 'user', ?, NULL, NULL, NULL, NULL, NULL, NULL, ?), (?, ?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?)",
             Uuid::new_v4().to_string(),
             ask_id,
             position,
@@ -570,6 +581,7 @@ impl Memo {
             answer.model_id,
             answer.input_tokens,
             answer.output_tokens,
+            answer.used_vectors,
             now
         )
         .execute(&mut *transaction)

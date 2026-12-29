@@ -327,6 +327,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn counts_what_is_done_for_lists() {
+        let server = start("memo_digest").await;
+        let markdown = "장보기\n\n- [x] 우유\n- [ ] 빵\n- [ ] 달걀";
+        let page = create(&server, json!({ "title": "할 일", "markdown": markdown })).await;
+        let shown = wait_for_snippet(&server, &page, "장보기 우유 빵 달걀").await;
+        let digest = json!({ "taskCount": 3, "doneCount": 1, "fileCount": 0, "imageId": null });
+        assert_eq!(shown["digest"], digest);
+        assert_eq!(read(&server, "/pages").await["items"][0]["digest"], digest);
+        let plain = create(&server, json!({ "title": "글", "markdown": "그냥 글" })).await;
+        assert_eq!(wait_for_snippet(&server, &plain, "그냥 글").await["digest"], Value::Null);
+        server.stop().await;
+    }
+
+    #[tokio::test]
     async fn finds_the_pages_that_lead_to_another() {
         let server = start("memo_backlinks").await;
         let target = create(&server, json!({ "title": "여행" })).await;

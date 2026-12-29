@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -69,6 +69,17 @@ pub struct Outline {
     pub mentions: BTreeSet<(String, String)>,
 }
 
+/// Some numbers about a text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TextDigest {
+    task_count: usize,
+    done_count: usize,
+    file_count: usize,
+    /// The first picture.
+    image_id: Option<Uuid>,
+}
+
 struct Reader<'a> {
     titles: &'a Titles,
     known: HashSet<String>,
@@ -95,6 +106,20 @@ impl Outline {
         });
         let lines = lines.chain(self.addresses.iter().map(String::as_str));
         lines.collect::<Vec<_>>().join("\n")
+    }
+
+    /// What lists say about the text besides its beginning.
+    pub fn digest(&self) -> Option<TextDigest> {
+        let tasks: Vec<_> = self.blocks.iter().filter_map(|block| block.is_checked).collect();
+        let file_id = |block: &Block| Uuid::parse_str(block.props.get("fileId")?.as_str()?).ok();
+        let mut pictures = self.blocks.iter().filter(|block| matches!(&*block.kind, "image" | "drawing"));
+        let digest = TextDigest {
+            task_count: tasks.len(),
+            done_count: tasks.iter().filter(|is_checked| **is_checked).count(),
+            file_count: self.blocks.iter().filter(|block| file_id(block).is_some()).count(),
+            image_id: pictures.find_map(file_id),
+        };
+        (digest != TextDigest::default()).then_some(digest)
     }
 
     /// The beginning of the text, for lists of pages.

@@ -112,7 +112,7 @@ pub struct WebhookWithSecret {
     secret: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(rename_all = "lowercase")]
 pub enum DeliveryStatus {
@@ -148,6 +148,9 @@ pub struct DeliveryQuery {
     cursor: Option<Timestamp>,
     #[garde(inner(range(min = 1, max = MAX_LIMIT)))]
     limit: Option<u32>,
+    /// Lists only what is as far as this.
+    #[garde(skip)]
+    status: Option<DeliveryStatus>,
 }
 
 #[derive(Debug, Serialize)]
@@ -482,8 +485,10 @@ impl Memo {
         let webhook = self.webhook(user_id, id).await?;
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
         let deliveries = select_deliveries!(
-            "(? IS NULL OR created_at < ?) ORDER BY created_at DESC, id DESC LIMIT ?",
+            "(? IS NULL OR status = ?) AND (? IS NULL OR created_at < ?) ORDER BY created_at DESC, id DESC LIMIT ?",
             webhook.id,
+            query.status,
+            query.status,
             query.cursor,
             query.cursor,
             limit + 1

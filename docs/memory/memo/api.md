@@ -144,6 +144,7 @@
 - `cover` 는 `color`(색의 이름), `file`(첨부), `url`(https 의 그림)이다. `offset` 은 높은 그림의 어디를 보일지다. 0이 맨 위, 1이 맨 아래다.
 - `style` 은 `font`(`default`, `serif`, `mono`), `isSmall`, `isWide`, `paper`(`none`, `lines`, `wideLines`, `grid`, `wideGrid`), `color`, `sort`, `groupsByDate`, `isGallery` 다. 통째로 바꾼다. 없는 것은 설정을 따른다.
 - `GET /settings` 는 `timeZone`(기본값 `Asia/Seoul`), `weekStartsOn`, `defaultSort`(`editedAt`, `createdAt`, `title`), `groupsByDate`, `firstLine`(`title`, `heading`, `subheading`, `body`), `sortsCheckedItems`, `detectsTags`, `mathResults`(`insert`, `suggest`, `off`), `continuesQuickNote`, `hidesTitles`(푸시에서 제목 빼기), `client` 를 준다. `client` 는 화면이 이름을 정해 쓰는 자리이고 16KB 까지다. `PATCH` 는 보낸 것만 바꾸고, `client` 안에서 `null` 인 이름은 지운다.
+- `chosen` 은 사람이 고른 설정의 이름이다. `["groupsByDate"]` 처럼 온다. 여기에 없으면 아직 고르지 않은 것이라 화면이 기본값을 정해도 된다. 꺼 둔 것도 고른 것이면 들어 있다.
 - 태그나 설정이 바뀌면 `changes` 의 답에 `tags` 나 `settings` 가 통째로 있다.
 
 ### 편집 이력
@@ -538,7 +539,7 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 | `GET /webhooks`, `POST`, `PATCH`, `DELETE /webhooks/{id}` | 웹훅. `url`, `events`, `pageId`. 만들 때 `secret` 을 한 번만 준다 | 없음 | H18 |
 | `POST /webhooks/{id}/secret` | 비밀 바꾸기. 옛것은 24시간 더 쓴다 | 없음 | H18 |
 | `POST /webhooks/{id}/test` | `ping` 보내기. 답의 상태까지 준다 | 없음 | H18 |
-| `GET /webhooks/{id}/deliveries`, `POST /webhook-deliveries/{id}/redeliver` | 보낸 기록, 다시 보내기 | 없음 | H18 |
+| `GET /webhooks/{id}/deliveries`, `POST /webhook-deliveries/{id}/redeliver` | 보낸 기록, 다시 보내기. 기록은 `status`(`waiting`, `sending`, `delivered`, `failed`), `cursor`, `limit` 으로 거른다 | 없음 | H18 |
 | `POST /sources/{id}/automations`, `PATCH`, `DELETE /automations/{id}` | 자동화 | 없음 | H19 |
 | `POST /pages/{id}/buttons/{blockId}/run` | 버튼 누르기. 누른 사람의 권한으로 한다 | write | H19 |
 | `GET /public/forms/{viewId}`, `POST` | 양식 보기와 내기. 공개한 양식은 로그인 없이 | 없음 | H20 |
@@ -579,7 +580,8 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 - `sources` 사건은 `{ "usedVectors", "sources" }` 다. 출처 하나는 `number`, `pageId`, `pageTitle`, `blockId`, `quote`(앞 300자)다. `delta` 는 `{ "text" }`, `done` 은 저장된 답이다. 도중에 실패하면 `error` 가 오고 아무것도 저장하지 않는다.
 - `delta` 를 이어 붙인 글에는 없는 번호가 있을 수 있다. `done` 의 `content` 로 바꿔 보인다. `done` 의 `sources` 에는 답이 실제로 단 번호만 있다.
 - 찾은 것이 없으면 AI 를 부르지 않고 "메모에서 찾지 못했습니다." 로 답한다. `prompt` 의 `messages` 는 이때 비어 있다.
-- `prompt` 의 답은 `system`, `messages`(`role`, `content`), `usedVectors`, `sources` 다. 기기는 받은 `sources` 를 `answers` 에 그대로 돌려준다.
+- `prompt` 의 답은 `system`, `messages`(`role`, `content`), `usedVectors`, `sources` 다. 기기는 받은 `sources` 와 `usedVectors` 를 `answers` 에 그대로 돌려준다.
+- 저장된 답에도 `usedVectors` 가 있다. 2026-12-30 앞의 답에는 없다.
 - 앞의 질문과 답 10개까지를 함께 보내므로 "그럼 언제?" 처럼 이어 물을 수 있다. 한 대화에 질문과 답이 400개까지다.
 - 출처의 페이지를 지우거나 휴지통에 넣으면 `pageTitle` 과 `quote` 가 `null` 이다.
 - 질문과 `prompt` 는 합해서 1분에 20회까지다.
@@ -638,7 +640,7 @@ GET /api/memo/changes?cursor=eyJzcGFjZXMi...
 {
   "success": true,
   "data": {
-    "pages": [{ "id": "6a1f...", "revision": 4, "seq": 1839, "title": "여행 준비", "documentRevision": 12, "snippet": "여권 확인" }],
+    "pages": [{ "id": "6a1f...", "revision": 4, "seq": 1839, "title": "여행 준비", "documentRevision": 12, "snippet": "여권 확인", "digest": { "taskCount": 5, "doneCount": 2, "fileCount": 1, "imageId": "c0a8..." } }],
     "values": { "6a1f...": { "77aa...": { "status": "c1..." } } },
     "sources": [],
     "views": [],
@@ -648,6 +650,8 @@ GET /api/memo/changes?cursor=eyJzcGFjZXMi...
   }
 }
 ```
+
+`digest` 는 할 일과 끝낸 할 일, 첨부의 수와 첫 그림이다. 하나도 없거나 잠긴 페이지는 `null` 이다. `snippet` 과 함께 바뀌고 페이지를 주는 모든 답에 있다.
 
 `values` 는 `pages` 에 있는 행의 값이고 값이 하나도 없는 행은 없다. `sources` 는 구조가 바뀐 소스를 통째로 준다. `views` 는 바뀐 보기와 나의 `preference` 다. `deleted` 의 `entity` 는 `page`, `source`, `view` 다. 데이터베이스를 완전히 지우면 페이지만 알리므로, 화면은 그 안의 소스와 보기도 함께 지운다. 소스를 완전히 지울 때 그 소스의 보기도 같다. 커서는 어디까지 받았는지를 담은 글자다. 화면은 뜻을 읽지 않는다. 내 공간의 번호와, 메모를 함께 보는 사람마다의 번호가 들어 있다. 고쳐서 보내도 볼 수 있는 것만 나오므로 서명하지 않는다. 본문은 페이지의 `documentRevision` 이 올라간 것으로 알린다. 목록에 보일 글의 앞부분 `snippet` 은 2초쯤 뒤에 한 번 더 온다. 화면이 열어 두었거나 오프라인에 두기로 한 것만 `document` 로 받는다.
 
@@ -680,7 +684,7 @@ SSE 의 이벤트:
 | 이벤트 | 내용 |
 | --- | --- |
 | `changed` | `seq`. 공간의 새 번호다. 가진 것보다 크면 화면이 `/changes` 를 부른다. 연결하면 지금의 번호가 먼저 온다 |
-| `document` | `pageId`, `revision`, `update`(base64). 열어 둔 페이지에 쓴 조각이다 |
+| `document` | `pageId`, `revision`, `schemaVersion`, `update`(base64). 열어 둔 페이지에 쓴 조각이다. `schemaVersion` 이 화면이 아는 것보다 높으면 고치기를 멈추고 새로 연다 |
 | `thread` | `pageId`, `threadId`. 열어 둔 페이지의 댓글이 바뀌었다 |
 | `shared` | `ownerId`, `seq`. 나와 함께 보는 메모가 있는 사람의 공간이 바뀌었다. 화면이 `/changes` 를 부른다. 내가 볼 수 없는 것이 바뀌었으면 답이 비어 있다 |
 | `presence` | `userId`, `clientId`, `pageId`, `state`. 같은 페이지를 보는 곳과 커서. `userId` 는 hub 가 넣으므로 이름을 속일 수 없다. `state` 가 `null` 이면 떠났다 |
