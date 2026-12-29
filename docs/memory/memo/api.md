@@ -171,7 +171,7 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /databases/{id}` | 데이터베이스와 소스, 속성, 선택지를 한 번에. 답은 `{ "page", "sources" }`. 보기는 H8 | read | H7 |
+| `GET /databases/{id}` | 데이터베이스와 소스, 속성, 선택지, 보기를 한 번에. 답은 `{ "page", "sources", "views" }` | read | H7 |
 | `POST /databases/{id}/sources`, `PATCH`, `DELETE /sources/{id}` | 소스. 지우면 행도 휴지통으로 간다. 마지막 하나는 지울 수 없다 | write, delete | H7 |
 | `POST /sources/{id}/move`, `/restore` | 소스를 행과 함께 다른 데이터베이스로(`databaseId`), 지운 소스 되살리기 | write | H7 |
 | `POST /sources/{id}/properties`, `PATCH`, `DELETE /properties/{id}` | 속성. `PATCH` 는 값을 바꾸지 않는 것만 고친다 | write, delete | H7 |
@@ -182,8 +182,8 @@
 | `PATCH /pages/{id}/values` | 한 행의 값 여러 개. `{ "values": { "<속성 id>": 값 } }` | write | H7 |
 | `PATCH /sources/{id}/values` | 여러 행의 값. `{ "rows": [{ "pageId", "values" }] }`. 행 500개까지이고, 하나라도 거절되면 모두 그대로다 | write | H7 |
 | `GET /pages/{id}/values/{propertyId}` | 관계처럼 많은 값을 나눠 받기 | read | H9 |
-| `POST /sources/{id}/query` | 조건, 정렬, 묶기, 계산 | read | H8 |
-| `POST /views`, `PATCH`, `DELETE /views/{id}`, `POST /views/{id}/duplicate` | 보기. 마지막 하나는 지울 수 없다 | write, delete | H8 |
+| `POST /sources/{id}/query` | 조건, 정렬, 묶기, 계산. 아래의 "데이터베이스의 조회" | read | H8 |
+| `POST /views`, `PATCH`, `DELETE /views/{id}`, `POST /views/{id}/duplicate` | 보기. 데이터베이스의 마지막 하나는 지울 수 없다 | write, delete | H8 |
 | `PUT /views/{id}/preference`, `DELETE` | 나만의 조건과 정렬 | write | H8 |
 | `POST /formulas/check` | 수식의 오류, 결과의 종류, 한 행의 값 | 없음 | H9 |
 | `GET /sources/{id}/templates`, `PUT /sources/{id}/default-template` | 템플릿. 템플릿 자체는 `is_template` 인 페이지다 | read, write | H10 |
@@ -235,6 +235,37 @@
 | `files` | `{ "files": ["<첨부 id>"] }`. 먼저 `/files/prepare` 로 올린다 |
 
 `title`, `unique_id`, `created_time`, `created_by`, `edited_time`, `edited_by` 는 페이지에서 읽는다. 값으로 쓰면 400 이다. `relation`, `rollup`, `formula` 는 H9 에서 더한다.
+
+보기는 소스를 보이는 방법이다.
+
+```json
+{
+  "id": "1b7c...",
+  "pageId": "3f1c...",
+  "sourceId": "0b6e...",
+  "blockId": null,
+  "name": "이번 주",
+  "type": "board",
+  "config": {
+    "filter": { "match": "all", "conditions": [{ "propertyId": "aa01...", "operator": "within", "value": { "this": "week" } }] },
+    "sorts": [{ "propertyId": "aa01...", "direction": "asc" }],
+    "group": { "propertyId": "77aa...", "by": "status_group" },
+    "calculations": [{ "propertyId": "bb02...", "function": "sum" }],
+    "properties": [{ "propertyId": "bb02...", "isVisible": true, "width": 120 }],
+    "card": { "picture": "cover", "size": "medium", "isFitted": false, "hasColoredColumns": true }
+  },
+  "position": "a1",
+  "revision": 3,
+  "preference": { "sorts": [{ "field": "title", "direction": "asc" }] }
+}
+```
+
+- `type` 은 `table`, `board`, `list`, `gallery`, `calendar`, `timeline` 이다. `feed`, `chart`, `map`, `form`, `dashboard` 는 5단계에서 더한다. 묶기와 계산은 지금도 되므로 차트의 숫자는 조회로 얻을 수 있다.
+- 소스를 만들면 그 소스의 표 보기가 함께 생긴다. 소스를 지우거나 옮겨서 보일 것이 없어지면 남은 소스의 표 보기를 만든다.
+- `config` 는 통째로 바꾼다. 나머지 칸: `subgroup`, `colors`(조건에 맞는 행의 색, 20개까지), `pageSize`(10~100), `opensIn`(`side`, `center`, `full`), `frozenColumns`, `datePropertyId`, `endPropertyId`, `scale`(`hours`, `day`, `week`, `two_weeks`, `month`, `quarter`, `year`), `hasTable`.
+- 속성을 지우거나 종류를 바꾸면 그 속성의 조건을 보기에서 뺀다. 정렬, 묶기, 계산에 남은 것은 없는 것으로 본다.
+- `preference` 는 요청한 사람의 것이다. 조건과 정렬만 있고, 있으면 보기의 것 대신 쓴다. 읽기 전용인 데이터베이스에서도 고칠 수 있다.
+- 본문에 끼운 보기는 페이지의 `pageId` 와 블록의 `blockId` 를 가진다. 소스는 다른 데이터베이스의 것이어도 된다. 한 페이지에 100개까지다.
 
 ### 앱, 잠금, 알림
 
@@ -396,7 +427,7 @@ AI 의 연결은 있는 주소를 쓴다: `GET`, `POST /api/ai/providers`, `GET 
 
 하나가 거절돼도 나머지는 적용한다. 며칠 떨어져 있던 기기의 바꾸기 하나 때문에 모두를 잃지 않게 하기 위해서다. 앞의 것이 거절돼 뒤의 것이 뜻을 잃으면 뒤의 것도 저절로 거절된다. DB 오류처럼 다시 하면 되는 실패는 전체를 되돌리고 5xx 를 준다.
 
-바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.favorite`, `page.archive`, `page.unarchive`, `tag.update`, `file.attach`, `file.update`, `value.set`, `view.update`, `preference.set`, `settings.update`. 지금은 `page.` 으로 시작하는 것과 `value.set`(`pageId`, `values`)만 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 데이터베이스의 구조, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
+바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.favorite`, `page.archive`, `page.unarchive`, `tag.update`, `file.attach`, `file.update`, `value.set`, `view.update`, `preference.set`, `settings.update`. 지금은 `page.` 으로 시작하는 것과 `value.set`(`pageId`, `values`), `view.update`(`viewId`, `changes`), `preference.set`(`viewId`, `preference`)이 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 데이터베이스의 구조, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
 
 ## 4. 바뀐 것 받기와 실시간
 
@@ -411,6 +442,7 @@ GET /api/memo/changes?cursor=eyJzcGFjZXMi...
     "pages": [{ "id": "6a1f...", "revision": 4, "seq": 1839, "title": "여행 준비", "documentRevision": 12, "snippet": "여권 확인" }],
     "values": { "6a1f...": { "77aa...": { "status": "c1..." } } },
     "sources": [],
+    "views": [],
     "deleted": [{ "entity": "page", "id": "77bd..." }],
     "nextCursor": "eyJzcGFjZXMi...",
     "hasMore": false
@@ -418,7 +450,7 @@ GET /api/memo/changes?cursor=eyJzcGFjZXMi...
 }
 ```
 
-`values` 는 `pages` 에 있는 행의 값이고 값이 하나도 없는 행은 없다. `sources` 는 구조가 바뀐 소스를 통째로 준다. `deleted` 의 `entity` 는 `page`, `source` 다. 데이터베이스를 완전히 지우면 페이지만 알리므로, 화면은 그 안의 소스도 함께 지운다. 보기(`views`)는 H8 에서 더한다. 커서는 어디까지 받았는지를 담은 글자다. 화면은 뜻을 읽지 않는다. 지금은 내 공간의 번호만 담고, 공유(H15)부터 볼 수 있는 공간마다의 번호를 담아 서명한다. 본문은 페이지의 `documentRevision` 이 올라간 것으로 알린다. 목록에 보일 글의 앞부분 `snippet` 은 2초쯤 뒤에 한 번 더 온다. 화면이 열어 두었거나 오프라인에 두기로 한 것만 `document` 로 받는다.
+`values` 는 `pages` 에 있는 행의 값이고 값이 하나도 없는 행은 없다. `sources` 는 구조가 바뀐 소스를 통째로 준다. `views` 는 바뀐 보기와 나의 `preference` 다. `deleted` 의 `entity` 는 `page`, `source`, `view` 다. 데이터베이스를 완전히 지우면 페이지만 알리므로, 화면은 그 안의 소스와 보기도 함께 지운다. 소스를 완전히 지울 때 그 소스의 보기도 같다. 커서는 어디까지 받았는지를 담은 글자다. 화면은 뜻을 읽지 않는다. 지금은 내 공간의 번호만 담고, 공유(H15)부터 볼 수 있는 공간마다의 번호를 담아 서명한다. 본문은 페이지의 `documentRevision` 이 올라간 것으로 알린다. 목록에 보일 글의 앞부분 `snippet` 은 2초쯤 뒤에 한 번 더 온다. 화면이 열어 두었거나 오프라인에 두기로 한 것만 `document` 로 받는다.
 
 SSE 의 이벤트:
 
@@ -474,20 +506,22 @@ GET /api/memo/events?pages=6a1f...,77bd...&clientId=0d6b...
 
 macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 에서 더한다.
 
-데이터베이스의 칸은 `{ "propertyId": "..." }` 다.
+데이터베이스의 행에는 속성의 조건을 함께 쓸 수 있다. `{ "propertyId": "...", "operator": "any_of", "value": ["..."] }` 다. 속성의 조건은 데이터베이스의 보기와 조회에서만 된다.
 
 | 속성 | 연산자 |
 | --- | --- |
-| 글자, URL, 이메일, 전화 | `is`, `is_not`, `contains`, `not_contains`, `starts_with`, `ends_with`, `empty`, `not_empty` |
+| 제목, 글자, URL, 이메일, 전화 | `is`, `is_not`, `contains`, `not_contains`, `starts_with`, `ends_with`, `empty`, `not_empty` |
 | 숫자, 일련번호 | `=`, `!=`, `>`, `<`, `>=`, `<=`, `empty`, `not_empty` |
 | 체크박스 | `is` |
-| 선택, 상태 | `any_of`, `none_of`, `empty`, `not_empty`. 상태는 `group_is`, `group_is_not` 도 |
-| 다중 선택, 관계, 사람 | `contains`, `not_contains`, `empty`, `not_empty`. 사람에는 `me` 를 쓸 수 있다 |
-| 날짜, 만든 시각, 고친 시각 | `is`, `before`, `after`, `on_or_before`, `on_or_after`, `between`, `within`, `empty`, `not_empty` |
+| 선택, 다중 선택, 상태 | `any_of`, `all_of`, `none_of`, `empty`, `not_empty`. 값은 선택지의 id 다. 상태는 `group_any_of`, `group_none_of` 도(`todo`, `in_progress`, `complete`) |
+| 사람, 만든 사람, 고친 사람 | `any_of`, `all_of`, `none_of`, `empty`, `not_empty`. 값에 `me` 를 쓸 수 있다 |
+| 날짜, 만든 시각, 고친 시각 | `is`, `before`, `after`, `on_or_before`, `on_or_after`, `between`, `within`. 날짜는 `empty`, `not_empty` 도 |
 | 파일 | `empty`, `not_empty` |
-| 확인 | `verified`, `expired`, `none` |
-| 롤업 | `any`, `every`, `none` 안에 위의 조건 |
-| 수식 | 결과의 종류를 따른다 |
+| 관계, 롤업, 수식 | H9 에서 더한다 |
+
+- `is_not`, `none_of`, `not_contains`, `!=` 에는 빈 행도 맞는다.
+- 날짜의 `side` 로 어느 쪽을 볼지 고른다. `start`(기본), `end`, `any`(시작과 끝 사이 어느 때든). 달력은 `any` 와 `between` 으로 그 달에 걸친 것을 모두 받는다.
+- 시각이 없는 날짜는 어디서 보아도 그날이다. 시각이 있는 것은 `timeZone` 의 날짜로 본다.
 
 `within` 은 `{ "last": 7, "unit": "day" }`, `{ "next": 1, "unit": "month" }`, `{ "this": "week" }` 다. 단위는 `day`, `week`, `month`, `year` 이고 오늘을 넣어 센다. "오늘" 은 요청의 `timeZone` 과 설정의 한 주의 시작 요일로 정한다. 정렬은 `[{ "field": "...", "direction": "asc" }]` 이고 10개까지다.
 
@@ -498,16 +532,45 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
   "viewId": "1b7c...",
   "filter": null,
   "sorts": null,
-  "group": { "propertyId": "aa01...", "limitPerGroup": 25 },
+  "text": null,
+  "group": { "propertyId": "aa01...", "by": "month" },
+  "subgroup": null,
   "calculations": [{ "propertyId": "bb02...", "function": "sum" }],
   "properties": ["aa01...", "bb02..."],
   "timeZone": "Asia/Seoul",
-  "limit": 50,
+  "limit": 25,
   "cursor": null
 }
 ```
 
-`filter` 와 `sorts` 를 비우면 보기의 것과 나만의 것을 합쳐 쓴다. 답은 묶음마다의 수, 계산, 행이다. 행의 값은 물어본 속성만 주고, 관계와 사람은 25개까지 주고 나머지는 `hasMore` 로 알린다. 계산: `count`, `count_values`, `count_unique`, `count_empty`, `count_not_empty`, `percent_empty`, `percent_not_empty`, `sum`, `average`, `median`, `min`, `max`, `range`, `earliest`, `latest`, `date_range`, `checked`, `unchecked`, `percent_checked`, `count_per_group`, `percent_per_group`.
+```json
+{
+  "count": 31,
+  "calculations": [{ "propertyId": "bb02...", "function": "sum", "value": 412000 }],
+  "groups": [
+    {
+      "key": "2027-02-01",
+      "count": 28,
+      "calculations": [{ "propertyId": "bb02...", "function": "sum", "value": 380000 }],
+      "items": [{ "id": "6a1f...", "title": "장보기", "values": { "bb02...": { "number": 12000 } } }],
+      "nextCursor": "25"
+    }
+  ],
+  "items": [],
+  "nextCursor": null
+}
+```
+
+- 보내지 않은 칸은 보기의 것을 쓴다. 조건과 정렬은 나만의 것이 있으면 그것을 먼저 쓴다. `viewId` 도 없으면 모든 행을 정한 순서대로 준다.
+- 정렬은 `{ "propertyId", "direction" }` 이나 `{ "field": "title" }`(`editedAt`, `createdAt` 도)이다. 빈 행은 어느 방향이든 끝에 온다. 선택지는 선택지의 순서대로다.
+- 행의 값은 `properties` 에 적은 것만 준다. 적지 않으면 모두다.
+- `text` 는 제목과 글자, 선택지의 이름에서 찾는다.
+- 묶는 방법 `by`: `value`(기본. 날짜는 하루), `status_group`, `letter`(첫 글자), `week`, `month`, `year`. 숫자는 `size` 로 구간을 만든다. 파일로는 묶을 수 없다.
+- 묶음의 이름 `key` 는 선택지나 사람의 id, 구간의 첫날이나 첫 숫자, 글자, `true` 와 `false` 다. 빈 행의 묶음은 `null` 이고 끝에 온다. 행이 없는 묶음은 주지 않는다. 화면이 선택지를 보고 채운다.
+- 선택지가 여럿인 행은 여러 묶음에 나온다.
+- 묶으면 `limit` 은 묶음마다의 수이고 기본은 25다. 한 답에는 1,000개까지 담고 나머지는 `nextCursor` 로 안다. 한 묶음을 더 받을 때는 `groupKeys` 에 묶음의 이름(두 번째 묶음까지)과 `cursor` 를 보낸다.
+- `count` 는 묶거나 계산할 때만 있다. 그때만 모든 행을 보기 때문이다.
+- 계산: `count`, `count_values`, `count_unique`, `count_empty`, `count_not_empty`, `percent_empty`, `percent_not_empty`, `sum`, `average`, `median`, `min`, `max`, `range`, `earliest`, `latest`, `date_range`(일수), `checked`, `unchecked`, `percent_checked`, `count_per_group`, `percent_per_group`(상태가 뜻하는 것마다). 비율은 0부터 1까지고, 셀 것이 없으면 `null` 이다.
 
 ## 6. 오류
 
@@ -539,7 +602,9 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_OTHER_MODEL` | hub 의 모델이 아닌 모델로 일을 받거나 벡터를 올린다 |
 | 409 | `MEMO_INDEXED_ELSEWHERE` | 이 사용자는 기기가 색인하도록 정하지 않았다 |
 | 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더, 스마트 폴더, 데이터베이스를 배포하려 한다. 데이터베이스는 보기가 생기는 H8 부터 된다 |
-| 404 | `MEMO_SOURCE_NOT_FOUND`, `MEMO_PROPERTY_NOT_FOUND`, `MEMO_OPTION_NOT_FOUND` | 없는 소스, 속성, 선택지 |
+| 404 | `MEMO_SOURCE_NOT_FOUND`, `MEMO_PROPERTY_NOT_FOUND`, `MEMO_OPTION_NOT_FOUND`, `MEMO_VIEW_NOT_FOUND` | 없는 소스, 속성, 선택지, 보기 |
+| 400 | `MEMO_FILTER_INVALID` | 속성의 종류에 없는 연산자나 맞지 않는 값, 소스에 없는 속성의 조건 |
+| 409 | `MEMO_LAST_VIEW` | 데이터베이스의 마지막 보기를 지우려 한다 |
 | 400 | `MEMO_VALUE_INVALID`, `MEMO_PROPERTY_CONFIG` | 속성과 맞지 않는 값, 종류와 맞지 않는 설정 |
 | 409 | `MEMO_NO_DATABASE`, `MEMO_NO_ROW` | 데이터베이스가 아닌 페이지, 행이 아닌 페이지 |
 | 409 | `MEMO_ROWS_ARE_PAGES` | 폴더나 데이터베이스를 행으로 넣으려 한다 |

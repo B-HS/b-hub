@@ -11,6 +11,7 @@ mod search;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod views;
 mod webhooks;
 
 use std::sync::Arc;
@@ -123,6 +124,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/webhooks/{id}/secret", post(webhooks::renew_secret))
         .route("/webhooks/{id}/deliveries", get(webhooks::deliveries))
         .merge(databases::router(state))
+        .merge(views::router(state))
         .merge(public)
         .merge(asking)
         .merge(writing)

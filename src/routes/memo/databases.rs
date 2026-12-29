@@ -197,7 +197,7 @@ pub async fn change_values(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use axum::http::Method;
     use serde_json::{Value, json};
 
@@ -206,32 +206,32 @@ mod tests {
         testing::{Actor, TestServer},
     };
 
-    async fn change(server: &TestServer, method: Method, path: &str, body: Value) -> Value {
+    pub async fn change(server: &TestServer, method: Method, path: &str, body: Value) -> Value {
         let answer = send(server, method, Actor::User, path, &body).await;
         assert!(answer.status.is_success(), "{path}: {}", answer.body);
         answer.body["data"].clone()
     }
 
     /// Makes a database, and names its first source.
-    async fn create_database(server: &TestServer, title: &str) -> (String, String) {
+    pub async fn create_database(server: &TestServer, title: &str) -> (String, String) {
         let database = create(server, json!({ "kind": "database", "title": title })).await;
         let source = read(server, &format!("/databases/{database}")).await["sources"][0]["id"].clone();
         (database, source.as_str().unwrap().to_owned())
     }
 
     /// Adds a property, and names it.
-    async fn add(server: &TestServer, source: &str, property: Value) -> Value {
+    pub async fn add(server: &TestServer, source: &str, property: Value) -> Value {
         let name = property["name"].clone();
         let source = post(server, &format!("/sources/{source}/properties"), property).await;
         find(&source, &name)
     }
 
-    fn find(source: &Value, name: &Value) -> Value {
+    pub fn find(source: &Value, name: &Value) -> Value {
         let properties = source["properties"].as_array().unwrap();
         properties.iter().find(|property| property["name"] == *name).unwrap().clone()
     }
 
-    fn name(value: &Value) -> &str {
+    pub fn name(value: &Value) -> &str {
         value["id"].as_str().unwrap()
     }
 

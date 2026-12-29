@@ -345,6 +345,9 @@ pub enum AppError {
     #[error("첨부한 파일을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     MemoFileNotFound,
+    #[error("보기를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoViewNotFound,
     #[error("데이터베이스의 소스를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     MemoSourceNotFound,
@@ -366,6 +369,12 @@ pub enum AppError {
     #[error("하나 남은 소스는 지우거나 옮길 수 없습니다")]
     #[strum(props(status = 409))]
     MemoLastSource,
+    #[error("하나 남은 보기는 지울 수 없습니다")]
+    #[strum(props(status = 409))]
+    MemoLastView,
+    #[error("속성에 맞지 않는 조건입니다")]
+    #[strum(props(status = 400))]
+    MemoFilterInvalid,
     #[error("제목 속성은 지우거나 종류를 바꿀 수 없고, 제목은 페이지에서 고칩니다")]
     #[strum(props(status = 409))]
     MemoTitleProperty,

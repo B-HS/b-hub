@@ -2,8 +2,10 @@
 
 mod convert;
 mod property;
+mod query;
 mod row;
 mod value;
+mod view;
 
 use std::collections::BTreeMap;
 
@@ -28,9 +30,11 @@ use crate::{
 };
 
 pub use convert::{Conversion, NewType};
-pub use property::{NewOption, NewProperty, OptionChanges, PropertyChanges};
+pub use property::{NewOption, NewProperty, OptionChanges, PropertyChanges, PropertyType, StatusGroup};
+pub use query::{RowQuery, RowsFound};
 pub use row::{Row, RowChanges};
 pub use value::{ValueChanges, Values, files_of, values_of};
+pub use view::{NewView, View, ViewChange, ViewChanges, ViewPreference, changed_views};
 
 const MAX_SOURCES: usize = 20;
 /// How many rows a source has, without those in the trash.
@@ -141,6 +145,7 @@ pub struct Database {
     page: Page,
     /// Those in the trash are at the end.
     sources: Vec<Source>,
+    views: Vec<View>,
 }
 
 /// A change to how a database is made. Only its lock keeps users from these, and never from writing into the rows.
@@ -326,6 +331,7 @@ impl Editor<'_> {
         .await?;
         self.add_title(&id).await?;
         self.space.record_source(self.connection, &id, database_id).await?;
+        self.ensure_view(database_id, &id).await?;
         Ok(id)
     }
 
@@ -365,7 +371,11 @@ impl Editor<'_> {
             }
             self.space.record_source(self.connection, &id, copy_id).await?;
         }
-        Ok(())
+        if is_copied {
+            return Ok(());
+        }
+        let living: Vec<_> = sources.into_iter().filter(|source| source.trashed_at.is_none()).collect();
+        self.copy_views(database_id, copy_id, &living, name).await
     }
 
     async fn change_source(&mut self, source: &Source, changes: SourceChanges) -> Result<()> {
@@ -432,7 +442,9 @@ impl Editor<'_> {
             .execute(&mut *self.connection)
             .await?;
         let rows: Vec<_> = ids.into_iter().filter(|(_, depth)| *depth == 1).map(|(id, _)| id).collect();
-        Ok(self.record_all(&rows).await?)
+        self.record_all(&rows).await?;
+        self.ensure_view(&database.id, &source.id).await?;
+        self.keep_a_view(&source.database_id, &source.id).await
     }
 
     /// The rows of a source and everything below them, each with how deep it is. Rows are at 1.
@@ -485,7 +497,8 @@ impl Editor<'_> {
         sqlx::query!("UPDATE memo_source SET trashed_at = ? WHERE id = ?", now, source.id)
             .execute(&mut *self.connection)
             .await?;
-        Ok(self.record_all(&going).await?)
+        self.record_all(&going).await?;
+        self.keep_a_view(&source.database_id, &source.id).await
     }
 
     async fn restore_source(&mut self, id: Uuid) -> Result<Source> {
@@ -567,11 +580,13 @@ impl Editor<'_> {
             StructureChange::ConvertProperty(id, new) => {
                 let source = self.unlocked_source_of_property(id).await?;
                 self.convert_property(&source, id, new.kind).await?;
+                self.fit_views(&source.id).await?;
                 source
             }
             StructureChange::DeleteProperty(id) => {
                 let source = self.unlocked_source_of_property(id).await?;
                 self.delete_property(&source, id).await?;
+                self.fit_views(&source.id).await?;
                 source
             }
             StructureChange::RestoreProperty(id) => {
@@ -617,7 +632,8 @@ impl Memo {
             return Err(AppError::MemoNoDatabase);
         }
         let sources = sources_of(&mut connection, &space.id, &page.id).await?;
-        Ok(Database { page, sources })
+        let views = view::views_of(&mut connection, user_id, &space.id, &page.id).await?;
+        Ok(Database { page, sources, views })
     }
 
     pub async fn restructure(&self, user_id: &str, change: StructureChange) -> Result<Source> {

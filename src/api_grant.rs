@@ -105,6 +105,7 @@ pub const GRANTS: &[Grant] = grants! {
         GET "/api/memo/bootstrap",
         GET "/api/memo/databases/{id}",
         POST "/api/memo/properties/{id}/type",
+        POST "/api/memo/sources/{id}/query",
         GET "/api/memo/changes",
         GET "/api/memo/files",
         GET "/api/memo/files/{id}",
@@ -164,6 +165,11 @@ pub const GRANTS: &[Grant] = grants! {
         POST "/api/memo/properties/{id}/duplicate",
         POST "/api/memo/properties/{id}/options",
         PATCH "/api/memo/options/{id}",
+        POST "/api/memo/views",
+        PATCH "/api/memo/views/{id}",
+        POST "/api/memo/views/{id}/duplicate",
+        PUT "/api/memo/views/{id}/preference",
+        DELETE "/api/memo/views/{id}/preference",
     }
     own Memo Delete {
         DELETE "/api/memo/files/{id}",
@@ -172,6 +178,7 @@ pub const GRANTS: &[Grant] = grants! {
         DELETE "/api/memo/sources/{id}",
         DELETE "/api/memo/properties/{id}",
         DELETE "/api/memo/options/{id}",
+        DELETE "/api/memo/views/{id}",
     }
     own Memo Share {
         PUT "/api/memo/pages/{id}/publication",

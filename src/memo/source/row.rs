@@ -35,8 +35,8 @@ const MAX_VALUES: usize = 200;
 #[derive(Clone, Debug, Serialize)]
 pub struct Row {
     #[serde(flatten)]
-    page: Page,
-    values: Values,
+    pub(super) page: Page,
+    pub(super) values: Values,
 }
 
 #[derive(Clone, Debug, Deserialize, Validate)]

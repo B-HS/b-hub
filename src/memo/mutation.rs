@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::{
     Memo,
     page::{NewPage, Page, PageChanges, is_place},
-    source::ValueChanges,
+    source::{ValueChanges, ViewChanges, ViewPreference},
     space::Space,
     tree::{Destination, Editor},
 };
@@ -52,6 +52,19 @@ pub enum Operation {
         page_id: Uuid,
         #[garde(length(max = 200))]
         values: ValueChanges,
+    },
+    #[serde(rename = "view.update")]
+    ChangeView {
+        view_id: Uuid,
+        #[garde(dive)]
+        changes: ViewChanges,
+    },
+    /// What the user has chosen for themselves in a view. `null` goes back to what the view says.
+    #[serde(rename = "preference.set")]
+    Prefer {
+        view_id: Uuid,
+        #[garde(dive)]
+        preference: Option<ViewPreference>,
     },
     /// `null` takes the page away from the favorites.
     #[serde(rename = "page.favorite")]
@@ -114,6 +127,8 @@ impl Operation {
             Self::Update { page_id, changes } => editor.update(page_id, changes).await,
             Self::Move { page_id, destination } => editor.relocate(page_id, destination).await,
             Self::SetValues { page_id, values } => editor.set_values(page_id, values).await,
+            Self::ChangeView { view_id, changes } => editor.change_view(view_id, changes).await,
+            Self::Prefer { view_id, preference } => editor.prefer(view_id, preference).await,
             Self::Favorite { page_id, position } => editor.set_favorite(page_id, position).await,
             Self::Archive { page_id } => editor.archive(page_id, true).await,
             Self::Unarchive { page_id } => editor.archive(page_id, false).await,

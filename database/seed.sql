@@ -457,3 +457,7 @@ INSERT INTO `memo_change` (`space_id`, `entity`, `entity_id`, `seq`, `page_id`) 
     ('compare-memo-space-admin', 'source', '6f1d2c3b-0000-4000-8000-000000000014', 6, '6f1d2c3b-0000-4000-8000-000000000013'),
     ('compare-memo-space-admin', 'page', '6f1d2c3b-0000-4000-8000-000000000015', 7, '6f1d2c3b-0000-4000-8000-000000000015'),
     ('compare-memo-space-admin', 'source', '6f1d2c3b-0000-4000-8000-000000000019', 8, '6f1d2c3b-0000-4000-8000-000000000013');
+
+INSERT INTO `memo_view` (`id`, `page_id`, `source_id`, `name`, `type`, `config`, `position`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000021', '6f1d2c3b-0000-4000-8000-000000000013', '6f1d2c3b-0000-4000-8000-000000000014', '관리자의 보기', 'table', '{}', 'a0'),
+    ('6f1d2c3b-0000-4000-8000-000000000022', '6f1d2c3b-0000-4000-8000-000000000013', '6f1d2c3b-0000-4000-8000-000000000014', '관리자의 둘째 보기', 'board', '{}', 'a1');

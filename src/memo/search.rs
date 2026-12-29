@@ -17,7 +17,7 @@ use crate::{error::Result, like};
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 100;
 /// Nobody reads further than this. Those who need everything have it from the changes.
-const MAX_OFFSET: u32 = 10_000;
+pub(super) const MAX_OFFSET: u32 = 10_000;
 const MAX_TEXT_CHARS: usize = 200;
 const MAX_SORTS: usize = 10;
 /// How much of a text is shown with a page that was found, and how much of that comes before the words.
@@ -75,7 +75,7 @@ enum SortField {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Direction {
+pub enum Direction {
     #[default]
     Asc,
     Desc,
@@ -84,7 +84,7 @@ enum Direction {
 /// How many pages the client has already.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-struct Offset(u32);
+pub struct Offset(pub u32);
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,7 +131,7 @@ impl From<TextSearch> for Search {
 }
 
 impl Sort {
-    fn push_to(self, query: &mut QueryBuilder<MySql>) {
+    pub fn push_to(self, query: &mut QueryBuilder<MySql>) {
         query.push(match self.field {
             SortField::EditedAt => "page.updated_at",
             SortField::CreatedAt => "page.created_at",
@@ -242,7 +242,7 @@ impl Memo {
         self.search(user_id, search).await
     }
 
-    async fn pages_in_order(&self, space_id: &str, ids: &[String]) -> sqlx::Result<Vec<Page>> {
+    pub(super) async fn pages_in_order(&self, space_id: &str, ids: &[String]) -> sqlx::Result<Vec<Page>> {
         let pages = select_pages!(
             "page.id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS found)",
             space_id,
