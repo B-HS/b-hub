@@ -242,11 +242,11 @@ macro_rules! select_automations {
         sqlx::query_as!(
             $crate::memo::automation::Automation,
             r#"SELECT automation.id, automation.page_id, automation.source_id, automation.view_id, automation.name,
-                      automation.kind AS "kind: _",
-                      automation.cause AS "cause: _",
-                      automation.actions AS "actions: _",
+                      automation.kind AS "kind: CauseKind",
+                      automation.cause AS "cause: Json<Cause>",
+                      automation.actions AS "actions: Json<Vec<Action>>",
                       automation.is_active AS "is_active: bool",
-                      automation.failure AS "failure: _",
+                      automation.failure AS "failure: Json<Failure>",
                       automation.next_at, automation.last_run_at, automation.created_by, automation.created_at, automation.updated_at
                FROM memo_automation AS automation "# + $rest
             $(, $argument)*
