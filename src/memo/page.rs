@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
 
-use super::{document::Encryption, filter::Filter, position::is_position, search::Sort, source::ValueChanges};
+use super::{document::Encryption, filter::Filter, notification::Notify, position::is_position, search::Sort, source::ValueChanges};
 use crate::{
     error::{AppError, Result},
     extract::{Patch, Reason},
@@ -164,6 +164,8 @@ pub struct Page {
     pub favorite_position: Option<String>,
     /// When the user has last opened it.
     pub visited_at: Option<Timestamp>,
+    /// What of it the user wants to hear of, if they have chosen something.
+    pub notify: Option<Notify>,
     pub is_pinned: bool,
     /// Rows are made of it. It is no row itself, though it has the properties of one.
     pub is_template: bool,
@@ -210,7 +212,7 @@ macro_rules! select_pages {
                        JOIN memo_tag ON memo_tag.id = memo_page_tag.tag_id WHERE memo_page_tag.page_id = page.id)
                           AS "tags!: sqlx::types::Json<Vec<String>>",
                       memo_page_state.favorite_position AS "favorite_position?",
-                      memo_page_state.visited_at AS "visited_at?", page.is_pinned AS "is_pinned!: bool",
+                      memo_page_state.visited_at AS "visited_at?", memo_page_state.notify AS "notify: crate::memo::notification::Notify", page.is_pinned AS "is_pinned!: bool",
                       page.is_template AS "is_template!: bool",
                       EXISTS (SELECT 1 FROM memo_publication WHERE memo_publication.page_id = page.id) AS "is_published!: bool",
                       EXISTS (SELECT 1 FROM memo_grant WHERE memo_grant.page_id = page.id AND memo_grant.role <> 'none') AS "is_shared!: bool",

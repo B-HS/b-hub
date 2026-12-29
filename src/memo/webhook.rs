@@ -55,6 +55,8 @@ pub enum Event {
     Unpublished,
     #[serde(rename = "reminder.due")]
     ReminderDue,
+    #[serde(rename = "comment.created")]
+    Commented,
     /// Only sent when the user wants to see whether it arrives.
     #[serde(rename = "ping")]
     Ping,
@@ -183,6 +185,7 @@ impl Event {
             Self::Published => "page.published",
             Self::Unpublished => "page.unpublished",
             Self::ReminderDue => "reminder.due",
+            Self::Commented => "comment.created",
             Self::Ping => "ping",
         }
     }

@@ -22,6 +22,8 @@ const ADMIN_KEY = '6f1d2c3b-0000-4000-8000-000000000026'
 const ADMIN_SHARED = `${MEMO}/pages/${ADMIN_FOLDER}`
 const ADMIN_INVITE = '6f1d2c3b-0000-4000-8000-000000000027'
 const ADMIN_REQUEST = '6f1d2c3b-0000-4000-8000-000000000028'
+const ADMIN_THREAD = `${MEMO}/threads/6f1d2c3b-0000-4000-8000-000000000029`
+const ADMIN_COMMENT = `${MEMO}/comments/6f1d2c3b-0000-4000-8000-00000000002a`
 const SEALED = Buffer.alloc(60, 1).toString('base64')
 const VAULT = {
     derivation: { algorithm: 'PBKDF2-SHA256', iterations: 600_000, salt: Buffer.alloc(16, 1).toString('base64') },
@@ -276,6 +278,16 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     // Belongs to whoever is invited, who changes the page of somebody else by it.
     { method: 'POST', path: `${MEMO}/invites/accept`, access: 'login', foreign: 'none' },
     { method: 'DELETE', path: `${MEMO}/invites/:id`, access: 'login', foreign: { path: `${MEMO}/invites/${ADMIN_INVITE}` } },
+    { method: 'GET', path: `${MEMO}/pages/:id/threads`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/threads` } },
+    { method: 'POST', path: `${MEMO}/pages/:id/threads`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/threads`, json: { comment: { text: '댓글' } } } },
+    { method: 'GET', path: `${MEMO}/threads/:id`, access: 'login', foreign: { path: ADMIN_THREAD } },
+    { method: 'PATCH', path: `${MEMO}/threads/:id`, access: 'login', foreign: { path: ADMIN_THREAD, json: { isResolved: true } } },
+    { method: 'DELETE', path: `${MEMO}/threads/:id`, access: 'login', foreign: { path: ADMIN_THREAD } },
+    { method: 'POST', path: `${MEMO}/threads/:id/comments`, access: 'login', foreign: { path: `${ADMIN_THREAD}/comments`, json: { text: '답글' } } },
+    { method: 'PATCH', path: `${MEMO}/comments/:id`, access: 'login', foreign: { path: ADMIN_COMMENT, json: { text: '댓글' } } },
+    { method: 'DELETE', path: `${MEMO}/comments/:id`, access: 'login', foreign: { path: ADMIN_COMMENT } },
+    { method: 'PUT', path: `${MEMO}/comments/:id/reactions/:emoji`, access: 'login', foreign: { path: `${ADMIN_COMMENT}/reactions/ok` } },
+    { method: 'DELETE', path: `${MEMO}/comments/:id/reactions/:emoji`, access: 'login', foreign: { path: `${ADMIN_COMMENT}/reactions/ok` } },
     { method: 'GET', path: `${MEMO}/vault`, access: 'login', foreign: { path: `${MEMO}/vault`, status: 200 } },
     { method: 'POST', path: `${MEMO}/vault`, access: 'login', foreign: 'none' },
     { method: 'PATCH', path: `${MEMO}/vault`, access: 'login', foreign: { path: `${MEMO}/vault`, json: { ...VAULT, revision: 1 } } },

@@ -601,6 +601,16 @@
 | `GET /api/memo/invites` | 로그인 |
 | `POST /api/memo/invites/accept` | 로그인 |
 | `DELETE /api/memo/invites/{id}` | 로그인 |
+| `GET /api/memo/pages/{id}/threads` | 로그인 |
+| `GET /api/memo/threads/{id}` | 로그인 |
+| `POST /api/memo/pages/{id}/threads` | 로그인 |
+| `PATCH /api/memo/threads/{id}` | 로그인 |
+| `POST /api/memo/threads/{id}/comments` | 로그인 |
+| `PATCH /api/memo/comments/{id}` | 로그인 |
+| `PUT /api/memo/comments/{id}/reactions/{emoji}` | 로그인 |
+| `DELETE /api/memo/comments/{id}/reactions/{emoji}` | 로그인 |
+| `DELETE /api/memo/threads/{id}` | 로그인 |
+| `DELETE /api/memo/comments/{id}` | 로그인 |
 | `GET /api/memo/vault` | 로그인 |
 | `POST /api/memo/vault` | 로그인 |
 | `PATCH /api/memo/vault` | 로그인 |

@@ -127,6 +127,8 @@ pub const GRANTS: &[Grant] = grants! {
         GET "/api/memo/pages/{id}/backlinks",
         GET "/api/memo/pages/{id}/history",
         GET "/api/memo/pages/{id}/access",
+        GET "/api/memo/pages/{id}/threads",
+        GET "/api/memo/threads/{id}",
         GET "/api/memo/publications",
         GET "/api/memo/publications/slug-check",
         POST "/api/memo/passages",
@@ -189,6 +191,12 @@ pub const GRANTS: &[Grant] = grants! {
         POST "/api/memo/views/{id}/duplicate",
         PUT "/api/memo/views/{id}/preference",
         DELETE "/api/memo/views/{id}/preference",
+        POST "/api/memo/pages/{id}/threads",
+        PATCH "/api/memo/threads/{id}",
+        POST "/api/memo/threads/{id}/comments",
+        PATCH "/api/memo/comments/{id}",
+        PUT "/api/memo/comments/{id}/reactions/{emoji}",
+        DELETE "/api/memo/comments/{id}/reactions/{emoji}",
     }
     own Memo Delete {
         DELETE "/api/memo/files/{id}",
@@ -198,6 +206,8 @@ pub const GRANTS: &[Grant] = grants! {
         DELETE "/api/memo/properties/{id}",
         DELETE "/api/memo/options/{id}",
         DELETE "/api/memo/views/{id}",
+        DELETE "/api/memo/threads/{id}",
+        DELETE "/api/memo/comments/{id}",
     }
     own Memo Share {
         PUT "/api/memo/pages/{id}/publication",

@@ -254,13 +254,19 @@ fn message_of(notification: &Notification, hides_titles: bool) -> Value {
     let invited_to = notification.data.as_ref().and_then(|data| data["title"].as_str());
     let title = notification.page_title.as_deref().or(invited_to).filter(|_| !hides_titles);
     let title = title.map(|title| title.chars().take(MAX_TITLE_CHARS).collect::<String>());
+    let mut data = notification.data.clone();
+    if hides_titles && let Some(Json(Value::Object(data))) = &mut data {
+        for name in ["title", "text"] {
+            data.remove(name);
+        }
+    }
     json!({
         "kind": notification.kind,
         "notificationId": notification.id,
         "scheduleId": notification.schedule_id,
         "pageId": notification.page_id,
         "title": title,
-        "data": notification.data,
+        "data": data,
     })
 }
 

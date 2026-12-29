@@ -481,3 +481,9 @@ INSERT INTO `memo_grant` (`page_id`, `user_id`, `role`, `granted_by`) VALUES
 INSERT INTO `memo_invite` (`id`, `page_id`, `kind`, `email`, `user_id`, `role`, `message`, `created_by`, `expires_at`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000027', '6f1d2c3b-0000-4000-8000-000000000005', 'invite', 'friend@example.test', NULL, 'editor', NULL, 'compare-user-admin', '2036-01-01 00:00:00.000'),
     ('6f1d2c3b-0000-4000-8000-000000000028', '6f1d2c3b-0000-4000-8000-000000000005', 'request', NULL, 'compare-user-other', 'editor', '같이 고치고 싶어요', 'compare-user-other', NULL);
+
+INSERT INTO `memo_thread` (`id`, `page_id`, `created_by`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000029', '6f1d2c3b-0000-4000-8000-000000000003', 'compare-user-admin');
+
+INSERT INTO `memo_comment` (`id`, `thread_id`, `author_id`, `text`) VALUES
+    ('6f1d2c3b-0000-4000-8000-00000000002a', '6f1d2c3b-0000-4000-8000-000000000029', 'compare-user-admin', '관리자의 댓글');

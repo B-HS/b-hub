@@ -80,6 +80,10 @@
 | `20261229190000_memo_key` | 잠긴 메모의 감싼 열쇠 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261229200000_memo_grant` | 페이지마다 함께 보는 사람과 역할 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261229200001_memo_invite` | 초대와 접근 요청 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229210000_memo_thread` | 댓글과 수정 제안의 대화 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229210001_memo_comment` | 댓글 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229210002_memo_reaction` | 댓글의 반응 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229210003_memo_page_state_notify` | 페이지마다 알림을 얼마나 받을지 `memo_page_state.notify` | 없음 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 

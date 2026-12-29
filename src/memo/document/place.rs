@@ -1,6 +1,6 @@
 //! Finds blocks in a document by their names, and changes them one by one.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use yrs::{XmlElementRef, XmlFragment, XmlFragmentRef, XmlOut};
 
 use super::{
@@ -9,7 +9,7 @@ use super::{
 };
 
 /// Where new blocks go.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Place {
     Start,

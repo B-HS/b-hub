@@ -408,7 +408,7 @@ pub enum AppError {
     #[error("잠기지 않은 메모입니다")]
     #[strum(props(status = 409))]
     MemoPageNotLocked,
-    #[error("태그가 있거나, 배포했거나, 빠른 메모나 템플릿이면 잠글 수 없습니다")]
+    #[error("태그나 댓글이 있거나, 공유하거나 배포했거나, 빠른 메모나 템플릿이면 잠글 수 없습니다")]
     #[strum(props(status = 409))]
     MemoCannotLock,
     #[error("그 사이에 본문이 바뀌었습니다")]
@@ -445,6 +445,13 @@ pub enum AppError {
     #[error("다른 사람의 공간으로는 옮길 수 없습니다")]
     #[strum(props(status = 409))]
     MemoOtherSpace,
+    #[error("댓글을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoCommentNotFound,
+    /// Whoever has made it can make another one.
+    #[error("제안한 뒤에 원래 글이 바뀌었습니다")]
+    #[strum(props(status = 409))]
+    MemoSuggestionStale,
     #[error("이미 쓰고 있는 id입니다")]
     #[strum(props(status = 409))]
     MemoIdTaken,

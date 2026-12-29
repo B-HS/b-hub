@@ -43,6 +43,8 @@ pub struct Settings {
     pub continues_quick_note: bool,
     /// Whether notifications on devices leave out what a page is called.
     pub hides_titles: bool,
+    /// Whether nobody can call the user to a page by their name.
+    pub mutes_mentions: bool,
     /// Whatever else clients want to have on all devices, by names of their own.
     client: Map<String, Value>,
 }
@@ -102,6 +104,7 @@ pub struct SettingsChanges {
     math_results: Option<MathResults>,
     continues_quick_note: Option<bool>,
     hides_titles: Option<bool>,
+    mutes_mentions: Option<bool>,
     #[garde(custom(is_short))]
     #[serde(default)]
     client: Map<String, Value>,
@@ -153,6 +156,7 @@ impl Settings {
         set(&mut self.math_results, changes.math_results);
         set(&mut self.continues_quick_note, changes.continues_quick_note);
         set(&mut self.hides_titles, changes.hides_titles);
+        set(&mut self.mutes_mentions, changes.mutes_mentions);
         for (name, value) in changes.client {
             if value.is_null() {
                 self.client.shift_remove(&name);

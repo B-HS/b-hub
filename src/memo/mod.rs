@@ -3,6 +3,7 @@ mod activity;
 mod ask;
 mod backlink;
 mod chunk;
+mod comment;
 mod courier;
 mod device;
 mod document;
@@ -52,6 +53,7 @@ use crate::{
 pub use activity::as_program;
 pub use ask::{Ask, AskChanges, AskEvent, AskList, AskMessage, AskQuery, NewAnswer, NewAsk, NewQuestion, Prompt, PromptRequest};
 pub use backlink::Backlink;
+pub use comment::{CommentText, NewComment, NewThread, Thread, ThreadChange, ThreadList, ThreadQuery};
 use courier::Courier;
 pub use device::{DeviceList, DeviceState, Trial};
 use document::Projector;

@@ -40,7 +40,7 @@
 | `DELETE /trash` | 휴지통 비우기. 만료되어 보이지 않는 것까지 지우고 첨부의 용량을 돌려준다. 답은 같다 | 없음 | H6 |
 | `POST /pages/{id}/archive`, `/unarchive` | 보관과 되돌리기. 폴더를 보관하면 안의 것도 목록과 검색에서 빠진다. 읽기, 링크, `parentId` 로 여는 목록은 그대로 된다 | write | H6 |
 | `POST /pages/{id}/convert` | 폴더를 스마트 폴더로. `{ "tag": "요리" }` 를 보내면 안의 메모는 그 태그를 받고 기본 폴더로 간다. 되돌릴 수 없다. 안에 폴더가 있으면 409. `{ "kind": "database" }` 를 보내면 데이터베이스로 바꾼다 | write | H5, H7 |
-| `PUT /pages/{id}/state` | `favoritePosition`(즐겨찾기의 자리, `null` 이면 빼기), `isVisited`(지금 열었다). 나에게만. 알림의 정도는 H15 | write | H5 |
+| `PUT /pages/{id}/state` | `favoritePosition`(즐겨찾기의 자리, `null` 이면 빼기), `isVisited`(지금 열었다), `notify`(`all`, `replies`, `mentions`, `none`, 기본값으로 되돌리려면 `null`). 나에게만 | write | H5 |
 | `POST /pages/query` | 글, 조건, 정렬로 찾기. `text`, `filter`, `sorts`, `timeZone`, `limit`, `cursor`. 스마트 폴더의 미리 보기도 이것이다 | read | H5 |
 | `POST /quick-notes` | 빠른 메모. 설정이나 `isContinued` 에 따라 마지막 것을 이어 쓰거나 새로 만든다. `text`(마크다운), `url`, `title`. 답은 `{ "page", "isNew" }` | write | H5 |
 | `GET /quick-notes/lookup?url=` | 이 주소를 담은 빠른 메모 | read | H5 |
@@ -375,7 +375,7 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 
 - 브라우저는 `GET /devices` 의 `webPushKey` 로 구독하고, 받은 구독을 그대로 `subscription` 에 넣는다. 열쇠가 바뀌었으면 다시 구독한다. 구독은 어떤 답에도 나오지 않는다.
 - 스스로 알람을 거는 앱은 어디까지의 변화를 보고(`armedSeq`, `/changes` 를 다 받았을 때의 번호) 언제까지 걸었는지(`armedUntil`) 알린다. 그 안의 것은 그 기기로 보내지 않는다.
-- 푸시의 내용은 `{ "kind", "notificationId", "scheduleId", "pageId", "title", "data" }` 이고, 그 브라우저만 풀 수 있게 암호화된다. 설정 `hidesTitles` 를 켜면 제목을 뺀다. 24시간 안에 받지 못하면 버려지고, 같은 예약의 것은 마지막 하나만 온다.
+- 푸시의 내용은 `{ "kind", "notificationId", "scheduleId", "pageId", "title", "data" }` 이고, 그 브라우저만 풀 수 있게 암호화된다. 설정 `hidesTitles` 를 켜면 제목과 댓글의 글을 뺀다. 24시간 안에 받지 못하면 버려지고, 같은 예약의 것은 마지막 하나만 온다.
 - 기기는 20개까지다. 구독을 거둔 브라우저에는 더 보내지 않는다.
 
 잠긴 메모는 기기가 암호화하고 연다. hub 는 암호문과 감싼 열쇠만 갖고, 비밀번호는 어떤 요청에도 없다.
@@ -422,9 +422,14 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 | `POST /invites/accept` | 초대 받아들이기. 링크로 왔으면 `token`, 목록에서 골랐으면 `id`. 답은 `{ "pageId", "role" }` | 없음 | H15 |
 | `POST /pages/{id}/access-requests` | 접근 요청. `role`, `message`. 페이지가 없어도 204 다 | 없음 | H15 |
 | `POST /access-requests/{id}` | 받아들이면 `{ "role": "viewer" }`, 거절하면 `{ "role": null }` | 없음 | H15 |
-| `GET /pages/{id}/threads`, `POST` | 댓글과 수정 제안 | read, write | H16 |
-| `PATCH /threads/{id}` | 해결, 다시 열기, 제안을 받아들이거나 거절 | write | H16 |
-| `POST /threads/{id}/comments`, `PATCH`, `DELETE /comments/{id}` | 답글. 내 것만 고친다 | write, delete | H16 |
+| `GET /pages/{id}/threads` | 댓글과 수정 제안. `state`(`open`, `resolved`, `all`), `cursor`, `limit`. 오래된 것부터 | read | H16 |
+| `POST /pages/{id}/threads` | 대화 시작하기 | write | H16 |
+| `GET /threads/{id}` | 대화 하나. 댓글로 가는 링크를 열 때 | read | H16 |
+| `PATCH /threads/{id}` | 해결과 다시 열기 `{ "isResolved" }`, 제안을 받아들이거나 거절 `{ "outcome": "accepted" }` | write | H16 |
+| `DELETE /threads/{id}` | 대화를 통째로 지우기 | delete | H16 |
+| `POST /threads/{id}/comments` | 답글 `{ "id", "text" }` | write | H16 |
+| `PATCH /comments/{id}` | 내 댓글 고치기 `{ "text" }` | write | H16 |
+| `DELETE /comments/{id}` | 내 댓글 지우기. 관리하는 사람은 남의 것도 지운다 | delete | H16 |
 | `PUT /comments/{id}/reactions/{emoji}`, `DELETE` | 반응 | write | H16 |
 | `PUT /pages/{id}/publication`, `DELETE` | 배포하기와 설정, 그만두기. 설정은 통째로 바꾼다. `slug` 만 없으면 그대로다 | share | H17 |
 | `GET /publications`, `GET /publications/slug-check?slug=` | 내가 배포한 것 모두, 쓸 수 있는 주소인지 | read | H17 |
@@ -449,6 +454,42 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 - 찾기, 태그, AI 질문, 내 할 일은 내 공간만 본다. 공유받은 것을 찾는 일은 기기가 받아 둔 사본으로 화면이 한다.
 - `/mutations` 에 내 것과 남의 것을 섞어 보내도 된다. 답의 `seq` 는 언제나 내 공간의 번호다.
 - `POST /files/prepare` 에 `pageId` 를 주면 그 페이지의 주인에게 올린다. 남의 페이지에 넣을 첨부는 꼭 준다.
+
+댓글과 수정 제안은 이렇게 다룬다. `viewer` 는 읽기만 하고 `commenter` 부터 쓴다.
+
+```json
+{
+    "id": "4c1f...",
+    "blockId": "b2...",
+    "anchor": { "quote": "두 팩", "start": "...", "end": "..." },
+    "comment": { "id": "77d0...", "text": "[@김서연](/app/u/u1) 한 팩이면 되지 않나요?" }
+}
+```
+
+- 자리는 셋 가운데 하나다. `blockId` 는 블록, `anchor` 를 더하면 그 블록의 글자, `propertyId` 는 행의 속성이다. 모두 없으면 페이지 전체다. `start` 와 `end` 는 Yjs 의 상대 위치를 base64 로 적은 것이고 없어도 된다. 자리를 찾지 못하면 화면은 `quote` 로 찾고, 그래도 없으면 "원래 글이 지워짐" 으로 보인다.
+- 글은 마크다운이고 10,000자까지다. 사람을 부르면 `[@이름](/app/u/<사용자 id>)`, 모두는 `/app/u/all`, 첨부는 `/app/f/<id>` 다. 첨부는 `POST /files/prepare` 에 `pageId` 를 넣어 올린 것이다. 올리기는 `editor` 부터다.
+- 답은 언제나 대화 전체다. `id`, `pageId`, `kind`, `blockId`, `propertyId`, `anchor`, `suggestion`, `outcome`, `author`, `resolvedAt`, `resolvedBy`, `createdAt`, `comments`(`id`, `author`, `text`, `reactions`, `editedAt`, `createdAt`)가 있다. 계정이 없어진 사람은 `null` 이다. 반응은 `{ "emoji", "people" }` 이다.
+- 마지막 댓글을 지우면 대화도 없어진다. 제안은 댓글이 없어도 남는다. 지운 댓글이 들어 있던 알림도 함께 지운다.
+- 폴더에는 쓸 수 없다(422 `MEMO_PAGE_HAS_NO_TEXT`). 잠긴 메모에도 쓸 수 없고, 댓글이 있는 메모는 잠글 수 없다. 배포한 페이지에는 나오지 않는다.
+
+수정 제안은 `suggestion` 을 넣은 대화다. 댓글은 없어도 된다.
+
+| `type` | 넣는 것 | 하는 일 |
+| --- | --- | --- |
+| `edit` | `text` 나 `markdown` 가운데 하나. `blockId` 는 꼭 | 블록의 글을 바꾸거나 다른 블록으로 바꾼다 |
+| `insert` | `markdown`, `position` | 블록을 넣는다. `position` 은 `POST /pages/{id}/blocks` 와 같다 |
+| `delete` | 없음. `blockId` 는 꼭 | 블록을 지운다 |
+
+- 제안할 때의 글이 답의 `suggestion.before` 에 있다. 화면은 이것과 새 글을 견주어 지울 글과 넣을 글을 색으로 보인다.
+- 받아들이면 hub 가 본문에 적용한다. `editor` 부터 된다. 그 사이에 블록의 글이 바뀌었으면 409 `MEMO_SUGGESTION_STALE` 이고 아무것도 바꾸지 않는다. 같은 요청을 다시 보내도 한 번만 적용한다. 받아들인 것은 되돌리지 않는다. 본문을 이전 버전으로 되돌린다.
+- 거절은 고칠 수 있는 사람과 제안한 사람이 한다. `{ "isResolved": false }` 로 거절을 거둔다.
+
+누구에게 알리는지는 이렇다. 말한 사람 자신과 페이지를 볼 수 없는 사람에게는 알리지 않는다.
+
+- 부른 사람은 `mention`, 그 대화에 있던 사람은 `reply`, 나머지는 `comment`(제안이면 `suggestion`)다. 한 사람에게 하나만 간다. 반응은 댓글을 쓴 사람에게 `reaction` 으로, 제안의 결과는 제안한 사람에게 `suggestion` 으로 `data.outcome` 과 함께 간다.
+- `notify` 가 `all` 이면 모두, `replies` 면 내가 있는 대화와 부른 것, `mentions` 면 부른 것만, `none` 이면 아무것도 받지 않는다. 고르지 않았으면 주인은 `all`, 다른 사람은 `replies` 다. 설정 `mutesMentions` 를 켜면 어디서도 부를 수 없다.
+- 알림의 `data` 에는 `threadId`, `commentId`, `blockId`, `text`(앞의 200자)가 있고, 누가 했는지는 `actor` 에 있다. 더는 볼 수 없는 페이지의 제목은 `null` 이 된다.
+- 대화가 바뀌면 그 페이지를 열어 둔 기기에 `thread` 이벤트(`pageId`, `threadId`)가 간다. 화면은 그 대화를 다시 읽는다. 404 면 지운다. 댓글은 `/changes` 에 들어 있지 않다.
 
 배포한 데이터베이스는 이렇게 보인다.
 
@@ -638,6 +679,7 @@ SSE 의 이벤트:
 | --- | --- |
 | `changed` | `seq`. 공간의 새 번호다. 가진 것보다 크면 화면이 `/changes` 를 부른다. 연결하면 지금의 번호가 먼저 온다 |
 | `document` | `pageId`, `revision`, `update`(base64). 열어 둔 페이지에 쓴 조각이다 |
+| `thread` | `pageId`, `threadId`. 열어 둔 페이지의 댓글이 바뀌었다 |
 | `shared` | `ownerId`, `seq`. 나와 함께 보는 메모가 있는 사람의 공간이 바뀌었다. 화면이 `/changes` 를 부른다. 내가 볼 수 없는 것이 바뀌었으면 답이 비어 있다 |
 | `presence` | `userId`, `clientId`, `pageId`, `state`. 같은 페이지를 보는 곳과 커서. `userId` 는 hub 가 넣으므로 이름을 속일 수 없다. `state` 가 `null` 이면 떠났다 |
 | `notification` | 받은 알림이 왔거나(`notificationId`) 다른 기기에서 읽었다. 목록을 다시 받는다 |
@@ -801,7 +843,9 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_PAGE_HAS_NO_TEXT` | 폴더의 본문을 읽거나 쓰려 한다 |
 | 409 | `MEMO_PAGE_LOCKED` | 잠긴 페이지에 할 수 없는 일 |
 | 409 | `MEMO_PAGE_NOT_LOCKED` | 잠기지 않은 페이지에 할 수 없는 일 |
-| 409 | `MEMO_CANNOT_LOCK` | 배포했거나 태그가 있거나 빠른 메모나 템플릿이다 |
+| 409 | `MEMO_CANNOT_LOCK` | 공유하거나 배포했거나, 태그나 댓글이 있거나, 빠른 메모나 템플릿이다 |
+| 404 | `MEMO_COMMENT_NOT_FOUND` | 그런 대화나 댓글이 없거나 볼 수 없다 |
+| 409 | `MEMO_SUGGESTION_STALE` | 제안한 뒤에 그 블록의 글이 바뀌었다 |
 | 404 | `MEMO_VAULT_NOT_FOUND` | 잠금 열쇠가 없거나 지금의 열쇠가 아니다 |
 | 409 | `MEMO_VAULT_EXISTS` | 잠금 비밀번호가 이미 있다 |
 | 403 | `MEMO_SIGN_IN_AGAIN` | 다시 로그인한 지 10분이 지났다 |

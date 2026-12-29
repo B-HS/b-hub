@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::{
     MAX_DEPTH, Memo,
+    notification::Notify,
     page::{Page, PageKind},
     space::Space,
 };
@@ -49,7 +50,7 @@ pub struct Share {
     pub owner: Person,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
     pub id: String,
     pub name: String,
@@ -155,7 +156,7 @@ pub(super) async fn show_to(
     let mut pages: Vec<_> = pages.into_iter().collect();
     let ids: Vec<_> = pages.iter().map(|page| &*page.id).collect();
     let states = sqlx::query!(
-        r#"SELECT page_id, favorite_position, visited_at AS "visited_at: Timestamp" FROM memo_page_state
+        r#"SELECT page_id, favorite_position, visited_at AS "visited_at: Timestamp", notify AS "notify: Notify" FROM memo_page_state
            WHERE user_id = ? AND page_id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)"#,
         user_id,
         Json(ids)
@@ -166,7 +167,9 @@ pub(super) async fn show_to(
     let visible = roles(connection, user_id, &parents).await?;
     for page in &mut pages {
         let state = states.remove(&page.id);
-        (page.favorite_position, page.visited_at) = state.map_or((None, None), |state| (state.favorite_position, state.visited_at));
+        (page.favorite_position, page.visited_at, page.notify) = state.map_or((None, None, None), |state| {
+            (state.favorite_position, state.visited_at, state.notify)
+        });
         page.parent_id = page.parent_id.take().filter(|id| visible.contains_key(id));
     }
     Ok(())

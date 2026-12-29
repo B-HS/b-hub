@@ -16,6 +16,7 @@ mod projection;
 mod public;
 mod scan;
 mod store;
+mod suggestion;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -32,6 +33,7 @@ pub use parse::is_tag;
 pub use projection::Projector;
 pub use public::{keep_public, to_json};
 pub use store::{NewUpdate, Receipt, Stored, StoredDocument};
+pub use suggestion::{Proposal, Suggestion};
 pub use transfer::{ExportSelection, Exported, Imported, NewImport};
 pub use writing::{BlockChanges, BlockMove, NewBlocks, NewText, TextChanges, Written};
 
@@ -43,7 +45,7 @@ const ROOT: &str = "body";
 /// Where the application shows a page.
 const PAGE_ADDRESS: &str = "/app/p/";
 /// The same for a file.
-const FILE_ADDRESS: &str = "/app/f/";
+pub const FILE_ADDRESS: &str = "/app/f/";
 const MAX_BLOCKS: usize = 10_000;
 const MAX_UPDATE_BYTES: usize = 1024 * 1024;
 const MAX_DOCUMENT_BYTES: usize = 5 * 1024 * 1024;

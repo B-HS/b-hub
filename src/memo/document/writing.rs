@@ -95,7 +95,7 @@ pub struct TextChanges {
 
 #[derive(Debug, Deserialize, Validate)]
 #[garde(allow_unvalidated)]
-struct Replacement {
+pub(super) struct Replacement {
     /// As it stands in the Markdown of the page.
     #[garde(length(bytes, min = 1, max = MAX_UPDATE_BYTES))]
     find: String,
@@ -125,7 +125,7 @@ impl Written {
 }
 
 /// A change of one text.
-enum Change {
+pub(super) enum Change {
     Insert {
         nodes: Vec<Node>,
         place: Place,
@@ -160,7 +160,7 @@ enum Change {
 }
 
 /// Why a change cannot happen.
-enum Refusal {
+pub(super) enum Refusal {
     Missing,
     TooDeep,
     TextNotFound,
@@ -179,7 +179,7 @@ fn alone<T>(is_alone: bool) -> impl FnOnce(&Option<T>, &()) -> garde::Result {
 }
 
 /// A rule for two things of which there has to be one.
-fn either<T>(has_other: bool) -> impl FnOnce(&Option<T>, &()) -> garde::Result {
+pub(super) fn either<T>(has_other: bool) -> impl FnOnce(&Option<T>, &()) -> garde::Result {
     move |value, ()| match (value, has_other) {
         (None, false) => Err(Reason::Required.into()),
         (Some(_), true) => Err(Reason::InvalidValue.into()),
@@ -440,7 +440,7 @@ impl Memo {
         self.store(user_id, &space.user_id, moved.id, &updates, Vec::new()).await
     }
 
-    async fn edit(&self, user_id: &str, page_id: Uuid, id: Uuid, revision: Option<u32>, change: Change) -> Result<Written> {
+    pub(super) async fn edit(&self, user_id: &str, page_id: Uuid, id: Uuid, revision: Option<u32>, change: Change) -> Result<Written> {
         if let Some(known) = self.known_writing(user_id, id).await? {
             return Ok(known);
         }

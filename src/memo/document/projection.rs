@@ -27,7 +27,7 @@ use crate::{
     memo::{
         Memo,
         chunk::write_chunks,
-        file,
+        comment, file,
         schedule::{self, Part},
         search,
         space::Space,
@@ -233,7 +233,9 @@ impl Memo {
         }
         projection.write_blocks(&mut transaction).await?;
         projection.write_links(&mut transaction).await?;
-        file::write_uses(&mut transaction, &projection.page_id, &projection.outline.files).await?;
+        let mut files = comment::commented_files(&mut transaction, &projection.page_id).await?;
+        files.extend(&projection.outline.files);
+        file::write_uses(&mut transaction, &projection.page_id, &files).await?;
         search::write_body(&mut transaction, &projection.page_id, &projection.outline.text()).await?;
         search::write_file_texts(&mut transaction, &HashSet::from([projection.page_id.clone()])).await?;
         let has_new_chunks = write_chunks(&mut transaction, &projection.page_id, &projection.chunks).await?;
