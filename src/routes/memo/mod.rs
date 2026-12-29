@@ -1,6 +1,7 @@
 mod documents;
 mod files;
 mod history;
+mod index;
 mod live;
 mod pages;
 mod publications;
@@ -58,6 +59,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/webhooks/{id}/test", post(webhooks::test))
         .route("/webhook-deliveries/{id}/redeliver", post(webhooks::send_again))
         .route("/link-preview", get(files::preview_link))
+        .route("/passages", post(index::passages))
         .route_layer(from_fn_with_state(state.clone(), limit));
     let public = Router::new()
         .route("/public", get(publications::sites))
@@ -100,6 +102,12 @@ pub fn router(state: &AppState) -> Router<AppState> {
         )
         .route("/publications", get(publications::list))
         .route("/publications/slug-check", get(publications::check_slug))
+        .route("/rag/settings", get(index::settings).put(index::choose))
+        .route("/rag/model", get(index::models).put(index::choose_model))
+        .route("/rag/work", post(index::work))
+        .route("/rag/results", put(index::store))
+        .route("/embeddings/pending", get(index::pending))
+        .route("/embeddings", put(index::store_own))
         .route("/webhooks", get(webhooks::list).post(webhooks::add))
         .route("/webhooks/{id}", patch(webhooks::change).delete(webhooks::remove))
         .route("/webhooks/{id}/secret", post(webhooks::renew_secret))

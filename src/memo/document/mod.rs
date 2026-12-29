@@ -2,6 +2,7 @@
 //! anybody. The hub stores what they send, and reads it for everything that is not the editor.
 
 mod block;
+mod chunk;
 mod content;
 mod copy;
 mod edit;
@@ -18,6 +19,7 @@ mod tests;
 mod writing;
 
 pub use block::{Block, Titles};
+pub use chunk::Chunk;
 pub use content::Document;
 pub use copy::{NewWrittenPage, TakenPages};
 pub use node::Node;

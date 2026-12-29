@@ -16,17 +16,18 @@ use uuid::Uuid;
 
 use super::{
     block::{Block, Link, Outline, Titles},
+    chunk::{self, Chunk},
     content::Document,
     store::Stored,
 };
 use crate::{
     background::Background,
     error::{Result, retry_locked},
-    memo::{Memo, file, search, space::Space, tag},
+    memo::{Memo, chunk::write_chunks, file, search, space::Space, tag},
 };
 
 /// Goes up when the tables get something else from the same documents. What was written by an older version is written again.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 /// How long nobody writes before the tables follow.
 const QUIET: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 2000 });
 /// How long they may stay behind while somebody keeps writing.
@@ -37,6 +38,7 @@ const SNIPPET_CHARS: usize = 200;
 const MAX_KIND_CHARS: usize = 40;
 /// How many rows are written with one statement.
 const ROWS_AT_ONCE: usize = 200;
+const PAGES_AT_ONCE: u32 = 200;
 
 /// Waits for a pause in the writing of each page.
 #[derive(Clone)]
@@ -52,6 +54,7 @@ struct Projection {
     /// The last update that is in it.
     update_id: u64,
     outline: Outline,
+    chunks: Vec<Chunk>,
     snippet: String,
     /// The document as one piece, if it is time to put it together.
     state: Option<Vec<u8>>,
@@ -132,6 +135,41 @@ impl Row {
 }
 
 impl Memo {
+    /// Goes on with what the last server has left behind when it ended.
+    pub async fn resume(&self) -> Result<()> {
+        self.courier.resume().await?;
+        self.catch_up().await
+    }
+
+    /// Writes the tables again that get something else since this server is there, one page after the other.
+    async fn catch_up(&self) -> Result<()> {
+        let mut last = String::new();
+        loop {
+            let ids = sqlx::query_scalar!(
+                "SELECT document.page_id FROM memo_document AS document WHERE document.page_id > ? AND (document.projection_version < ? OR EXISTS (
+                     SELECT 1 FROM memo_document_update AS content
+                     WHERE content.page_id = document.page_id AND content.id > document.projected_update_id
+                 )) ORDER BY document.page_id LIMIT ?",
+                last,
+                VERSION,
+                PAGES_AT_ONCE
+            )
+            .fetch_all(&self.database)
+            .await?;
+            let Some(id) = ids.last() else { return Ok(()) };
+            last.clone_from(id);
+            for id in ids.iter().filter_map(|id| Uuid::parse_str(id).ok()) {
+                if self.background.is_closing() {
+                    return Ok(());
+                }
+                // One that cannot be read must not keep the others waiting.
+                if let Err(error) = self.project(id).await {
+                    tracing::error!(%error, page_id = %id, "the tables of a memo stay behind");
+                }
+            }
+        }
+    }
+
     /// Writes what is on a page into the tables, as it is now.
     pub(in crate::memo) async fn project(&self, id: Uuid) -> Result<()> {
         let page_id = id.to_string();
@@ -153,6 +191,7 @@ impl Memo {
                 page_id,
                 update_id,
                 snippet: outline.snippet(SNIPPET_CHARS),
+                chunks: chunk::cut(&outline.blocks),
                 outline,
                 state: is_due.then(|| document.encode()),
             })
@@ -182,6 +221,7 @@ impl Memo {
         file::write_uses(&mut transaction, &projection.page_id, &projection.outline.files).await?;
         search::write_body(&mut transaction, &projection.page_id, &projection.outline.text()).await?;
         search::write_file_texts(&mut transaction, &HashSet::from([projection.page_id.clone()])).await?;
+        let has_new_chunks = write_chunks(&mut transaction, &projection.page_id, &projection.chunks).await?;
         let user_id = space.user_id.clone();
         let has_other_tags = tag::write_tags(&mut transaction, &user_id, &projection.page_id, &projection.outline.tags).await?;
         let is_shown_differently = has_other_tags || current.snippet != projection.snippet;
@@ -202,6 +242,9 @@ impl Memo {
             space.save(&mut transaction).await?;
         }
         transaction.commit().await?;
+        if has_new_chunks {
+            self.desk.announce();
+        }
         if is_shown_differently {
             self.live.changed(&space.user_id, space.seq);
         }

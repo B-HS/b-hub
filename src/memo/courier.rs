@@ -19,10 +19,7 @@ use sha2::Sha256;
 use sqlx::{MySqlPool, types::Json};
 use tokio::{select, sync::Notify, time::sleep};
 
-use super::{
-    Memo,
-    webhook::{Event, key_of, read_address},
-};
+use super::webhook::{Event, key_of, read_address};
 use crate::{
     background::Background,
     cipher::Cipher,
@@ -396,13 +393,6 @@ fn signature(key: &[u8], id: &str, timestamp: i64, body: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("keys of any length are valid");
     mac.update(format!("{id}.{timestamp}.{body}").as_bytes());
     format!("v1,{}", BASE64_STANDARD.encode(mac.finalize().into_bytes()))
-}
-
-impl Memo {
-    /// Goes on with what was waiting when the last server ended.
-    pub async fn resume(&self) -> Result<()> {
-        self.courier.resume().await
-    }
 }
 
 #[cfg(test)]

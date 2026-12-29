@@ -151,7 +151,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     let memo = state.memo.clone();
     state.background.spawn("memo-resume", async move {
         if let Err(error) = memo.resume().await {
-            tracing::warn!(%error, "webhooks that are due have to wait for the next change");
+            tracing::warn!(%error, "what the last server has left behind waits until somebody opens it");
         }
     });
     // Given the router itself, axum would prepare every route again for each connection.
