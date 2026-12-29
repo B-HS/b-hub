@@ -722,7 +722,7 @@
 | N-381 | Slack, Drive 를 함께 찾기 | 제외 | 앱마다의 연결이 필요하다 |  |
 | N-382 | MCP 서버 | 서버 | `design.md` 14절 6번 | 5 |
 | N-383 | 회의 녹음 | 서버 | N-057 과 같다 | 5 |
-| N-384 | Notion Calendar | 서버 | 이미 있는 캘린더와 잇는다. `design.md` 14절 1번 | 5 |
+| N-384 | Notion Calendar | 서버 | 이미 있는 캘린더와 잇는다. `api.md` 의 연결 | 5 |
 | N-385 | Notion Mail | 서버 | 이미 있는 메일과 잇는다. `design.md` 14절 2번 | 5 |
 | N-386 | Worker, CLI, 앱 개발 | 제외 | 개발자 플랫폼이다. 메모의 CLI 는 `features.md` 5절에 있다 |  |
 

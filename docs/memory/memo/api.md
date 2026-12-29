@@ -45,6 +45,56 @@
 | `POST /quick-notes` | 빠른 메모. 설정이나 `isContinued` 에 따라 마지막 것을 이어 쓰거나 새로 만든다. `text`(마크다운), `url`, `title`. 답은 `{ "page", "isNew" }` | write | H5 |
 | `GET /quick-notes/lookup?url=` | 이 주소를 담은 빠른 메모 | read | H5 |
 
+### 연결
+
+페이지를 hub 의 다른 것과 잇는다. 지금은 캘린더의 일정이다. 원본은 그곳에 그대로 있고 메모에는 무엇과 이었는지만 남는다.
+
+| 주소 | 하는 일 |
+| --- | --- |
+| `GET /calendar` | 캘린더를 함께 쓰는지. `{ "state": "on", "timeZone": "Asia/Seoul" }` |
+| `GET /pages/{id}/connections` | 이 페이지에 내가 이은 것. 이은 순서다 |
+| `POST /pages/{id}/connections` | 잇기. 201 |
+| `DELETE /connections/{id}` | 연결만 지운다. 204 |
+| `POST /connections/query` | 일정에 이어진 메모 찾기 |
+
+```json
+{ "id": "7c21...", "kind": "event", "uid": "5d0e...@hub", "occurrenceDate": "2027-01-05" }
+```
+
+```json
+{
+  "id": "7c21...", "pageId": "6a1f...", "kind": "event", "uid": "5d0e...@hub", "occurrenceDate": "2027-01-05",
+  "title": "주간 회의",
+  "detail": {
+    "startDate": "2027-01-05", "endDate": "2027-01-05", "startTime": "10:00", "endTime": "11:00",
+    "isAllDay": false, "isRecurring": true, "location": "3층", "color": null, "groupId": "g1..."
+  },
+  "createdAt": "2026-12-30T00:00:00.000Z"
+}
+```
+
+- **이은 사람에게만 보인다.** 함께 보는 메모에서도 다른 사람의 연결은 나오지 않고, 있다는 것도 알리지 않는다. 배포한 페이지, 복제, 내보내기, 웹훅에도 없다.
+- `state` 는 `on`, `off`, `ask` 다. 일정을 만든 적이 없고 다른 앱에서 구독하지도 않으면 `ask` 이고, 화면이 쓸지 물은 뒤 `PATCH /settings` 에 `{ "showsCalendar": true }` 나 `false` 를 보낸다. 쓴 적이 있으면 묻지 않고 `on` 이다. 사람이 고른 것이 늘 먼저다.
+- `occurrenceDate` 는 반복하는 일정의 한 회차가 시작하는 날이다. 없으면 일정 전체다. 반복하지 않는 일정에 보내면 버린다. 그날 시작하는 회차가 없으면 404 `CALENDAR_EVENT_NOT_FOUND` 다.
+- 같은 것을 다시 이으면 처음의 연결을 준다. 한 페이지에 한 사람이 200개까지다.
+- 일정이 지워지면 `detail` 이 `null` 이고 `title` 은 이을 때의 이름이다.
+- 회차 하나나 어느 날부터의 회차를 고치면 캘린더가 새 일정으로 나눈다. 연결은 저절로 따라간다. 일정 전체에 이은 것은 나뉜 두 일정에 모두 남는다.
+- `POST /connections/query` 의 본문은 `{ "kind": "event", "targets": ["<uid>"] }` 이고 500개까지다. 답은 `[{ "id", "kind", "uid", "occurrenceDate", "page": { "id", "title", "icon" } }]` 다. 휴지통의 메모는 나오지 않는다.
+- 토큰으로는 할 수 없다. 메모의 권한만 받은 프로그램이 일정을 읽게 되기 때문이다.
+
+일정을 보고 만들고 고치는 것은 캘린더의 주소를 그대로 쓴다. 따로 만들지 않아야 캘린더 앱과 늘 같다.
+
+| 주소 | 하는 일 |
+| --- | --- |
+| `GET /api/calendar/events/range?startDate=&endDate=` | 기간의 일정. 반복은 회차마다 하나씩이고 `occurrenceDate` 가 있다. 366일까지 |
+| `GET /api/calendar/events/detail/{uid}` | 일정 하나 |
+| `POST /api/calendar/events/create` | 만들기. `title`, `startDate`, `endDate`, `startTime`, `endTime`, `isAllDay`, `rrule`, `groupId` 등 |
+| `PATCH /api/calendar/events/{uid}` | 고치기. 반복이면 `scope`(`one`, `following`, `all`)와 `occurrenceDate`. 나뉘면 답의 `uid` 가 새것이다 |
+| `DELETE /api/calendar/events/{uid}?scope=&occurrenceDate=` | 지우기 |
+| `GET /api/calendar/groups` | 캘린더의 묶음과 색 |
+
+일정의 날짜와 시각은 `timeZone`(계정의 시간대)의 시계에 보이는 그대로다. 메모의 날짜는 저마다 시간대가 있으므로 함께 그릴 때 화면이 맞춘다. 연결되지 않은 동안에는 받아 둔 일정을 보기만 한다.
+
 ### 본문
 
 | 주소 | 하는 일 | 토큰 | 단계 |
@@ -143,7 +193,7 @@
 
 - `cover` 는 `color`(색의 이름), `file`(첨부), `url`(https 의 그림)이다. `offset` 은 높은 그림의 어디를 보일지다. 0이 맨 위, 1이 맨 아래다.
 - `style` 은 `font`(`default`, `serif`, `mono`), `isSmall`, `isWide`, `paper`(`none`, `lines`, `wideLines`, `grid`, `wideGrid`), `color`, `sort`, `groupsByDate`, `isGallery` 다. 통째로 바꾼다. 없는 것은 설정을 따른다.
-- `GET /settings` 는 `timeZone`(기본값 `Asia/Seoul`), `weekStartsOn`, `defaultSort`(`editedAt`, `createdAt`, `title`), `groupsByDate`, `firstLine`(`title`, `heading`, `subheading`, `body`), `sortsCheckedItems`, `detectsTags`, `mathResults`(`insert`, `suggest`, `off`), `continuesQuickNote`, `hidesTitles`(푸시에서 제목 빼기), `client` 를 준다. `client` 는 화면이 이름을 정해 쓰는 자리이고 16KB 까지다. `PATCH` 는 보낸 것만 바꾸고, `client` 안에서 `null` 인 이름은 지운다.
+- `GET /settings` 는 `timeZone`(기본값 `Asia/Seoul`), `weekStartsOn`, `defaultSort`(`editedAt`, `createdAt`, `title`), `groupsByDate`, `firstLine`(`title`, `heading`, `subheading`, `body`), `sortsCheckedItems`, `detectsTags`, `mathResults`(`insert`, `suggest`, `off`), `continuesQuickNote`, `hidesTitles`(푸시에서 제목 빼기), `showsCalendar`(고르지 않았으면 `null`), `client` 를 준다. `client` 는 화면이 이름을 정해 쓰는 자리이고 16KB 까지다. `PATCH` 는 보낸 것만 바꾸고, `client` 안에서 `null` 인 이름은 지운다.
 - `chosen` 은 사람이 고른 설정의 이름이다. `["groupsByDate"]` 처럼 온다. 여기에 없으면 아직 고르지 않은 것이라 화면이 기본값을 정해도 된다. 꺼 둔 것도 고른 것이면 들어 있다.
 - 태그나 설정이 바뀌면 `changes` 의 답에 `tags` 나 `settings` 가 통째로 있다.
 
@@ -792,6 +842,8 @@ SSE 의 이벤트:
 | `shared` | `ownerId`, `seq`. 나와 함께 보는 메모가 있는 사람의 공간이 바뀌었다. 화면이 `/changes` 를 부른다. 내가 볼 수 없는 것이 바뀌었으면 답이 비어 있다 |
 | `presence` | `userId`, `clientId`, `pageId`, `state`. 같은 페이지를 보는 곳과 커서. `userId` 는 hub 가 넣으므로 이름을 속일 수 없다. `state` 가 `null` 이면 떠났다 |
 | `notification` | 받은 알림이 왔거나(`notificationId`) 다른 기기에서 읽었다. 목록을 다시 받는다 |
+| `calendar` | 내 캘린더가 바뀌었다. 캘린더 앱이나 휴대폰에서 고친 것도 온다. 보이는 기간의 일정과 연결을 다시 받는다 |
+| `connected` | `pageId`. 이 페이지에 무엇을 잇거나 끊었다 |
 | `bye` | 서버가 닫는다. 1초에서 5초 사이의 무작위 시간 뒤에 다시 연다 |
 
 ```
@@ -954,6 +1006,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_PAGE_NOT_LOCKED` | 잠기지 않은 페이지에 할 수 없는 일 |
 | 409 | `MEMO_CANNOT_LOCK` | 공유하거나 배포했거나, 태그나 댓글이 있거나, 빠른 메모나 템플릿이다 |
 | 404 | `MEMO_COMMENT_NOT_FOUND` | 그런 대화나 댓글이 없거나 볼 수 없다 |
+| 404 | `MEMO_CONNECTION_NOT_FOUND` | 내가 이은 것이 아니거나 없다 |
 | 404 | `MEMO_AUTOMATION_NOT_FOUND` | 그런 버튼이나 자동화가 없거나 볼 수 없다. 꺼진 버튼을 눌렀다 |
 | 409 | `MEMO_FORM_CLOSED` | 닫았거나 끝난 양식이다 |
 | 409 | `MEMO_SUGGESTION_STALE` | 제안한 뒤에 그 블록의 글이 바뀌었다 |
