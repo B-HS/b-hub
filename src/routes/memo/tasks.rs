@@ -298,7 +298,7 @@ mod tests {
             json!({ "tasks": { "statusId": done["id"], "dateId": day["id"], "personId": who["id"] } }),
         )
         .await;
-        assert!(titles().await.is_empty());
+        assert_eq!(titles().await, [""; 0]);
         set(&server, &late, json!({ name(&who): { "person": ["compare-user-normal"] } })).await;
         assert_eq!(titles().await, ["늦게"]);
     }
