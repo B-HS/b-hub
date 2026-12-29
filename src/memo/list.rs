@@ -48,6 +48,8 @@ pub enum View {
     Favorite,
     /// Those that the user has opened, the last one first.
     Recent,
+    /// What was put away, without what went there together with it.
+    Archived,
     /// What was put into the trash, without what went there together with it.
     Trash,
 }
@@ -155,17 +157,17 @@ impl Memo {
     pub async fn overview(&self, user_id: &str) -> Result<Overview> {
         let space = self.space(user_id).await?;
         let folders = select_pages!(
-            "page.kind IN ('folder', 'smart_folder') AND page.trashed_at IS NULL ORDER BY page.position, page.id",
+            "page.kind IN ('folder', 'smart_folder') AND page.trashed_at IS NULL AND page.archived_at IS NULL ORDER BY page.position, page.id",
             space.id
         );
         let recent_pages = select_pages!(
-            "page.kind = 'page' AND page.trashed_at IS NULL ORDER BY page.updated_at DESC, page.id DESC LIMIT ?",
+            "page.kind = 'page' AND page.trashed_at IS NULL AND page.archived_at IS NULL ORDER BY page.updated_at DESC, page.id DESC LIMIT ?",
             space.id,
             RECENT_PAGES
         );
         let counts = sqlx::query_as!(
             Counts,
-            r#"SELECT COUNT(IF(trashed_at IS NULL AND kind = 'page', 1, NULL)) AS "pages!", COUNT(IF(trash_root_id = id, 1, NULL)) AS "trash!"
+            r#"SELECT COUNT(IF(trashed_at IS NULL AND archived_at IS NULL AND kind = 'page', 1, NULL)) AS "pages!", COUNT(IF(trash_root_id = id, 1, NULL)) AS "trash!"
                FROM memo_page WHERE space_id = ?"#,
             space.id
         );
@@ -216,7 +218,7 @@ impl Memo {
         let (pages, key): (_, fn(&Page) -> Timestamp) = match query.view {
             View::All => (
                 select_pages!(
-                    "page.kind = 'page' AND page.trashed_at IS NULL AND (? IS NULL OR (page.updated_at, page.id) < (?, ?))
+                    "page.kind = 'page' AND page.trashed_at IS NULL AND page.archived_at IS NULL AND (? IS NULL OR (page.updated_at, page.id) < (?, ?))
                      ORDER BY page.updated_at DESC, page.id DESC LIMIT ?",
                     space.id,
                     time,
@@ -242,6 +244,22 @@ impl Memo {
                 .fetch_all(&self.database)
                 .await?,
                 |page| page.visited_at.unwrap_or(page.updated_at),
+            ),
+            View::Archived => (
+                select_pages!(
+                    "page.archived_at IS NOT NULL AND page.trashed_at IS NULL AND NOT EXISTS (
+                         SELECT 1 FROM memo_page AS above WHERE above.id = page.parent_id AND above.archived_at = page.archived_at
+                     ) AND (? IS NULL OR (page.archived_at, page.id) < (?, ?))
+                     ORDER BY page.archived_at DESC, page.id DESC LIMIT ?",
+                    space.id,
+                    time,
+                    time,
+                    id,
+                    limit + 1
+                )
+                .fetch_all(&self.database)
+                .await?,
+                |page| page.archived_at.unwrap_or(page.updated_at),
             ),
             View::Trash => (
                 select_pages!(
@@ -281,11 +299,12 @@ impl Memo {
         }
         let (position, id) = cursor.map_or((None, None), |cursor| (Some(cursor.key), Some(cursor.id.to_string())));
         let pages = select_pages!(
-            "page.parent_id = ? AND page.trash_root_id <=> ? AND (? IS NULL OR (page.position, page.id) > (?, ?))
+            "page.parent_id = ? AND page.trash_root_id <=> ? AND (? OR page.archived_at IS NULL) AND (? IS NULL OR (page.position, page.id) > (?, ?))
              ORDER BY page.position, page.id LIMIT ?",
             space_id,
             parent.id,
             parent.trash_root_id,
+            parent.archived_at.is_some() || parent.is_in_trash(),
             position,
             position,
             id,

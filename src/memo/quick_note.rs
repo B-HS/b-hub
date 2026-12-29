@@ -178,7 +178,7 @@ impl Memo {
         Ok(Ok(id))
     }
 
-    async fn found(&self, user_id: &str, id: &str) -> Result<Page> {
+    pub(super) async fn found(&self, user_id: &str, id: &str) -> Result<Page> {
         let space = self.space(user_id).await?;
         Page::find(&mut *self.database.acquire().await?, &space.id, id).await
     }

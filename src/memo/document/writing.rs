@@ -141,6 +141,11 @@ enum Change {
         nodes: Vec<Node>,
     },
     Replace(Replacement),
+    /// Lets the text be what it was before, or one block of it.
+    Bring {
+        nodes: Vec<Node>,
+        block_id: Option<String>,
+    },
     /// Gives tags another name, or takes them away.
     Retag {
         names: Vec<String>,
@@ -253,6 +258,23 @@ impl Change {
                     editor.insert_at(body, &place, nodes)?;
                 }
                 Self::Rewrite { nodes } => editor.rewrite(body, &nodes),
+                Self::Bring { nodes, block_id: None } => {
+                    editor.is_exact = true;
+                    editor.rewrite(body, &nodes);
+                }
+                Self::Bring { nodes, block_id: Some(id) } => {
+                    editor.is_exact = true;
+                    let (node, list) = find_block(&nodes, &id, "").ok_or(Missing)?;
+                    if editor.replace(body, &id, std::slice::from_ref(node)).is_err() {
+                        let node = node.clone();
+                        let node = if list.ends_with("List") {
+                            Node::new(list).containing(vec![node])
+                        } else {
+                            node
+                        };
+                        editor.insert_at(body, &Place::End, vec![node])?;
+                    }
+                }
                 Self::Replace(_) | Self::Retag { .. } => {}
             }
             Ok(Vec::new())
@@ -270,6 +292,17 @@ impl Replacement {
             _ => Err(Refusal::TextAmbiguous),
         }
     }
+}
+
+/// Finds a block with what it is in.
+fn find_block<'a>(nodes: &'a [Node], id: &str, around: &'a str) -> Option<(&'a Node, &'a str)> {
+    nodes.iter().find_map(|node| {
+        if node.string("id") == Some(id) {
+            Some((node, around))
+        } else {
+            find_block(&node.children, id, &node.kind)
+        }
+    })
 }
 
 /// An update for one of the pages that a request changes.
@@ -303,6 +336,7 @@ impl Memo {
 
     pub async fn replace_markdown(&self, user_id: &str, page_id: Uuid, new: NewText) -> Result<Written> {
         let nodes = parse(&new.markdown).map_err(Refusal::from)?;
+        self.keep_version_before(user_id, page_id).await?;
         self.edit(user_id, page_id, new.id, new.revision, Change::Rewrite { nodes }).await
     }
 
@@ -316,6 +350,21 @@ impl Memo {
             (None, None) => return Err(AppError::MemoTextNotFound),
         };
         self.edit(user_id, page_id, changes.id, None, change).await
+    }
+
+    /// Lets a text be what it was in another state, or only one block of it.
+    pub(in crate::memo) async fn write_version(
+        &self,
+        user_id: &str,
+        page_id: Uuid,
+        id: Uuid,
+        state: Vec<u8>,
+        block_id: Option<String>,
+    ) -> Result<Written> {
+        let nodes = Stored::from_state(state)
+            .with(|state, updates| Ok(Document::load(state, updates)?.nodes()))
+            .await?;
+        self.edit(user_id, page_id, id, None, Change::Bring { nodes, block_id }).await
     }
 
     /// Gives tags in a text another name, or takes them away.
@@ -418,7 +467,7 @@ impl Memo {
         pages.await
     }
 
-    async fn known_writing(&self, user_id: &str, id: Uuid) -> Result<Option<Written>> {
+    pub(in crate::memo) async fn known_writing(&self, user_id: &str, id: Uuid) -> Result<Option<Written>> {
         let known = sqlx::query_scalar!(
             r#"SELECT response AS "response: Json<Written>" FROM memo_mutation WHERE user_id = ? AND id = ?"#,
             user_id,

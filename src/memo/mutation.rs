@@ -52,6 +52,10 @@ pub enum Operation {
         #[garde(inner(custom(is_place)))]
         position: Option<String>,
     },
+    #[serde(rename = "page.archive")]
+    Archive { page_id: Uuid },
+    #[serde(rename = "page.unarchive")]
+    Unarchive { page_id: Uuid },
     #[serde(rename = "page.trash")]
     Trash { page_id: Uuid },
     #[serde(rename = "page.restore")]
@@ -102,6 +106,8 @@ impl Operation {
             Self::Update { page_id, changes } => editor.update(page_id, changes).await,
             Self::Move { page_id, destination } => editor.relocate(page_id, destination).await,
             Self::Favorite { page_id, position } => editor.set_favorite(page_id, position).await,
+            Self::Archive { page_id } => editor.archive(page_id, true).await,
+            Self::Unarchive { page_id } => editor.archive(page_id, false).await,
             Self::Trash { page_id } => editor.trash(page_id).await,
             Self::Restore { page_id } => editor.restore(page_id).await,
         }

@@ -36,6 +36,8 @@ pub struct Program {
     pub permissions: Vec<Permission>,
     /// How many requests all programs of the user may send in a minute, unless there is no limit.
     pub per_minute: Option<u32>,
+    /// What the user has called the token.
+    pub name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -123,7 +125,7 @@ impl ApiTokens {
             SELECT user.id, user.name, user.email, user.email_verified AS "email_verified: bool", user.image,
                    user.created_at AS "created_at: Timestamp", user.updated_at AS "updated_at: Timestamp", user.role,
                    user.banned AS "banned: bool", user.ban_reason, user.ban_expires AS "ban_expires: Timestamp",
-                   api_token.permissions AS "permissions: Json<Vec<String>>", api_limit.requests_per_minute AS "own_limit?: u32",
+                   api_token.name AS token_name, api_token.permissions AS "permissions: Json<Vec<String>>", api_limit.requests_per_minute AS "own_limit?: u32",
                    (SELECT requests_per_minute FROM api_limit_default) AS "default_limit: u32"
             FROM api_token JOIN user ON user.id = api_token.user_id LEFT JOIN api_limit ON api_limit.user_id = user.id
             WHERE api_token.token = ? AND (api_token.expires_at IS NULL OR api_token.expires_at > ?)
@@ -149,6 +151,7 @@ impl ApiTokens {
         Ok(Some(Program {
             per_minute: api_limit::effective(found.role.as_deref(), found.own_limit, found.default_limit),
             permissions: StoredPermissions(found.permissions).known(),
+            name: found.token_name,
             user: User {
                 id: found.id,
                 name: found.name,

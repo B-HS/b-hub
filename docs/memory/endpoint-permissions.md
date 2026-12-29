@@ -42,7 +42,10 @@
 | `DELETE /api/mail/drafts/:id` | 로그인 |
 | `DELETE /api/mail/uploads/:uploadId` | 로그인 |
 | `DELETE /api/memo/files/:id` | 로그인 |
+| `DELETE /api/memo/pages/:id` | 로그인 |
 | `DELETE /api/memo/pages/:id/blocks/:blockId` | 로그인 |
+| `DELETE /api/memo/pages/:id/versions/:versionId` | 로그인 |
+| `DELETE /api/memo/trash` | 로그인 |
 | `DELETE /api/metrics/tokens/:id` | admin, operator |
 | `DELETE /api/rbms/auth/token/current` | 로그인 |
 | `DELETE /api/rbms/fe/account/link` | 로그인 |
@@ -224,7 +227,11 @@
 | `GET /api/memo/pages/:id/backlinks` | 로그인 |
 | `GET /api/memo/pages/:id/blocks` | 로그인 |
 | `GET /api/memo/pages/:id/document` | 로그인 |
+| `GET /api/memo/pages/:id/history` | 로그인 |
 | `GET /api/memo/pages/:id/markdown` | 로그인 |
+| `GET /api/memo/pages/:id/versions` | 로그인 |
+| `GET /api/memo/pages/:id/versions/:versionId` | 로그인 |
+| `GET /api/memo/pages/:id/versions/:versionId/markdown` | 로그인 |
 | `GET /api/memo/quick-notes/lookup` | 로그인 |
 | `GET /api/memo/search` | 로그인 |
 | `GET /api/memo/settings` | 로그인 |
@@ -413,6 +420,7 @@
 | `PATCH /api/memo/pages/:id` | 로그인 |
 | `PATCH /api/memo/pages/:id/blocks/:blockId` | 로그인 |
 | `PATCH /api/memo/pages/:id/markdown` | 로그인 |
+| `PATCH /api/memo/pages/:id/versions/:versionId` | 로그인 |
 | `PATCH /api/memo/settings` | 로그인 |
 | `PATCH /api/memo/tags/:id` | 로그인 |
 | `PATCH /api/rbms/fe/me/ai/credentials/:provider` | 로그인 |
@@ -524,6 +532,7 @@
 | `POST /api/memo/pages/:id/convert` | 로그인 |
 | `POST /api/memo/pages/query` | 로그인 |
 | `POST /api/memo/pages` | 로그인 |
+| `POST /api/memo/pages/:id/archive` | 로그인 |
 | `POST /api/memo/pages/:id/blocks` | 로그인 |
 | `POST /api/memo/pages/:id/blocks/move` | 로그인 |
 | `POST /api/memo/pages/:id/document/updates` | 로그인 |
@@ -531,6 +540,9 @@
 | `POST /api/memo/pages/:id/move` | 로그인 |
 | `POST /api/memo/pages/:id/restore` | 로그인 |
 | `POST /api/memo/pages/:id/trash` | 로그인 |
+| `POST /api/memo/pages/:id/unarchive` | 로그인 |
+| `POST /api/memo/pages/:id/versions` | 로그인 |
+| `POST /api/memo/pages/:id/versions/:versionId/restore` | 로그인 |
 | `POST /api/memo/presence` | 로그인 |
 | `POST /api/memo/quick-notes` | 로그인 |
 | `POST /api/memo/tags/delete` | 로그인 |

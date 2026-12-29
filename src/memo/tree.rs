@@ -1,10 +1,12 @@
 use garde::Validate;
 use serde::Deserialize;
+use serde_json::{Value, json};
 use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
 
 use super::{
     MAX_DEPTH, MAX_PAGES,
+    activity::{self, ActivityKind},
     filter::Filter,
     page::{NewPage, Page, PageChanges, PageKind, SystemName, is_place, select_pages},
     position, search,
@@ -101,6 +103,7 @@ impl Editor<'_> {
         .execute(&mut *self.connection)
         .await?;
         search::write_title(self.connection, &id, &new.title).await?;
+        self.note(&id, ActivityKind::Created, None).await?;
         self.record(&id).await
     }
 
@@ -128,6 +131,8 @@ impl Editor<'_> {
         .await?;
         if changed.title != page.title {
             search::write_title(self.connection, &page.id, &changed.title).await?;
+            let details = json!({ "from": page.title, "to": changed.title });
+            self.note(&page.id, ActivityKind::Renamed, Some(details)).await?;
         }
         self.record(&page.id).await
     }
@@ -245,6 +250,10 @@ impl Editor<'_> {
         )
         .execute(&mut *self.connection)
         .await?;
+        if parent_id != page.parent_id {
+            let details = json!({ "from": page.parent_id, "to": parent_id });
+            self.note(&page.id, ActivityKind::Moved, Some(details)).await?;
+        }
         self.record(&page.id).await
     }
 
@@ -276,6 +285,7 @@ impl Editor<'_> {
         .execute(&mut *self.connection)
         .await?;
         self.record_deleted_with(&page.id, &page.id).await?;
+        self.note(&page.id, ActivityKind::Trashed, None).await?;
         self.find(&page.id).await
     }
 
@@ -324,7 +334,56 @@ impl Editor<'_> {
         )
         .execute(&mut *self.connection)
         .await?;
+        self.note(&page.id, ActivityKind::Restored, None).await?;
         self.find(&page.id).await
+    }
+
+    /// Puts a page into the archive with everything below it, or takes out what went there together with it.
+    pub async fn archive(&mut self, id: Uuid, is_archived: bool) -> Result<Page> {
+        let page = self.find(&id.to_string()).await?;
+        page.refuse_if_system()?;
+        if page.is_in_trash() {
+            return Err(AppError::MemoPageInTrash);
+        }
+        if page.archived_at.is_some() == is_archived {
+            return Ok(page);
+        }
+        let ids = sqlx::query_scalar!(
+            r#"WITH RECURSIVE below (id, depth) AS (
+                SELECT id, 1 FROM memo_page WHERE id = ?
+                UNION ALL
+                SELECT child.id, below.depth + 1 FROM memo_page AS child JOIN below ON child.parent_id = below.id
+                WHERE child.trashed_at IS NULL AND child.archived_at <=> ? AND below.depth < ?
+            )
+            SELECT id AS "id!" FROM below"#,
+            page.id,
+            page.archived_at,
+            MAX_DEPTH as u64
+        )
+        .fetch_all(&mut *self.connection)
+        .await?;
+        let time = is_archived.then(Timestamp::now);
+        for id in &ids {
+            sqlx::query!(
+                "UPDATE memo_page SET archived_at = ?, revision = revision + 1 WHERE id = ?",
+                time,
+                id
+            )
+            .execute(&mut *self.connection)
+            .await?;
+            self.space.record(self.connection, id).await?;
+        }
+        let kind = if is_archived {
+            ActivityKind::Archived
+        } else {
+            ActivityKind::Unarchived
+        };
+        self.note(&page.id, kind, None).await?;
+        self.find(&page.id).await
+    }
+
+    async fn note(&mut self, id: &str, kind: ActivityKind, details: Option<Value>) -> sqlx::Result<()> {
+        activity::note(self.connection, self.user_id, id, kind, details).await
     }
 
     async fn find(&mut self, id: &str) -> Result<Page> {

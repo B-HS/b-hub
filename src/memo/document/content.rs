@@ -108,6 +108,7 @@ impl Document {
         let mut editor = Editor {
             transaction: &mut transaction,
             titles,
+            is_exact: false,
         };
         let result = change(&mut editor, &self.body);
         (result, transaction.encode_update_v1())

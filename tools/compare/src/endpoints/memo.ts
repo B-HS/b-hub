@@ -6,6 +6,7 @@ const MEMO = '/api/memo'
 const ADMIN_PAGE = '6f1d2c3b-0000-4000-8000-000000000003'
 const ADMIN_FOLDER = '6f1d2c3b-0000-4000-8000-000000000005'
 const ADMIN_TAG = '6f1d2c3b-0000-4000-8000-000000000006'
+const ADMIN_VERSION = '6f1d2c3b-0000-4000-8000-000000000008'
 const FOREIGN_FILE = `${MEMO}/files/6f1d2c3b-0000-4000-8000-000000000004`
 const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
 
@@ -110,4 +111,36 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'POST', path: `${MEMO}/pages/:id/move`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/move`, json: { parentId: null } } },
     { method: 'POST', path: `${MEMO}/pages/:id/trash`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/trash` } },
     { method: 'POST', path: `${MEMO}/pages/:id/restore`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/restore` } },
+    { method: 'DELETE', path: `${MEMO}/pages/:id`, access: 'login', foreign: { path: `${MEMO}/pages/6f1d2c3b-0000-4000-8000-000000000007` } },
+    { method: 'DELETE', path: `${MEMO}/trash`, access: 'login', foreign: { path: `${MEMO}/trash`, status: 200 } },
+    { method: 'POST', path: `${MEMO}/pages/:id/archive`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/archive` } },
+    { method: 'POST', path: `${MEMO}/pages/:id/unarchive`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/unarchive` } },
+    { method: 'GET', path: `${MEMO}/pages/:id/history`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/history` } },
+    { method: 'GET', path: `${MEMO}/pages/:id/versions`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/versions` } },
+    { method: 'POST', path: `${MEMO}/pages/:id/versions`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/versions`, json: { name: '이름' } } },
+    { method: 'GET', path: `${MEMO}/pages/:id/versions/:versionId`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/versions/${ADMIN_VERSION}` } },
+    {
+        method: 'PATCH',
+        path: `${MEMO}/pages/:id/versions/:versionId`,
+        access: 'login',
+        foreign: { path: `${FOREIGN_PAGE}/versions/${ADMIN_VERSION}`, json: { name: '이름' } },
+    },
+    {
+        method: 'DELETE',
+        path: `${MEMO}/pages/:id/versions/:versionId`,
+        access: 'login',
+        foreign: { path: `${FOREIGN_PAGE}/versions/${ADMIN_VERSION}` },
+    },
+    {
+        method: 'GET',
+        path: `${MEMO}/pages/:id/versions/:versionId/markdown`,
+        access: 'login',
+        foreign: { path: `${FOREIGN_PAGE}/versions/${ADMIN_VERSION}/markdown` },
+    },
+    {
+        method: 'POST',
+        path: `${MEMO}/pages/:id/versions/:versionId/restore`,
+        access: 'login',
+        foreign: { path: `${FOREIGN_PAGE}/versions/${ADMIN_VERSION}/restore`, json: {} },
+    },
 ]

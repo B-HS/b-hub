@@ -6,7 +6,9 @@ use uuid::Uuid;
 use crate::{
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
-    memo::{Destination, Memo, NewWrittenPage, Operation, Page, PageChanges, PageDetail, PageList, PageQuery, SmartConversion, Visit},
+    memo::{
+        Destination, Memo, NewWrittenPage, Operation, Page, PageChanges, PageDetail, PageList, PageQuery, Purged, SmartConversion, Visit,
+    },
     response::Success,
 };
 
@@ -93,4 +95,21 @@ pub async fn trash(CurrentUser(user): CurrentUser, State(memo): State<Memo>, Id(
 
 pub async fn restore(CurrentUser(user): CurrentUser, State(memo): State<Memo>, Id(page_id): Id<Uuid>) -> Result<Success<Page>> {
     memo.change(&user.id, Operation::Restore { page_id }).await.map(Success)
+}
+
+pub async fn archive(CurrentUser(user): CurrentUser, State(memo): State<Memo>, Id(page_id): Id<Uuid>) -> Result<Success<Page>> {
+    memo.change(&user.id, Operation::Archive { page_id }).await.map(Success)
+}
+
+pub async fn unarchive(CurrentUser(user): CurrentUser, State(memo): State<Memo>, Id(page_id): Id<Uuid>) -> Result<Success<Page>> {
+    memo.change(&user.id, Operation::Unarchive { page_id }).await.map(Success)
+}
+
+/// Deletes something for good that is in the trash.
+pub async fn purge(CurrentUser(user): CurrentUser, State(memo): State<Memo>, Id(page_id): Id<Uuid>) -> Result<Success<Purged>> {
+    memo.delete_from_trash(&user.id, Some(page_id)).await.map(Success)
+}
+
+pub async fn empty_trash(CurrentUser(user): CurrentUser, State(memo): State<Memo>) -> Result<Success<Purged>> {
+    memo.delete_from_trash(&user.id, None).await.map(Success)
 }

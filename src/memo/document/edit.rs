@@ -43,6 +43,8 @@ pub struct Editor<'a, 'doc> {
     pub transaction: &'a mut TransactionMut<'doc>,
     /// The titles of the pages that the text names.
     pub titles: &'a Titles,
+    /// Takes over everything that a block has, and not only what Markdown shows.
+    pub is_exact: bool,
 }
 
 impl Part {
@@ -73,6 +75,8 @@ impl Editor<'_, '_> {
         let known_texts: Vec<_> = known
             .iter()
             .map(|part| match part {
+                Part::Element(_, node) if self.is_exact => format!("{node:?}"),
+                Part::Letters(_, letters) if self.is_exact => format!("{letters:?}"),
                 Part::Element(_, node) => writer.part(node),
                 Part::Letters(_, letters) => writer.inline(letters),
             })
@@ -80,11 +84,13 @@ impl Editor<'_, '_> {
         let wanted_texts: Vec<_> = wanted
             .iter()
             .map(|piece| match piece {
+                Piece::Element(node) if self.is_exact => format!("{node:?}"),
+                Piece::Letters(letters) if self.is_exact => format!("{letters:?}"),
                 Piece::Element(node) => writer.part(node),
                 Piece::Letters(letters) => writer.inline(letters),
             })
             .collect();
-        let steps = plan(&known, &known_texts, &wanted, &wanted_texts);
+        let steps = plan(&known, &known_texts, &wanted, &wanted_texts, self.is_exact);
         let mut index = 0;
         for step in steps {
             match step {
@@ -157,14 +163,20 @@ impl Editor<'_, '_> {
 
     /// Changes a block into another one of the same kind.
     pub fn update(&mut self, element: &XmlElementRef, known: &Node, wanted: &Node) {
-        for name in shown_attributes(&known.kind) {
-            match (known.attributes.get(*name), wanted.attributes.get(*name)) {
+        let names: Vec<&str> = if self.is_exact {
+            let names = known.attributes.keys().chain(wanted.attributes.keys());
+            names.map(String::as_str).filter(|name| *name != "id").collect()
+        } else {
+            shown_attributes(&known.kind).to_vec()
+        };
+        for name in names {
+            match (known.attributes.get(name), wanted.attributes.get(name)) {
                 (known, wanted) if known == wanted => {}
                 (_, Some(value)) => self.set(element, name, value),
-                (_, None) => element.remove_attribute(self.transaction, name),
+                (_, None) => element.remove_attribute(self.transaction, &name),
             }
         }
-        if &*known.kind == "table" && !known.is("hasHeaderRow") {
+        if !self.is_exact && &*known.kind == "table" && !known.is("hasHeaderRow") {
             // Markdown has no tables without a head.
             let mut wanted = wanted.clone();
             for cell in wanted.children.iter_mut().flat_map(|row| &mut row.children) {
@@ -249,7 +261,7 @@ impl Editor<'_, '_> {
 }
 
 /// Decides what to keep, to change, to add and to delete.
-fn plan(known: &[Part], known_texts: &[String], wanted: &[Piece<'_>], wanted_texts: &[String]) -> Vec<Step> {
+fn plan(known: &[Part], known_texts: &[String], wanted: &[Piece<'_>], wanted_texts: &[String], is_exact: bool) -> Vec<Step> {
     let mut steps = Vec::new();
     let (mut part, mut piece) = (0, 0);
     let same = align(known_texts, wanted_texts);
@@ -278,7 +290,9 @@ fn plan(known: &[Part], known_texts: &[String], wanted: &[Piece<'_>], wanted_tex
         }
         (part, piece) = (next_part + 1, next_piece + 1);
     }
-    spare(&mut steps, known, known_texts);
+    if !is_exact {
+        spare(&mut steps, known, known_texts);
+    }
     steps
 }
 

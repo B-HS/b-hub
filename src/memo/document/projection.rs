@@ -26,7 +26,7 @@ use crate::{
 };
 
 /// Goes up when the tables get something else from the same documents. What was written by an older version is written again.
-const VERSION: u16 = 3;
+pub const VERSION: u16 = 3;
 /// How long nobody writes before the tables follow.
 const QUIET: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 2000 });
 /// How long they may stay behind while somebody keeps writing.
@@ -133,8 +133,8 @@ impl Row {
 
 impl Memo {
     /// Writes what is on a page into the tables, as it is now.
-    async fn project(&self, page_id: Uuid) -> Result<()> {
-        let page_id = page_id.to_string();
+    pub(in crate::memo) async fn project(&self, id: Uuid) -> Result<()> {
+        let page_id = id.to_string();
         let mut transaction = self.database.begin().await?;
         let stored = Stored::read(&mut transaction, &page_id).await?;
         transaction.commit().await?;
@@ -159,7 +159,7 @@ impl Memo {
         });
         let projection = projection.await?;
         retry_locked(|| self.try_store(&projection)).await?;
-        Ok(())
+        self.keep_version_now_and_then(id).await
     }
 
     async fn try_store(&self, projection: &Projection) -> sqlx::Result<()> {
