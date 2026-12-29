@@ -29,8 +29,9 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct PublicView {
     id: String,
-    source_id: String,
-    /// Where it stands in the text, unless the page is the database.
+    /// Dashboards have none.
+    source_id: Option<String>,
+    /// Where it stands in the text or which dashboard it belongs to, unless it is a view of the database that the page is.
     block_id: Option<String>,
     name: String,
     icon: Option<Json<Icon>>,
@@ -131,11 +132,11 @@ impl PublicSource {
 }
 
 impl PublicView {
-    fn of(view: View, source_id: String, visible: &HashSet<Uuid>) -> Self {
+    fn of(view: View, visible: &HashSet<Uuid>) -> Self {
         Self {
             config: view.config.0.for_visitors(visible),
             id: view.id,
-            source_id,
+            source_id: view.source_id,
             block_id: view.block_id,
             name: view.name,
             icon: view.icon,
@@ -171,6 +172,7 @@ pub async fn exhibit(
     let ids: HashSet<_> = views.iter().filter_map(|view| view.source_id.clone()).collect();
     let mut exhibition = Exhibition::default();
     let mut sources = HashMap::new();
+    let nothing = HashSet::new();
     for id in ids {
         let source = Source::find(connection, space_id, &id).await?;
         if source.trashed_at.is_none() && is_public(&source.database_id) {
@@ -181,10 +183,13 @@ pub async fn exhibit(
     }
     exhibition.sources.sort_by(|one, other| one.id.cmp(&other.id));
     for view in views {
-        if let Some(source_id) = view.source_id.clone()
-            && let Some(visible) = sources.get(&source_id)
-        {
-            exhibition.views.push(PublicView::of(view, source_id, visible));
+        let visible = match &view.source_id {
+            Some(source_id) => sources.get(source_id),
+            None if view.kind == ViewKind::Dashboard => Some(&nothing),
+            None => None,
+        };
+        if let Some(visible) = visible {
+            exhibition.views.push(PublicView::of(view, visible));
         }
     }
     Ok(exhibition)
@@ -310,11 +315,19 @@ impl Memo {
     /// Finds a view, with the database that its rows are in.
     pub(in crate::memo) async fn view_with_database(&self, user_id: &str, space_id: &str, id: Uuid) -> Result<(View, String)> {
         let mut connection = self.database.acquire().await?;
-        let view = View::find(&mut connection, user_id, space_id, &id.to_string()).await?;
+        let mut view = View::find(&mut connection, user_id, space_id, &id.to_string()).await?;
         let source_id = view.source_id.as_deref().ok_or(AppError::MemoViewNotFound)?;
         let source = Source::find(&mut connection, space_id, source_id).await?;
         if source.trashed_at.is_some() {
             return Err(AppError::MemoViewNotFound);
+        }
+        // Otherwise the view stands in a text.
+        if let Some(block_id) = &view.block_id {
+            match View::find(&mut connection, user_id, space_id, block_id).await {
+                Ok(dashboard) => view.config.join_dashboard(&dashboard.config, &source),
+                Err(AppError::MemoViewNotFound) => {}
+                Err(error) => return Err(error),
+            }
         }
         Ok((view, source.database_id))
     }

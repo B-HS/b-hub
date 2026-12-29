@@ -9,11 +9,12 @@ use uuid::Uuid;
 
 use super::{
     Source,
+    chart::{Atlas, Chart, Dashboard},
     query::{Calculation, Grouping, RowSort},
 };
 use crate::{
     error::{AppError, Result, retry_locked},
-    extract::Patch,
+    extract::{Patch, Reason},
     memo::{
         Memo,
         access::Role,
@@ -21,6 +22,7 @@ use crate::{
         mutation::split,
         page::{Color, Icon, Page, PageKind, is_place},
         position,
+        schedule::id_of,
         space::Space,
         tree::Editor,
     },
@@ -46,6 +48,12 @@ pub enum ViewKind {
     Gallery,
     Calendar,
     Timeline,
+    /// The texts of the rows, one below the other.
+    Feed,
+    Chart,
+    Map,
+    /// Has no source of its own, but other views.
+    Dashboard,
 }
 
 /// What a view shows. Properties that are gone, or have another type since then, count as if they were not here.
@@ -98,6 +106,14 @@ pub struct ViewConfig {
     has_table: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     card: Option<Card>,
+    #[garde(dive)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) chart: Option<Box<Chart>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    map: Option<Atlas>,
+    #[garde(dive)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dashboard: Option<Dashboard>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Validate)]
@@ -230,7 +246,9 @@ pub struct NewView {
     #[serde(default = "Uuid::new_v4")]
     id: Uuid,
     page_id: Uuid,
-    source_id: Uuid,
+    /// Only a dashboard has none.
+    source_id: Option<Uuid>,
+    /// The block where it stands in a text, or the dashboard that it belongs to.
     #[garde(inner(length(bytes, min = 1, max = MAX_BLOCK_ID_BYTES)))]
     block_id: Option<String>,
     #[garde(length(chars, max = MAX_NAME_CHARS))]
@@ -365,8 +383,22 @@ impl ViewConfig {
             .flatten()
             .map(|grouping| grouping.property_id);
         let picture = self.card.and_then(|card| card.property_id);
-        let others = [self.date_property_id, self.end_property_id, picture].into_iter().flatten();
+        let value = self.chart.as_ref().and_then(|chart| chart.value).map(|value| value.property_id);
+        let place = self.map.map(|map| map.property_id);
+        let others = [self.date_property_id, self.end_property_id, picture, value, place]
+            .into_iter()
+            .flatten();
         shown.chain(groups).chain(others).collect()
+    }
+
+    /// Lets a view of a dashboard also keep to what the dashboard says.
+    pub(super) fn join_dashboard(&mut self, other: &Self, source: &Source) {
+        for shared in other.dashboard.iter().flat_map(|dashboard| dashboard.filters_for(&source.id)) {
+            let mut filter = shared.clone();
+            // A property may be gone since.
+            filter.fit(&|id| source.held(id));
+            self.filter = Some(self.filter.take().unwrap_or_default().and(filter));
+        }
     }
 
     /// Leaves out what says something about properties that are hidden, and what only the hub needs.
@@ -390,34 +422,43 @@ impl ViewConfig {
                 .filter(|calculation| visible.contains(&calculation.property_id))
                 .collect(),
             properties: self.properties.into_iter().filter(|shown| shown.is_visible).collect(),
+            dashboard: self.dashboard.map(Dashboard::for_visitors),
             ..self
         }
     }
 
     /// The same for a copy of the source, where the properties and options have other names.
     fn renamed(&self, source: &Source, name: &impl Fn(&str) -> Uuid) -> Result<Self> {
-        let options = source.properties.iter().flat_map(|property| &property.options);
-        let ids = source.properties.iter().map(|property| &property.id);
-        let names = ids.chain(options.map(|option| &option.id)).map(|id| (&**id, name(id).to_string()));
-        let mut config = serde_json::to_value(self)?;
-        rename(&mut config, &names.collect());
-        Ok(serde_json::from_value(config)?)
+        self.with_names(&names_in(source, name).collect())
     }
 }
 
 impl ViewConfig {
-    fn with_other_page(&self, page_id: &str, copy_id: &str) -> Result<Self> {
+    fn with_names(&self, names: &HashMap<String, String>) -> Result<Self> {
         let mut config = serde_json::to_value(self)?;
-        rename(&mut config, &HashMap::from([(page_id, copy_id.to_owned())]));
+        rename(&mut config, names);
         Ok(serde_json::from_value(config)?)
     }
 }
 
+/// What the copies of the properties and the options of a source are called.
+fn names_in<'a>(source: &'a Source, name: &'a impl Fn(&str) -> Uuid) -> impl Iterator<Item = (String, String)> + 'a {
+    let options = source.properties.iter().flat_map(|property| &property.options);
+    let ids = source.properties.iter().map(|property| &property.id);
+    ids.chain(options.map(|option| &option.id))
+        .map(|id| (id.clone(), name(id).to_string()))
+}
+
+/// What the copies of some views are called.
+fn names_of(views: &[View], name: &impl Fn(&str) -> Uuid) -> HashMap<String, String> {
+    views.iter().map(|view| (view.id.clone(), name(&view.id).to_string())).collect()
+}
+
 /// Gives everything another name that has one.
-fn rename(value: &mut serde_json::Value, names: &HashMap<&str, String>) {
+fn rename(value: &mut serde_json::Value, names: &HashMap<String, String>) {
     match value {
         serde_json::Value::String(text) => {
-            if let Some(name) = names.get(&**text) {
+            if let Some(name) = names.get(text) {
                 text.clone_from(name);
             }
         }
@@ -479,16 +520,28 @@ impl Editor<'_> {
             Err(error) => return Err(error),
         }
         let page = self.page_for_views(&page_id).await?;
+        let views = views_of(self.connection, self.user_id, &self.space.id, &page.id).await?;
+        let is_dashboard = |view: &View| view.kind == ViewKind::Dashboard && Some(&view.id) == new.block_id.as_ref();
+        let is_widget = views.iter().any(is_dashboard);
         // Views of other pages stand somewhere in the text.
-        if (page.kind == PageKind::Database) == new.block_id.is_some() {
+        if (page.kind == PageKind::Database) == new.block_id.is_some() && !is_widget {
             return Err(AppError::MemoNoDatabase);
         }
-        let source = self
-            .open_source(&new.source_id.to_string())
-            .await?
-            .ok_or(AppError::MemoSourceNotFound)?;
-        new.config.check(&source)?;
-        let views = views_of(self.connection, self.user_id, &self.space.id, &page.id).await?;
+        let has_source = new.source_id.is_some();
+        if (new.kind == ViewKind::Dashboard) == has_source || (is_widget && !has_source) {
+            return Err(AppError::invalid_field("sourceId", Reason::InvalidValue));
+        }
+        let source_id = match new.source_id {
+            Some(source_id) => {
+                let source = self
+                    .open_source(&source_id.to_string())
+                    .await?
+                    .ok_or(AppError::MemoSourceNotFound)?;
+                new.config.check(&source)?;
+                Some(source.id)
+            }
+            None => None,
+        };
         if views.len() >= MAX_VIEWS {
             return Err(AppError::MemoLimitReached);
         }
@@ -499,7 +552,7 @@ impl Editor<'_> {
         self.insert_view(&ViewToInsert {
             id: &id,
             page_id: &page.id,
-            source_id: Some(&source.id),
+            source_id: source_id.as_deref(),
             block_id: new.block_id.as_deref(),
             name: &new.name,
             icon: new.icon.as_ref(),
@@ -529,7 +582,10 @@ impl Editor<'_> {
     /// Lets a database show a source as a table, unless it does so already.
     pub(super) async fn ensure_view(&mut self, database_id: &str, source_id: &str) -> Result<()> {
         let views = views_of(self.connection, self.user_id, &self.space.id, database_id).await?;
-        if views.iter().any(|view| view.source_id.as_deref() == Some(source_id)) {
+        if views
+            .iter()
+            .any(|view| view.block_id.is_none() && view.source_id.as_deref() == Some(source_id))
+        {
             return Ok(());
         }
         let position = position::after(views.iter().map(|view| &*view.position).max());
@@ -576,7 +632,7 @@ impl Editor<'_> {
         let Some(first) = left.next() else { return Ok(()) };
         let views = views_of(self.connection, self.user_id, &self.space.id, database_id).await?;
         let is_shown = |view: &View| {
-            let source_id = view.source_id.as_deref();
+            let source_id = view.source_id.as_deref().filter(|_| view.block_id.is_none());
             source_id.is_some_and(|id| {
                 sources
                     .iter()
@@ -598,18 +654,25 @@ impl Editor<'_> {
         sources: &[Source],
         name: &impl Fn(&str) -> Uuid,
     ) -> Result<()> {
-        for view in views_of(self.connection, self.user_id, &self.space.id, database_id).await? {
+        let views = views_of(self.connection, self.user_id, &self.space.id, database_id).await?;
+        let mut names = names_of(&views, name);
+        for source in sources {
+            names.insert(source.id.clone(), name(&source.id).to_string());
+            names.extend(names_in(source, name));
+        }
+        for view in views {
             let own = sources.iter().find(|source| Some(&source.id) == view.source_id.as_ref());
             // Views of other databases stay what they are.
             let (source_id, config) = match own {
                 Some(source) => (Some(name(&source.id).to_string()), view.config.renamed(source, name)?),
-                None => (view.source_id, view.config.0),
+                None => (view.source_id, view.config.0.with_names(&names)?),
             };
+            let block_id = view.block_id.map(|id| names.get(&id).cloned().unwrap_or(id));
             self.insert_view(&ViewToInsert {
                 id: &name(&view.id).to_string(),
                 page_id: copy_id,
                 source_id: source_id.as_deref(),
-                block_id: view.block_id.as_deref(),
+                block_id: block_id.as_deref(),
                 name: &view.name,
                 icon: view.icon.as_ref().map(|Json(icon)| icon),
                 kind: view.kind,
@@ -626,24 +689,33 @@ impl Editor<'_> {
         if !views_of(self.connection, self.user_id, &self.space.id, copy_id).await?.is_empty() {
             return Ok(());
         }
-        for view in views_of(self.connection, self.user_id, &self.space.id, page_id).await? {
-            let Some(source_id) = &view.source_id else { continue };
-            let copied = match self.source(&name(source_id).to_string()).await {
-                Ok(copy) => Some(copy.id),
-                Err(AppError::MemoSourceNotFound) => None,
+        let views = views_of(self.connection, self.user_id, &self.space.id, page_id).await?;
+        let mut names = names_of(&views, name);
+        // A condition that means the page itself means the copy there.
+        names.insert(page_id.to_owned(), copy_id.to_owned());
+        for source_id in views.iter().filter_map(|view| view.source_id.as_ref()) {
+            match self.source(&name(source_id).to_string()).await {
+                Ok(copy) => {
+                    names.insert(source_id.clone(), copy.id);
+                    names.extend(names_in(&self.source(source_id).await?, name));
+                }
+                Err(AppError::MemoSourceNotFound) => {}
                 Err(error) => return Err(error),
+            }
+        }
+        for view in views {
+            let copied = view.source_id.as_ref().and_then(|id| names.get(id));
+            let config = match &view.source_id {
+                Some(source_id) if copied.is_some() => view.config.renamed(&self.source(source_id).await?, name)?,
+                _ => view.config.0,
             };
-            let config = match &copied {
-                Some(_) => view.config.renamed(&self.source(source_id).await?, name)?,
-                None => view.config.0,
-            };
-            // A condition that means the page itself means the copy there.
-            let config = config.with_other_page(page_id, copy_id)?;
+            let config = config.with_names(&names)?;
+            let block_id = view.block_id.map(|id| names.get(&id).cloned().unwrap_or(id));
             self.insert_view(&ViewToInsert {
                 id: &name(&view.id).to_string(),
                 page_id: copy_id,
-                source_id: Some(copied.as_ref().unwrap_or(source_id)),
-                block_id: view.block_id.as_deref(),
+                source_id: copied.or(view.source_id.as_ref()).map(String::as_str),
+                block_id: block_id.as_deref(),
                 name: &view.name,
                 icon: view.icon.as_ref().map(|Json(icon)| icon),
                 kind: view.kind,
@@ -658,6 +730,13 @@ impl Editor<'_> {
     /// Changes a view for everybody. Returns the page that it is on.
     pub(in crate::memo) async fn change_view(&mut self, id: Uuid, changes: ViewChanges) -> Result<Page> {
         let view = self.unlocked_view(id).await?;
+        // One of them has a source and the other has none.
+        if changes
+            .kind
+            .is_some_and(|kind| (kind == ViewKind::Dashboard) != (view.kind == ViewKind::Dashboard))
+        {
+            return Err(AppError::invalid_field("type", Reason::InvalidValue));
+        }
         let config = match (changes.config, &view.source_id) {
             (Some(mut config), Some(source_id)) => {
                 let source = self.source(source_id).await?;
@@ -689,8 +768,26 @@ impl Editor<'_> {
         if views.iter().any(|known| known.id == copy_id) {
             return Ok(());
         }
-        if views.len() >= MAX_VIEWS {
+        let widgets: Vec<_> = views.iter().filter(|other| other.block_id.as_ref() == Some(&view.id)).collect();
+        if views.len() + widgets.len() >= MAX_VIEWS {
             return Err(AppError::MemoLimitReached);
+        }
+        let name = |id: &str| id_of(&format!("{copy_id}/{id}"));
+        let names = widgets.iter().map(|widget| (widget.id.clone(), name(&widget.id))).collect();
+        let config = view.config.with_names(&names)?;
+        for widget in widgets {
+            self.insert_view(&ViewToInsert {
+                id: &name(&widget.id),
+                page_id: &widget.page_id,
+                source_id: widget.source_id.as_deref(),
+                block_id: Some(&copy_id),
+                name: &widget.name,
+                icon: widget.icon.as_ref().map(|Json(icon)| icon),
+                kind: widget.kind,
+                config: &widget.config,
+                position: &widget.position,
+            })
+            .await?;
         }
         let neighbors = views.iter().filter(|other| other.block_id == view.block_id);
         self.insert_view(&ViewToInsert {
@@ -701,7 +798,7 @@ impl Editor<'_> {
             name: &view.name,
             icon: view.icon.as_ref().map(|Json(icon)| icon),
             kind: view.kind,
-            config: &view.config,
+            config: &config,
             position: &position::after(neighbors.map(|other| &*other.position).max()),
         })
         .await
@@ -709,16 +806,18 @@ impl Editor<'_> {
 
     async fn delete_view(&mut self, id: Uuid) -> Result<()> {
         let view = self.unlocked_view(id).await?;
-        if view.block_id.is_none() {
-            let views = views_of(self.connection, self.user_id, &self.space.id, &view.page_id).await?;
-            if !views.iter().any(|other| other.id != view.id && other.block_id.is_none()) {
-                return Err(AppError::MemoLastView);
-            }
+        let views = views_of(self.connection, self.user_id, &self.space.id, &view.page_id).await?;
+        if view.block_id.is_none() && !views.iter().any(|other| other.id != view.id && other.block_id.is_none()) {
+            return Err(AppError::MemoLastView);
         }
-        sqlx::query!("DELETE FROM memo_view WHERE id = ?", view.id)
-            .execute(&mut *self.connection)
-            .await?;
-        Ok(self.space.record_deleted_view(self.connection, &view.id).await?)
+        let widgets = views.iter().filter(|other| other.block_id.as_ref() == Some(&view.id));
+        for gone in widgets.chain([&view]) {
+            sqlx::query!("DELETE FROM memo_view WHERE id = ?", gone.id)
+                .execute(&mut *self.connection)
+                .await?;
+            self.space.record_deleted_view(self.connection, &gone.id).await?;
+        }
+        Ok(())
     }
 
     /// Keeps what a user has chosen for themselves, which a locked page does not keep them from. Returns the page with the view.
@@ -799,7 +898,10 @@ impl Memo {
             ViewChange::Add(new) => {
                 let space = self.open(user_id, &new.page_id.to_string(), Role::Editor).await?.space;
                 // Somebody who was let in only shows what they may see.
-                if space.user_id != user_id && self.home(user_id, new.source_id, Role::Viewer).await?.id != space.id {
+                if space.user_id != user_id
+                    && let Some(source_id) = new.source_id
+                    && self.home(user_id, source_id, Role::Viewer).await?.id != space.id
+                {
                     return Err(AppError::MemoSourceNotFound);
                 }
                 space

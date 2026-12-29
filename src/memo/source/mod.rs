@@ -1,6 +1,7 @@
 //! Databases. One is a page of its own kind that holds sources. A source has properties, and its rows are pages below the database.
 
 mod calculate;
+mod chart;
 mod convert;
 mod csv;
 mod property;

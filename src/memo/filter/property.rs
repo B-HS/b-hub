@@ -123,7 +123,9 @@ impl PropertyRule {
         let people = || self.read::<SetTest<String>>().filter(SetTest::is_short);
         self.test = match kind {
             PropertyType::Title => texts().map(PropertyTest::Title),
-            PropertyType::Text | PropertyType::Url | PropertyType::Email | PropertyType::Phone => texts().map(PropertyTest::Text),
+            PropertyType::Text | PropertyType::Url | PropertyType::Email | PropertyType::Phone | PropertyType::Place => {
+                texts().map(PropertyTest::Text)
+            }
             PropertyType::Number => self.read().map(PropertyTest::Number),
             PropertyType::UniqueId => self.read().map(PropertyTest::ItemNumber),
             PropertyType::Checkbox => self.read().map(PropertyTest::Checkbox),
@@ -134,6 +136,7 @@ impl PropertyRule {
                 groups.or_else(|| self.read().filter(SetTest::is_short).map(PropertyTest::Options))
             }
             PropertyType::Person => people().map(PropertyTest::People),
+            PropertyType::Verification => self.read().map(PropertyTest::HasDate),
             PropertyType::Date => self.read().map(PropertyTest::HasDate).or_else(|| dates().map(PropertyTest::Date)),
             PropertyType::Files => self.read().map(PropertyTest::HasFiles),
             PropertyType::Relation => self.read().filter(SetTest::is_short).map(PropertyTest::Related),

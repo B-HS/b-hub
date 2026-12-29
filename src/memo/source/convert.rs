@@ -120,7 +120,8 @@ impl Value {
             Self::Select(id) | Self::Status(id) => name(id),
             Self::MultiSelect(ids) => Some(ids.iter().filter_map(name).collect::<Vec<_>>().join(SEPARATOR)),
             Self::Date(date) => Some(write_date(date)),
-            Self::Person(_) | Self::Files(_) | Self::Relation(_) | Self::Rollup(_) | Self::Formula(_) => None,
+            Self::Place(place) => Some(place.name.clone()),
+            Self::Verification(_) | Self::Person(_) | Self::Files(_) | Self::Relation(_) | Self::Rollup(_) | Self::Formula(_) => None,
         }
     }
 

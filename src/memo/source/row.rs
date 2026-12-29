@@ -12,7 +12,7 @@ use super::{
     MAX_ROWS, Source,
     property::{NewOption, PropertyType},
     task::added,
-    value::{self, Value, ValueChanges, Values, all_values_of, files_of, values_of},
+    value::{self, Value, ValueChanges, Values, Verification, all_values_of, files_of, values_of},
 };
 use crate::{
     error::{AppError, Result, retry_locked},
@@ -372,7 +372,19 @@ impl Editor<'_> {
     async fn write_values(&mut self, page_id: &str, source: &Source, changes: ValueChanges) -> Result<(Values, Values)> {
         self.check_values(source, &changes).await?;
         let old = self.values(page_id).await?;
-        let changes = changes.into_iter().map(|(id, value)| (id, value.filter(|value| !value.is_empty())));
+        let now = Timestamp::now();
+        let changes = changes.into_iter().map(|(id, value)| {
+            let value = value.filter(|value| !value.is_empty()).map(|value| match value {
+                // Nobody can say it for somebody else.
+                Value::Verification(verification) => Value::Verification(Verification {
+                    by: Some(self.user_id.to_owned()),
+                    at: Some(now),
+                    ..verification
+                }),
+                value => value,
+            });
+            (id, value)
+        });
         let changes: Vec<_> = changes.filter(|(id, value)| old.get(id) != value.as_ref()).collect();
         // What a relation shows from the other side is stored in the other rows.
         let is_stored = |id: &Uuid| source.property(*id).is_ok_and(|property| property.mirror_of.is_none());

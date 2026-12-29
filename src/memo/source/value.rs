@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{NaiveDate, NaiveTime};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::{MySqlConnection, QueryBuilder, types::Json};
 use uuid::Uuid;
 
@@ -19,6 +20,7 @@ use crate::{
 pub(super) const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_ADDRESS_BYTES: usize = 2048;
 const MAX_EMAIL_BYTES: usize = 320;
+const MAX_PLACE_CHARS: usize = 500;
 const MAX_PHONE_CHARS: usize = 50;
 /// How many options, people or files one property of a row has.
 const MAX_ITEMS: usize = 100;
@@ -50,9 +52,32 @@ pub enum Value {
     Email(String),
     Phone(String),
     Relation(Vec<Uuid>),
+    Place(Place),
+    Verification(Verification),
     /// These two are worked out by the hub, and nobody can write them.
     Rollup(Made),
     Formula(Made),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub address: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+/// Only the end comes from the user. The hub knows the rest.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verification {
+    #[serde(default)]
+    pub until: Option<Moment>,
+    #[serde(default)]
+    pub by: Option<String>,
+    #[serde(default)]
+    pub at: Option<Timestamp>,
 }
 
 /// What a formula or a rollup comes to.
@@ -104,7 +129,8 @@ pub struct Cell {
     target_page_id: Option<String>,
     target_user_id: Option<String>,
     file_id: Option<String>,
-    content: Option<Json<Reminder>>,
+    /// What the other columns have no room for. It depends on the type of the property.
+    content: Option<Json<serde_json::Value>>,
 }
 
 impl TryFrom<String> for Moment {
@@ -167,6 +193,16 @@ impl DateValue {
             .is_none_or(|to| to.has_time() == self.from.has_time() && to.stored() >= self.from.stored());
         let is_known = |zone: &String| self.from.has_time() && zone.parse::<chrono_tz::Tz>().is_ok();
         is_in_order && self.time_zone.as_ref().is_none_or(is_known)
+    }
+}
+
+impl Place {
+    fn is_valid(&self) -> bool {
+        let length = self.name.chars().count();
+        (1..=MAX_PLACE_CHARS).contains(&length)
+            && self.address.chars().count() <= MAX_PLACE_CHARS
+            && (-90.0..=90.0).contains(&self.latitude)
+            && (-180.0..=180.0).contains(&self.longitude)
     }
 }
 
@@ -253,6 +289,8 @@ impl Value {
             Self::Email(_) => PropertyType::Email,
             Self::Phone(_) => PropertyType::Phone,
             Self::Relation(_) => PropertyType::Relation,
+            Self::Place(_) => PropertyType::Place,
+            Self::Verification(_) => PropertyType::Verification,
             Self::Rollup(_) => PropertyType::Rollup,
             Self::Formula(_) => PropertyType::Formula,
         }
@@ -295,7 +333,14 @@ impl Value {
             Self::Rollup(Made::List(items)) | Self::Formula(Made::List(items)) => items.is_empty(),
             Self::Person(ids) => ids.is_empty(),
             Self::Checkbox(is_checked) => !is_checked,
-            Self::Number(_) | Self::Select(_) | Self::Status(_) | Self::Date(_) | Self::Rollup(_) | Self::Formula(_) => false,
+            Self::Number(_)
+            | Self::Select(_)
+            | Self::Status(_)
+            | Self::Date(_)
+            | Self::Place(_)
+            | Self::Verification(_)
+            | Self::Rollup(_)
+            | Self::Formula(_) => false,
         }
     }
 
@@ -320,6 +365,8 @@ impl Value {
             Self::Rollup(made) | Self::Formula(made) => made.items().into_iter().map(Made::write).collect(),
             Self::Person(ids) => ids.clone(),
             Self::Date(date) => vec![date.write()],
+            Self::Place(place) => vec![format!("{} {} {}", place.name, place.latitude, place.longitude)],
+            Self::Verification(verification) => vec![format!("{:?}", verification.until.map(String::from))],
         }
     }
 
@@ -336,13 +383,14 @@ impl Value {
                 Self::Select(id) | Self::Status(id) => has_option(id),
                 Self::MultiSelect(ids) => is_unique(ids) && ids.iter().all(has_option),
                 Self::Date(date) => date.is_valid(),
+                Self::Place(place) => place.is_valid(),
                 Self::Person(ids) => is_unique(ids),
                 Self::Files(ids) => is_unique(ids),
                 Self::Relation(ids) => {
                     let most = if property.config.is_single == Some(true) { 1 } else { MAX_RELATED };
                     ids.len() <= most && ids.iter().collect::<HashSet<_>>().len() == ids.len()
                 }
-                Self::Checkbox(_) => true,
+                Self::Checkbox(_) | Self::Verification(_) => true,
                 Self::Rollup(_) | Self::Formula(_) => false,
             }
     }
@@ -415,7 +463,7 @@ impl Value {
                 date_from: Some(date.from.stored()),
                 date_to: date.to.map(Moment::stored),
                 time_zone: date.time_zone,
-                content: date.reminder.map(Json),
+                content: date.reminder.map(|reminder| Json(json!(reminder))),
                 ..Cell::default()
             }],
             Self::Person(ids) => {
@@ -439,6 +487,18 @@ impl Value {
                 });
                 cells.collect()
             }
+            Self::Place(place) => vec![Cell {
+                content: Some(Json(json!(place))),
+                text: Some(place.name),
+                ..Cell::default()
+            }],
+            Self::Verification(verification) => vec![Cell {
+                target_user_id: verification.by,
+                date_from: verification.at,
+                date_to: verification.until.map(Moment::stored),
+                has_time: verification.until.is_some_and(Moment::has_time),
+                ..Cell::default()
+            }],
             Self::Rollup(_) | Self::Formula(_) => Vec::new(),
         }
     }
@@ -464,7 +524,16 @@ impl Value {
                 from: Moment::read(first.date_from?, first.has_time),
                 to: first.date_to.map(|to| Moment::read(to, first.has_time)),
                 time_zone: first.time_zone.clone(),
-                reminder: first.content.as_ref().map(|reminder| reminder.0.clone()),
+                reminder: first
+                    .content
+                    .clone()
+                    .and_then(|Json(reminder)| serde_json::from_value(reminder).ok()),
+            }),
+            PropertyType::Place => Self::Place(serde_json::from_value(first.content.clone()?.0).ok()?),
+            PropertyType::Verification => Self::Verification(Verification {
+                until: first.date_to.map(|until| Moment::read(until, first.has_time)),
+                by: first.target_user_id.clone(),
+                at: first.date_from,
             }),
             PropertyType::Title
             | PropertyType::Rollup
@@ -523,7 +592,7 @@ pub async fn all_values_of(connection: &mut MySqlConnection, page_ids: &[&str]) 
     let cells = sqlx::query!(
         r#"SELECT value.page_id, value.property_id, property.type AS "kind: PropertyType", value.text, value.number,
                   value.date_from, value.date_to, value.has_time AS "has_time: bool", value.time_zone, value.option_id,
-                  value.target_page_id, value.target_user_id, value.file_id, value.content AS "content: Json<Reminder>"
+                  value.target_page_id, value.target_user_id, value.file_id, value.content AS "content: Json<serde_json::Value>"
            FROM memo_value AS value
            JOIN memo_property AS property ON property.id = value.property_id AND property.deleted_at IS NULL
            JOIN memo_page AS page ON page.id = value.page_id AND page.source_id = property.source_id
@@ -579,7 +648,7 @@ pub(super) async fn values_in(
         let Some(kind) = source.kind_of(*id) else { continue };
         let cells = sqlx::query!(
             r#"SELECT page_id, position, text, number, date_from, date_to, has_time AS "has_time: bool", time_zone, option_id,
-                      target_page_id, target_user_id, file_id, content AS "content: Json<Reminder>"
+                      target_page_id, target_user_id, file_id, content AS "content: Json<serde_json::Value>"
                FROM memo_value WHERE property_id = ?"#,
             id.to_string()
         );
@@ -606,7 +675,7 @@ pub(super) async fn values_among(
 ) -> sqlx::Result<HashMap<String, Value>> {
     let cells = sqlx::query!(
         r#"SELECT page_id, text, number, date_from, date_to, has_time AS "has_time: bool", time_zone, option_id, target_page_id,
-                  target_user_id, file_id, content AS "content: Json<Reminder>"
+                  target_user_id, file_id, content AS "content: Json<serde_json::Value>"
            FROM memo_value WHERE property_id = ? AND page_id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)
            ORDER BY page_id, position"#,
         property.id,

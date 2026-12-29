@@ -335,6 +335,39 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn knows_places_and_who_has_checked_a_row() {
+        let server = start("memo_database_place").await;
+        let (_, source) = create_database(&server, "가게").await;
+        let place = add(&server, &source, json!({ "name": "어디", "type": "place" })).await;
+        let checked = add(&server, &source, json!({ "name": "확인", "type": "verification" })).await;
+        let row = create(&server, json!({ "sourceId": source, "title": "빵집" })).await;
+        let bakery = json!({ "place": { "name": "연남동 빵집", "address": "서울 마포구", "latitude": 37.56, "longitude": 126.92 } });
+        let claimed = json!({ "verification": { "until": "2027-06-01", "by": "somebody", "at": null } });
+        let values = write(&server, &row, json!({ name(&place): bakery, name(&checked): claimed })).await;
+        assert_eq!(values[name(&place)], bakery);
+        let verification = &values[name(&checked)]["verification"];
+        assert_eq!(verification["until"], "2027-06-01");
+        assert_eq!(verification["by"], "compare-user-normal", "nobody says it for somebody else");
+        assert!(verification["at"].is_string());
+        for (id, operator, value) in [(&place, "contains", json!("빵집")), (&checked, "not_empty", Value::Null)] {
+            let mut condition = json!({ "propertyId": id["id"], "operator": operator });
+            if !value.is_null() {
+                condition["value"] = value;
+            }
+            let query = json!({ "filter": { "conditions": [condition] }, "sorts": [{ "propertyId": id["id"] }] });
+            let found = post(&server, &format!("/sources/{source}/query"), query).await;
+            assert_eq!(found["items"].as_array().unwrap().len(), 1, "{operator}");
+        }
+        let nowhere = json!({ "place": { "name": "어딘가", "latitude": 137.0, "longitude": 0.0 } });
+        let path = format!("/pages/{row}/values");
+        let refusal_of_place = refusal(&server, Method::PATCH, &path, json!({ "values": { name(&place): nowhere } })).await;
+        assert_eq!(refusal_of_place, refused(400, "MEMO_VALUE_INVALID"));
+        let values = write(&server, &row, json!({ name(&checked): null })).await;
+        assert_eq!(values.get(name(&checked)), None);
+        server.stop().await;
+    }
+
+    #[tokio::test]
     async fn changes_properties_without_losing_values() {
         let server = start("memo_property").await;
         let (_, source) = create_database(&server, "책").await;

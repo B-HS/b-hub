@@ -60,6 +60,10 @@ pub enum PropertyType {
     CreatedBy,
     EditedTime,
     EditedBy,
+    /// Somewhere on a map.
+    Place,
+    /// Who has said that the row is right, and until when.
+    Verification,
 }
 
 impl PropertyType {
