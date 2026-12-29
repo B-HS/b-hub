@@ -316,7 +316,7 @@ CREATE TABLE `memo_activity` (
 - `state` 는 그때의 문서 전체다. 조각으로 나누지 않아서 하나를 지워도 다른 버전에 영향이 없다. 대신 크기를 차지하므로 `design.md` 11절의 규칙으로 줄인다.
 - `revision` 은 그때의 본문 번호다. 글과 제목이 마지막 버전과 같으면 새로 만들지 않는다. `schema_version` 은 그때 쓴 블록의 버전이다.
 - `file_ids` 는 그때의 본문에 있던 첨부다. 여기에 있는 첨부는 본문에서 빠졌어도 정리하지 않는다.
-- 데이터베이스의 행일 때 그때의 값은 H7 에서 열을 더해 담는다.
+- `property_values`(H7)는 데이터베이스의 행일 때 그때의 값이다. 값만 바뀌어도 새 버전이 된다. 되돌릴 때 그 사이에 없어진 속성과 선택지는 건너뛴다.
 - `memo_activity` 는 누가, 언제, 무엇으로(앱, 토큰, 자동화), 무엇을 했는지다. 같은 사람이 같은 일을 10분 안에 다시 하면 새 행을 만들지 않고 `ended_at` 만 고친다. 글자마다 한 행이 생기지 않는다.
 - `token_name` 은 그때의 토큰 이름을 베껴 둔 것이다. 토큰을 지워도 기록에 남는다. CLI 와 AI 에이전트가 고친 것을 사람이 고친 것과 가릴 수 있다.
 - 웹훅은 이 표에 적힐 때 함께 만들어진다. 이력에 있는 것과 웹훅으로 나간 것이 어긋나지 않는다.
@@ -359,7 +359,7 @@ CREATE TABLE `memo_option` (
 	`id` varchar(36) NOT NULL,
 	`property_id` varchar(36) NOT NULL,
 	`name` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
-	`color` varchar(20) NOT NULL DEFAULT 'default',
+	`color` varchar(20) DEFAULT NULL,
 	`description` varchar(255) DEFAULT NULL,
 	`status_group` enum('todo','in_progress','complete') DEFAULT NULL,
 	`position` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -381,6 +381,7 @@ CREATE TABLE `memo_value` (
 	`option_id` varchar(36) DEFAULT NULL,
 	`target_page_id` varchar(36) DEFAULT NULL,
 	`target_user_id` varchar(36) DEFAULT NULL,
+	`file_id` varchar(36) DEFAULT NULL,
 	`content` json DEFAULT NULL,
 	PRIMARY KEY (`page_id`,`property_id`,`position`),
 	KEY `memo_value_number_idx` (`property_id`,`number`),
@@ -389,11 +390,13 @@ CREATE TABLE `memo_value` (
 	KEY `memo_value_option_idx` (`option_id`),
 	KEY `memo_value_target_idx` (`target_page_id`),
 	KEY `memo_value_user_idx` (`target_user_id`),
+	KEY `memo_value_file_idx` (`file_id`),
 	CONSTRAINT `memo_value_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_value_property_fk` FOREIGN KEY (`property_id`) REFERENCES `memo_property` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_value_option_fk` FOREIGN KEY (`option_id`) REFERENCES `memo_option` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_value_target_fk` FOREIGN KEY (`target_page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
-	CONSTRAINT `memo_value_user_fk` FOREIGN KEY (`target_user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+	CONSTRAINT `memo_value_user_fk` FOREIGN KEY (`target_user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_value_file_fk` FOREIGN KEY (`file_id`) REFERENCES `memo_file` (`id`) ON DELETE CASCADE
 );
 ```
 
@@ -402,16 +405,21 @@ CREATE TABLE `memo_value` (
 
 | 속성의 종류 | 쓰는 열 |
 | --- | --- |
-| 글자, URL, 이메일, 전화 | `text`. 꾸밈이 있는 글은 `content` 에 함께 |
+| 글자, URL, 이메일, 전화 | `text`. 꾸밈은 저장하지 않는다 |
 | 숫자, 체크박스 | `number` (체크박스는 0과 1) |
 | 날짜 | `date_from`, `date_to`, `has_time`, `time_zone`. 시각이 있으면 UTC, 없으면 그날의 0시다 |
 | 선택, 다중 선택, 상태 | `option_id`. 여러 개면 `position` 마다 한 행 |
 | 관계 | `target_page_id` |
 | 사람 | `target_user_id` |
-| 파일, 장소, 확인 | `content` |
+| 파일 | `file_id`. 여러 개면 `position` 마다 한 행. 첨부가 쓰이는지 이 열로 안다 |
+| 장소, 확인 | `content` |
 | 수식, 롤업, 만든 시각, 만든 사람, 고친 시각, 고친 사람, 일련번호 | 저장하지 않는다. 읽을 때 계산하거나 `memo_page` 에서 읽는다 |
 
 - 제목은 `memo_page.title` 이다. `memo_value` 에 두지 않는다.
+- `position` 은 여러 개인 값의 순서다. 0부터 채운다.
+- 행이 소스를 떠나도 `memo_value` 는 지우지 않는다. 읽을 때 지금의 소스에 있는 속성의 값만 고른다. 그래서 잘못 옮긴 행을 되돌리면 값이 돌아온다.
+- 소스를 지우면 행의 `trash_root_id` 에 소스의 id 를 적는다. 소스를 되살리면 그 행만 함께 돌아오고, 앞서 하나씩 지운 행은 휴지통에 남는다.
+- `file_id`, `target_page_id` 는 외래 키로 이어져서 첨부나 페이지를 완전히 지우면 값도 없어진다.
 
 ## 8. 보기 (H8)
 
