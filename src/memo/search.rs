@@ -191,7 +191,7 @@ impl Memo {
         );
         query
             .push_bind(space.id.clone())
-            .push(" AND page.kind = 'page' AND page.trashed_at IS NULL AND page.archived_at IS NULL");
+            .push(" AND page.kind = 'page' AND page.trashed_at IS NULL AND page.archived_at IS NULL AND page.is_template = FALSE");
         for word in &words {
             push_word(&mut query, word);
         }

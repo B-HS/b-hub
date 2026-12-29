@@ -90,7 +90,7 @@ impl Place<'_> {
         query
             .push(" WHERE page.space_id = ")
             .push_bind(self.space_id.to_owned())
-            .push(" AND page.kind = 'page' AND page.trashed_at IS NULL AND page.archived_at IS NULL");
+            .push(" AND page.kind = 'page' AND page.trashed_at IS NULL AND page.archived_at IS NULL AND page.is_template = FALSE");
         let Some(scope) = self.scope else { return };
         if let Some(ids) = &scope.page_ids {
             query

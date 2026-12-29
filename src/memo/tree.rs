@@ -109,7 +109,7 @@ impl Editor<'_> {
         .await?;
         search::write_title(self.connection, &id, &new.title).await?;
         if let Some(source) = source {
-            self.enter(&id, &source).await?;
+            self.enter(&id, &source, new.is_template).await?;
             if !new.is_copy {
                 self.fill(&id, &source, new.values).await?;
             }
@@ -508,7 +508,7 @@ impl Editor<'_> {
             None => None,
         };
         let values = self.values(&page.id).await?;
-        self.enter(&page.id, source).await?;
+        self.enter(&page.id, source, page.is_template).await?;
         if let Some(old) = old {
             self.take_over(&page.id, &old, values, source).await?;
         }

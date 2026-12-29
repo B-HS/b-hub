@@ -375,6 +375,9 @@ pub enum AppError {
     #[error("속성에 맞지 않는 조건입니다")]
     #[strum(props(status = 400))]
     MemoFilterInvalid,
+    #[error("이 소스의 템플릿이 아니거나, 템플릿과 함께 쓸 수 없는 것이 있습니다")]
+    #[strum(props(status = 409))]
+    MemoNoTemplate,
     #[error("수식에 틀린 곳이 있거나, 스스로를 읽습니다")]
     #[strum(props(status = 400))]
     MemoFormulaInvalid,

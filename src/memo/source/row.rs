@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::{
     MAX_ROWS, Source,
     property::{NewOption, PropertyType},
+    task::added,
     value::{self, Value, ValueChanges, Values, all_values_of, files_of, values_of},
 };
 use crate::{
@@ -19,6 +20,7 @@ use crate::{
         Memo,
         activity::ActivityKind,
         file,
+        filter::Calendar,
         mutation::split,
         page::{Page, PageKind},
         space::Space,
@@ -53,6 +55,14 @@ pub struct RowChanges {
     rows: Vec<RowChange>,
 }
 
+/// What makes a row of a template.
+pub struct TemplateFilling {
+    pub template_id: Uuid,
+    /// What the request says about the row. It counts more than the template.
+    pub values: ValueChanges,
+    pub calendar: Calendar,
+}
+
 #[derive(Clone, Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
@@ -64,13 +74,24 @@ struct RowChange {
 
 impl Editor<'_> {
     /// Puts a page into a source, which gives it a number of its own.
-    pub(in crate::memo) async fn enter(&mut self, page_id: &str, source: &Source) -> Result<()> {
+    pub(in crate::memo) async fn enter(&mut self, page_id: &str, source: &Source, is_template: bool) -> Result<()> {
         let count = sqlx::query_scalar!(
             "SELECT COUNT(*) FROM memo_page WHERE source_id = ? AND trashed_at IS NULL",
             source.id
         );
         if count.fetch_one(&mut *self.connection).await? >= MAX_ROWS {
             return Err(AppError::MemoLimitReached);
+        }
+        if is_template {
+            // Only rows have a number.
+            sqlx::query!(
+                "UPDATE memo_page SET source_id = ?, is_template = TRUE WHERE id = ?",
+                source.id,
+                page_id
+            )
+            .execute(&mut *self.connection)
+            .await?;
+            return Ok(());
         }
         sqlx::query!(
             "UPDATE memo_source SET last_item_number = last_item_number + 1 WHERE id = ?",
@@ -106,6 +127,32 @@ impl Editor<'_> {
         changes.extend(given);
         self.write_values(page_id, source, changes).await?;
         Ok(())
+    }
+
+    /// Lets a row that was made of a template have what the template says, what it leaves open, and what somebody has written for it.
+    pub(in crate::memo) async fn fill_from(
+        &mut self,
+        page_id: &str,
+        filling: &TemplateFilling,
+        name: &impl Fn(&str) -> Uuid,
+    ) -> Result<()> {
+        // The same request again, and somebody may have changed the row since then.
+        if !self.values(page_id).await?.is_empty() {
+            return Ok(());
+        }
+        let page = Page::find(self.connection, &self.space.id, page_id).await?;
+        let Some(source_id) = page.source_id else { return Ok(()) };
+        let source = self.source(&source_id).await?;
+        let mut values = self.values(&filling.template_id.to_string()).await?;
+        // A template that leads to itself means the row.
+        self.copy_targets(&mut values, name).await?;
+        let mut changes: ValueChanges = values.into_iter().map(|(id, value)| (id, Some(value))).collect();
+        let open = source.settings.fillings(filling.template_id, self.user_id, filling.calendar);
+        changes.extend(open.into_iter().map(|(id, value)| (id, Some(value))));
+        // Properties may be gone since the template was made.
+        changes.retain(|id, _| source.property(*id).is_ok_and(|property| property.kind.is_written()));
+        changes.extend(filling.values.clone());
+        self.fill(page_id, &source, changes).await
     }
 
     /// Takes over what a row had in another source, where the properties have the same name and type.
@@ -287,6 +334,15 @@ impl Editor<'_> {
             if property.kind == PropertyType::Relation {
                 let side = |values: &Values| values.get(&id).map_or_default(|value| value.related().to_vec());
                 let (old, new) = (side(&before), side(&after));
+                if source.settings.parent_id == Some(id) {
+                    for parent_id in added(before.get(&id), after.get(&id)) {
+                        self.check_lineage(&property.id, &parent_id, &[page_id.to_owned()]).await?;
+                    }
+                } else if source.settings.parent_id.map(|id| id.to_string()) == property.mirror_of && property.mirror_of.is_some() {
+                    let parts = added(before.get(&id), after.get(&id));
+                    self.check_lineage(property.mirror_of.as_deref().unwrap_or_default(), page_id, &parts)
+                        .await?;
+                }
                 if property.mirror_of.is_some() {
                     self.write_mirrored(page_id, property, &old, &new).await?;
                 } else {
@@ -310,6 +366,16 @@ impl Editor<'_> {
     }
 
     async fn set_values_of(&mut self, page: Page, source: &Source, changes: ValueChanges) -> Result<Page> {
+        let (page, before, after) = self.set_only(page, source, changes).await?;
+        for (id, changes) in self.shifted(&page.id, source, &before, &after).await? {
+            let waiting = Page::find(self.connection, &self.space.id, &id).await?;
+            self.set_only(waiting, source, changes).await?;
+        }
+        Ok(page)
+    }
+
+    /// Changes what one row has, and leaves those alone that wait for it. Returns what is different, as it was and as it is.
+    async fn set_only(&mut self, page: Page, source: &Source, changes: ValueChanges) -> Result<(Page, Values, Values)> {
         if page.is_in_trash() {
             return Err(AppError::MemoPageInTrash);
         }
@@ -318,7 +384,7 @@ impl Editor<'_> {
         }
         let (before, after) = self.write_values(&page.id, source, changes).await?;
         if before.is_empty() && after.is_empty() {
-            return Ok(page);
+            return Ok((page, before, after));
         }
         sqlx::query!(
             "UPDATE memo_page SET updated_at = ?, updated_by = ?, revision = revision + 1 WHERE id = ?",
@@ -333,7 +399,7 @@ impl Editor<'_> {
         let side = |values: &Values| ids.iter().map(|id| (*id, values.get(id).cloned())).collect::<BTreeMap<_, _>>();
         let details = json!({ "from": side(&before), "to": side(&after) });
         self.note(&page.id, ActivityKind::ValuesChanged, Some(details)).await?;
-        self.record(&page.id).await
+        Ok((self.record(&page.id).await?, before, after))
     }
 
     /// Lets a row have again what it had in an older version, as far as its source still has a place for it.
@@ -406,7 +472,7 @@ impl Editor<'_> {
         let source = self.source(&source_id).await?;
         let ids: Vec<_> = below.into_iter().map(|page| page.id).collect();
         for id in &ids {
-            self.enter(id, &source).await?;
+            self.enter(id, &source, false).await?;
         }
         self.record_all(&ids).await?;
         self.record(&folder.id).await

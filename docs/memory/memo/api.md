@@ -30,7 +30,7 @@
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
 | `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`(만료일이 지나지 않은 것). `archived`(보관한 것). `shared` 는 H15 에서 더한다 | read | H1 |
-| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`, 행의 `sourceId` 와 `values`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
+| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`, 행의 `sourceId` 와 `values` 와 `isTemplate`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
 | `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 내 역할은 H15 부터 | read | H1 |
 | `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건 | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
@@ -188,9 +188,11 @@
 | `POST /views`, `PATCH`, `DELETE /views/{id}`, `POST /views/{id}/duplicate` | 보기. 데이터베이스의 마지막 하나는 지울 수 없다 | write, delete | H8 |
 | `PUT /views/{id}/preference`, `DELETE` | 나만의 조건과 정렬 | write | H8 |
 | `POST /formulas/check` | 수식의 오류, 결과의 종류, 한 행의 값. 저장하지 않는다 | read | H9 |
-| `GET /sources/{id}/templates`, `PUT /sources/{id}/default-template` | 템플릿. 템플릿 자체는 `is_template` 인 페이지다 | read, write | H10 |
-| `PUT /pages/{id}/recurrence` | 반복 템플릿 | write | H10 |
-| `GET /my-tasks` | 나에게 온 일. 할 일로 정한 소스에서 | read | H10 |
+| `GET /sources/{id}/templates` | 템플릿의 목록. 템플릿은 `isTemplate` 인 페이지다. 아래의 "템플릿" | read | H10 |
+| `GET /my-tasks` | 할 일로 정한 소스에서 아직 끝나지 않은 내 일. 기한이 빠른 것부터, `cursor` 와 `limit` | read | H10 |
+| `GET /sources/{id}/csv` | CSV 로 내보내기. `viewId` 를 주면 그 보기의 조건, 순서, 열대로 | read | H10 |
+| `POST /sources/{id}/csv` | CSV 를 행으로 더하기. `{ "id", "csv" }`. 한 번에 500줄, 1MB 까지 | write | H10 |
+| `PUT /pages/{id}/recurrence` | 반복 템플릿 | write | H12 |
 
 소스와 속성, 선택지를 바꾸는 주소의 답은 모두 바뀐 소스 하나다. 속성과 선택지가 순서대로 들어 있어서 화면은 통째로 바꾸면 된다.
 
@@ -263,6 +265,33 @@
 - 다른 롤업과 수식을 15단까지 읽는다. 한 행의 계산이 너무 길거나 답이 없으면 값이 비어 있다.
 
 롤업과 수식의 값은 저장하지 않는다. `GET /pages/{id}`, 값을 바꾼 답, `POST /sources/{id}/query` 에만 있고 `/changes` 에는 없다. 다른 행이나 시각이 바뀌면 저절로 달라지기 때문이다. 화면은 보이는 행을 조회해서 채운다.
+
+템플릿은 행을 만들 때 베끼는 페이지다.
+
+- `POST /pages` 에 `sourceId` 와 `isTemplate: true` 를 주면 템플릿이다. 값, 본문, 하위 페이지, 안에 있는 데이터베이스까지 보통 페이지처럼 고친다. 행의 조회, 검색, 번호 매기기에는 들어가지 않는다.
+- `POST /pages` 에 `templateId` 를 주면 템플릿과 그 아래의 모든 것을 베껴 행을 만든다. 요청에 있는 `title`, `icon`, `cover`, `values` 가 템플릿의 것보다 앞선다. `markdown` 은 함께 쓸 수 없다(409 `MEMO_NO_TEMPLATE`). 같은 `id` 로 다시 보내면 만든 것을 그대로 돌려준다.
+- 만들 때 정해지는 값은 소스의 `settings.templates` 에 `{ "<템플릿 id>": { "<속성 id>": "today" } }` 로 둔다. `today`, `now`, `me`(만드는 사람)가 있다. 본문에서는 `from` 이 `today` 나 `now` 인 `dateMention` 이 그날로 바뀐다.
+- 템플릿 안에 끼운 보기의 조건이 템플릿을 가리키면, 만든 행에서는 그 행을 가리킨다.
+- 화면이 처음 고르는 템플릿은 `settings.defaultTemplateId` 다. hub 는 저절로 쓰지 않는다.
+
+소스의 `settings` 는 `PATCH /sources/{id}` 로 통째로 바꾼다. 맞지 않는 속성을 가리키면 400 `MEMO_PROPERTY_CONFIG` 다.
+
+| 칸 | 뜻 |
+| --- | --- |
+| `layout` | 행을 페이지로 열 때 속성을 보이는 방법 |
+| `defaultTemplateId`, `templates` | 위의 템플릿 |
+| `parentId` | 하위 항목. 같은 소스를 가리키는 `isSingle` 관계의 id 다. 스스로의 아래로 넣으면 400 `MEMO_TREE_CYCLE` 다 |
+| `dependencies` | 의존 관계. `{ "relationId", "dateId", "shift", "skipsWeekends" }`. `relationId` 는 먼저 끝나야 하는 행을 가리키는, 같은 소스의 관계다 |
+| `tasks` | 할 일. `{ "statusId", "dateId", "personId" }`. `statusId` 는 상태나 체크박스다. `personId` 가 있으면 내가 들어 있는 행만 내 일이다 |
+
+`dependencies.shift` 는 행의 날짜가 바뀌었을 때 기다리는 행을 어떻게 할지다. `never` 는 그대로 두고, `keep_gaps` 는 같은 만큼 옮기고, `when_overlapping` 은 겹칠 때만 겹치지 않을 만큼 뒤로 옮긴다. 기다리는 행을 기다리는 행도 이어서 옮기고, 옮긴 행은 모두 `/changes` 에 온다. `skipsWeekends` 면 토요일과 일요일에 시작하지 않는다. 한 번에 500행까지다.
+
+CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 것을 모두 읽는다.
+
+- 이름이 같은 속성에 넣고, 없는 이름이면 속성을 만든다. 새 속성의 종류는 내용을 보고 숫자, 날짜, 체크박스, 주소, 선택, 글 가운데서 고른다. 제목 속성의 이름과 같은 열이 제목이 되고, 없으면 첫 열이 제목이다.
+- 속성의 종류에 맞지 않는 칸은 비우고 그 수를 `lostCount` 로 알린다. 사람, 파일, 관계, 롤업, 수식의 열은 넣지 않는다.
+- 같은 `id` 로 다시 보내면 행이 또 생기지 않는다. 500줄이 넘으면 화면이 첫 줄을 붙여 나눠 보내고, 조각마다 다른 `id` 를 쓴다.
+- 내보낸 파일은 UTF-8 이고 앞에 BOM 이 있어서 엑셀에서도 한글이 깨지지 않는다. 롤업과 수식은 결과를 적는다.
 
 표나 목록의 블록은 데이터베이스로 바꿀 수 있다. 답은 `{ "page", "revision", "seq", "blockIds" }` 이고 `page` 가 새 데이터베이스다.
 
@@ -650,6 +679,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더나 스마트 폴더를 배포하려 한다 |
 | 404 | `MEMO_SOURCE_NOT_FOUND`, `MEMO_PROPERTY_NOT_FOUND`, `MEMO_OPTION_NOT_FOUND`, `MEMO_VIEW_NOT_FOUND` | 없는 소스, 속성, 선택지, 보기 |
 | 400 | `MEMO_FILTER_INVALID` | 속성의 종류에 없는 연산자나 맞지 않는 값, 소스에 없는 속성의 조건 |
+| 409 | `MEMO_NO_TEMPLATE` | 그 소스의 템플릿이 아니거나, 템플릿과 함께 쓸 수 없는 것이 있다 |
 | 409 | `MEMO_LAST_VIEW` | 데이터베이스의 마지막 보기를 지우려 한다 |
 | 400 | `MEMO_VALUE_INVALID`, `MEMO_PROPERTY_CONFIG` | 속성과 맞지 않는 값, 종류와 맞지 않는 설정 |
 | 409 | `MEMO_NO_DATABASE`, `MEMO_NO_ROW` | 데이터베이스가 아닌 페이지, 행이 아닌 페이지 |

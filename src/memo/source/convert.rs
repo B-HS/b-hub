@@ -38,10 +38,10 @@ pub struct Conversion {
 }
 
 /// The values of a property as another type, and the options that they need.
-struct Converted {
-    values: Vec<(String, Value)>,
-    new_options: Vec<NewOption>,
-    lost_count: usize,
+pub(super) struct Converted {
+    pub(super) values: Vec<(String, Value)>,
+    pub(super) new_options: Vec<NewOption>,
+    pub(super) lost_count: usize,
 }
 
 /// Names options, and makes those up that are missing.
@@ -96,7 +96,7 @@ fn read_date(text: &str) -> Option<DateValue> {
 }
 
 /// Reads a number as people write it, with commas, a currency or a percent sign.
-fn read_number(text: &str) -> Option<f64> {
+pub(super) fn read_number(text: &str) -> Option<f64> {
     let digits: String = text
         .chars()
         .filter(|sign| !matches!(sign, ',' | ' ' | '₩' | '$' | '€' | '¥' | '£'))
@@ -171,7 +171,7 @@ impl Value {
 }
 
 /// Converts the values of the rows, without changing anything.
-fn convert(property: &Property, kind: PropertyType, values: Vec<(String, Value)>) -> Converted {
+pub(super) fn convert(property: &Property, kind: PropertyType, values: Vec<(String, Value)>) -> Converted {
     let mut options = Options {
         known: property,
         new: HashMap::new(),

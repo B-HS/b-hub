@@ -10,7 +10,7 @@ use crate::{
     time::Timestamp,
 };
 
-const MAX_TITLE_CHARS: usize = 1000;
+pub(super) const MAX_TITLE_CHARS: usize = 1000;
 /// Families and flags are made of many characters that show as one.
 const MAX_EMOJI_BYTES: usize = 64;
 const MAX_ICON_NAME_BYTES: usize = 50;
@@ -165,6 +165,8 @@ pub struct Page {
     /// When the user has last opened it.
     pub visited_at: Option<Timestamp>,
     pub is_pinned: bool,
+    /// Rows are made of it. It is no row itself, though it has the properties of one.
+    pub is_template: bool,
     /// Whether others can open it without an account. What is below a published page has this only when it has an address of its own.
     pub is_published: bool,
     /// Keeps the title, the icon and the text as they are until somebody takes this back.
@@ -205,6 +207,7 @@ macro_rules! select_pages {
                           AS "tags!: sqlx::types::Json<Vec<String>>",
                       memo_page_state.favorite_position AS "favorite_position?",
                       memo_page_state.visited_at AS "visited_at?", page.is_pinned AS "is_pinned!: bool",
+                      page.is_template AS "is_template!: bool",
                       EXISTS (SELECT 1 FROM memo_publication WHERE memo_publication.page_id = page.id) AS "is_published!: bool",
                       page.is_read_only AS "is_read_only!: bool",
                       page.archived_at, page.trashed_at, page.trashed_at + INTERVAL 30 DAY AS "expires_at: crate::time::Timestamp", page.trash_root_id, page.revision AS "revision!",
@@ -254,6 +257,9 @@ pub struct NewPage {
     #[garde(length(max = 200))]
     #[serde(default)]
     pub(super) values: ValueChanges,
+    /// Makes it a template of the source instead of a row.
+    #[serde(default)]
+    pub(super) is_template: bool,
     /// Whether it gets its values and sources from another page, and not from here.
     #[serde(skip)]
     pub(super) is_copy: bool,
@@ -297,6 +303,7 @@ impl NewPage {
             filter: None,
             source_id: None,
             values: ValueChanges::new(),
+            is_template: false,
             is_copy: false,
         }
     }

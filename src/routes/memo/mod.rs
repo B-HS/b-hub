@@ -10,6 +10,7 @@ mod publications;
 mod relations;
 mod search;
 mod sync;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -71,13 +72,6 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/asks/{id}/messages", get(asks::messages).post(asks::ask))
         .route("/asks/{id}/prompt", post(asks::prompt))
         .route_layer(from_fn_with_state(state.clone(), limit_asking));
-    let public = Router::new()
-        .route("/public", get(publications::sites))
-        .route("/public/{slug}", get(publications::show_site))
-        .route("/public/{slug}/pages/{id}", get(publications::show_page))
-        .route("/public/{slug}/files/{fileId}", get(publications::show_file))
-        .route("/public/{slug}/query/{viewId}", post(publications::find_rows))
-        .route_layer(from_fn_with_state(state.clone(), limit_visitors));
     Router::new()
         .route("/bootstrap", get(sync::bootstrap))
         .route("/changes", get(sync::changes))
@@ -128,12 +122,24 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/webhooks/{id}/deliveries", get(webhooks::deliveries))
         .merge(databases::router(state))
         .merge(relations::router(state))
+        .merge(tasks::router(state))
         .merge(views::router(state))
-        .merge(public)
+        .merge(for_visitors(state))
         .merge(asking)
         .merge(writing)
         .merge(changing)
         .layer(from_fn(with_program))
+}
+
+/// Pages that are published. Nobody has to sign in for them.
+fn for_visitors(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .route("/public", get(publications::sites))
+        .route("/public/{slug}", get(publications::show_site))
+        .route("/public/{slug}/pages/{id}", get(publications::show_page))
+        .route("/public/{slug}/files/{fileId}", get(publications::show_file))
+        .route("/public/{slug}/query/{viewId}", post(publications::find_rows))
+        .route_layer(from_fn_with_state(state.clone(), limit_visitors))
 }
 
 /// Notes the name of the token, for the history of what a program changes.

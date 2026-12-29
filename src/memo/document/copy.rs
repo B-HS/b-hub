@@ -26,10 +26,12 @@ use crate::{
     heavy::{self, Lane},
     memo::{
         MAX_DEPTH, Memo,
+        filter::Calendar,
+        formula::Clock,
         mutation::split,
         page::{Cover, NewPage, Page, PageKind, select_pages},
         publication::ForeignPage,
-        source::ValueChanges,
+        source::{TemplateFilling, ValueChanges},
         space::Space,
         tree::Editor,
     },
@@ -45,6 +47,10 @@ pub struct NewWrittenPage {
     page: NewPage,
     #[garde(inner(length(bytes, max = MAX_UPDATE_BYTES)))]
     markdown: Option<String>,
+    /// Begins with what a template of the source has. What the request says itself counts more.
+    #[garde(skip)]
+    #[serde(rename = "templateId")]
+    template_id: Option<Uuid>,
 }
 
 /// What somebody has copied from the publication of another user.
@@ -69,6 +75,8 @@ struct Original {
     page_id: String,
     first: Uuid,
     first_copy: Uuid,
+    /// The original is a template, and the copy a row that is made of it.
+    filling: Option<TemplateFilling>,
 }
 
 impl NewWrittenPage {
@@ -76,6 +84,7 @@ impl NewWrittenPage {
         Self {
             page,
             markdown: Some(markdown),
+            template_id: None,
         }
     }
 }
@@ -115,13 +124,20 @@ impl WrittenPage {
         if self.page.kind == PageKind::Database {
             return editor.copy_references(&original.page_id, &id, &name).await;
         }
-        editor.copy_values(&original.page_id, &id, &name).await?;
+        if let Some(filling) = &original.filling {
+            editor.fill_from(&id, filling, &name).await?;
+        } else {
+            editor.copy_values(&original.page_id, &id, &name).await?;
+        }
         editor.copy_embedded_views(&original.page_id, &id, &name).await
     }
 }
 
 impl Memo {
     pub async fn create(&self, user_id: &str, new: NewWrittenPage) -> Result<Page> {
+        if let Some(template_id) = new.template_id {
+            return self.create_from(user_id, template_id, new).await;
+        }
         let text = match new.markdown {
             Some(_) if new.page.kind != PageKind::Page => return Err(AppError::MemoPageHasNoText),
             Some(markdown) => {
@@ -144,6 +160,51 @@ impl Memo {
     /// copies, and everything else stays as it is.
     pub async fn duplicate(&self, user_id: &str, page_id: Uuid, copy_id: Uuid) -> Result<Page> {
         let pages = self.pages_to_copy(user_id, page_id).await?;
+        let written = self.copies(user_id, pages, page_id, copy_id, None).await?;
+        self.create_all(user_id, &written).await
+    }
+
+    /// Makes a row of a template, with everything that is below it.
+    async fn create_from(&self, user_id: &str, template_id: Uuid, new: NewWrittenPage) -> Result<Page> {
+        let pages = self.pages_to_copy(user_id, template_id).await?;
+        let template = &pages[0];
+        if !template.is_template || new.markdown.is_some() || new.page.kind != PageKind::Page || new.page.is_template {
+            return Err(AppError::MemoNoTemplate);
+        }
+        let source_id = template.source_id.as_deref().map(uuid).transpose()?;
+        if new.page.source_id.is_some_and(|id| Some(id) != source_id) {
+            return Err(AppError::MemoNoTemplate);
+        }
+        let calendar = self.calendar(user_id, None).await?;
+        let copy_id = new.page.id;
+        let mut written = self.copies(user_id, pages, template_id, copy_id, Some(calendar)).await?;
+        let row = &mut written[0];
+        if !new.page.title.is_empty() {
+            row.page.title = new.page.title;
+        }
+        row.page.icon = new.page.icon.or(row.page.icon.take());
+        row.page.cover = new.page.cover.or(row.page.cover.take());
+        row.page.position = new.page.position;
+        row.page.is_template = false;
+        if let Some(original) = &mut row.original {
+            original.filling = Some(TemplateFilling {
+                template_id,
+                values: new.page.values,
+                calendar,
+            });
+        }
+        self.create_all(user_id, &written).await
+    }
+
+    /// Prepares copies of pages, of which the first one has all others below it. With a calendar, texts that say `today` name the day.
+    async fn copies(
+        &self,
+        user_id: &str,
+        pages: Vec<Page>,
+        page_id: Uuid,
+        copy_id: Uuid,
+        calendar: Option<Calendar>,
+    ) -> Result<Vec<WrittenPage>> {
         let copies: HashMap<_, _> = pages
             .iter()
             .map(|page| (page.id.clone(), copy_of(&page.id, page_id, copy_id)))
@@ -162,6 +223,7 @@ impl Memo {
                 page_id: page.id.clone(),
                 first: page_id,
                 first_copy: copy_id,
+                filling: None,
             };
             // A row of a copied database stands in the copy of its source, and any other in the same one.
             let source_id = page.source_id.as_deref().map(|source_id| {
@@ -177,6 +239,9 @@ impl Memo {
                 let nodes = stored.with(move |state, updates| {
                     let mut nodes = Document::load(state, updates)?.nodes();
                     redirect(&mut nodes, &copies);
+                    if let Some(calendar) = calendar {
+                        name_days(&mut nodes, calendar);
+                    }
                     Ok(nodes)
                 });
                 compose(id, nodes.await?).await?
@@ -195,6 +260,7 @@ impl Memo {
                 filter: page.filter.map(|filter| filter.0),
                 source_id: source_id.transpose()?,
                 values: ValueChanges::new(),
+                is_template: page.is_template,
                 is_copy: true,
             };
             written.push(WrittenPage {
@@ -203,7 +269,7 @@ impl Memo {
                 original: Some(original),
             });
         }
-        self.create_all(user_id, &written).await
+        Ok(written)
     }
 
     /// Copies the publication of another user to the default folder, as far as visitors can see it.
@@ -243,6 +309,7 @@ impl Memo {
                 filter: None,
                 source_id: None,
                 values: ValueChanges::new(),
+                is_template: false,
                 is_copy: false,
             };
             let text = compose(id, nodes).await?;
@@ -343,6 +410,27 @@ pub(super) async fn compose(page_id: Uuid, nodes: Vec<Node>) -> Result<Option<Pa
         Ok(PageUpdate { page_id, content })
     };
     heavy::run(Domain::Memo, Lane::Shared, work).await?.map(Some)
+}
+
+/// Writes the day or the moment where a template says `today` or `now`.
+fn name_days(nodes: &mut [Node], calendar: Calendar) {
+    let clock = Clock {
+        zone: calendar.zone,
+        now: calendar.now,
+    };
+    for node in nodes {
+        if &*node.kind == "dateMention" {
+            let moment = match node.string("from") {
+                Some("today") => Some(clock.today()),
+                Some("now") => Some(clock.now()),
+                _ => None,
+            };
+            if let Some(moment) = moment {
+                node.attributes.insert("from".to_owned(), json!(moment));
+            }
+        }
+        name_days(&mut node.children, calendar);
+    }
 }
 
 fn uuid(id: &str) -> Result<Uuid> {
