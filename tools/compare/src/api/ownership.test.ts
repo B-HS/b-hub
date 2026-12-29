@@ -35,8 +35,11 @@ const KNOWN_ENDPOINTS: HubEndpoint[] = [
         foreign: { path: '/api/drive/assets?folderId=compare-folder-admin', status: 200 },
     },
 ]
-/** Everybody may change these by using the hub at all. The hub keeps the profile of a player who looks at a page that needs it. */
-const IGNORED_TABLES = new Set(['session', 'rbms_play_profile'])
+/**
+ * Everybody may change these by using the hub at all. The hub keeps the profile of a player who looks at a page that needs it, and what it
+ * has answered to changes of memos, even when it refused them.
+ */
+const IGNORED_TABLES = new Set(['session', 'rbms_play_profile', 'memo_mutation'])
 const NOT_FOUND = 404
 const FIRST_ERROR = 400
 const INTERNAL_ERROR = 500

@@ -21,6 +21,7 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 - 토큰의 권한은 핸들러 안의 `Permitted` 와 `Requester::can` 에도 적용된다. 관리자의 토큰이라도 `all:post:read` 가 없으면 공개하지 않은 글이 보이지 않는다.
 - 쿠키와 토큰이 함께 오면 토큰만 본다.
 - `own:drive:write` 로 파일을 공개로 바꿀 수 있다. `own:mail:send` 는 메일을 실제로 보내므로 `own:mail:write` 와 나눴다.
+- `POST /api/memo/mutations` 에 지우는 일이 하나라도 있으면 `own:memo:delete` 도 있어야 한다. 없으면 아무것도 하지 않고 거절한다.
 
 ## 2. 토큰으로 부를 수 있는 주소
 
@@ -36,6 +37,9 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 | `own:drive:read` | `GET /api/drive/assets`<br>`GET /api/drive/assets/{id}`<br>`GET /api/drive/assets/{id}/download`<br>`GET /api/drive/assets/{id}/download-url`<br>`GET /api/drive/folders`<br>`GET /api/drive/folders/{id}`<br>`GET /api/drive/quota`<br>`GET /api/drive/usage` |
 | `own:drive:write` | `POST /api/drive/assets`<br>`POST /api/drive/assets/prepare`<br>`PATCH /api/drive/assets/{id}`<br>`POST /api/drive/folders`<br>`PATCH /api/drive/folders/{id}`<br>`POST /api/drive/items/move`<br>`POST /api/drive/items/visibility` |
 | `own:drive:delete` | `DELETE /api/drive/assets/{id}`<br>`DELETE /api/drive/folders/{id}`<br>`POST /api/drive/items/delete` |
+| `own:memo:read` | `GET /api/memo/bootstrap`<br>`GET /api/memo/changes`<br>`GET /api/memo/pages`<br>`GET /api/memo/pages/{id}` |
+| `own:memo:write` | `POST /api/memo/mutations`<br>`POST /api/memo/pages`<br>`PATCH /api/memo/pages/{id}`<br>`POST /api/memo/pages/{id}/move`<br>`POST /api/memo/pages/{id}/restore` |
+| `own:memo:delete` | `POST /api/memo/pages/{id}/trash` |
 | `own:mail:read` | `GET /api/mail/accounts`<br>`GET /api/mail/accounts/{id}`<br>`GET /api/mail/folders`<br>`GET /api/mail/messages`<br>`GET /api/mail/messages/search`<br>`GET /api/mail/messages/thread`<br>`GET /api/mail/messages/senders`<br>`GET /api/mail/messages/{id}`<br>`GET /api/mail/messages/{id}/attachments/{attachment_id}`<br>`GET /api/mail/sync/status`<br>`GET /api/mail/sync/logs`<br>`GET /api/mail/uploads` |
 | `own:mail:write` | `POST /api/mail/messages/mark-read`<br>`POST /api/mail/messages/mark-all-read`<br>`POST /api/mail/messages/mark-unread`<br>`POST /api/mail/messages/star`<br>`POST /api/mail/messages/unstar`<br>`POST /api/mail/messages/move`<br>`POST /api/mail/drafts`<br>`PUT /api/mail/drafts/{id}`<br>`POST /api/mail/uploads`<br>`POST /api/mail/sync`<br>`POST /api/mail/sync/historical` |
 | `own:mail:send` | `POST /api/mail/messages/send`<br>`POST /api/mail/messages/{id}/reply`<br>`POST /api/mail/messages/{id}/forward` |

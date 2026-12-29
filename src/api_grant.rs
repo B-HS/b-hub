@@ -101,6 +101,22 @@ pub const GRANTS: &[Grant] = grants! {
         DELETE "/api/drive/folders/{id}",
         POST "/api/drive/items/delete",
     }
+    own Memo Read {
+        GET "/api/memo/bootstrap",
+        GET "/api/memo/changes",
+        GET "/api/memo/pages",
+        GET "/api/memo/pages/{id}",
+    }
+    own Memo Write {
+        POST "/api/memo/mutations",
+        POST "/api/memo/pages",
+        PATCH "/api/memo/pages/{id}",
+        POST "/api/memo/pages/{id}/move",
+        POST "/api/memo/pages/{id}/restore",
+    }
+    own Memo Delete {
+        POST "/api/memo/pages/{id}/trash",
+    }
     own Mail Read {
         GET "/api/mail/accounts",
         GET "/api/mail/accounts/{id}",

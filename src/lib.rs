@@ -36,6 +36,7 @@ mod logs;
 mod luck;
 mod mail;
 mod mask;
+mod memo;
 mod metrics;
 mod middleware;
 mod migration;

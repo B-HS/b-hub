@@ -43,12 +43,13 @@
 | `20261227124100_trip_post_deleted_by` | 글을 지운 사람 `trip_post.deleted_by`. 관리자가 지운 글을 찾아 되돌리는 데 쓴다 | 없음 |
 | `20261228050000_hub_api_token_permissions` | API 토큰의 권한 `api_token.permissions` 와 마지막 네 글자 `api_token.last4`. 전에 만든 토큰은 둘 다 NULL 이다 | 없음 |
 | `20261228050100_hub_api_limit` | API 토큰의 요청 한도 `api_limit`(사용자마다), `api_limit_default`(기본값) | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229033500_memo_create` | 메모의 표 4개: `memo_space`, `memo_page`, `memo_change`, `memo_mutation` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 
 ### 파일을 더하는 규칙
 
-1. 이름은 `<YYYYMMDDHHMMSS>_<앱>_<하는 일>.sql` 이다. 번호는 파일을 만든 UTC 시각이다. 앱은 `hub`, `trender`, `luck`, `lazy`, `iidx`, `trip`, `rbms` 가운데 하나다. 앱을 더하면 `src/migration.rs` 의 시험에 있는 목록에도 더한다.
+1. 이름은 `<YYYYMMDDHHMMSS>_<앱>_<하는 일>.sql` 이다. 번호는 파일을 만든 UTC 시각이다. 앱은 `hub`, `memo`, `trender`, `luck`, `lazy`, `iidx`, `trip`, `rbms` 가운데 하나다. 앱을 더하면 `src/migration.rs` 의 시험에 있는 목록에도 더한다.
 2. 번호 순서로 적용한다. 앞 번호가 나중에 합쳐져도 빠진 것은 적용된다. 그래서 앱의 파일은 다른 앱의 파일에 기대지 않는다.
 3. 앱의 표를 처음 만드는 파일은 앱마다 하나이고 이름은 `..._<앱>_create.sql` 이다. 표의 이름은 `<앱>_` 로 시작한다. 다른 앱과 hub 의 표를 가리키는 외래 키를 만들지 않는다. hub 의 `user(id)` 만 예외다. 그 열은 정렬 규칙 없이 `varchar(36)` 으로 적어 `user.id` 와 같게 하고, 규칙이 같은지 보는 파일을 `database/checks` 에 둔다(`trender_create` 를 본뜬다). 글자로 견주는 키에는 정렬 규칙을 적는다.
 4. 그 뒤의 변경은 파일 하나에 문장 하나다. MySQL 은 구조 변경을 되돌리지 못해서, 문장이 둘이면 앞의 것만 남을 수 있다. 같은 표의 변경은 `ALTER TABLE` 하나에 모은다.
@@ -111,10 +112,11 @@ DB 를 쓰는 `cargo test` 와 `tools/compare` 는 `/hub migrate` 와 같은 코
 | `app_databases.rbms` | rbms | 6 | 4초 | 3초 |
 | `app_databases.trip` | trip | 5 | 5초 | 3초 |
 | `app_databases.iidx` | iidx | 4 | 5초 | 3초 |
+| `app_databases.memo` | 메모(`docs/memory/memo/`). 앱은 아니지만 느린 조회가 로그인을 막지 않게 나눴다 | 6 | 5초 | 3초 |
 | `app_databases.small` | lazy, luck | 2 | 5초 | 3초 |
 | `app_databases.jobs` | 정기 작업, trip 의 그림 지우기(한 번에 하나) | 3 | 120초 | 30초 |
 
-- **합이 32개인 이유.** 같은 MySQL 에 시험 hub 가 함께 붙어도 64개다. 접속 상한을 기본값(151)보다 낮춘 MySQL 에서도 다른 앱, 백업, 사람이 쓸 자리가 남게 했다. 접속은 쓸 때 열리고 10분 동안 쓰지 않으면 닫히므로 평소에는 이보다 적다. 가벼운 조회를 한 접속은 MySQL 의 메모리를 약 0.1MB 썼다(로컬 9.7.4 에서 32개로 잰 값). 앱을 옮긴 뒤 부하 시험으로 다시 정한다. 풀을 늘릴 때는 합을 함께 본다.
+- **합이 38개인 이유.** 같은 MySQL 에 시험 hub 가 함께 붙어도 76개다. 접속 상한을 기본값(151)보다 낮춘 MySQL 에서도 다른 앱, 백업, 사람이 쓸 자리가 남게 했다. 접속은 쓸 때 열리고 10분 동안 쓰지 않으면 닫히므로 평소에는 이보다 적다. 가벼운 조회를 한 접속은 MySQL 의 메모리를 약 0.1MB 썼다(로컬 9.7.4 에서 접속 32개로 잰 값). 앱을 옮긴 뒤 부하 시험으로 다시 정한다. 풀을 늘릴 때는 합을 함께 본다.
 - **rbms 의 조회 제한이 4초인 이유.** 게임이 5초에 끊고 다시 보낸다. 그 전에 끝나야 재시도가 접속을 쌓지 않는다.
 - 앱의 핸들러는 `State<MySqlPool>` 을 쓰지 않는다. hub 의 풀을 받는다. 앱의 구조체는 `Services` 로 자기 풀을 받는다(`docs/memory/apps.md`).
 - 정기 작업은 `jobs` 를 쓴다. 도는 작업마다 한 번에 하나만 돌게 하는 접속(`GET_LOCK`)이 풀 밖에 하나씩 더 있다. 풀 안에 두면 함께 도는 작업이 서로의 접속을 기다릴 수 있다. 자세한 것은 `docs/memory/jobs.md` 에 있다.

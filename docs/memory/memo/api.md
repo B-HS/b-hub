@@ -1,6 +1,6 @@
 # 메모의 API
 
-작성: 2026-12-29. 상태: 설계안. 앞뒤 맥락은 [design.md](./design.md), 표는 [database.md](./database.md) 에 있다.
+작성: 2026-12-29. 상태: 단계 H1 은 만들었고 나머지는 설계안이다. 앞뒤 맥락은 [design.md](./design.md), 표는 [database.md](./database.md) 에 있다.
 
 ## 1. 공통
 
@@ -29,10 +29,10 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /pages?parentId=&view=` | 목록. `view` 는 `all`, `recent`, `favorite`, `shared`, `archived`, `trash` | read | H1 |
-| `POST /pages` | 만들기. `kind`, `parentId`, `position`, `title`, `templateId`. `markdown` 을 주면 본문까지(H2부터) | write | H1 |
-| `GET /pages/{id}` | 하나. 경로, 하위의 수, 내 역할까지 | read | H1 |
-| `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건 | write | H1 |
+| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로, 아니면 `view` 의 것을 최근에 고친 순서로 준다. `view` 는 `all`, `trash`. `favorite`, `shared`, `archived` 는 그 기능의 PR 에서 더한다 | read | H1 |
+| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`. `markdown` 을 주면 본문까지(H2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
+| `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 내 역할은 H15 부터 | read | H1 |
+| `PATCH /pages/{id}` | 제목, 아이콘, 고정, 읽기 전용. 커버와 모양은 H4, 스마트 폴더의 조건은 H5 부터 | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
 | `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2 |
 | `POST /pages/{id}/trash`, `/restore` | 휴지통으로, 되돌리기 | delete, write | H1 |
@@ -221,7 +221,7 @@ AI 의 연결은 있는 주소를 쓴다: `GET`, `POST /api/ai/providers`, `GET 
 
 하나가 거절돼도 나머지는 적용한다. 며칠 떨어져 있던 기기의 바꾸기 하나 때문에 모두를 잃지 않게 하기 위해서다. 앞의 것이 거절돼 뒤의 것이 뜻을 잃으면 뒤의 것도 저절로 거절된다. DB 오류처럼 다시 하면 되는 실패는 전체를 되돌리고 5xx 를 준다.
 
-바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.archive`, `state.set`, `tag.update`, `file.attach`, `file.update`, `value.set`, `option.create`, `view.update`, `preference.set`, `settings.update`. 공유, 잠금, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
+바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.archive`, `state.set`, `tag.update`, `file.attach`, `file.update`, `value.set`, `option.create`, `view.update`, `preference.set`, `settings.update`. 지금은 앞의 다섯 가지만 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
 
 ## 4. 바뀐 것 받기와 실시간
 
@@ -243,7 +243,7 @@ GET /api/memo/changes?cursor=eyJzcGFjZXMi...
 }
 ```
 
-커서는 볼 수 있는 공간마다의 번호를 담아 서명한 글자다. 화면은 뜻을 읽지 않는다. 본문은 바뀌었다는 것만 알리고, 화면이 열어 두었거나 오프라인에 두기로 한 것만 `document` 로 받는다.
+지금은 `pages` 와 `deleted` 만 있다. 커서는 어디까지 받았는지를 담은 글자다. 화면은 뜻을 읽지 않는다. 지금은 내 공간의 번호만 담고, 공유(H15)부터 볼 수 있는 공간마다의 번호를 담아 서명한다. 본문은 바뀌었다는 것만 알리고, 화면이 열어 두었거나 오프라인에 두기로 한 것만 `document` 로 받는다.
 
 SSE 의 이벤트:
 

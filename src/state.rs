@@ -24,6 +24,7 @@ use crate::{
     logs::Logs,
     luck::Luck,
     mail::{Mail, MailConfig},
+    memo::Memo,
     metrics::Metrics,
     middleware::BodyRoom,
     outbound::Outbound,
@@ -85,6 +86,7 @@ pub struct AppState {
     pub trender: Trender,
     pub ai: Ai,
     pub mail: Mail,
+    pub memo: Memo,
     pub kma: SharedKma,
     pub weather_keys: WeatherKeys,
     pub api_tokens: ApiTokens,
@@ -233,6 +235,7 @@ impl AppState {
             logs,
             ai,
             mail,
+            memo: Memo::new(app_databases.memo.clone()),
             upload_server: Arc::new(UploadServer {
                 url: public_url.to(IMAGE_UPLOAD_PATH),
                 secret: config.upload_server_secret,
