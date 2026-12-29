@@ -231,7 +231,7 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         access: 'login',
         foreign: { path: `${MEMO}/clips`, json: { page: { id: crypto.randomUUID() }, target: { kind: 'event', uid: 'admin-5' } } },
     },
-    { method: 'POST', path: `${MEMO}/pages/:id/blog-draft`, access: ['admin', 'editor'], foreign: 'none' },
+    { method: 'POST', path: `${MEMO}/pages/:id/blog-draft`, access: ['admin', 'editor'], sites: ['memo'], foreign: 'none' },
     { method: 'GET', path: `${MEMO}/webhooks`, access: 'login', foreign: { path: `${MEMO}/webhooks`, status: 200 } },
     { method: 'POST', path: `${MEMO}/webhooks`, access: 'login', foreign: 'none' },
     {

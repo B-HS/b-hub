@@ -41,6 +41,7 @@ impl Senders {
             ["api", "blog", ..] if method.is_safe() => Self::Readers(&["blog"]),
             ["api", "health", "ready"] => Self::Readers(&[]),
             ["api", "resume", "web"] if method == Method::PATCH => Self::Managers(&["resume"]),
+            ["api", "memo", "pages", _, "blog-draft"] => Self::Managers(&["memo"]),
             ["api", "admin" | "jobs" | "logs", ..]
             | ["api", _, "admin", ..]
             | ["api", "metrics", "tokens" | "devices" | "logs" | "series", ..]
@@ -125,6 +126,10 @@ mod tests {
             assert_eq!(Senders::of(&method, path), Senders::Managers(&["blog"]), "{method} {path}");
         }
         assert_eq!(Senders::of(&Method::PATCH, "/api/resume/web"), Senders::Managers(&["resume"]));
+        assert_eq!(
+            Senders::of(&Method::POST, "/api/memo/pages/1/blog-draft"),
+            Senders::Managers(&["memo"])
+        );
     }
 
     #[test]
