@@ -131,7 +131,6 @@ mod tests {
         let place = add(&server, &source, json!({ "name": "장소", "type": "text" })).await;
         let day = add(&server, &source, json!({ "name": "날", "type": "date" })).await;
         let who = add(&server, &source, json!({ "name": "적은 사람", "type": "person" })).await;
-        let number = add(&server, &source, json!({ "name": "번호", "type": "unique_id" })).await;
         let template = create(
             &server,
             json!({
@@ -165,10 +164,11 @@ mod tests {
         // The same request again changes nothing.
         assert_eq!(create(&server, wanted).await, row);
         let made = read(&server, &format!("/pages/{row}")).await;
-        assert_eq!((&made["title"], &made["isTemplate"]), (&json!("주간 회의"), &json!(false)));
+        assert_eq!(made["title"], "주간 회의");
+        // Only rows have numbers, so the template has not used up the first one.
+        assert_eq!((&made["isTemplate"], &made["itemNumber"]), (&json!(false), &json!(1)));
         let made = &made["values"];
         assert_eq!(made[name(&place)], json!({ "text": "5층" }));
-        assert_eq!(made[name(&number)]["number"], 1.0);
         assert!(made[name(&day)]["date"]["from"].is_string(), "{made}");
         assert_eq!(made[name(&who)]["person"].as_array().unwrap().len(), 1);
         assert_eq!(markdown(&server, &row).await.trim(), "## 안건\n\n- 지난주");
@@ -299,8 +299,7 @@ mod tests {
         )
         .await;
         assert!(titles().await.is_empty());
-        let me = read(&server, &format!("/pages/{late}")).await["createdBy"].clone();
-        set(&server, &late, json!({ name(&who): { "person": [me] } })).await;
+        set(&server, &late, json!({ name(&who): { "person": ["compare-user-normal"] } })).await;
         assert_eq!(titles().await, ["늦게"]);
     }
 
@@ -343,8 +342,8 @@ mod tests {
             "sorts": [{ "propertyId": price["id"] }],
             "properties": [{ "propertyId": shop["id"], "isVisible": true }, { "propertyId": price["id"], "isVisible": true }],
         });
-        let view = json!({ "type": "table", "name": "비싼 것", "sourceId": source, "config": config });
-        let view = post(&server, &format!("/databases/{database}/views"), view).await;
+        let view = json!({ "pageId": database, "type": "table", "name": "비싼 것", "sourceId": source, "config": config });
+        let view = post(&server, "/views", view).await;
         let text = export(&format!("?viewId={}", name(&view))).await;
         assert_eq!(text.lines().skip(1).collect::<Vec<_>>(), ["빵,시장,900", "\"사과, 배\",시장,1200"]);
     }
