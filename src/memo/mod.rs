@@ -45,11 +45,14 @@ use tokio::sync::Notify;
 
 use crate::{
     background::Background,
+    blog::Blog,
     calendar::Calendar,
     cipher::Cipher,
     drive::Drive,
     error::{AppError, Result},
+    mail::Mail,
     outbound::Outbound,
+    trender::Trender,
     web_push,
 };
 
@@ -59,7 +62,9 @@ use automation::Watch;
 pub use automation::{Automation, AutomationChanges, NewAutomation, Press, Ran};
 pub use backlink::Backlink;
 pub use comment::{CommentText, NewComment, NewThread, Thread, ThreadChange, ThreadList, ThreadQuery};
-pub use connection::{CalendarUse, ConnectedPage, Connection, ConnectionQuery, NewConnection, follow_events};
+pub use connection::{
+    BlogDraft, CalendarUse, Clip, ConnectedPage, Connection, ConnectionQuery, NewBlogDraft, NewClip, NewConnection, follow_events,
+};
 use courier::Courier;
 pub use device::{DeviceList, DeviceState, Trial};
 use document::Projector;
@@ -111,6 +116,15 @@ const MAX_DEPTH: usize = 50;
 /// How many pages a user may have, including those in the trash.
 const MAX_PAGES: i64 = 50_000;
 
+/// The other parts of the hub that pages can be connected to.
+#[derive(Clone)]
+pub struct Neighbors {
+    pub blog: Blog,
+    pub calendar: Calendar,
+    pub mail: Mail,
+    pub trender: Trender,
+}
+
 /// Stores the memos of users, as a tree of folders and pages.
 ///
 /// Every request has a copy of it, so it only points to what it consists of.
@@ -125,8 +139,8 @@ pub struct Parts {
     watch: Watch,
     desk: Desk,
     background: Background,
-    calendar: Calendar,
     drive: Drive,
+    neighbors: Neighbors,
     outbound: Outbound,
     /// Wakes whoever looks after the time, because something may come earlier now.
     bell: Notify,
@@ -138,8 +152,8 @@ impl Memo {
     pub fn new(
         database: MySqlPool,
         background: Background,
-        calendar: Calendar,
         drive: Drive,
+        neighbors: Neighbors,
         outbound: Outbound,
         secret: Option<&str>,
     ) -> Self {
@@ -152,8 +166,8 @@ impl Memo {
             watch: Watch::new(background.clone()),
             desk: Desk::default(),
             background,
-            calendar,
             drive,
+            neighbors,
             outbound,
             bell: Notify::new(),
             push_sender: secret.map(|secret| web_push::Sender::new(secret, CONTACT)),

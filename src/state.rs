@@ -24,7 +24,7 @@ use crate::{
     logs::Logs,
     luck::Luck,
     mail::{Mail, MailConfig},
-    memo::Memo,
+    memo::{Memo, Neighbors},
     metrics::Metrics,
     middleware::BodyRoom,
     outbound::Outbound,
@@ -212,6 +212,13 @@ impl AppState {
             user_cleanups: user_cleanups.clone(),
         };
         let calendar = Calendar::new(database.clone(), background.clone());
+        let blog = Blog::new(database.clone(), background.clone(), storage.clone());
+        let trender = Trender::new(
+            database.clone(),
+            background.clone(),
+            outbound.clone(),
+            config.trender_webhook_secret,
+        );
         let auth = Auth::new(auth_config, database.clone(), outbound.clone());
         let drive = Drive::new(
             database.clone(),
@@ -235,12 +242,16 @@ impl AppState {
             user_cleanups,
             logs,
             ai,
-            mail,
             memo: Memo::new(
                 app_databases.memo.clone(),
                 background.clone(),
-                calendar.clone(),
                 drive.clone(),
+                Neighbors {
+                    blog: blog.clone(),
+                    calendar: calendar.clone(),
+                    mail: mail.clone(),
+                    trender: trender.clone(),
+                },
                 outbound.clone(),
                 config.ai_encryption_key.as_deref(),
             ),
@@ -256,15 +267,11 @@ impl AppState {
             public_url,
             caldav_url,
             console,
+            mail,
             calendar,
             badges: Badges::new(background.clone(), outbound.clone(), config.font_directory),
-            blog: Blog::new(database.clone(), background.clone(), storage.clone()),
-            trender: Trender::new(
-                database.clone(),
-                background.clone(),
-                outbound.clone(),
-                config.trender_webhook_secret,
-            ),
+            blog,
+            trender,
             drive,
             storage,
             database,

@@ -285,7 +285,7 @@ impl Memo {
         let mut listening = self.live.listen(user_id, pages, hosts, client_id);
         let seq = self.space(user_id).await?.seq;
         let background = self.background.clone();
-        let mut calendar = self.calendar.changes();
+        let mut calendar = self.neighbors.calendar.changes();
         let user_id = user_id.to_owned();
         Ok(stream! {
             yield LiveEvent::Changed { seq };

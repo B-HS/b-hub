@@ -46,9 +46,11 @@ pub use admin::{
 pub use draft::{Draft, DraftChanges, NewDraft};
 pub use folder::Folder;
 pub use message::{Message, MessageFilter, MessageSummary, Sender};
+pub use remote::EmailAddress;
 pub use sending::{Forwarding, NewMail, Reply, Sent};
 pub use sync::{HistoricalSync, HistoricalSyncRequest, SyncRequest, SyncStart, SyncSummary};
 pub use sync_log::{LogStatus, OwnLogFilter, SyncLog};
+pub use text::from_html as text_of_html;
 pub use upload::{MAX_FILE_BYTES, OwnUpload, StoredUpload, UploadPage, UploadedFile};
 
 /// How long the hub remembers that a user has tried out accounts, which is longer than any test takes.
