@@ -275,6 +275,17 @@ fn close(text: &mut String, open: &mut Vec<&Mark>, left: usize) {
     text.push_str(&spaces);
 }
 
+/// A text from somewhere else as a quotation. Nothing in it means anything.
+pub fn quoted(text: &str) -> String {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let lines: Vec<_> = lines.map(|line| format!("> {}", escape(line))).collect();
+    lines.join("\n>\n")
+}
+
+pub fn link(text: &str, target: &str) -> String {
+    format!("[{}]({})", escape(text), address(target))
+}
+
 /// An address with spaces or brackets needs brackets of its own.
 fn address(address: &str) -> String {
     if address.contains([' ', '(', ')', '<', '>', '\n']) {

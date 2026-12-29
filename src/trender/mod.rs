@@ -17,7 +17,7 @@ use tokio::sync::Mutex;
 
 use crate::{background::Background, outbound::Outbound};
 
-pub use article::{ArticleDetail, ArticlePage, Summary};
+pub use article::{ArticleDetail, ArticleLabel, ArticlePage, Summary};
 pub use filter::{ArticleFilter, Paging};
 pub use ingest::Ingested;
 pub use link::link_previous_users;

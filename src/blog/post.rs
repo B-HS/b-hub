@@ -536,7 +536,42 @@ pub fn format_revision(post: i32, draft: Option<i32>) -> String {
     format!("{post}.{}", draft.unwrap_or(NO_DRAFT_REVISION))
 }
 
+/// What a post is called, and whether anybody sees it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostLabel {
+    #[serde(skip)]
+    pub id: i32,
+    #[serde(skip)]
+    pub title: String,
+    status: PostStatus,
+    published_at: Option<Timestamp>,
+    updated_at: Timestamp,
+}
+
 impl Blog {
+    /// Finds those of some posts that are still there.
+    pub async fn post_labels(&self, ids: &[i32]) -> sqlx::Result<Vec<PostLabel>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = Timestamp::now();
+        let labels = sqlx::query!(
+            r#"SELECT posts.postId AS id, posts.title, posts.isPublished AS "is_published: bool", posts.published_at,
+                      posts.updated_at AS "updated_at: Timestamp"
+               FROM posts JOIN JSON_TABLE(?, '$[*]' COLUMNS (id int PATH '$')) AS wanted ON wanted.id = posts.postId"#,
+            Json(ids)
+        )
+        .map(|row| PostLabel {
+            id: row.id,
+            title: row.title,
+            status: PostStatus::at(now, row.is_published, row.published_at),
+            published_at: row.published_at,
+            updated_at: row.updated_at,
+        });
+        labels.fetch_all(&self.database).await
+    }
+
     pub async fn posts(&self, filter: &PostFilter, audience: Audience) -> Result<(Vec<FoundPost>, i64)> {
         let now = Timestamp::now();
         let mut rows = select_posts(audience);

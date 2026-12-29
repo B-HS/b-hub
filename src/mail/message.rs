@@ -4,7 +4,7 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, MySql, QueryBuilder, types::Json};
 
-use super::{Mail, action::FlagChange, remote::EmailAddress};
+use super::{Mail, action::FlagChange, remote::EmailAddress, text::from_html};
 use crate::{
     error::{AppError, Result},
     like,
@@ -21,7 +21,7 @@ const SUMMARY_COLUMNS: &str = "message.id, message.account_id, message.folder_id
 
 pub type Addresses = Option<Json<Vec<EmailAddress>>>;
 
-#[derive(FromRow, Serialize)]
+#[derive(Clone, FromRow, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSummary {
     pub id: i32,
@@ -59,6 +59,16 @@ pub struct Message {
     pub body_text: Option<String>,
     #[sqlx(skip)]
     pub attachments: Vec<Attachment>,
+}
+
+impl Message {
+    /// What is written in it, without any markup.
+    pub fn text(&self) -> String {
+        let text = self.body_text.as_deref().filter(|text| !text.trim().is_empty());
+        text.map(str::to_owned)
+            .or_else(|| self.body_html.as_deref().map(from_html))
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Serialize)]
@@ -276,6 +286,36 @@ impl Mail {
         let mut seen = HashSet::new();
         senders.retain(|sender| !sender.address.is_empty() && seen.insert(sender.address.clone()));
         Ok(senders)
+    }
+
+    /// Finds those of some messages that the user has, without opening them.
+    pub async fn summaries(&self, user_id: &str, ids: &[i32]) -> sqlx::Result<Vec<MessageSummary>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = QueryBuilder::new("SELECT ");
+        query
+            .push(SUMMARY_COLUMNS)
+            .push(" FROM mail_messages message JOIN mail_accounts account ON account.id = message.account_id WHERE account.user_id = ")
+            .push_bind(user_id)
+            .push(" AND message.id IN (");
+        let mut list = query.separated(", ");
+        for id in ids {
+            list.push_bind(id);
+        }
+        list.push_unseparated(")");
+        query.build_query_as().fetch_all(&self.database).await
+    }
+
+    /// Finds a message by the name that its sender has given it. It has another number after the mailbox was read again.
+    pub async fn id_of_named(&self, user_id: &str, message_id_header: &str) -> sqlx::Result<Option<i32>> {
+        let id = sqlx::query_scalar!(
+            "SELECT message.id FROM mail_messages AS message JOIN mail_accounts AS account ON account.id = message.account_id
+             WHERE account.user_id = ? AND message.message_id_header = ? ORDER BY message.id DESC LIMIT 1",
+            user_id,
+            message_id_header
+        );
+        id.fetch_optional(&self.database).await
     }
 
     pub async fn message(&self, user_id: &str, id: i32) -> Result<Message> {

@@ -661,6 +661,8 @@
 | `POST /api/memo/automations/:id/run` | 로그인 |
 | `POST /api/memo/pages/:id/connections` | 로그인 |
 | `POST /api/memo/connections/query` | 로그인 |
+| `POST /api/memo/clips` | 로그인 |
+| `POST /api/memo/pages/:id/blog-draft` | admin, editor |
 | `POST /api/memo/webhooks` | 로그인 |
 | `POST /api/memo/webhooks/:id/secret` | 로그인 |
 | `POST /api/memo/webhooks/:id/test` | 로그인 |

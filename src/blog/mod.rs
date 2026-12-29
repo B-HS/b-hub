@@ -21,7 +21,7 @@ pub use edit::{
     WrittenPost,
 };
 pub use facets::PostFacets;
-pub use post::{Audience, FeedPost, FoundPost, PostCounts, PostDetail, PostEditor, PostFilter, PostItem, PostOverview};
+pub use post::{Audience, FeedPost, FoundPost, PostCounts, PostDetail, PostEditor, PostFilter, PostItem, PostLabel, PostOverview};
 pub use site::{EditableSettings, SiteLinkReplacement, SiteLinks, SiteProfileReplacement, SiteSettings, SiteTool, trimmed};
 pub use upload_token::{ExpectedImages, UploadToken, UploadTokens, image_key};
 

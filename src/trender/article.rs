@@ -1,6 +1,6 @@
 use chrono::TimeDelta;
 use serde::Serialize;
-use sqlx::{FromRow, MySql, QueryBuilder};
+use sqlx::{FromRow, MySql, QueryBuilder, types::Json};
 
 use super::{
     Lang, Trender, Vendor,
@@ -51,6 +51,26 @@ pub struct ArticleDetail {
     vendor: Option<Vendor>,
     published_at: Option<Timestamp>,
     keywords: Vec<String>,
+}
+
+/// What an article is called, and where it comes from.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArticleLabel {
+    #[serde(skip)]
+    pub id: i64,
+    #[serde(skip)]
+    pub title: String,
+    pub url: String,
+    pub source_value: String,
+    pub published_at: Option<Timestamp>,
+}
+
+impl ArticleDetail {
+    /// What there is of its content, as it was received.
+    pub fn content(&self) -> Option<&str> {
+        self.content.as_deref()
+    }
 }
 
 /// What has been received recently.
@@ -115,6 +135,21 @@ impl Trender {
         paging.push_to(&mut query);
         let articles = query.build_query_as().fetch_all(&self.database).await?;
         Ok(ArticlePage::new(articles, paging.limit()))
+    }
+
+    /// Finds those of some articles that are still there.
+    pub async fn article_labels(&self, ids: &[i64]) -> sqlx::Result<Vec<ArticleLabel>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let labels = sqlx::query_as!(
+            ArticleLabel,
+            r#"SELECT article.id, article.title_original AS title, article.url, source.value AS source_value, article.published_at
+               FROM trender_articles AS article JOIN trender_sources AS source ON source.id = article.source_id
+               JOIN JSON_TABLE(?, '$[*]' COLUMNS (id bigint PATH '$')) AS wanted ON wanted.id = article.id"#,
+            Json(ids)
+        );
+        labels.fetch_all(&self.database).await
     }
 
     pub async fn article(&self, id: i64) -> Result<ArticleDetail> {

@@ -83,6 +83,43 @@ pub enum PostFlag {
     Comments,
 }
 
+impl NewPost {
+    /// A post that nobody but its writers sees. The same key does not make another one.
+    pub fn draft(key: Uuid, title: String, description: String) -> Self {
+        Self {
+            title,
+            description,
+            category_id: None,
+            tag_ids: Vec::new(),
+            is_notice: false,
+            is_hide: false,
+            is_comment: true,
+            is_published: false,
+            published_at: None,
+            create_key: Some(key),
+        }
+    }
+}
+
+impl WrittenPost {
+    /// Which post it is, and the revision that comes next.
+    pub fn into_parts(self) -> (i32, String) {
+        (self.post_id, self.revision)
+    }
+}
+
+impl BasedOn {
+    pub fn new(revision: String, force: bool) -> Self {
+        Self { revision, force }
+    }
+}
+
+impl StoredDraft {
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+}
+
 impl PostChanges {
     fn toggling(flag: PostFlag, post: &LockedPost) -> Self {
         let mut changes = Self::default();
@@ -652,6 +689,57 @@ impl Blog {
         };
         transaction.commit().await?;
 
+        Ok(StoredDraft {
+            post_id: id,
+            target,
+            revision,
+            saved_at: now,
+        })
+    }
+
+    /// Writes another text into a post, and leaves everything else as it is. Visitors see nothing of it: it is kept aside when the post is
+    /// public, and refused when the post is going to be without anybody looking at it again.
+    pub async fn rewrite_draft(&self, id: i32, title: String, description: String, based_on: &BasedOn) -> Result<StoredDraft> {
+        let now = Timestamp::now().whole_second();
+        let mut transaction = self.database.begin().await?;
+        let mut post = LockedPost::load(&mut transaction, id).await?;
+        post.check_revision(based_on)?;
+        let (target, revision) = match post.status(now) {
+            PostStatus::Scheduled => return Err(AppError::BlogPostConflict),
+            PostStatus::Published => {
+                let draft = post.draft.as_ref();
+                let flags = sqlx::query!(
+                    r#"SELECT is_notice AS "is_notice: bool", is_hide AS "is_hide: bool", is_comment AS "is_comment: bool"
+                       FROM post_drafts WHERE post_id = ?"#,
+                    id
+                );
+                let flags = flags.fetch_optional(&mut *transaction).await?;
+                let tag_ids = match draft.and_then(|draft| draft.tag_ids.clone()) {
+                    Some(tag_ids) => tag_ids,
+                    None => {
+                        sqlx::query_scalar!("SELECT tagId FROM post_tags WHERE postId = ? ORDER BY tagId", id)
+                            .fetch_all(&mut *transaction)
+                            .await?
+                    }
+                };
+                let content = PostContent {
+                    title,
+                    description,
+                    category_id: draft.map_or(post.category_id, |draft| draft.category_id),
+                    tag_ids,
+                    is_notice: flags.as_ref().map_or(post.is_notice, |flags| flags.is_notice),
+                    is_hide: flags.as_ref().map_or(post.is_hide, |flags| flags.is_hide),
+                    is_comment: flags.as_ref().map_or(post.is_comment, |flags| flags.is_comment),
+                };
+                (DraftTarget::Draft, post.store_draft(&mut transaction, content, now).await?)
+            }
+            PostStatus::Draft => {
+                (post.title, post.description, post.updated_at) = (title, description, now);
+                post.store(&mut transaction).await?;
+                (DraftTarget::Post, post.format_revision())
+            }
+        };
+        transaction.commit().await?;
         Ok(StoredDraft {
             post_id: id,
             target,

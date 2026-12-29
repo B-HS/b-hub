@@ -12,9 +12,10 @@ use uuid::Uuid;
 use super::limit;
 use crate::{
     AppState,
+    access::{action, resource},
     error::Result,
-    extract::{CurrentUser, Id, ValidJson},
-    memo::{CalendarUse, ConnectedPage, Connection, ConnectionQuery, Memo, NewConnection},
+    extract::{CurrentUser, Id, Permitted, ValidJson},
+    memo::{BlogDraft, CalendarUse, Clip, ConnectedPage, Connection, ConnectionQuery, Memo, NewBlogDraft, NewClip, NewConnection},
     response::Success,
 };
 
@@ -22,6 +23,8 @@ pub fn router(state: &AppState) -> Router<AppState> {
     let changes = Router::new()
         .route("/pages/{id}/connections", post(add))
         .route("/connections/{id}", delete(remove))
+        .route("/clips", post(clip))
+        .route("/pages/{id}/blog-draft", post(send_to_blog))
         .route_layer(from_fn_with_state(state.clone(), limit));
     Router::new()
         .route("/calendar", get(calendar))
@@ -50,6 +53,25 @@ async fn add(
 async fn remove(CurrentUser(user): CurrentUser, State(memo): State<Memo>, Id(id): Id<Uuid>) -> Result<StatusCode> {
     memo.disconnect(&user.id, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn clip(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    ValidJson(new): ValidJson<NewClip>,
+) -> Result<(StatusCode, Success<Clip>)> {
+    Ok((StatusCode::CREATED, Success(memo.clip(&user.id, new).await?)))
+}
+
+/// Only for those who may write there anyway. Nothing of it becomes public here.
+async fn send_to_blog(
+    _: Permitted<resource::Post, action::Write>,
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id(page_id): Id<Uuid>,
+    ValidJson(new): ValidJson<NewBlogDraft>,
+) -> Result<Success<BlogDraft>> {
+    memo.send_to_blog(&user.id, page_id, new).await.map(Success)
 }
 
 async fn query(
@@ -302,6 +324,175 @@ mod tests {
         assert_eq!(next().await, json!(["calendar", {}]));
         connect(&server, &page, &event, None).await;
         assert_eq!(next().await, json!(["connected", { "pageId": page }]));
+        server.stop().await;
+    }
+
+    async fn markdown(server: &TestServer, page: &str) -> String {
+        let found = read(server, &format!("/pages/{page}/markdown")).await;
+        found["markdown"].as_str().unwrap().trim_end().to_owned()
+    }
+
+    #[tokio::test]
+    async fn makes_pages_of_messages_and_articles() {
+        let server = start("memo_clip").await;
+        let new = json!({ "page": { "id": id() }, "target": { "kind": "mail", "messageId": 1 }, "isTask": true });
+        let clip = post(&server, "/clips", new.clone()).await;
+        let page = clip["page"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(clip["page"]["title"], "회의 안내 메일입니다");
+        assert_eq!(clip["connection"]["messageId"], 1);
+        assert_eq!(clip["connection"]["detail"]["from"]["name"], "김철수");
+        assert_eq!(
+            markdown(&server, &page).await,
+            "- [ ] 회의 안내 메일입니다",
+            "the text of the message stays there"
+        );
+        let again = post(&server, "/clips", new).await;
+        assert_eq!(again["connection"]["id"], clip["connection"]["id"], "the same request again");
+
+        let new = json!({ "page": { "id": id(), "title": "답장" }, "target": { "kind": "mail", "messageId": 2 }, "includesText": true });
+        let clip = post(&server, "/clips", new).await;
+        assert_eq!(clip["page"]["title"], "답장");
+        let text = markdown(&server, clip["page"]["id"].as_str().unwrap()).await;
+        assert!(text.starts_with("> 회의에 참석합니다") && text.contains("<이영희>"), "{text}");
+
+        let new = json!({ "page": { "id": id() }, "target": { "kind": "article", "articleId": 1 } });
+        let clip = post(&server, "/clips", new).await;
+        assert_eq!(clip["page"]["title"], "첫 기사");
+        assert_eq!(clip["connection"]["detail"]["url"], "https://news.example.test/1");
+        let text = markdown(&server, clip["page"]["id"].as_str().unwrap()).await;
+        assert!(
+            text.starts_with("> 첫 본문") && text.ends_with("(https://news.example.test/1)"),
+            "{text}"
+        );
+        assert!(!text.contains("alert"), "{text}");
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn finds_what_has_another_number_now() {
+        let server = start("memo_connection_kinds").await;
+        let page = create(&server, json!({})).await;
+        let path = format!("/pages/{page}/connections");
+        let add = async |target: Value| {
+            let mut new = target;
+            new["id"] = json!(id());
+            post(&server, &path, new).await
+        };
+        let file = add(json!({ "kind": "file", "assetId": 2 })).await;
+        assert_eq!(file["title"], "photo.png");
+        assert_eq!(file["detail"]["mimeType"], "image/png");
+        add(json!({ "kind": "mail", "messageId": 1 })).await;
+
+        // Whoever reads the mailbox again gives the messages other numbers.
+        let mut connection = server.state.database.acquire().await.unwrap();
+        sqlx::query("SET foreign_key_checks = 0").execute(&mut *connection).await.unwrap();
+        sqlx::query("UPDATE mail_messages SET id = 9001 WHERE id = 1")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE cloud_assets SET upload_status = 'deleted' WHERE id = 2")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        connection.close().await.unwrap();
+        let found = read(&server, &path).await;
+        assert_eq!(found[0]["detail"], Value::Null, "the file is gone");
+        assert_eq!(found[0]["title"], "photo.png");
+        assert_eq!(found[1]["messageId"], 9001);
+        assert_eq!(found[1]["detail"]["from"]["name"], "김철수");
+
+        // What belongs to somebody else is not there.
+        for (target, code) in [
+            (
+                json!({ "id": id(), "kind": "mail", "messageId": 424_242 }),
+                "MAIL_MESSAGE_NOT_FOUND",
+            ),
+            (json!({ "id": id(), "kind": "file", "assetId": 424_242 }), "DRIVE_ASSET_NOT_FOUND"),
+            (
+                json!({ "id": id(), "kind": "article", "articleId": 424_242 }),
+                "TRENDER_ARTICLE_NOT_FOUND",
+            ),
+        ] {
+            assert_eq!(refusal(&server, Method::POST, &path, target).await, refused(404, code));
+        }
+        let of_blog = json!({ "id": id(), "kind": "post", "postId": 1 });
+        assert_eq!(refusal(&server, Method::POST, &path, of_blog).await.0, 400);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn sends_pages_to_the_blog_as_drafts() {
+        let server = start("memo_blog_draft").await;
+        let as_editor = async |method: Method, path: &str, body: Value| send(&server, method, Actor::Editor, path, &body).await;
+        let other = as_editor(Method::POST, "/pages", json!({ "title": "비밀" })).await.body["data"]["id"].clone();
+        let secret = other.as_str().unwrap();
+        let text = format!("# 머리\n\n글 [비밀](/app/p/{secret})\n\n![그림](/app/f/{})\n", id());
+        let page = as_editor(Method::POST, "/pages", json!({ "title": "글감", "markdown": text }))
+            .await
+            .body["data"]["id"]
+            .clone();
+        let path = format!("/pages/{}/blog-draft", page.as_str().unwrap());
+        assert_eq!(
+            refusal(&server, Method::POST, &path, json!({ "id": id() })).await.0,
+            403,
+            "only writers of the blog"
+        );
+
+        let new = json!({ "id": id() });
+        let sent = as_editor(Method::POST, &path, new.clone()).await;
+        assert_eq!(sent.status, StatusCode::OK, "{}", sent.body);
+        let connection = &sent.body["data"]["connection"];
+        assert_eq!(connection["detail"]["status"], "draft");
+        let post_id = connection["postId"].as_i64().unwrap();
+        let stored = async || {
+            let post = sqlx::query_as::<_, (String, String, bool)>("SELECT title, description, isPublished FROM posts WHERE postId = ?");
+            post.bind(post_id).fetch_one(&server.state.database).await.unwrap()
+        };
+        let (title, description, is_published) = stored().await;
+        assert_eq!((&*title, is_published), ("글감", false));
+        assert!(
+            description.contains("# 머리") && !description.contains(secret) && !description.contains("/app/f/"),
+            "{description}"
+        );
+
+        // The same post is written again, unless somebody has changed it there.
+        as_editor(
+            Method::PATCH,
+            &format!("/pages/{}", page.as_str().unwrap()),
+            json!({ "title": "글감 2" }),
+        )
+        .await;
+        let again = as_editor(Method::POST, &path, json!({ "id": id() })).await;
+        assert_eq!(again.body["data"]["connection"]["postId"], post_id, "{}", again.body);
+        assert_eq!(stored().await.0, "글감 2");
+        sqlx::query("UPDATE posts SET revision = revision + 1, title = '블로그에서 고침' WHERE postId = ?")
+            .bind(post_id)
+            .execute(&server.state.database)
+            .await
+            .unwrap();
+        let refused = as_editor(Method::POST, &path, json!({ "id": id() })).await;
+        assert_eq!(refused.body["error"]["code"], "BLOG_POST_CONFLICT", "{}", refused.body);
+        assert_eq!(stored().await.0, "블로그에서 고침");
+        as_editor(Method::POST, &path, json!({ "id": id(), "overwrites": true })).await;
+        assert_eq!(stored().await.0, "글감 2");
+        let other = as_editor(Method::POST, &path, json!({ "id": id(), "isNew": true })).await;
+        assert_ne!(other.body["data"]["connection"]["postId"], post_id);
+
+        // What visitors see stays as it is.
+        let publish = "UPDATE posts SET isPublished = TRUE, published_at = '2026-01-01', categoryId = 1 WHERE postId = ?";
+        sqlx::query(publish).bind(post_id).execute(&server.state.database).await.unwrap();
+        as_editor(
+            Method::PATCH,
+            &format!("/pages/{}", page.as_str().unwrap()),
+            json!({ "title": "글감 3" }),
+        )
+        .await;
+        let first = json!({ "id": new["id"], "overwrites": true });
+        let sent = as_editor(Method::POST, &path, first).await;
+        assert_eq!(sent.body["data"]["connection"]["detail"]["status"], "published", "{}", sent.body);
+        assert_eq!(stored().await.0, "글감 2");
+        let aside = sqlx::query_scalar::<_, String>("SELECT title FROM post_drafts WHERE post_id = ?").bind(post_id);
+        assert_eq!(aside.fetch_one(&server.state.database).await.unwrap(), "글감 3");
         server.stop().await;
     }
 }

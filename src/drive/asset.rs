@@ -159,7 +159,7 @@ struct DetailRow {
     last_viewed_at: Option<Timestamp>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Asset {
     pub id: i32,
@@ -244,6 +244,26 @@ impl Drive {
             }
         });
         Ok((assets.collect(), total))
+    }
+
+    /// Finds those of some files that the user has in the drive, without opening them.
+    pub async fn assets_named(&self, user_id: &str, ids: &[i32]) -> sqlx::Result<Vec<Asset>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = QueryBuilder::new("SELECT ");
+        query
+            .push(&*COLUMNS)
+            .push(" FROM cloud_assets WHERE user_id = ")
+            .push_bind(user_id)
+            .push(format!(" AND {LISTED} AND id IN ("));
+        let mut list = query.separated(", ");
+        for id in ids {
+            list.push_bind(id);
+        }
+        list.push_unseparated(")");
+        let rows: Vec<AssetRow> = query.build_query_as().fetch_all(&self.database).await?;
+        Ok(rows.into_iter().map(|row| self.present(row)).collect())
     }
 
     /// Shows a file. Opening it counts for how fast its storage has to be, unless it is only managed.
