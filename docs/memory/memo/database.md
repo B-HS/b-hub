@@ -675,6 +675,22 @@ ALTER TABLE `memo_page_state` ADD COLUMN `notify` enum('all','replies','mentions
 - `memo_comment.text` 는 마크다운이다. 부른 사람과 첨부는 글에서 읽는다. 첨부는 `memo_file_page` 에 넣어 페이지의 다른 첨부와 똑같이 보이고 지워진다.
 - `memo_page_state.notify` 는 고르지 않았으면 `null` 이다. 이 열을 모르는 앞 버전의 서버도 그대로 동작한다.
 
+본문에서 부른 사람은 읽기용 표에 있다(H16-2).
+
+```sql
+CREATE TABLE `memo_mention` (
+	`page_id` varchar(36) NOT NULL,
+	`block_id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	PRIMARY KEY (`page_id`,`block_id`,`user_id`),
+	KEY `memo_mention_user_idx` (`user_id`),
+	CONSTRAINT `memo_mention_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+```
+
+- 글쓰기가 멈추면 본문에서 다시 만들고, 새로 생긴 줄의 사람에게 알린다. 그래서 같은 사람에게 두 번 알리지 않는다.
+- `user_id` 는 `all`(모두)일 수 있어서 외래 키가 없다. 본문이 정본이고 이 표는 언제든 다시 만들 수 있다.
+
 ## 15. 페이지 배포 (H17)
 
 ```sql

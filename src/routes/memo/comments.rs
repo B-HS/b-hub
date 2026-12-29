@@ -113,6 +113,7 @@ mod tests {
 
     use crate::{
         routes::memo::{
+            databases::tests::{add, create_database},
             sharing::tests::{GUEST, guest, let_in, see},
             tests::{create, id, post, read, refusal, refused, send, start},
         },
@@ -300,6 +301,88 @@ mod tests {
         );
         let rejected = guest(&server, Method::PATCH, &stale, json!({ "outcome": "rejected" })).await;
         assert_eq!((rejected.0, &rejected.1["outcome"]), (200, &json!("rejected")), "it was their own");
+        server.stop().await;
+    }
+    #[tokio::test]
+    async fn calls_people_in_a_text() {
+        let server = start("memo_mention").await;
+        let trip = create(&server, json!({ "title": "오사카" })).await;
+        let_in(&server, &trip, "viewer").await;
+        let mentions = async || {
+            server.state.memo.resume().await.unwrap();
+            let heard = see(&server, "/notifications").await;
+            let items = heard["items"].as_array().unwrap().iter();
+            items.filter(|item| item["kind"] == "mention").cloned().collect::<Vec<_>>()
+        };
+        let blocks = format!("/pages/{trip}/blocks");
+        let text = format!("[@관리자](/app/u/{GUEST}) 숙소 봐 주세요, [@나](/app/u/{OWNER})");
+        let written = as_owner(&server, Method::POST, &blocks, json!({ "markdown": text })).await;
+        let called = mentions().await;
+        assert_eq!(called.len(), 1);
+        assert_eq!(
+            [&called[0]["data"]["blockId"], &called[0]["actor"]["id"], &called[0]["data"]["text"]],
+            [&written["blockIds"][0], &json!(OWNER), &json!("@관리자 숙소 봐 주세요, @나")]
+        );
+        assert_eq!(
+            read(&server, &format!("/pages/{trip}/markdown")).await["markdown"],
+            format!("{text}\n")
+        );
+        as_owner(&server, Method::POST, &blocks, json!({ "markdown": "다른 글" })).await;
+        assert_eq!(mentions().await.len(), 1, "they know of it");
+        as_owner(&server, Method::POST, &blocks, json!({ "markdown": "[@모두](/app/u/all) 모여요" })).await;
+        assert_eq!(mentions().await.len(), 2);
+        assert_eq!(
+            kinds(&read(&server, "/notifications").await),
+            Vec::<&str>::new(),
+            "nobody calls themselves"
+        );
+
+        // Visitors see the name, and not whose it is.
+        let site = as_owner(
+            &server,
+            Method::PUT,
+            &format!("/pages/{trip}/publication"),
+            json!({ "audience": "anyone" }),
+        )
+        .await;
+        let page = read(&server, &format!("/public/{}", site["slug"].as_str().unwrap()))
+            .await
+            .to_string();
+        assert!(page.contains("@관리자") && !page.contains(GUEST), "{page}");
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn tells_whom_a_row_is_given_to() {
+        let server = start("memo_assigned").await;
+        let (database, source) = create_database(&server, "할 일").await;
+        let who = add(&server, &source, json!({ "name": "담당", "type": "person" })).await;
+        let who = who["id"].as_str().unwrap();
+        let row = create(&server, json!({ "title": "청소", "sourceId": source })).await;
+        let given = |ids: Value| json!({ "values": { who: { "person": ids } } });
+        let path = format!("/pages/{row}/values");
+        assert_eq!(
+            refusal(&server, Method::PATCH, &path, given(json!([GUEST]))).await,
+            refused(400, "MEMO_VALUE_INVALID"),
+            "they cannot see it"
+        );
+        let_in(&server, &database, "content_editor").await;
+        as_owner(&server, Method::PATCH, &path, given(json!([GUEST]))).await;
+        let heard = see(&server, "/notifications").await;
+        assert_eq!(kinds(&heard)[0], "assigned");
+        assert_eq!(
+            (&heard["items"][0]["pageTitle"], &heard["items"][0]["data"]["text"]),
+            (&json!("청소"), &json!("담당"))
+        );
+        as_owner(&server, Method::PATCH, &path, given(json!([GUEST, OWNER]))).await;
+        assert_eq!(
+            see(&server, "/notifications").await["items"],
+            heard["items"],
+            "it was theirs already"
+        );
+        let new = json!({ "title": "빨래", "sourceId": source, "values": { who: { "person": [OWNER] } } });
+        assert_eq!(guest(&server, Method::POST, "/pages", new).await.0, 201);
+        assert_eq!(kinds(&read(&server, "/notifications").await)[0], "assigned");
         server.stop().await;
     }
 }

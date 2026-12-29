@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{
     PAGE_ADDRESS,
-    block::{Titles, target_of},
+    block::{Titles, called_user, target_of},
     node::{Mark, Node, TEXT},
 };
 
@@ -21,7 +21,7 @@ pub fn keep_public(nodes: &mut Vec<Node>, public: &Titles) {
     nodes.retain_mut(|node| {
         if &*node.kind == TEXT {
             node.marks
-                .retain(|mark| MARKS.contains(&&*mark.kind) && page_of(mark).is_none_or(|id| public.contains_key(&id)));
+                .retain(|mark| MARKS.contains(&&*mark.kind) && !calls(mark) && page_of(mark).is_none_or(|id| public.contains_key(&id)));
             return true;
         }
         if &*node.kind == UNKNOWN || target_of(node).is_some_and(|(id, _)| !public.contains_key(&id.to_string())) {
@@ -33,6 +33,11 @@ pub fn keep_public(nodes: &mut Vec<Node>, public: &Titles) {
         keep_public(&mut node.children, public);
         true
     });
+}
+
+/// Whether a link calls somebody. Visitors see the name in the text, but not who that is.
+fn calls(mark: &Mark) -> bool {
+    mark.string("href").and_then(called_user).is_some()
 }
 
 /// The page that a link leads to. Addresses that nobody can read lead nowhere.

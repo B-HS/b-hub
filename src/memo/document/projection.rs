@@ -27,7 +27,8 @@ use crate::{
     memo::{
         Memo,
         chunk::write_chunks,
-        comment, file,
+        comment::{self, Naming},
+        file,
         schedule::{self, Part},
         search,
         space::Space,
@@ -241,6 +242,7 @@ impl Memo {
         let has_new_chunks = write_chunks(&mut transaction, &projection.page_id, &projection.chunks).await?;
         let user_id = space.user_id.clone();
         let has_other_tags = tag::write_tags(&mut transaction, &user_id, &projection.page_id, &projection.outline.tags).await?;
+        self.write_named(&mut transaction, &mut space, projection).await?;
         let is_shown_differently = has_other_tags || current.snippet != projection.snippet;
         let reminders = &projection.outline.reminders;
         let has_other_reminders = schedule::write(&mut transaction, &mut space, &projection.page_id, Part::Body, reminders).await?;
@@ -272,7 +274,37 @@ impl Memo {
         }
         if is_noted {
             self.tell(&space);
+        } else {
+            self.tell_of(&space.notifications);
         }
+        Ok(())
+    }
+
+    /// Tells those whom the text calls now. Whoever has written last is taken for the one who calls them.
+    async fn write_named(&self, connection: &mut MySqlConnection, space: &mut Space, projection: &Projection) -> sqlx::Result<()> {
+        let page_id = &projection.page_id;
+        let writer = sqlx::query_scalar!(
+            r#"SELECT COALESCE((SELECT created_by FROM memo_document_update WHERE page_id = ? AND id <= ? ORDER BY id DESC LIMIT 1), updated_by)
+                   AS "writer: String" FROM memo_page WHERE id = ?"#,
+            page_id,
+            projection.update_id,
+            page_id
+        );
+        let writer = writer.fetch_one(&mut *connection).await?;
+        let naming = Naming {
+            page_id,
+            owner_id: &space.user_id,
+            user_id: writer.as_deref().unwrap_or(&space.user_id),
+        };
+        let blocks = &projection.outline.blocks;
+        let text_of = |id: &str| {
+            blocks
+                .iter()
+                .find(|block| block.id == id)
+                .map_or_default(|block| block.text.clone())
+        };
+        let notifications = comment::write_mentions(connection, &naming, &projection.outline.mentions, text_of).await?;
+        space.notifications.extend(notifications);
         Ok(())
     }
 }

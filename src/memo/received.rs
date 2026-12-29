@@ -95,12 +95,7 @@ impl Memo {
             user_id
         );
         let hosts = hosts.fetch_all(&self.database).await?.into_iter().map(|host| Host {
-            space: Space {
-                id: host.id,
-                user_id: host.user_id,
-                seq: host.seq,
-                changes_access: false,
-            },
+            space: Space::new(host.id, host.user_id, host.seq),
             access: host.forgotten_seq,
         });
         Ok(hosts.collect())

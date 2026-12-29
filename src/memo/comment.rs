@@ -1,7 +1,7 @@
 //! What people say about a page or a place on it, and what they would change there. It stands beside the text, so that nobody needs to be
 //! allowed to write there.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::{
     Memo,
     access::{Opened, Person, Role},
-    document::{FILE_ADDRESS, Proposal, Suggestion},
+    document::{FILE_ADDRESS, Proposal, Suggestion, USER_ADDRESS},
     mutation::split,
     notification::{Kind, NewNotification, Notify},
     page::PageKind,
@@ -38,8 +38,6 @@ const MAX_REACTIONS: i64 = 200;
 /// Families and flags are made of many characters that show as one.
 const MAX_EMOJI_BYTES: usize = 64;
 const MAX_LIMIT: u32 = 100;
-/// In front of whom a comment calls, in the address of a link.
-const USER_ADDRESS: &str = "/app/u/";
 /// Calls everybody who may see the page.
 const EVERYBODY: &str = "all";
 
@@ -203,7 +201,7 @@ struct Speaker<'a> {
     connection: &'a mut MySqlConnection,
     page_id: &'a str,
     owner_id: &'a str,
-    user: &'a User,
+    user_id: &'a str,
 }
 
 type Notifications = Vec<(String, u64)>;
@@ -468,7 +466,7 @@ impl Memo {
             connection: &mut transaction,
             page_id,
             owner_id,
-            user,
+            user_id: &user.id,
         };
         let notifications = match split(speaker.start(new, proposal).await)? {
             Ok(notifications) => notifications,
@@ -498,7 +496,7 @@ impl Memo {
             connection: &mut transaction,
             page_id: &thread.page_id,
             owner_id,
-            user,
+            user_id: &user.id,
         };
         let place = (&*thread.id, thread.block_id.as_deref());
         let notifications = match split(speaker.say(place, new, Kind::Comment).await)? {
@@ -527,7 +525,7 @@ impl Memo {
                 connection: &mut transaction,
                 page_id: &thread.page_id,
                 owner_id: &opened.space.user_id,
-                user,
+                user_id: &user.id,
             };
             speaker.keep_files(&new.text).await?;
             let place = (&*thread.id, thread.block_id.as_deref());
@@ -622,7 +620,7 @@ impl Memo {
             connection: &mut transaction,
             page_id: &thread.page_id,
             owner_id: &opened.space.user_id,
-            user,
+            user_id: &user.id,
         };
         let author = thread
             .created_by
@@ -681,7 +679,7 @@ impl Memo {
                 connection: &mut transaction,
                 page_id: &thread.page_id,
                 owner_id: &opened.space.user_id,
-                user,
+                user_id: &user.id,
             };
             if !speaker.has_reacted(author, &id).await? {
                 let text = shown(&comment.text);
@@ -707,6 +705,16 @@ fn shown(text: &str) -> String {
     text.chars().take(SHOWN_CHARS).collect()
 }
 
+/// Those among some users whom nobody can call.
+async fn muted(connection: &mut MySqlConnection, ids: &HashSet<String>) -> sqlx::Result<HashSet<String>> {
+    let muted = sqlx::query_scalar!(
+        "SELECT user_id FROM memo_space WHERE JSON_EXTRACT(settings, '$.mutesMentions') = TRUE
+           AND user_id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS called)",
+        Json(ids)
+    );
+    Ok(muted.fetch_all(connection).await?.into_iter().collect())
+}
+
 /// Takes away the notifications about something that is not there anymore, because they show what it said.
 async fn forget(connection: &mut MySqlConnection, page_id: &str, name: &str, id: &str) -> sqlx::Result<()> {
     sqlx::query!(
@@ -725,7 +733,7 @@ impl Speaker<'_> {
         let id = new.id.to_string();
         let known = sqlx::query!("SELECT page_id, created_by FROM memo_thread WHERE id = ? FOR UPDATE", id);
         if let Some(known) = known.fetch_optional(&mut *self.connection).await? {
-            let is_same = known.page_id == self.page_id && known.created_by.as_ref() == Some(&self.user.id);
+            let is_same = known.page_id == self.page_id && known.created_by.as_deref() == Some(self.user_id);
             return if is_same { Ok(Vec::new()) } else { Err(AppError::MemoIdTaken) };
         }
         let count = sqlx::query_scalar!("SELECT COUNT(*) FROM memo_thread WHERE page_id = ?", self.page_id);
@@ -747,7 +755,7 @@ impl Speaker<'_> {
             new.property_id.map(|id| id.to_string()),
             new.anchor.as_ref().map(Json),
             proposal.map(Json),
-            self.user.id,
+            self.user_id,
             Timestamp::now()
         )
         .execute(&mut *self.connection)
@@ -766,7 +774,7 @@ impl Speaker<'_> {
         let id = new.id.to_string();
         let known = sqlx::query!("SELECT thread_id, author_id FROM memo_comment WHERE id = ? FOR UPDATE", id);
         if let Some(known) = known.fetch_optional(&mut *self.connection).await? {
-            let is_same = known.thread_id == place.0 && known.author_id.as_ref() == Some(&self.user.id);
+            let is_same = known.thread_id == place.0 && known.author_id.as_deref() == Some(self.user_id);
             return if is_same { Ok(Vec::new()) } else { Err(AppError::MemoIdTaken) };
         }
         let count = sqlx::query_scalar!("SELECT COUNT(*) FROM memo_comment WHERE thread_id = ?", place.0);
@@ -779,14 +787,15 @@ impl Speaker<'_> {
             "INSERT INTO memo_comment (id, thread_id, author_id, text, created_at) VALUES (?, ?, ?, ?, ?)",
             id,
             place.0,
-            self.user.id,
+            self.user_id,
             new.text,
             Timestamp::now()
         )
         .execute(&mut *self.connection)
         .await?;
         self.keep_files(&new.text).await?;
-        let author = json!({ "id": self.user.id, "name": self.user.name });
+        let author = sqlx::query_scalar!("SELECT name FROM user WHERE id = ?", self.user_id);
+        let author = json!({ "id": self.user_id, "name": author.fetch_one(&mut *self.connection).await? });
         let details = json!({ "comment": { "id": id, "threadId": place.0, "blockId": place.1, "text": new.text, "author": author } });
         webhook::announce(self.connection, self.page_id, webhook::Event::Commented, details).await?;
         Ok(self.notify(place, (&id, &new.text), audience).await?)
@@ -806,7 +815,7 @@ impl Speaker<'_> {
              WHERE page.id = ? AND (file.detached_at IS NOT NULL OR page.space_id = (SELECT id FROM memo_space WHERE user_id = ?))",
             files,
             self.page_id,
-            self.user.id
+            self.user_id
         )
         .execute(&mut *self.connection)
         .await?;
@@ -825,7 +834,7 @@ impl Speaker<'_> {
     async fn others(&mut self) -> sqlx::Result<HashSet<String>> {
         let mut others: HashSet<_> = members_of(self.connection, self.page_id).await?.into_iter().collect();
         others.insert(self.owner_id.to_owned());
-        others.remove(&self.user.id);
+        others.remove(self.user_id);
         Ok(others)
     }
 
@@ -839,14 +848,8 @@ impl Speaker<'_> {
         if !names.contains(EVERYBODY) {
             called.retain(|id| names.contains(&**id));
         }
-        let muted = sqlx::query_scalar!(
-            "SELECT user_id FROM memo_space WHERE JSON_EXTRACT(settings, '$.mutesMentions') = TRUE
-               AND user_id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS called)",
-            Json(&called)
-        );
-        for id in muted.fetch_all(&mut *self.connection).await? {
-            called.remove(&id);
-        }
+        let muted = muted(self.connection, &called).await?;
+        called.retain(|id| !muted.contains(id));
         Ok(called)
     }
 
@@ -926,7 +929,7 @@ impl Speaker<'_> {
         let new = NewNotification {
             user_id,
             kind,
-            actor_id: Some(&self.user.id),
+            actor_id: Some(self.user_id),
             page_id: Some(self.page_id),
             schedule_id: None,
             data,
@@ -940,11 +943,96 @@ impl Speaker<'_> {
             "SELECT 1 FROM memo_notification WHERE user_id = ? AND archived_at IS NULL AND read_at IS NULL AND kind = 'reaction' AND actor_id = ?
                AND JSON_UNQUOTE(JSON_EXTRACT(data, '$.commentId')) = ? LIMIT 1",
             author_id,
-            self.user.id,
+            self.user_id,
             comment_id
         );
         Ok(known.fetch_optional(&mut *self.connection).await?.is_some())
     }
+}
+
+/// A place where some users were named, and by whom.
+pub(super) struct Naming<'a> {
+    pub page_id: &'a str,
+    pub owner_id: &'a str,
+    pub user_id: &'a str,
+}
+
+impl Naming<'_> {
+    /// Tells those who may see the page that somebody has named them there.
+    pub async fn tell(
+        &self,
+        connection: &mut MySqlConnection,
+        kind: Kind,
+        named: impl IntoIterator<Item = (String, Value)>,
+    ) -> sqlx::Result<Notifications> {
+        let mut speaker = Speaker {
+            connection,
+            page_id: self.page_id,
+            owner_id: self.owner_id,
+            user_id: self.user_id,
+        };
+        let mut others = speaker.others().await?;
+        let choices = speaker.choices().await?;
+        if kind == Kind::Mention {
+            let muted = muted(speaker.connection, &others).await?;
+            others.retain(|id| !muted.contains(id));
+        }
+        let mut told = HashSet::new();
+        let mut notifications = Vec::new();
+        for (id, data) in named {
+            let ids = if id == EVERYBODY {
+                others.iter().cloned().collect()
+            } else {
+                vec![id]
+            };
+            for id in ids {
+                let is_wanted = others.contains(&id) && choices.get(&id) != Some(&Notify::None);
+                if is_wanted && told.insert(id.clone()) {
+                    let notification = speaker.insert(&id, kind, data.clone()).await?;
+                    notifications.push((id, notification));
+                }
+            }
+        }
+        Ok(notifications)
+    }
+}
+
+/// Notes whom the text of a page calls, and tells those whom it did not call there before.
+pub(super) async fn write_mentions(
+    connection: &mut MySqlConnection,
+    naming: &Naming<'_>,
+    mentions: &BTreeSet<(String, String)>,
+    text_of: impl Fn(&str) -> String,
+) -> sqlx::Result<Notifications> {
+    let known = sqlx::query!("SELECT block_id, user_id FROM memo_mention WHERE page_id = ?", naming.page_id);
+    let known = known.fetch_all(&mut *connection).await?;
+    let known: BTreeSet<_> = known.into_iter().map(|row| (row.block_id, row.user_id)).collect();
+    if known == *mentions {
+        return Ok(Vec::new());
+    }
+    for (block_id, user_id) in known.difference(mentions) {
+        sqlx::query!(
+            "DELETE FROM memo_mention WHERE page_id = ? AND block_id = ? AND user_id = ?",
+            naming.page_id,
+            block_id,
+            user_id
+        )
+        .execute(&mut *connection)
+        .await?;
+    }
+    let mut new = Vec::new();
+    for (block_id, user_id) in mentions.difference(&known) {
+        sqlx::query!(
+            "INSERT INTO memo_mention (page_id, block_id, user_id) VALUES (?, ?, ?)",
+            naming.page_id,
+            block_id,
+            user_id
+        )
+        .execute(&mut *connection)
+        .await?;
+        new.push((user_id.clone(), json!({ "blockId": block_id, "text": shown(&text_of(block_id)) })));
+    }
+    naming.tell(connection, Kind::Mention, new).await
 }
 
 #[cfg(test)]

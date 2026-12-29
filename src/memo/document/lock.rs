@@ -314,6 +314,7 @@ async fn forget_text(connection: &mut MySqlConnection, space: &mut Space, page_i
         "DELETE FROM memo_document_update WHERE page_id = ?",
         "DELETE FROM memo_block WHERE page_id = ?",
         "DELETE FROM memo_link WHERE page_id = ?",
+        "DELETE FROM memo_mention WHERE page_id = ?",
         "DELETE FROM memo_version WHERE page_id = ?",
     ] {
         sqlx::query(statement).bind(page_id).execute(&mut *connection).await?;

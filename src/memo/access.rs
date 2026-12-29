@@ -187,12 +187,7 @@ impl Memo {
             page_id
         );
         let found = found.fetch_optional(&self.database).await?.ok_or(AppError::MemoPageNotFound)?;
-        let space = Space {
-            id: found.id,
-            user_id: found.user_id,
-            seq: found.seq,
-            changes_access: false,
-        };
+        let space = Space::new(found.id, found.user_id, found.seq);
         let mut opened = Opened {
             space,
             role: Role::Owner,
@@ -288,15 +283,15 @@ impl Memo {
 
     /// The users in whose spaces somebody else has a page.
     pub(super) async fn owners_for(&self, user_id: &str) -> sqlx::Result<Vec<Space>> {
-        sqlx::query_as!(
-            Space,
-            r#"SELECT id, user_id, seq, FALSE AS "changes_access!: bool" FROM memo_space WHERE id IN (
+        sqlx::query!(
+            "SELECT id, user_id, seq FROM memo_space WHERE id IN (
                  SELECT page.space_id FROM memo_grant JOIN memo_page AS page ON page.id = memo_grant.page_id
                  WHERE memo_grant.user_id = ? AND memo_grant.role <> 'none'
-             ) AND user_id <> ? ORDER BY id"#,
+             ) AND user_id <> ? ORDER BY id",
             user_id,
             user_id
         )
+        .map(|row| Space::new(row.id, row.user_id, row.seq))
         .fetch_all(&self.database)
         .await
     }

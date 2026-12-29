@@ -46,6 +46,8 @@ const ROOT: &str = "body";
 const PAGE_ADDRESS: &str = "/app/p/";
 /// The same for a file.
 pub const FILE_ADDRESS: &str = "/app/f/";
+/// Where a link leads that calls somebody.
+pub const USER_ADDRESS: &str = "/app/u/";
 const MAX_BLOCKS: usize = 10_000;
 const MAX_UPDATE_BYTES: usize = 1024 * 1024;
 const MAX_DOCUMENT_BYTES: usize = 5 * 1024 * 1024;
