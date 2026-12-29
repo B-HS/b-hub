@@ -1,0 +1,359 @@
+# 메모의 API
+
+작성: 2026-12-29. 상태: 설계안. 앞뒤 맥락은 [design.md](./design.md), 표는 [database.md](./database.md) 에 있다.
+
+## 1. 공통
+
+- 주소는 모두 `/api/memo` 아래다. 로그인, CORS, 답의 모양(`success`, `data`, `error`)은 hub 의 다른 도메인과 같다.
+- 권한은 로그인이다. 토큰으로 부르면 표의 "토큰" 열에 있는 권한이 더 필요하다. "없음" 은 토큰으로 부를 수 없다는 뜻이다. 페이지를 다루는 주소는 그 페이지에서의 역할도 본다.
+- 만드는 요청의 `id` 는 화면이 만든 UUID 다. 이미 있으면 내 것이고 내용이 같을 때 200 으로 그것을 준다. 남의 것이면 409 `MEMO_ID_TAKEN` 이다.
+- 고치는 요청은 있는 칸만 바꾼다. `null` 은 비우기다(`Patch<T>`).
+- 목록은 커서로 넘긴다. `?cursor=&limit=` 이고 `limit` 은 100 까지다. 답은 `{ items, nextCursor }` 다. 실시간으로 바뀌는 목록이라 쪽 번호를 쓰면 빠지거나 겹친다. 관리 화면의 목록만 hub 의 `Page` 를 쓴다.
+- 바뀐 항목을 주는 답에는 공간의 새 번호 `seq` 가 있다. 화면은 이 번호까지는 이미 가졌다고 안다.
+- "단계" 는 `design.md` 15절의 PR 번호다. 배포, 이력, 웹훅, AI, 알림의 동작은 [features.md](./features.md) 에 있다.
+
+## 2. 주소
+
+### 동기화
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `GET /bootstrap` | 공간, 폴더의 나무, 최근 페이지 200개, 개수. 처음 화면을 빨리 그리기 위한 것이다. 설정과 태그는 H5 부터. 공간이 없으면 만든다 | read | H1 |
+| `GET /changes?cursor=&limit=` | 커서 뒤에 바뀐 것과 지운 것. 커서가 없으면 처음부터 모두. `limit` 은 500 까지 | read | H1 |
+| `POST /mutations` | 바꾸기 100개까지를 순서대로. 하나의 트랜잭션 | 바꾸기마다 | H1 |
+| `GET /events` | 실시간 알림(SSE). `?pages=` 로 본문까지 받을 페이지를 20개까지 정한다 | 없음 | H3 |
+| `POST /presence` | 지금 보는 페이지와 커서의 자리 | 없음 | H3 |
+| `GET /settings`, `PATCH /settings` | 기본 정렬, 새 메모의 첫 줄 모양, 체크한 항목 내리기 등 | read, write | H5 |
+
+### 페이지와 폴더
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `GET /pages?parentId=&view=` | 목록. `view` 는 `all`, `recent`, `favorite`, `shared`, `archived`, `trash` | read | H1 |
+| `POST /pages` | 만들기. `kind`, `parentId`, `position`, `title`, `templateId`. `markdown` 을 주면 본문까지(H2부터) | write | H1 |
+| `GET /pages/{id}` | 하나. 경로, 하위의 수, 내 역할까지 | read | H1 |
+| `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건 | write | H1 |
+| `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
+| `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2 |
+| `POST /pages/{id}/trash`, `/restore` | 휴지통으로, 되돌리기 | delete, write | H1 |
+| `DELETE /pages/{id}` | 휴지통에 있는 것을 완전히 지우기 | 없음 | H6 |
+| `POST /pages/{id}/archive`, `/unarchive` | 보관 | write | H6 |
+| `POST /pages/{id}/convert` | `smart_folder`(폴더에서), `database`(표나 목록에서), `page`(폴더에서) | write | H5, H7 |
+| `PUT /pages/{id}/state` | 즐겨찾기, 방문, 읽음, 알림의 정도. 나에게만 | write | H5 |
+| `POST /pages/query` | 조건과 정렬로 찾기. 스마트 폴더의 미리 보기도 이것이다 | read | H5 |
+| `POST /quick-notes` | 빠른 메모. 설정에 따라 마지막 것을 이어 쓰거나 새로 만든다. `url`, `text` 를 붙인다 | write | H5 |
+| `GET /quick-notes/lookup?url=` | 이 주소를 담은 빠른 메모 | read | H5 |
+
+### 본문
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `GET /pages/{id}/document?stateVector=` | 본문. 가진 것을 알려 주면 없는 조각만 준다 | 없음 | H2 |
+| `POST /pages/{id}/document/updates` | 조각 더하기. 본문은 `application/octet-stream`, 머리글 `X-Mutation-Id`, `X-Schema-Version` | 없음 | H2 |
+| `PUT /pages/{id}/document` | 잠긴 본문을 통째로. `If-Match` | 없음 | H13 |
+| `GET /pages/{id}/blocks`, `POST /pages/{id}/blocks` | 블록 읽기, 끼워 넣기(`start`, `end`, `after`, `heading`) | read, write | H2 |
+| `PATCH /pages/{id}/blocks/{blockId}`, `DELETE` | 글자, 체크, 속성 고치기, 지우기 | write | H2 |
+| `POST /pages/{id}/blocks/move` | 다른 페이지로 옮기기. 두 문서를 한 트랜잭션에서 고친다 | write | H2 |
+| `GET /pages/{id}/markdown`, `PUT`, `PATCH` | 마크다운으로 읽기, 바꾸기, 덧붙이기나 찾아 바꾸기 | read, write | H2 |
+| `GET /pages/{id}/backlinks` | 이 페이지를 가리키는 페이지. 볼 수 있는 것만 | read | H2 |
+| `GET /link-preview?url=` | 북마크의 제목, 설명, 그림 | 없음 | H4 |
+
+화면은 `document` 를, 토큰을 쓰는 프로그램은 `blocks` 와 `markdown` 을 쓴다. 본문의 조각은 편집기의 내부 형식이라 토큰에는 열지 않는다. `link-preview` 는 남이 준 주소를 여는 일이므로 `public_host` 의 검사를 거치고, 512KB 와 5초까지만 읽는다.
+
+### 첨부
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `POST /files/prepare` | 드라이브의 준비와 같다. 올릴 주소와 표를 준다. 이미 있는 내용이면 바로 끝난다 | write | H4 |
+| `GET /files?kind=&pageId=` | 첨부 모아 보기. 잠긴 페이지의 것은 뺀다 | read | H4 |
+| `GET /files/{id}` | 정보와 5분짜리 주소 | read | H4 |
+| `PATCH /files/{id}` | 이름, 뽑아낸 글자, 받아쓴 글, 폭과 높이 | write | H4 |
+| `POST /files/{id}/replace` | 잘라 내거나 그린 결과로 바꾸기. 옛 파일은 버전 기록이 쓴다 | write | H4 |
+| `DELETE /files/{id}` | 지우기 | delete | H4 |
+
+### 태그와 검색
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `GET /tags` | 태그와 쓰는 메모의 수 | read | H5 |
+| `PATCH /tags/{id}` | 이름, 색. 있는 이름으로 바꾸면 합친다. 본문과 스마트 폴더까지 고친다 | write | H5 |
+| `POST /tags/delete` | 여러 개 지우기. 그 태그만 쓰는 스마트 폴더의 목록을 먼저 준다 | delete | H5 |
+| `GET /search?q=` | 검색. `filter`, `sort`, `in` | read | H5 |
+
+### 편집 이력
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `GET /pages/{id}/history` | 버전과 활동을 시간순으로 함께. 누가, 언제, 무엇으로, 무엇을 | read | H6 |
+| `GET /pages/{id}/versions` | 버전만. 누가, 언제, 이름 | read | H6 |
+| `POST /pages/{id}/versions` | 지금을 이름 붙여 남기기 | write | H6 |
+| `GET /pages/{id}/versions/{versionId}` | 그때의 본문. 비교는 화면이 한다 | 없음 | H6 |
+| `GET /pages/{id}/versions/{versionId}/markdown` | 그때의 본문을 마크다운으로 | read | H6 |
+| `PATCH`, `DELETE /pages/{id}/versions/{versionId}` | 이름 바꾸기, 지우기 | 없음 | H6 |
+| `POST /pages/{id}/versions/{versionId}/restore` | 되돌리기. 새 수정으로 얹는다. `blockId` 를 주면 그 블록만 | write | H6 |
+
+### 데이터베이스
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `GET /databases/{id}` | 소스, 속성, 선택지, 보기를 한 번에 | read | H7 |
+| `POST /databases/{id}/sources`, `PATCH`, `DELETE /sources/{id}` | 소스 | write, delete | H7 |
+| `POST /sources/{id}/move` | 소스를 다른 데이터베이스로 | write | H7 |
+| `POST /sources/{id}/properties`, `PATCH`, `DELETE /properties/{id}` | 속성. 종류를 바꾸면 바꿀 수 없는 값의 수를 먼저 준다 | write, delete | H7 |
+| `POST /properties/{id}/restore`, `/duplicate` | 지운 속성 되살리기, 복제 | write | H7 |
+| `POST /properties/{id}/options`, `PATCH`, `DELETE /options/{id}` | 선택지. 합치기 포함 | write | H7 |
+| `PATCH /pages/{id}/values` | 한 행의 값 여러 개 | write | H7 |
+| `PATCH /sources/{id}/values` | 여러 행의 값. 행 500개까지 | write | H7 |
+| `GET /pages/{id}/values/{propertyId}` | 관계나 긴 글처럼 많은 값을 나눠 받기 | read | H7 |
+| `POST /sources/{id}/query` | 조건, 정렬, 묶기, 계산 | read | H8 |
+| `POST /views`, `PATCH`, `DELETE /views/{id}`, `POST /views/{id}/duplicate` | 보기. 마지막 하나는 지울 수 없다 | write, delete | H8 |
+| `PUT /views/{id}/preference`, `DELETE` | 나만의 조건과 정렬 | write | H8 |
+| `POST /formulas/check` | 수식의 오류, 결과의 종류, 한 행의 값 | 없음 | H9 |
+| `GET /sources/{id}/templates`, `PUT /sources/{id}/default-template` | 템플릿. 템플릿 자체는 `is_template` 인 페이지다 | read, write | H10 |
+| `PUT /pages/{id}/recurrence` | 반복 템플릿 | write | H10 |
+| `GET /my-tasks` | 나에게 온 일. 할 일로 정한 소스에서 | read | H10 |
+
+### 앱, 잠금, 알림
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `POST /api/auth/app/start`, `POST /api/auth/app/exchange` | 앱의 로그인. 시스템 브라우저에서 로그인하고 60초짜리 코드를 세션과 바꾼다. 도메인은 `auth` 다 | 없음 | H11 |
+| `GET /schedules?until=`, `PUT /pages/{id}/reminders/{blockId}`, `DELETE` | 리마인더. `alert` 은 `notification` 이나 `alarm` | read, write | H12 |
+| `POST /schedules/{id}/complete`, `/snooze` | 알림에서 끝내기, 미루기. 모든 기기의 알림이 사라진다 | write | H12 |
+| `GET /notifications`, `POST /notifications/read`, `/archive` | 받은 알림 | read, write | H12 |
+| `GET /devices`, `PUT /devices/{id}`, `DELETE /devices/{id}` | 알림을 받을 기기. 어디까지 스스로 걸었는지(`armedSeq`, `armedUntil`)도 여기로 알린다 | 없음 | H12 |
+| `POST /devices/{id}/test` | 시험 알림 | 없음 | H12 |
+| `GET /vault`, `POST /vault`, `PATCH /vault` | 감싼 열쇠와 힌트, 처음 만들기, 비밀번호 바꾸기 | 없음 | H13 |
+| `POST /vault/reset` | 새 비밀번호로 다시 시작. 앞의 메모는 옛 열쇠에 남는다. 다시 로그인한 지 10분 안이어야 한다 | 없음 | H13 |
+| `POST /pages/{id}/lock`, `/unlock` | 암호문과 바꾸기, 평문과 바꾸기 | 없음 | H13 |
+| `POST /transfers`, `GET /transfers`, `GET /transfers/{id}` | 가져오기와 내보내기 | 없음 | H14 |
+
+### 공유와 댓글
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `GET /pages/{id}/access` | 사람, 역할, 어디서 물려받았는지, 초대, 공개 | read | H15 |
+| `PUT /pages/{id}/access/{userId}`, `DELETE` | 역할 바꾸기, 빼기. 본인을 빼면 나가기다 | share | H15 |
+| `PUT /pages/{id}/inheritance` | 물려받기 켜고 끄기 | share | H15 |
+| `POST /pages/{id}/invites`, `DELETE /invites/{id}` | 초대. 링크의 값은 만들 때 한 번만 준다 | share | H15 |
+| `POST /invites/accept` | 초대 받아들이기. 값은 본문으로 보낸다 | 없음 | H15 |
+| `POST /pages/{id}/access-requests`, `POST /access-requests/{id}` | 접근 요청, 받아들이거나 거절 | 없음 | H15 |
+| `GET /pages/{id}/threads`, `POST` | 댓글과 수정 제안 | read, write | H16 |
+| `PATCH /threads/{id}` | 해결, 다시 열기, 제안을 받아들이거나 거절 | write | H16 |
+| `POST /threads/{id}/comments`, `PATCH`, `DELETE /comments/{id}` | 답글. 내 것만 고친다 | write, delete | H16 |
+| `PUT /comments/{id}/reactions/{emoji}`, `DELETE` | 반응 | write | H16 |
+| `PUT /pages/{id}/publication`, `DELETE` | 배포하기와 설정, 그만두기 | share | H17 |
+| `GET /publications`, `GET /publications/slug-check?slug=` | 내가 배포한 것 모두, 쓸 수 있는 주소인지 | read | H17 |
+| `GET /public/{slug}`, `GET /public/{slug}/pages/{id}` | 배포한 페이지. **로그인 없이** 부른다. `ETag` 가 있다 | 없음 | H17 |
+| `POST /public/{slug}/query/{viewId}` | 배포한 데이터베이스의 보기. 조건을 더할 수만 있다 | 없음 | H17 |
+| `GET /public/{slug}/files/{fileId}` | 첨부. 5분짜리 주소로 보낸다 | 없음 | H17 |
+| `POST /public/{slug}/duplicate` | 내 메모로 복제. 로그인이 필요하고 배포한 사람이 허용했을 때만 | write | H17 |
+
+### 웹훅과 자동화
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `GET /webhooks`, `POST`, `PATCH`, `DELETE /webhooks/{id}` | 웹훅. `url`, `events`, `pageId`. 만들 때 `secret` 을 한 번만 준다 | 없음 | H18 |
+| `POST /webhooks/{id}/secret` | 비밀 바꾸기. 옛것은 24시간 더 쓴다 | 없음 | H18 |
+| `POST /webhooks/{id}/test` | `ping` 보내기. 답의 상태까지 준다 | 없음 | H18 |
+| `GET /webhooks/{id}/deliveries`, `POST /webhook-deliveries/{id}/redeliver` | 보낸 기록, 다시 보내기 | 없음 | H18 |
+| `POST /sources/{id}/automations`, `PATCH`, `DELETE /automations/{id}` | 자동화 | 없음 | H19 |
+| `POST /pages/{id}/buttons/{blockId}/run` | 버튼 누르기. 누른 사람의 권한으로 한다 | write | H19 |
+| `GET /public/forms/{viewId}`, `POST` | 양식 보기와 내기. 공개한 양식은 로그인 없이 | 없음 | H20 |
+
+웹훅의 주소는 토큰으로 열지 않는다. 새어 나간 토큰 하나로 앞으로의 변화를 계속 받아 볼 수 있게 되기 때문이다.
+
+### AI 질문
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `GET /rag/settings`, `PUT /rag/settings` | RAG 를 쓸지, 색인의 진행, RAG 서버가 마지막으로 연결된 시각. 끄면 벡터를 지운다 | read, 없음 | H22 |
+| `GET /embeddings/pending?limit=`, `PUT /embeddings` | 컴퓨터의 앱이 자기 메모를 색인할 때 | 없음 | H22 |
+| `POST /rag/work` | RAG 서버가 일을 받는다. 25초까지 기다린다 | `all:memo:index` | H22 |
+| `PUT /rag/results` | RAG 서버가 벡터를 올린다. 해시가 다르면 `stale` 로 알려 준다 | `all:memo:index` | H22 |
+| `POST /passages` | 질문에 맞는 조각과 출처. `{ query, scope?, limit }`. 답의 `usedVectors` 가 거짓이면 글자로만 찾은 것이다. AI 를 부르지 않는다 | read | H22 |
+| `GET /asks`, `POST /asks`, `PATCH`, `DELETE /asks/{id}` | 대화. `scope` 는 페이지, 폴더, 태그, 기간 | 없음 | H23 |
+| `GET /asks/{id}/messages` | 질문과 답, 출처 | 없음 | H23 |
+| `POST /asks/{id}/messages` | 묻기. 답은 SSE 로 온다: `sources`, `delta`, `done` | 없음 | H23 |
+| `POST /asks/{id}/prompt` | 로컬 LLM 에 줄 글과 출처. 기기가 이것으로 직접 부른다 | 없음 | H23 |
+| `POST /asks/{id}/answers` | 로컬 LLM 의 답을 저장한다. 번호를 확인한다 | 없음 | H23 |
+
+AI 의 연결은 있는 주소를 쓴다: `GET`, `POST /api/ai/providers`, `GET /api/ai/{provider}/models`. H21 뒤에는 Codex 의 `credentials` 가 `{ "apiKey": "..." }` 도 받는다. 로컬 LLM 의 주소와 키는 hub 에 보내지 않는다.
+
+### 관리와 정기 작업
+
+| 주소 | 하는 일 | 권한 | 단계 |
+| --- | --- | --- | --- |
+| `GET /api/admin/memo/usage` | 사용자마다의 페이지 수, 첨부의 용량 | admin. 토큰은 `all:memo:read` | H6 |
+| `POST /api/jobs/memo/run-due`, `/settle`, `/purge` | 정기 작업 | `CRON_SECRET` | H6, H12 |
+
+## 3. 바꾸기 묶음
+
+오프라인에서 쌓은 것과 여러 개를 한 번에 고치는 것은 `POST /mutations` 로 보낸다. 페이지 하나만 고치는 주소와 같은 서비스 코드를 부른다.
+
+```json
+{
+  "mutations": [
+    { "id": "0d6b...", "type": "page.create", "page": { "id": "6a1f...", "kind": "page", "parentId": "9c20...", "position": "a1", "title": "여행 준비" } },
+    { "id": "51e2...", "type": "page.update", "pageId": "9c20...", "changes": { "title": "2027 여행" } },
+    { "id": "8f0a...", "type": "page.move", "pageId": "77bd...", "parentId": "9c20...", "position": "a2" },
+    { "id": "c3d4...", "type": "value.set", "pageId": "6a1f...", "values": { "31aa...": { "date": { "from": "2027-02-03", "to": null } } } }
+  ]
+}
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "seq": 1842,
+    "results": [
+      { "id": "0d6b...", "status": "applied" },
+      { "id": "51e2...", "status": "applied" },
+      { "id": "8f0a...", "status": "rejected", "error": { "code": "MEMO_PAGE_NOT_FOUND", "message": "페이지를 찾을 수 없습니다" } },
+      { "id": "c3d4...", "status": "applied" }
+    ]
+  }
+}
+```
+
+이미 받은 `id` 가 다시 오면 다시 하지 않고 처음의 결과를 그대로 준다.
+
+하나가 거절돼도 나머지는 적용한다. 며칠 떨어져 있던 기기의 바꾸기 하나 때문에 모두를 잃지 않게 하기 위해서다. 앞의 것이 거절돼 뒤의 것이 뜻을 잃으면 뒤의 것도 저절로 거절된다. DB 오류처럼 다시 하면 되는 실패는 전체를 되돌리고 5xx 를 준다.
+
+바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.archive`, `state.set`, `tag.update`, `file.attach`, `file.update`, `value.set`, `option.create`, `view.update`, `preference.set`, `settings.update`. 공유, 잠금, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
+
+## 4. 바뀐 것 받기와 실시간
+
+```
+GET /api/memo/changes?cursor=eyJzcGFjZXMi...
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "pages": [{ "id": "6a1f...", "revision": 4, "seq": 1839, "title": "여행 준비" }],
+    "documents": [{ "pageId": "6a1f...", "revision": 12, "snippet": "여권 확인" }],
+    "views": [],
+    "deleted": [{ "entity": "page", "id": "77bd..." }],
+    "nextCursor": "eyJzcGFjZXMi...",
+    "hasMore": false
+  }
+}
+```
+
+커서는 볼 수 있는 공간마다의 번호를 담아 서명한 글자다. 화면은 뜻을 읽지 않는다. 본문은 바뀌었다는 것만 알리고, 화면이 열어 두었거나 오프라인에 두기로 한 것만 `document` 로 받는다.
+
+SSE 의 이벤트:
+
+| 이벤트 | 내용 |
+| --- | --- |
+| `hello` | 연결 번호와 지금의 커서. 내가 보낸 바꾸기가 되돌아오는 것을 걸러 낸다 |
+| `changed` | 공간의 새 번호. 화면이 `/changes` 를 부른다 |
+| `document` | 열어 둔 페이지의 조각(base64)과 번호 |
+| `presence` | 같은 페이지를 보는 사람과 커서 |
+| `notification` | 받은 알림의 수 |
+| `revoked` | 권한이 빠진 페이지 |
+| `bye` | 서버가 닫는다. 1초에서 5초 사이의 무작위 시간 뒤에 다시 연다 |
+
+`EventSource` 는 쿠키를 보내려면 `withCredentials` 가 필요하다. 세션이 끝나면 연결을 닫고 401 로 다시 열리지 않는다.
+
+## 5. 조건과 정렬
+
+스마트 폴더, 검색, 보기, 자동화, 양식이 함께 쓴다.
+
+```json
+{
+  "match": "all",
+  "conditions": [
+    { "field": "tag", "operator": "any_of", "value": ["여행", "계획"] },
+    { "field": "editedAt", "operator": "within", "value": { "last": 7, "unit": "day" } },
+    { "match": "any", "conditions": [
+      { "field": "checklist", "operator": "is", "value": "unchecked" },
+      { "field": "attachment", "operator": "any_of", "value": ["pdf", "scan"] }
+    ] }
+  ]
+}
+```
+
+- 묶음은 3단, 조건은 모두 합해 100개까지다.
+- 스마트 폴더의 칸: `tag`, `createdAt`, `editedAt`, `shared`, `mention`, `checklist`, `attachment`, `folder`, `quickNote`, `pinned`, `locked`. macOS 메모의 11가지다. 여기에 `text`, `title`, `kind`, `icon`, `linksTo` 를 더한다.
+- 데이터베이스의 칸은 `{ "propertyId": "..." }` 다.
+
+| 속성 | 연산자 |
+| --- | --- |
+| 글자, URL, 이메일, 전화 | `is`, `is_not`, `contains`, `not_contains`, `starts_with`, `ends_with`, `empty`, `not_empty` |
+| 숫자, 일련번호 | `=`, `!=`, `>`, `<`, `>=`, `<=`, `empty`, `not_empty` |
+| 체크박스 | `is` |
+| 선택, 상태 | `any_of`, `none_of`, `empty`, `not_empty`. 상태는 `group_is`, `group_is_not` 도 |
+| 다중 선택, 관계, 사람 | `contains`, `not_contains`, `empty`, `not_empty`. 사람에는 `me` 를 쓸 수 있다 |
+| 날짜, 만든 시각, 고친 시각 | `is`, `before`, `after`, `on_or_before`, `on_or_after`, `between`, `within`, `empty`, `not_empty` |
+| 파일 | `empty`, `not_empty` |
+| 확인 | `verified`, `expired`, `none` |
+| 롤업 | `any`, `every`, `none` 안에 위의 조건 |
+| 수식 | 결과의 종류를 따른다 |
+
+`within` 은 `{ "last": 7, "unit": "day" }`, `{ "next": 1, "unit": "month" }`, `{ "this": "week" }` 다. "오늘" 은 요청의 `timeZone` 과 설정의 한 주의 시작 요일로 정한다. 정렬은 `[{ "field": "...", "direction": "asc" }]` 이고 10개까지다.
+
+### 데이터베이스의 조회
+
+```json
+{
+  "viewId": "1b7c...",
+  "filter": null,
+  "sorts": null,
+  "group": { "propertyId": "aa01...", "limitPerGroup": 25 },
+  "calculations": [{ "propertyId": "bb02...", "function": "sum" }],
+  "properties": ["aa01...", "bb02..."],
+  "timeZone": "Asia/Seoul",
+  "limit": 50,
+  "cursor": null
+}
+```
+
+`filter` 와 `sorts` 를 비우면 보기의 것과 나만의 것을 합쳐 쓴다. 답은 묶음마다의 수, 계산, 행이다. 행의 값은 물어본 속성만 주고, 관계와 사람은 25개까지 주고 나머지는 `hasMore` 로 알린다. 계산: `count`, `count_values`, `count_unique`, `count_empty`, `count_not_empty`, `percent_empty`, `percent_not_empty`, `sum`, `average`, `median`, `min`, `max`, `range`, `earliest`, `latest`, `date_range`, `checked`, `unchecked`, `percent_checked`, `count_per_group`, `percent_per_group`.
+
+## 6. 오류
+
+| 상태 | `code` | 언제 |
+| --- | --- | --- |
+| 400 | `MEMO_INVALID_UPDATE` | 본문의 조각이 풀리지 않는다 |
+| 400 | `MEMO_TREE_CYCLE` | 자기 아래로 옮기려 한다 |
+| 400 | `MEMO_TREE_TOO_DEEP` | 50단을 넘는다 |
+| 400 | `MEMO_FORMULA_INVALID` | 수식의 오류. `fields` 에 자리 |
+| 403 | `MEMO_ROLE_REQUIRED` | 볼 수는 있지만 이 일은 못 한다 |
+| 404 | `MEMO_PAGE_NOT_FOUND` 등 | 없거나 볼 수 없다 |
+| 409 | `MEMO_CONFLICT` | `revision` 이 다르다. `existing` 에 지금의 값 |
+| 409 | `MEMO_ID_TAKEN` | 남이 쓰는 id |
+| 409 | `MEMO_PAGE_IN_TRASH` | 휴지통의 페이지로 옮기거나 그것을 배포하려 한다 |
+| 409 | `MEMO_SYSTEM_FOLDER` | 기본 폴더를 옮기거나 지우거나 이름을 바꾸려 한다 |
+| 409 | `MEMO_PAGE_READ_ONLY` | 읽기 전용으로 둔 페이지 |
+| 409 | `MEMO_SLUG_TAKEN` | 배포할 주소를 이미 쓴다 |
+| 409 | `MEMO_EMBEDDING_MODEL_UNUSED` | hub 가 쓰지 않는 모델의 벡터다 |
+| 409 | `MEMO_CLIENT_OUTDATED` | 화면의 스키마 버전이 낮다 |
+| 409 | `MEMO_PAGE_LOCKED` | 잠긴 페이지에 할 수 없는 일 |
+| 409 | `MEMO_CANNOT_LOCK` | 공유했거나 태그가 있거나 빠른 메모다. `fields` 에 이유 |
+| 410 | `MEMO_CURSOR_EXPIRED` | 90일보다 오래됐다. 처음부터 받는다 |
+| 412 | `MEMO_STALE_DOCUMENT` | 잠긴 본문의 `If-Match` 가 다르다 |
+| 413 | `MEMO_DOCUMENT_TOO_LARGE` | 조각 1MiB, 문서 5MiB 나 블록 10,000개를 넘는다 |
+| 422 | `MEMO_LIMIT_REACHED` | 페이지, 행, 속성의 한도. `fields` 에 한도 |
+| 429 | `RATE_LIMITED` 등 | hub 의 공통 규칙 |
+
+용량을 넘은 올리기는 드라이브의 오류를 그대로 쓴다.
+
+## 7. 다른 프로그램이 쓰는 예
+
+토큰 `own:memo:read`, `own:memo:write` 로 메모를 만들고 체크 항목을 덧붙인다.
+
+```bash
+curl -X POST https://api.gumyo.net/api/memo/pages \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{ "id": "5b0e6a52-0c0e-4f0e-9d53-1f2f5c0c7f11", "kind": "page", "title": "장보기", "markdown": "- [ ] 우유\n- [ ] 달걀" }'
+
+curl -X PATCH https://api.gumyo.net/api/memo/pages/5b0e6a52-0c0e-4f0e-9d53-1f2f5c0c7f11/markdown \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{ "append": "- [ ] 사과" }'
+```
+
+AI 에이전트와 스크립트는 CLI(`features.md` 5절)를 쓰는 편이 쉽다. macOS 의 단축어와 iOS 의 단축어는 "URL 내용 가져오기" 동작으로 이 주소를 부르면 된다.
