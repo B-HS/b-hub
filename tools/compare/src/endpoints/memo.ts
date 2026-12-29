@@ -1,3 +1,4 @@
+import { SCHEMA_VERSION } from '../memo/document'
 import type { HubEndpoint } from './types'
 
 const MEMO = '/api/memo'
@@ -54,7 +55,7 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         method: 'POST',
         path: `${MEMO}/pages/:id/document/updates`,
         access: 'login',
-        foreign: { path: `${FOREIGN_PAGE}/document/updates`, json: { id: crypto.randomUUID(), schemaVersion: 1, update: 'AAA=' } },
+        foreign: { path: `${FOREIGN_PAGE}/document/updates`, json: { id: crypto.randomUUID(), schemaVersion: SCHEMA_VERSION, update: 'AAA=' } },
     },
     { method: 'POST', path: `${MEMO}/pages/:id/duplicate`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/duplicate`, json: {} } },
     { method: 'POST', path: `${MEMO}/pages/:id/blocks`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/blocks`, json: { markdown: '글' } } },
@@ -62,7 +63,7 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         method: 'POST',
         path: `${MEMO}/pages/:id/blocks/move`,
         access: 'login',
-        foreign: { path: `${FOREIGN_PAGE}/blocks/move`, json: { blockIds: ['a'] } },
+        foreign: { path: `${FOREIGN_PAGE}/blocks/move`, json: { blockIds: ['c'] } },
     },
     {
         method: 'PATCH',
@@ -70,7 +71,7 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         access: 'login',
         foreign: { path: `${FOREIGN_PAGE}/blocks/a`, json: { text: '글' } },
     },
-    { method: 'DELETE', path: `${MEMO}/pages/:id/blocks/:blockId`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/blocks/a` } },
+    { method: 'DELETE', path: `${MEMO}/pages/:id/blocks/:blockId`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/blocks/b` } },
     { method: 'PUT', path: `${MEMO}/pages/:id/markdown`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/markdown`, json: { markdown: '글' } } },
     { method: 'PATCH', path: `${MEMO}/pages/:id/markdown`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/markdown`, json: { append: '글' } } },
     { method: 'PATCH', path: `${MEMO}/pages/:id`, access: 'login', foreign: { path: FOREIGN_PAGE, json: { title: '이름' } } },
