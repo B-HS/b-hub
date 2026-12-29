@@ -1,6 +1,6 @@
 # 메모의 표
 
-작성: 2026-12-29. 상태: 설계안. 표 32개의 SQL 을 로컬의 MySQL 9.7.4 에서, 지금 hub 의 스키마를 복사한 DB 에 만들어 확인했다. 앞뒤 맥락은 [design.md](./design.md) 에 있다.
+작성: 2026-12-29. 상태: 설계안. 표 39개의 SQL 을 로컬의 MySQL 9.7.4 에서, 지금 hub 의 스키마를 복사한 DB 에 만들어 확인했다. 앞뒤 맥락은 [design.md](./design.md) 에 있다.
 
 ## 1. 공통
 
@@ -52,7 +52,6 @@ CREATE TABLE `memo_page` (
 	`trashed_by` varchar(36) DEFAULT NULL,
 	`trash_root_id` varchar(36) DEFAULT NULL,
 	`revision` int unsigned NOT NULL DEFAULT 1,
-	`seq` bigint unsigned NOT NULL,
 	`created_by` varchar(36) DEFAULT NULL,
 	`updated_by` varchar(36) DEFAULT NULL,
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
@@ -72,7 +71,7 @@ CREATE TABLE `memo_page` (
 
 CREATE TABLE `memo_change` (
 	`space_id` varchar(36) NOT NULL,
-	`entity` enum('page','document','tag','file','source','property','view','grant','thread','settings') NOT NULL,
+	`entity` enum('page','document','tag','file','source','property','view','schedule','grant','thread','settings') NOT NULL,
 	`entity_id` varchar(36) NOT NULL,
 	`seq` bigint unsigned NOT NULL,
 	`page_id` varchar(36) DEFAULT NULL,
@@ -264,7 +263,7 @@ CREATE TABLE `memo_page_state` (
 - `memo_search` 는 잠긴 페이지에서 `body` 와 `file_text` 가 빈 글자다.
 - `memo_page_state` 는 즐겨찾기, 마지막 방문, 읽은 곳, 알림의 정도다. 사람마다 다르고 페이지의 `revision` 을 바꾸지 않는다.
 
-## 6. 버전 (H6)
+## 6. 편집 이력 (H6)
 
 ```sql
 CREATE TABLE `memo_version` (
@@ -282,10 +281,30 @@ CREATE TABLE `memo_version` (
 	CONSTRAINT `memo_version_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_version_user_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE SET NULL
 );
+
+CREATE TABLE `memo_activity` (
+	`id` bigint unsigned NOT NULL AUTO_INCREMENT,
+	`page_id` varchar(36) NOT NULL,
+	`user_id` varchar(36) DEFAULT NULL,
+	`source` enum('app','token','automation','restore','import') NOT NULL,
+	`token_name` varchar(100) DEFAULT NULL,
+	`kind` enum('created','edited','renamed','moved','values_changed','trashed','restored','archived','unarchived','locked','unlocked','version_restored','shared','published','unpublished') NOT NULL,
+	`details` json DEFAULT NULL,
+	`started_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`ended_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_activity_page_idx` (`page_id`,`id`),
+	KEY `memo_activity_ended_idx` (`ended_at`),
+	CONSTRAINT `memo_activity_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_activity_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE SET NULL
+);
 ```
 
 - `state` 는 그때의 문서 전체다. 조각으로 나누지 않아서 하나를 지워도 다른 버전에 영향이 없다. 대신 크기를 차지하므로 `design.md` 11절의 규칙으로 줄인다.
 - `property_values` 는 데이터베이스의 행일 때 그때의 값이다.
+- `memo_activity` 는 누가, 언제, 무엇으로(앱, 토큰, 자동화), 무엇을 했는지다. 같은 사람이 같은 일을 10분 안에 다시 하면 새 행을 만들지 않고 `ended_at` 만 고친다. 글자마다 한 행이 생기지 않는다.
+- `token_name` 은 그때의 토큰 이름을 베껴 둔 것이다. 토큰을 지워도 기록에 남는다. CLI 와 AI 에이전트가 고친 것을 사람이 고친 것과 가릴 수 있다.
+- 웹훅은 이 표에 적힐 때 함께 만들어진다. 이력에 있는 것과 웹훅으로 나간 것이 어긋나지 않는다.
 
 ## 7. 데이터베이스 (H7)
 
@@ -424,6 +443,7 @@ CREATE TABLE `memo_schedule` (
 	`page_id` varchar(36) NOT NULL,
 	`user_id` varchar(36) NOT NULL,
 	`kind` enum('reminder','template') NOT NULL,
+	`alert` enum('notification','alarm') NOT NULL DEFAULT 'notification',
 	`block_id` varchar(36) DEFAULT NULL,
 	`property_id` varchar(36) DEFAULT NULL,
 	`rule` json DEFAULT NULL,
@@ -440,6 +460,7 @@ CREATE TABLE `memo_schedule` (
 
 - 리마인더와 반복 템플릿이 함께 쓴다. `next_at` 이 지난 것을 `memo/run-due` 가 처리하고 `rule` 로 다음 시각을 정한다. 반복이 아니면 `next_at` 을 비운다.
 - 처리하는 순서는 "다음 시각을 저장하고 커밋한 뒤 보내기" 다. 두 번 보내는 것보다 한 번 놓치는 편이 낫다고 보았다. 받은 알림 화면에는 같은 트랜잭션에서 남으므로 밀어 주는 알림만 놓칠 수 있다.
+- `alert` 이 `alarm` 이면 기기가 무음에서도 울린다. 기기마다 되는 것이 달라 [features.md](./features.md) 6절에 적었다.
 
 ## 10. 알림 (H12)
 
@@ -447,7 +468,7 @@ CREATE TABLE `memo_schedule` (
 CREATE TABLE `memo_notification` (
 	`id` bigint unsigned NOT NULL AUTO_INCREMENT,
 	`user_id` varchar(36) NOT NULL,
-	`kind` enum('reminder','mention','comment','reply','reaction','invite','access_request','suggestion','assigned','automation','transfer') NOT NULL,
+	`kind` enum('reminder','mention','comment','reply','reaction','invite','access_request','suggestion','assigned','automation','webhook','transfer') NOT NULL,
 	`page_id` varchar(36) DEFAULT NULL,
 	`actor_id` varchar(36) DEFAULT NULL,
 	`data` json DEFAULT NULL,
@@ -469,6 +490,8 @@ CREATE TABLE `memo_device` (
 	`name` varchar(100) DEFAULT NULL,
 	`endpoint_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 	`subscription` json NOT NULL,
+	`armed_seq` bigint unsigned NOT NULL DEFAULT 0,
+	`armed_until` timestamp(3) NULL DEFAULT NULL,
 	`last_used_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
 	UNIQUE KEY `memo_device_endpoint_unique` (`endpoint_hash`),
@@ -478,6 +501,7 @@ CREATE TABLE `memo_device` (
 ```
 
 - `memo_device.subscription` 은 밀어 주는 알림의 주소와 열쇠다. 비밀이므로 어떤 답에도 넣지 않는다.
+- `armed_seq` 와 `armed_until` 은 기기가 알림을 스스로 걸어 둔 자리다. 이 번호까지의 예약을 이 시각까지 걸었다는 뜻이다. 서버는 그 안에 드는 것을 그 기기로 다시 보내지 않는다. 두 번 울리지 않게 한다.
 
 ## 11. 잠금 (H13)
 
@@ -612,7 +636,7 @@ CREATE TABLE `memo_reaction` (
 - `anchor` 는 글자의 자리를 Yjs 의 상대 위치로 저장한다. 앞에 글이 들어와도 댓글이 제자리에 있다. 가리키던 글이 모두 지워지면 "원래 글이 지워짐" 으로 보인다.
 - `suggestion` 은 넣기, 지우기, 바꾸기의 내용이다. 받아들이면 hub 가 본문에 적용한다.
 
-## 15. 공개 (H17)
+## 15. 페이지 배포 (H17)
 
 ```sql
 CREATE TABLE `memo_publication` (
@@ -629,7 +653,59 @@ CREATE TABLE `memo_publication` (
 );
 ```
 
-## 16. 자동화 (H18)
+- 배포는 페이지에 한 행이다. 하위 페이지는 따로 적지 않고 읽을 때 나무를 따라간다. 하위를 옮기거나 지우면 바로 빠진다.
+- `slug` 는 모든 사용자를 통틀어 하나다. 그만둔 주소는 행이 없어져 다른 사람이 쓸 수 있다.
+- `options` 는 `{ "includesChildren", "isIndexed", "allowsDuplicate", "showsPath", "theme", "title", "description", "imageFileId" }` 다.
+
+## 16. 웹훅 (H18)
+
+```sql
+CREATE TABLE `memo_webhook` (
+	`id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`name` varchar(100) NOT NULL,
+	`url` varchar(2048) NOT NULL,
+	`secret` text NOT NULL,
+	`previous_secret` text DEFAULT NULL,
+	`previous_secret_until` timestamp(3) NULL DEFAULT NULL,
+	`events` json NOT NULL,
+	`page_id` varchar(36) DEFAULT NULL,
+	`is_active` boolean NOT NULL DEFAULT true,
+	`failing_since` timestamp(3) NULL DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_webhook_user_idx` (`user_id`,`is_active`),
+	KEY `memo_webhook_page_idx` (`page_id`),
+	CONSTRAINT `memo_webhook_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_webhook_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_webhook_delivery` (
+	`id` varchar(36) NOT NULL,
+	`webhook_id` varchar(36) NOT NULL,
+	`event` varchar(50) NOT NULL,
+	`payload` json NOT NULL,
+	`status` enum('waiting','sending','delivered','failed') NOT NULL DEFAULT 'waiting',
+	`attempts` tinyint unsigned NOT NULL DEFAULT 0,
+	`next_at` timestamp(3) NULL DEFAULT (now(3)),
+	`response_status` smallint unsigned DEFAULT NULL,
+	`failure` varchar(255) DEFAULT NULL,
+	`duration_ms` int unsigned DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_webhook_delivery_next_idx` (`next_at`),
+	KEY `memo_webhook_delivery_log_idx` (`webhook_id`,`created_at`),
+	KEY `memo_webhook_delivery_created_idx` (`created_at`),
+	CONSTRAINT `memo_webhook_delivery_webhook_fk` FOREIGN KEY (`webhook_id`) REFERENCES `memo_webhook` (`id`) ON DELETE CASCADE
+);
+```
+
+- `secret` 은 hub 의 `Cipher` 로 암호화해 둔다. 보낼 때마다 서명해야 하므로 해시로는 안 된다. 만들 때와 바꿀 때 한 번만 보여 준다.
+- `previous_secret` 은 비밀을 바꾼 뒤 24시간 동안 함께 서명하는 옛 값이다.
+- `page_id` 가 있으면 그 페이지와 하위의 사건만 보낸다. 없으면 공간 전체다.
+- `memo_webhook_delivery.id` 가 `webhook-id` 머리글이다. 다시 보내도 같아서 받는 쪽이 두 번 온 것을 가린다. 30일 뒤에 지운다.
+
+## 17. 자동화 (H19)
 
 ```sql
 CREATE TABLE `memo_automation` (
@@ -654,8 +730,75 @@ CREATE TABLE `memo_automation` (
 ```
 
 - 자동화는 만든 사람의 권한으로 돈다. 그 사람이 권한을 잃으면 `is_active` 를 끄고 `failure` 에 이유를 남긴다.
+- 자동화의 웹훅 동작은 `memo_webhook` 을 고른다. 보내기, 서명, 다시 하기를 두 번 만들지 않는다.
 
-## 17. 있는 표를 고치는 것 (H4)
+## 18. 조각과 색인 (H22)
+
+```sql
+CREATE TABLE `memo_chunk` (
+	`id` bigint unsigned NOT NULL AUTO_INCREMENT,
+	`page_id` varchar(36) NOT NULL,
+	`position` int unsigned NOT NULL,
+	`block_id` varchar(36) DEFAULT NULL,
+	`content` text NOT NULL,
+	`content_hash` binary(32) NOT NULL,
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_chunk_position_unique` (`page_id`,`position`),
+	CONSTRAINT `memo_chunk_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_embedding` (
+	`chunk_id` bigint unsigned NOT NULL,
+	`model` varchar(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`content_hash` binary(32) NOT NULL,
+	`vector` varbinary(1024) NOT NULL,
+	PRIMARY KEY (`chunk_id`,`model`),
+	CONSTRAINT `memo_embedding_chunk_fk` FOREIGN KEY (`chunk_id`) REFERENCES `memo_chunk` (`id`) ON DELETE CASCADE
+);
+```
+
+- `memo_chunk` 는 hub 가 읽기용 블록에서 만든다. 제목의 경로를 앞에 붙이고 1,200자 안팎으로 나눈다. 원본에서 다시 만들 수 있다.
+- `memo_embedding` 은 기기가 만들어 올린 벡터다. 384개의 `int8` 이라 한 조각에 384바이트다. `varbinary(1024)` 는 1,024차원까지의 모델을 받기 위해서다.
+- `content_hash` 가 조각의 것과 다르면 옛 글의 벡터다. 찾을 때 빼고, 기기에 다시 만들라고 준다.
+- MySQL 의 `VECTOR` 형을 쓰지 않는다. 거리를 재는 `DISTANCE()` 가 Community 판에 없다. hub 가 읽어서 직접 견준다.
+
+## 19. 질문 (H23)
+
+```sql
+CREATE TABLE `memo_ask` (
+	`id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`title` varchar(255) DEFAULT NULL,
+	`scope` json DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`updated_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_ask_user_idx` (`user_id`,`updated_at`),
+	CONSTRAINT `memo_ask_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_ask_message` (
+	`id` varchar(36) NOT NULL,
+	`ask_id` varchar(36) NOT NULL,
+	`position` int unsigned NOT NULL,
+	`role` enum('user','assistant') NOT NULL,
+	`content` mediumtext NOT NULL,
+	`sources` json DEFAULT NULL,
+	`provider` varchar(20) DEFAULT NULL,
+	`model_id` varchar(100) DEFAULT NULL,
+	`input_tokens` int unsigned DEFAULT NULL,
+	`output_tokens` int unsigned DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_ask_message_position_unique` (`ask_id`,`position`),
+	CONSTRAINT `memo_ask_message_ask_fk` FOREIGN KEY (`ask_id`) REFERENCES `memo_ask` (`id`) ON DELETE CASCADE
+);
+```
+
+- hub 의 `ai_sessions` 를 쓰지 않는다. 그 표의 제목은 관리 화면에 보이고 메일의 대화 목록에도 섞인다. 메모에 관한 질문은 메모의 내용과 같게 다룬다.
+- `sources` 는 `[{ "number", "pageId", "blockId", "quote" }]` 다. 읽을 때 지금 볼 수 있는 페이지인지 다시 확인하고, 아니면 인용한 글을 뺀다.
+
+## 20. 있는 표를 고치는 것 (H4)
 
 | 표 | 바꾸는 것 | 이유 |
 | --- | --- | --- |
@@ -666,11 +809,11 @@ CREATE TABLE `memo_automation` (
 - 옛 제약을 지운 뒤 바로 앞의 이미지로 되돌리면, 옛 코드가 같은 해시를 찾을 때 메모의 파일을 고를 수 있다. 그래서 `purpose` 를 읽는 코드를 먼저 배포하고 제약은 다음 PR 에서 지운다.
 - 드라이브의 목록, 폴더, 정리, 관리 화면의 조회에 `purpose` 를 넣는다. 용량의 합에는 넣지 않는다.
 
-## 18. 확인한 결과
+## 21. 확인한 결과
 
 | 확인한 것 | 결과 |
 | --- | --- |
-| 표 32개 만들기 | 오류 없음. 외래 키의 형과 콜레이션이 `user`, `cloud_assets` 와 맞는다 |
+| 표 39개 만들기 | 오류 없음. 외래 키의 형과 콜레이션이 `user`, `cloud_assets` 와 맞는다 |
 | 같은 항목을 여러 번 바꾸기 | `memo_change` 는 한 행이고 `seq` 만 새것이다 |
 | 사용자 지우기 | 공간, 페이지, 본문, 바뀐 기록이 모두 0 행이 된다 |
 
