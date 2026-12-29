@@ -10,8 +10,11 @@ use super::{
     MAX_BLOCKS, ROOT, SCHEMA_VERSION,
     block::{Outline, Titles},
     content::{Document, Refusal, check_update, decode_state_vector},
+    edit::Editor,
     markdown,
     node::{Node, TEXT},
+    parse::{find_mentions, parse},
+    place::{Missing, Place},
 };
 
 const SAMPLE: &str = include_str!("../../../contract/memo/document.yjs.txt");
@@ -295,4 +298,298 @@ fn closes_marks_before_spaces() {
     });
     let text = markdown::write(&Document::load(&EMPTY, &[update]).unwrap().nodes(), &Titles::new());
     assert_eq!(text, "앞 **굵게**  뒤\n");
+}
+
+fn text_of(nodes: &[Node]) -> String {
+    let blocks = Outline::read(nodes, &Titles::new()).blocks;
+    blocks.into_iter().map(|block| block.text).collect::<Vec<_>>().join("/")
+}
+
+fn at(place: Value) -> Place {
+    serde_json::from_value(place).unwrap()
+}
+
+/// What an update makes of the sample, or of another document.
+struct Page(Vec<Vec<u8>>);
+
+impl Page {
+    fn sample() -> Self {
+        Self(vec![BASE64_STANDARD.decode(SAMPLE.trim()).unwrap()])
+    }
+
+    fn of(markdown: &str) -> Self {
+        let mut page = Self(Vec::new());
+        page.put(markdown);
+        page
+    }
+
+    fn document(&self) -> Document {
+        Document::load(&EMPTY, &self.0).unwrap()
+    }
+
+    fn nodes(&self) -> Vec<Node> {
+        self.document().nodes()
+    }
+
+    fn markdown(&self) -> String {
+        markdown::write(&self.nodes(), &titles())
+    }
+
+    /// Replaces everything with something else, as an update.
+    fn rewritten(&self, markdown: &str) -> Vec<u8> {
+        let mut wanted = parse(markdown).unwrap();
+        find_mentions(&mut wanted, &titles());
+        self.document().change(&titles(), |editor, body| editor.rewrite(body, &wanted)).1
+    }
+
+    /// Returns whether that changes anything.
+    fn put(&mut self, markdown: &str) -> bool {
+        let update = self.rewritten(markdown);
+        let is_different = check_update(&EMPTY, &self.0, &update).unwrap();
+        self.0.push(update);
+        is_different
+    }
+}
+
+#[test]
+fn changes_nothing_when_it_gets_back_what_it_has_written() {
+    let mut sample = Page::sample();
+    let markdown = sample.markdown();
+    assert!(!sample.put(&markdown));
+    // Somebody else begins with nothing.
+    let mut copy = Page::of(&markdown);
+    assert_eq!(copy.markdown(), markdown);
+    assert!(!copy.put(&markdown));
+}
+
+#[test]
+fn changes_only_what_is_different() {
+    let mut sample = Page::sample();
+    let before = sample.nodes();
+    let markdown = sample.markdown();
+    let changed = markdown
+        .replace("짐 싸기", "큰 짐 싸기")
+        .replace("- [ ] 충전기", "- [x] 충전기")
+        .replace("30만원", "35만원");
+    let update = sample.rewritten(&changed);
+    assert!(update.len() < 300, "{}", update.len());
+    assert!(sample.put(&changed));
+    assert_eq!(sample.markdown(), changed);
+    let after = sample.nodes();
+    let names = |nodes: &[Node]| {
+        Outline::read(nodes, &Titles::new())
+            .blocks
+            .into_iter()
+            .map(|block| block.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&before), names(&after), "every block keeps its name");
+    let kinds = |nodes: &[Node]| nodes.iter().map(|node| node.kind.to_string()).collect::<Vec<_>>();
+    assert_eq!(kinds(&before), kinds(&after), "what Markdown does not show is still there");
+}
+
+#[test]
+fn keeps_what_somebody_else_writes_meanwhile() {
+    let mut page = Page::of("하나 둘 셋\n\n끝");
+    let mine = page.rewritten("하나 둘 셋 넷\n\n끝");
+    let theirs = page.rewritten("영 하나 둘 셋\n\n끝\n\n더");
+    page.0.extend([mine, theirs]);
+    assert_eq!(page.markdown(), "영 하나 둘 셋 넷\n\n끝\n\n더\n");
+}
+
+#[test]
+fn keeps_colors_when_letters_change() {
+    let mut page = Page::sample();
+    let markdown = page.markdown();
+    page.put(&markdown.replace("줄을", "줄도").replace("환전은", "환전만"));
+    let nodes = page.nodes();
+    let callout = nodes.iter().find(|node| &*node.kind == "callout").unwrap();
+    assert_eq!(callout.string("color"), Some("yellow"));
+    let highlight = nodes.iter().flat_map(|node| &node.children).flat_map(|node| &node.marks);
+    let highlight = highlight.filter(|mark| mark.kind == "highlight").collect::<Vec<_>>();
+    assert_eq!(highlight[0].string("color"), Some("yellow"));
+}
+
+#[test]
+fn reads_markdown_as_blocks() {
+    let kinds = |text: &str| {
+        let nodes = parse(text).unwrap();
+        let blocks = Outline::read(&nodes, &Titles::new()).blocks;
+        blocks
+            .into_iter()
+            .map(|block| format!("{} {}", block.kind, block.text))
+            .collect::<Vec<_>>()
+    };
+    for (text, expected) in [
+        (
+            "- [ ] 우유\n- [x] 달걀\n- 그냥",
+            &["taskItem 우유", "taskItem 달걀", "bulletListItem 그냥"][..],
+        ),
+        ("7) 일곱\n8) 여덟", &["orderedListItem 일곱", "orderedListItem 여덟"]),
+        (
+            "#여행 #1번 # 2 #3 a#b \\#글자 #일/회의.",
+            &["paragraph #여행 #1번 # 2 #3 a#b #글자 #일/회의."],
+        ),
+        ("> 💡 생각", &["callout ", "paragraph 생각"]),
+        ("> 1 번", &["blockquote ", "paragraph 1 번"]),
+        ("식은 $$x$$ 이다\n\n$$\ny\n$$", &["paragraph 식은 x 이다", "blockMath "]),
+        ("<b>굵게</b>", &["paragraph <b>굵게</b>"]),
+        ("<columns>\n\n하나\n\n</columns>", &["paragraph 하나"]),
+        ("<tab>\n\n하나", &["paragraph 하나"]),
+        ("</columns>\n\n하나", &["paragraph </columns>", "paragraph 하나"]),
+        (
+            "> <details>\n> <summary>접기</summary>\n>\n> 안\n\n밖\n\n</details>",
+            &[
+                "blockquote ",
+                "details 접기",
+                "paragraph 안",
+                "paragraph 밖",
+                "paragraph </details>",
+            ],
+        ),
+        ("- # 제목", &["bulletListItem ", "heading 제목"]),
+        ("```\n```", &["codeBlock "]),
+        ("![그림](https://example.com/a.png)", &["paragraph 그림"]),
+        ("1~2 3~4 ~~지움~~", &["paragraph 1~2 3~4 지움"]),
+        ("", &[]),
+    ] {
+        assert_eq!(kinds(text), expected, "{text}");
+    }
+    assert!(parse(&"> ".repeat(70)).is_err());
+    let tags = parse("#여행 #1번 # 2 #3 a#b \\#글자 #일/회의.").unwrap();
+    let tags: Vec<_> = tags[0].children.iter().filter_map(|node| node.string("name")).collect();
+    assert_eq!(tags, ["여행", "1번", "일/회의"]);
+}
+
+#[test]
+fn writes_what_it_can_read_again() {
+    for text in [
+        "\\#여행 과 #여행",
+        "1~2 3~4 \\~5",
+        "**굵게** 와 *기울임* 과 ***둘 다***",
+        "a \\< b, c > d, \\$5 와 \\$6",
+        "<tabs>\n\n<tab title=\"&quot;1&quot; &amp; 2\">\n\n글\n\n</tab>\n\n</tabs>",
+        "- 하나\n\n  ```js\n  a\n\n  b\n  ```\n- 둘",
+        "[링크](https://example.com) 와 [페이지](/app/p/22222222-2222-4222-8222-222222222222)",
+        "| a | b |\n| --- | --- |\n| \\| | `x\\|y` |",
+    ] {
+        let page = Page::of(text);
+        assert_eq!(page.markdown().trim_end(), text);
+    }
+}
+
+#[test]
+fn has_the_names_of_the_contract() {
+    let schema: Value = serde_json::from_str(SCHEMA).unwrap();
+    for (kind, node) in schema["nodes"].as_object().unwrap() {
+        let has_name = node["attributes"].as_array().is_some_and(|names| names.contains(&json!("id")));
+        assert_eq!(Node::new(kind).has_name(), has_name, "{kind}");
+    }
+}
+
+/// Names of the sample.
+fn sample_id(number: u8) -> String {
+    format!("00000000-0000-4000-8000-{number:012}")
+}
+
+impl Page {
+    fn change(&mut self, change: impl FnOnce(&mut Editor<'_, '_>, &XmlFragmentRef) -> Result<(), Missing>) -> Result<(), Missing> {
+        let (result, update) = self.document().change(&titles(), change);
+        assert!(check_update(&EMPTY, &self.0, &update).is_ok());
+        self.0.push(update);
+        result
+    }
+
+    fn insert(&mut self, place: Value, markdown: &str) -> Result<(), Missing> {
+        self.change(|editor, body| editor.insert_at(body, &at(place), parse(markdown).unwrap()))
+    }
+}
+
+#[test]
+fn puts_blocks_where_they_belong() {
+    let mut page = Page::of("# 가\n\n하나\n\n## 나\n\n둘\n\n# 다\n\n- 셋\n- 넷");
+    page.insert(json!("start"), "처음").unwrap();
+    page.insert(json!("end"), "- 끝").unwrap();
+    page.insert(json!({ "heading": "가" }), "가의 끝").unwrap();
+    page.insert(json!({ "heading": "나" }), "나의 끝").unwrap();
+    let blocks = Outline::read(&page.nodes(), &Titles::new()).blocks;
+    let id = |text: &str| blocks.iter().find(|block| block.text == text).unwrap().id.clone();
+    page.insert(json!({ "after": id("셋") }), "- 셋 반").unwrap();
+    page.insert(json!({ "after": id("셋") }), "글").unwrap();
+    page.insert(json!({ "after": id("하나") }), "하나 반").unwrap();
+    assert_eq!(
+        page.markdown(),
+        "처음\n\n# 가\n\n하나\n\n하나 반\n\n## 나\n\n둘\n\n가의 끝\n\n나의 끝\n\n# 다\n\n- 셋\n- 셋 반\n- 넷\n- 끝\n\n글\n"
+    );
+    assert_eq!(page.insert(json!({ "heading": "라" }), "글"), Err(Missing));
+    assert_eq!(page.insert(json!({ "after": "없음" }), "글"), Err(Missing));
+}
+
+#[test]
+fn leaves_nothing_behind_that_the_editor_does_not_know() {
+    let mut page = Page::sample();
+    // The only item of a list in a list, the only text of a column, the only text of a quote, and a whole table.
+    for number in [42, 44, 35, 31] {
+        page.change(|editor, body| editor.delete(body, &sample_id(number)).map(drop))
+            .unwrap();
+    }
+    let markdown = page.markdown();
+    assert!(!markdown.contains("안쪽 목록") && !markdown.contains("왼쪽") && !markdown.contains("환전") && !markdown.contains("숙소"));
+    let nodes = page.nodes();
+    let kinds: Vec<_> = nodes.iter().map(|node| &*node.kind).collect();
+    assert!(!kinds.contains(&"table") && !kinds.contains(&"callout") && kinds.contains(&"columnList"));
+    let mut open: Vec<_> = nodes.iter().collect();
+    while let Some(node) = open.pop() {
+        open.extend(&node.children);
+        let can_be_empty = !["List", "Item", "Content", "Cell", "blockquote", "column", "tab"]
+            .iter()
+            .any(|end| node.kind.ends_with(end));
+        assert!(can_be_empty || !node.children.is_empty(), "{} is empty", node.kind);
+    }
+    assert_eq!(
+        page.change(|editor, body| editor.delete(body, &sample_id(42)).map(drop)),
+        Err(Missing)
+    );
+}
+
+#[test]
+fn changes_the_text_of_one_block() {
+    let mut page = Page::sample();
+    page.change(|editor, body| editor.write_text(body, &sample_id(14), "짐 다 싸기"))
+        .unwrap();
+    page.change(|editor, body| editor.check(body, &sample_id(14), true)).unwrap();
+    page.change(|editor, body| editor.write_text(body, &sample_id(2), "11월에 가족 모두와 갔다. 비행기는 샀고 호텔은 아직 못 샀다."))
+        .unwrap();
+    page.change(|editor, body| editor.write_text(body, &sample_id(43), "접었다"))
+        .unwrap();
+    page.change(|editor, body| editor.write_text(body, &sample_id(37), "let a;\nlet b;"))
+        .unwrap();
+    let markdown = page.markdown();
+    for text in [
+        "- [x] 짐 다 싸기\n  - [ ] 충전기",
+        "11월에 **가족 모두**와 갔다. [비행기]",
+        "<summary>접었다</summary>",
+        "```rust\nlet a;\nlet b;\n```",
+    ] {
+        assert!(markdown.contains(text), "{text}");
+    }
+    assert_eq!(
+        page.change(|editor, body| editor.write_text(body, &sample_id(31), "표")),
+        Err(Missing)
+    );
+    assert_eq!(page.change(|editor, body| editor.check(body, &sample_id(16), true)), Err(Missing));
+}
+
+#[test]
+fn moves_blocks_with_their_names() {
+    let mut page = Page::of("하나\n\n- 둘\n- 셋");
+    let id = Outline::read(&page.nodes(), &Titles::new()).blocks[2].id.clone();
+    page.change(|editor, body| {
+        let node = editor.delete(body, &id)?;
+        editor.insert_at(body, &at(json!("start")), vec![node])
+    })
+    .unwrap();
+    assert_eq!(page.markdown(), "- 셋\n\n하나\n\n- 둘\n");
+    assert_eq!(Outline::read(&page.nodes(), &Titles::new()).blocks[0].id, id);
+    assert_eq!(text_of(&page.nodes()), "셋/하나/둘");
 }

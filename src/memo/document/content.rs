@@ -5,7 +5,7 @@ use yrs::{
     updates::{decoder::Decode, encoder::Encode},
 };
 
-use super::{MAX_BLOCKS, ROOT, node::Node, scan};
+use super::{MAX_BLOCKS, ROOT, block::Titles, edit::Editor, node::Node, scan};
 use crate::error::AppError;
 
 /// How deep the parts of a document may lie in each other. A list in a list takes two of them.
@@ -100,6 +100,17 @@ impl Document {
     fn apply(&self, update: &[u8]) -> Result<(), Unreadable> {
         let update = Update::decode_v1(update).map_err(|_| Unreadable)?;
         self.doc.transact_mut().apply_update(update).map_err(|_| Unreadable)
+    }
+
+    /// Changes something, and tells what others need to know of it.
+    pub fn change<T>(&self, titles: &Titles, change: impl FnOnce(&mut Editor<'_, '_>, &XmlFragmentRef) -> T) -> (T, Vec<u8>) {
+        let mut transaction = self.doc.transact_mut();
+        let mut editor = Editor {
+            transaction: &mut transaction,
+            titles,
+        };
+        let result = change(&mut editor, &self.body);
+        (result, transaction.encode_update_v1())
     }
 
     /// Everything as one update.

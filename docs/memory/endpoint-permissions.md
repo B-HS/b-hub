@@ -41,6 +41,7 @@
 | `DELETE /api/mail/admin/uploads/:id` | admin |
 | `DELETE /api/mail/drafts/:id` | 로그인 |
 | `DELETE /api/mail/uploads/:uploadId` | 로그인 |
+| `DELETE /api/memo/pages/:id/blocks/:blockId` | 로그인 |
 | `DELETE /api/metrics/tokens/:id` | admin, operator |
 | `DELETE /api/rbms/auth/token/current` | 로그인 |
 | `DELETE /api/rbms/fe/account/link` | 로그인 |
@@ -400,6 +401,8 @@
 | `PATCH /api/mail/accounts/:accountId/connection` | 로그인 |
 | `PATCH /api/mail/admin/accounts/:id` | admin |
 | `PATCH /api/memo/pages/:id` | 로그인 |
+| `PATCH /api/memo/pages/:id/blocks/:blockId` | 로그인 |
+| `PATCH /api/memo/pages/:id/markdown` | 로그인 |
 | `PATCH /api/rbms/fe/me/ai/credentials/:provider` | 로그인 |
 | `PATCH /api/rbms/fe/me/folders/:folderId` | 로그인 |
 | `PATCH /api/resume/:id` | 로그인 |
@@ -506,7 +509,10 @@
 | `POST /api/mail/uploads` | 로그인 |
 | `POST /api/memo/mutations` | 로그인 |
 | `POST /api/memo/pages` | 로그인 |
+| `POST /api/memo/pages/:id/blocks` | 로그인 |
+| `POST /api/memo/pages/:id/blocks/move` | 로그인 |
 | `POST /api/memo/pages/:id/document/updates` | 로그인 |
+| `POST /api/memo/pages/:id/duplicate` | 로그인 |
 | `POST /api/memo/pages/:id/move` | 로그인 |
 | `POST /api/memo/pages/:id/restore` | 로그인 |
 | `POST /api/memo/pages/:id/trash` | 로그인 |
@@ -603,6 +609,7 @@
 | `PUT /api/lazy/profile` | 로그인 |
 | `PUT /api/mail/accounts/order` | 로그인 |
 | `PUT /api/mail/drafts/:id` | 로그인 |
+| `PUT /api/memo/pages/:id/markdown` | 로그인 |
 | `PUT /api/rbms/admin/ai/limits` | admin |
 | `PUT /api/rbms/admin/chart-blocklist` | admin |
 | `PUT /api/rbms/admin/chart-patterns/:md5` | admin |

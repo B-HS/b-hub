@@ -116,6 +116,13 @@ pub const GRANTS: &[Grant] = grants! {
         PATCH "/api/memo/pages/{id}",
         POST "/api/memo/pages/{id}/move",
         POST "/api/memo/pages/{id}/restore",
+        POST "/api/memo/pages/{id}/duplicate",
+        POST "/api/memo/pages/{id}/blocks",
+        PATCH "/api/memo/pages/{id}/blocks/{blockId}",
+        DELETE "/api/memo/pages/{id}/blocks/{blockId}",
+        POST "/api/memo/pages/{id}/blocks/move",
+        PUT "/api/memo/pages/{id}/markdown",
+        PATCH "/api/memo/pages/{id}/markdown",
     }
     own Memo Delete {
         POST "/api/memo/pages/{id}/trash",

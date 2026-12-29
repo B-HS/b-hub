@@ -9,6 +9,7 @@ type Stored = { revision: number; schemaVersion: number; update: string; stateVe
 type Block = { id: string; type: string; text: string; isChecked?: boolean }
 type Page = { id: string; snippet: string | null; documentRevision: number | null }
 
+const MARKDOWN = Bun.file(new URL('../../../../contract/memo/document.md', import.meta.url))
 const PAGES = '/api/memo/pages'
 const id = () => crypto.randomUUID()
 
@@ -58,6 +59,26 @@ describe('편집기의 문서를 hub 에 저장하기', () => {
         expect(data.find(({ text }) => text === '큰 짐 싸기')).toMatchObject({ type: 'taskItem', isChecked: true })
         const markdown = (await call<{ markdown: string }>('GET', `${PAGES}/${pageId}/markdown`)).data.markdown
         expect(markdown).toContain('- [x] 큰 짐 싸기\n  - [ ] 충전기')
+    })
+
+    test('프로그램이 마크다운으로 쓴 것을 편집기가 그대로 읽는다', async () => {
+        const { data: page } = await call<Page>('POST', PAGES, { title: '표본', markdown: await MARKDOWN.text() })
+        const { document } = await open(page.id)
+        const { content } = readDocument(document) as { content: { type: string }[] }
+        expect(content.map(({ type }) => type)).toContainValues(['taskList', 'bulletList', 'table', 'callout', 'details', 'columnList', 'tabList'])
+
+        const path = `${PAGES}/${page.id}/markdown`
+        const { markdown } = (await call<{ markdown: string }>('GET', path)).data
+        expect((await call<{ revision: number }>('PUT', path, { markdown })).data.revision).toBe(1)
+        const replace = { find: '- [ ] 짐 싸기', with: '- [x] **큰** 짐 싸기' }
+        expect((await call<{ revision: number }>('PATCH', path, { replace })).data.revision).toBe(2)
+        const blocks = (await call<Block[]>('GET', `${PAGES}/${page.id}/blocks`)).data
+        for (const { id } of blocks.filter(({ type }) => ['table', 'taskItem', 'callout', 'tab'].includes(type))) {
+            await call('DELETE', `${PAGES}/${page.id}/blocks/${id}`)
+        }
+        await open(page.id, document)
+        const types = (readDocument(document) as { content: { type: string }[] }).content.map(({ type }) => type)
+        expect(types).not.toContainAnyValues(['taskList', 'table', 'callout', 'tabList'])
     })
 
     test('목록에 보일 글이 잠시 뒤에 따라온다', async () => {

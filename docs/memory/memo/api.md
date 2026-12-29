@@ -1,6 +1,6 @@
 # 메모의 API
 
-작성: 2026-12-29. 상태: 단계 H1 과 H2 는 만들었고 나머지는 설계안이다. 앞뒤 맥락은 [design.md](./design.md), 표는 [database.md](./database.md) 에 있다.
+작성: 2026-12-29. 상태: 단계 H1, H2, H2-2 는 만들었고 나머지는 설계안이다. 앞뒤 맥락은 [design.md](./design.md), 표는 [database.md](./database.md) 에 있다.
 
 ## 1. 공통
 
@@ -53,7 +53,7 @@
 | `PUT /pages/{id}/document` | 잠긴 본문을 통째로. `If-Match` | 없음 | H13 |
 | `GET /pages/{id}/blocks` | 블록 읽기. 순서대로 `id`, `parentId`, `type`, `text`, `isChecked`, `props` | read | H2 |
 | `POST /pages/{id}/blocks` | 끼워 넣기(`start`, `end`, `after`, `heading`) | write | H2-2 |
-| `PATCH /pages/{id}/blocks/{blockId}`, `DELETE` | 글자, 체크, 속성 고치기, 지우기 | write | H2-2 |
+| `PATCH /pages/{id}/blocks/{blockId}`, `DELETE` | 글, 체크, 통째로 바꾸기, 지우기 | write | H2-2 |
 | `POST /pages/{id}/blocks/move` | 다른 페이지로 옮기기. 두 문서를 한 트랜잭션에서 고친다 | write | H2-2 |
 | `GET /pages/{id}/markdown` | 마크다운으로 읽기. 제목은 넣지 않는다 | read | H2 |
 | `PUT /pages/{id}/markdown`, `PATCH` | 마크다운으로 바꾸기, 덧붙이기나 찾아 바꾸기 | write | H2-2 |
@@ -65,6 +65,38 @@
 ```
 
 답은 문서의 새 번호 `revision` 과 공간의 번호 `seq` 다. 같은 `id` 를 다시 보내면 지금의 번호를 준다. 이미 문서에 있는 것이면 `id` 가 달라도 저장하지 않고 지금의 번호를 준다. `GET document` 의 답은 `revision`, `schemaVersion`, `update`, `stateVector`(둘 다 base64)다. 아직 아무도 쓰지 않은 페이지는 `revision` 이 0인 빈 문서다.
+
+#### 프로그램이 본문을 고치기
+
+토큰을 쓰는 프로그램은 Yjs 를 모른다. 마크다운을 보내면 hub 가 지금의 본문과 견줘 **다른 곳만** 고친다. 그래서 같은 때 다른 기기에서 쓴 글이 남고, 블록의 id 와 마크다운에 없는 색과 글꼴도 남는다. 읽은 마크다운을 그대로 보내면 아무것도 바뀌지 않는다.
+
+```json
+{ "id": "7c2e...", "markdown": "- [ ] 버터", "position": { "after": "b1f0..." } }
+```
+
+- 모든 요청에 `id`(UUID)를 넣을 수 있다. 같은 `id` 를 다시 보내면 한 번만 하고 같은 답을 준다. 답은 `revision`, `seq`, 새 블록의 `blockIds` 다.
+- `position` 은 `"start"`, `"end"`(기본값), `{ "after": 블록 id }`, `{ "heading": 제목의 글 }` 이다. `heading` 은 그 제목에 딸린 것의 끝이다. 목록의 항목 뒤에 같은 종류의 목록을 넣으면 항목이 되고, 다른 것은 목록의 뒤로 간다.
+- `PATCH blocks/{blockId}` 는 `text`(그 블록의 글만, 아래 블록은 그대로), `markdown`(블록을 통째로), `isChecked` 를 받는다. `text` 와 `markdown` 은 함께 쓰지 못한다.
+- `PUT markdown` 에 읽었을 때의 `revision` 을 넣으면 그 사이에 누가 고쳤을 때 409 `MEMO_CONFLICT` 다.
+- `PATCH markdown` 은 `append` 나 `replace: { find, with, all }` 하나를 받는다. `find` 는 마크다운에 꼭 하나 있어야 한다. 여러 곳을 모두 바꾸려면 `all` 을 켠다.
+- `POST blocks/move` 는 `blockIds`(100개까지), `pageId`(없으면 같은 페이지), `position` 을 받는다. 옮긴 블록의 id 는 그대로다. 받는 쪽에 쓸 수 없으면 아무것도 옮기지 않는다.
+- `POST duplicate` 는 200페이지까지 함께 복제한다. 본문은 `{ "id": 새 페이지의 id }` 나 `{}` 다. 복제한 페이지끼리의 링크는 복제본을 가리킨다.
+
+마크다운에 표시가 없는 블록은 다음처럼 적는다. 태그는 한 줄에 하나씩, 앞뒤에 빈 줄을 두고 쓴다.
+
+| 블록 | 마크다운 |
+| --- | --- |
+| 콜아웃 | 이모지 하나와 빈칸으로 시작하는 인용 |
+| 토글 | `<details>`, `<summary>제목</summary>` |
+| 단 | `<columns>` 안에 `<column width="0.5">` 2~5개 |
+| 탭 | `<tabs>` 안에 `<tab title="제목">` |
+| 동기화 블록 | `<synced>` |
+| 밑줄, 형광펜 | `<u>`, `<mark>` |
+| 수식 | `$x$`, `$$` 로 감싼 블록 |
+| 다른 메모 | `[제목](/app/p/<페이지 id>)`. 글이 그 메모의 제목과 같으면 제목을 따라 바뀌는 멘션이 된다 |
+| 태그 | `#여행`, `#일/회의`. 숫자만 있으면 태그가 아니다 |
+
+목차와 이동 경로는 마크다운에 나오지 않는다. 본문을 통째로 바꿔도 지워지지 않는다.
 
 화면은 `document` 를, 토큰을 쓰는 프로그램은 `blocks` 와 `markdown` 을 쓴다. 본문의 조각은 편집기의 내부 형식이라 토큰에는 열지 않는다. `link-preview` 는 남이 준 주소를 여는 일이므로 `public_host` 의 검사를 거치고, 512KB 와 5초까지만 읽는다.
 
@@ -331,7 +363,10 @@ SSE 의 이벤트:
 | 400 | `MEMO_FORMULA_INVALID` | 수식의 오류. `fields` 에 자리 |
 | 403 | `MEMO_ROLE_REQUIRED` | 볼 수는 있지만 이 일은 못 한다 |
 | 404 | `MEMO_PAGE_NOT_FOUND` 등 | 없거나 볼 수 없다 |
-| 409 | `MEMO_CONFLICT` | `revision` 이 다르다. `existing` 에 지금의 값 |
+| 404 | `MEMO_BLOCK_NOT_FOUND` | 그 id 의 블록이 없거나, 글이나 체크 칸이 없는 블록이다. 없는 제목을 가리켜도 같다 |
+| 404 | `MEMO_TEXT_NOT_FOUND` | `find` 의 글이 없다 |
+| 409 | `MEMO_TEXT_AMBIGUOUS` | `find` 의 글이 여러 곳에 있다 |
+| 409 | `MEMO_CONFLICT` | `revision` 이 다르다. 다시 읽고 보낸다 |
 | 409 | `MEMO_ID_TAKEN` | 남이 쓰는 id |
 | 409 | `MEMO_PAGE_IN_TRASH` | 휴지통의 페이지로 옮기거나 그것을 배포하려 한다 |
 | 409 | `MEMO_SYSTEM_FOLDER` | 기본 폴더를 옮기거나 지우거나 이름을 바꾸려 한다 |

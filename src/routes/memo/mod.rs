@@ -11,7 +11,7 @@ use axum::{
     extract::{Request, State},
     middleware::{Next, from_fn_with_state},
     response::Response,
-    routing::{get, post},
+    routing::{get, patch, post, put},
 };
 
 use crate::{
@@ -23,9 +23,20 @@ use crate::{
 pub fn router(state: &AppState) -> Router<AppState> {
     let writing = Router::new()
         .route("/pages/{id}/document/updates", post(documents::add_update))
+        .route("/pages/{id}/blocks", post(documents::insert_blocks))
+        .route("/pages/{id}/blocks/move", post(documents::move_blocks))
+        .route(
+            "/pages/{id}/blocks/{blockId}",
+            patch(documents::change_block).delete(documents::delete_block),
+        )
+        .route(
+            "/pages/{id}/markdown",
+            put(documents::replace_markdown).patch(documents::change_markdown),
+        )
         .route_layer(from_fn_with_state(state.clone(), limit_writing));
     let changing = Router::new()
         .route("/mutations", post(sync::mutate))
+        .route("/pages/{id}/duplicate", post(pages::duplicate))
         .route_layer(from_fn_with_state(state.clone(), limit));
     Router::new()
         .route("/bootstrap", get(sync::bootstrap))

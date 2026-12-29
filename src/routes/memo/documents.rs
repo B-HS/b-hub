@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
-    memo::{Backlink, Block, Memo, NewUpdate, Receipt, StoredDocument},
+    memo::{Backlink, Block, BlockChanges, BlockMove, Memo, NewBlocks, NewText, NewUpdate, Receipt, StoredDocument, TextChanges, Written},
     response::Success,
 };
 
@@ -48,6 +48,59 @@ pub async fn blocks(CurrentUser(user): CurrentUser, State(memo): State<Memo>, Id
     memo.blocks(&user.id, page_id).await.map(Success)
 }
 
+pub async fn insert_blocks(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id(page_id): Id<Uuid>,
+    ValidJson(new): ValidJson<NewBlocks>,
+) -> Result<Success<Written>> {
+    memo.insert_blocks(&user.id, page_id, new).await.map(Success)
+}
+
+pub async fn change_block(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id((page_id, block_id)): Id<(Uuid, String)>,
+    ValidJson(changes): ValidJson<BlockChanges>,
+) -> Result<Success<Written>> {
+    memo.change_block(&user.id, page_id, block_id, changes).await.map(Success)
+}
+
+pub async fn delete_block(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id((page_id, block_id)): Id<(Uuid, String)>,
+) -> Result<Success<Written>> {
+    memo.delete_block(&user.id, page_id, block_id).await.map(Success)
+}
+
+pub async fn move_blocks(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id(page_id): Id<Uuid>,
+    ValidJson(moved): ValidJson<BlockMove>,
+) -> Result<Success<Written>> {
+    memo.move_blocks(&user.id, page_id, moved).await.map(Success)
+}
+
+pub async fn replace_markdown(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id(page_id): Id<Uuid>,
+    ValidJson(new): ValidJson<NewText>,
+) -> Result<Success<Written>> {
+    memo.replace_markdown(&user.id, page_id, new).await.map(Success)
+}
+
+pub async fn change_markdown(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id(page_id): Id<Uuid>,
+    ValidJson(changes): ValidJson<TextChanges>,
+) -> Result<Success<Written>> {
+    memo.change_markdown(&user.id, page_id, changes).await.map(Success)
+}
+
 pub async fn markdown(CurrentUser(user): CurrentUser, State(memo): State<Memo>, Id(page_id): Id<Uuid>) -> Result<Success<Markdown>> {
     let markdown = memo.markdown(&user.id, page_id).await?;
     Ok(Success(Markdown { markdown }))
@@ -75,8 +128,8 @@ mod tests {
     };
 
     use crate::{
-        routes::memo::tests::{create, id, post, read, refusal, refused, start},
-        testing::TestServer,
+        routes::memo::tests::{create, id, post, read, refusal, refused, send, start},
+        testing::{Actor, TestServer},
     };
 
     /// An editor on a device.
@@ -280,6 +333,154 @@ mod tests {
         post(&server, &updates, without).await;
         wait_for_snippet(&server, &page, "").await;
         assert_eq!(read(&server, &backlinks).await, json!([]));
+        server.stop().await;
+    }
+
+    async fn change(server: &TestServer, method: Method, path: &str, body: Value) -> Value {
+        let answer = send(server, method, Actor::User, path, &body).await;
+        assert_eq!(answer.status, 200, "{path}: {}", answer.body);
+        answer.body["data"].clone()
+    }
+
+    async fn markdown_of(server: &TestServer, page: &str) -> String {
+        let answer = read(server, &format!("/pages/{page}/markdown")).await;
+        answer["markdown"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn lets_programs_write() {
+        let server = start("memo_writing").await;
+        let page = create(&server, json!({ "title": "장보기", "markdown": "- [ ] 우유\n- [ ] 달걀" })).await;
+        assert_eq!(markdown_of(&server, &page).await, "- [ ] 우유\n- [ ] 달걀\n");
+        let path = format!("/pages/{page}/markdown");
+        let blocks = format!("/pages/{page}/blocks");
+
+        let request = json!({ "id": id(), "append": "- [ ] 빵" });
+        let written = change(&server, Method::PATCH, &path, request.clone()).await;
+        assert_eq!(
+            (&written["revision"], written["blockIds"].as_array().unwrap().len()),
+            (&json!(2), 1)
+        );
+        assert_eq!(change(&server, Method::PATCH, &path, request).await, written, "the same again");
+        let bread = written["blockIds"][0].as_str().unwrap();
+        change(
+            &server,
+            Method::PATCH,
+            &format!("{blocks}/{bread}"),
+            json!({ "isChecked": true, "text": "식빵" }),
+        )
+        .await;
+        let replace = |find: &str, with: &str| json!({ "replace": { "find": find, "with": with } });
+        change(&server, Method::PATCH, &path, replace("달걀", "**달걀** 10개")).await;
+        change(&server, Method::POST, &blocks, json!({ "markdown": "# 마트", "position": "start" })).await;
+        change(
+            &server,
+            Method::POST,
+            &blocks,
+            json!({ "markdown": "- [ ] 버터", "position": { "after": bread } }),
+        )
+        .await;
+        let expected = "# 마트\n\n- [ ] 우유\n- [ ] **달걀** 10개\n- [x] 식빵\n- [ ] 버터\n";
+        assert_eq!(markdown_of(&server, &page).await, expected);
+        change(&server, Method::DELETE, &format!("{blocks}/{bread}"), json!({})).await;
+        let seen = change(
+            &server,
+            Method::PUT,
+            &path,
+            json!({ "markdown": expected.replace("- [x] 식빵\n", "") }),
+        )
+        .await;
+        assert_eq!(seen["revision"], 7, "nothing has changed");
+        let old = json!({ "markdown": "다른 글", "revision": 6 });
+        assert_eq!(refusal(&server, Method::PUT, &path, old).await, refused(409, "MEMO_CONFLICT"));
+
+        for (body, status, code) in [
+            (replace("없는 글", ""), 404, "MEMO_TEXT_NOT_FOUND"),
+            (replace("- [ ]", "- [x]"), 409, "MEMO_TEXT_AMBIGUOUS"),
+            (json!({}), 400, "VALIDATION_ERROR"),
+            (
+                json!({ "append": "a", "replace": { "find": "a", "with": "b" } }),
+                400,
+                "VALIDATION_ERROR",
+            ),
+        ] {
+            assert_eq!(refusal(&server, Method::PATCH, &path, body).await, refused(status, code));
+        }
+        let missing = refused(404, "MEMO_BLOCK_NOT_FOUND");
+        assert_eq!(
+            refusal(&server, Method::DELETE, &format!("{blocks}/{bread}"), json!({})).await,
+            missing
+        );
+        let folder = json!({ "kind": "folder", "markdown": "글" });
+        assert_eq!(
+            refusal(&server, Method::POST, "/pages", folder).await,
+            refused(409, "MEMO_PAGE_HAS_NO_TEXT")
+        );
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn moves_blocks_to_another_page() {
+        let server = start("memo_block_move").await;
+        let from = create(&server, json!({ "markdown": "하나\n\n둘\n\n셋" })).await;
+        let to = create(&server, json!({ "markdown": "넷" })).await;
+        let blocks = read(&server, &format!("/pages/{from}/blocks")).await;
+        let ids = json!([blocks[0]["id"], blocks[2]["id"]]);
+        let path = format!("/pages/{from}/blocks/move");
+        let request = json!({ "id": id(), "blockIds": ids, "pageId": to, "position": "start" });
+        let written = change(&server, Method::POST, &path, request.clone()).await;
+        assert_eq!(change(&server, Method::POST, &path, request).await, written);
+        assert_eq!(markdown_of(&server, &from).await, "둘\n");
+        assert_eq!(markdown_of(&server, &to).await, "하나\n\n셋\n\n넷\n");
+        assert_eq!(read(&server, &format!("/pages/{to}/blocks")).await[0]["id"], blocks[0]["id"]);
+
+        // Nothing is taken away when it cannot go anywhere.
+        let locked = create(&server, json!({ "title": "읽기만" })).await;
+        refusal(&server, Method::PATCH, &format!("/pages/{locked}"), json!({ "isReadOnly": true })).await;
+        let request = json!({ "blockIds": [blocks[1]["id"]], "pageId": locked });
+        assert_eq!(
+            refusal(&server, Method::POST, &path, request).await,
+            refused(409, "MEMO_PAGE_READ_ONLY")
+        );
+        assert_eq!(markdown_of(&server, &from).await, "둘\n");
+        change(
+            &server,
+            Method::POST,
+            &path,
+            json!({ "blockIds": [blocks[1]["id"]], "position": "start" }),
+        )
+        .await;
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn copies_pages_with_what_is_below() {
+        let server = start("memo_duplicate").await;
+        let top = create(&server, json!({ "title": "여행" })).await;
+        let below = create(&server, json!({ "title": "짐", "parentId": top, "markdown": "- [x] 여권" })).await;
+        let other = create(&server, json!({ "title": "다른 메모" })).await;
+        let links = format!("[짐](/app/p/{below}) 과 [다른 메모](/app/p/{other}) 와 [목록](/app/p/{below})");
+        change(
+            &server,
+            Method::PUT,
+            &format!("/pages/{top}/markdown"),
+            json!({ "markdown": links }),
+        )
+        .await;
+
+        let request = json!({ "id": id() });
+        let path = format!("/pages/{top}/duplicate");
+        let copy = post(&server, &path, request.clone()).await;
+        assert_eq!((&copy["id"], &copy["title"]), (&request["id"], &json!("여행")));
+        post(&server, &path, request.clone()).await;
+        let copy = copy["id"].as_str().unwrap();
+        let children = read(&server, &format!("/pages?parentId={copy}")).await;
+        assert_eq!(children["items"].as_array().unwrap().len(), 1, "{children}");
+        let copied = children["items"][0]["id"].as_str().unwrap();
+        assert_ne!(copied, below);
+        assert_eq!(markdown_of(&server, copied).await, "- [x] 여권\n");
+        let expected = format!("[짐](/app/p/{copied}) 과 [다른 메모](/app/p/{other}) 와 [목록](/app/p/{copied})\n");
+        assert_eq!(markdown_of(&server, copy).await, expected);
         server.stop().await;
     }
 }

@@ -31,14 +31,14 @@ use crate::{
 };
 
 /// A document without anything in it, as Yjs writes it.
-const EMPTY: [u8; 2] = [0, 0];
+pub const EMPTY: [u8; 2] = [0, 0];
 /// Updates up to this size are still taken when a document is full, because deleting something makes it longer at first.
 const SMALL_UPDATE_BYTES: usize = 4 * 1024;
 /// Working with documents from this size on takes so much memory that only one is read at a time.
 const LARGE_BYTES: usize = 1024 * 1024;
 
 /// What the database has of a document.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Stored {
     pub state: Vec<u8>,
     pub schema_version: u16,
@@ -51,7 +51,7 @@ pub struct Stored {
     pub updates: Vec<StoredUpdate>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct StoredUpdate {
     pub id: u64,
     pub content: Vec<u8>,
@@ -88,7 +88,7 @@ pub struct NewUpdate {
 #[derive(Debug, Serialize)]
 pub struct Receipt {
     /// How often the document has changed.
-    revision: u32,
+    pub revision: u32,
     /// The number of the last change in the space.
     seq: u64,
 }
@@ -144,15 +144,15 @@ impl Stored {
 }
 
 /// An update that fits to what is stored.
-struct CheckedUpdate {
-    id: String,
-    schema_version: u16,
-    content: Vec<u8>,
+pub struct CheckedUpdate {
+    pub id: String,
+    pub schema_version: u16,
+    pub content: Vec<u8>,
 }
 
 impl CheckedUpdate {
     /// Adds this to the document of a page, unless it is there already.
-    async fn write(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str, page_id: &str) -> Result<Receipt> {
+    pub async fn write(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str, page_id: &str) -> Result<Receipt> {
         if Page::find(connection, &space.id, page_id).await?.is_read_only {
             return Err(AppError::MemoPageReadOnly);
         }
@@ -306,7 +306,7 @@ impl Memo {
     }
 
     /// Finds the document of a page. Those that nobody has written to are empty.
-    async fn stored(&self, user_id: &str, page_id: Uuid) -> Result<Stored> {
+    pub(in crate::memo) async fn stored(&self, user_id: &str, page_id: Uuid) -> Result<Stored> {
         let space = self.space(user_id).await?;
         // Both parts of a document have to be from the same moment, because the one is written into the other from time to time.
         let mut transaction = self.database.begin().await?;
@@ -319,7 +319,7 @@ impl Memo {
         Ok(stored.unwrap_or_else(Stored::empty))
     }
 
-    async fn titles(&self, user_id: &str, page_ids: &HashSet<Uuid>) -> Result<Titles> {
+    pub(in crate::memo) async fn titles(&self, user_id: &str, page_ids: &HashSet<Uuid>) -> Result<Titles> {
         if page_ids.is_empty() {
             return Ok(Titles::new());
         }

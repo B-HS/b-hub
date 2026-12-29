@@ -26,7 +26,60 @@ pub struct Mark {
     pub attributes: Map<String, Value>,
 }
 
+/// The blocks that have a name of their own. The others only hold them together.
+const NAMED: [&str; 19] = [
+    "paragraph",
+    "heading",
+    "blockquote",
+    "callout",
+    "horizontalRule",
+    "codeBlock",
+    "blockMath",
+    "listItem",
+    "taskItem",
+    "details",
+    "tabList",
+    "tab",
+    "table",
+    "tableOfContents",
+    "breadcrumb",
+    "childPage",
+    "pageLink",
+    "syncedBlock",
+    "unsupported",
+];
+
 impl Node {
+    pub fn new(kind: &str) -> Self {
+        Self {
+            kind: kind.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn letters(text: &str, marks: Vec<Mark>) -> Self {
+        Self {
+            text: text.to_owned(),
+            marks,
+            ..Self::new(TEXT)
+        }
+    }
+
+    pub fn with(mut self, name: &str, value: Value) -> Self {
+        self.attributes.insert(name.to_owned(), value);
+        self
+    }
+
+    pub fn containing(mut self, children: Vec<Self>) -> Self {
+        self.children = children;
+        self
+    }
+
+    /// Whether this can be found by a name, as `contract/memo/schema.json` has it.
+    pub fn has_name(&self) -> bool {
+        NAMED.contains(&&*self.kind)
+    }
+
     /// Reads everything below a place. Documents that lie deeper than this server can handle were refused when they were stored.
     pub fn read_all<T: ReadTxn>(transaction: &T, parent: &impl XmlFragment) -> Vec<Self> {
         let mut nodes = Vec::new();
@@ -40,7 +93,7 @@ impl Node {
         nodes
     }
 
-    fn read<T: ReadTxn>(transaction: &T, element: &XmlElementRef) -> Self {
+    pub fn read<T: ReadTxn>(transaction: &T, element: &XmlElementRef) -> Self {
         let attributes = element.attributes(transaction).filter_map(|(name, value)| match value {
             Out::Any(value) => Some((name.to_owned(), to_json(&value)?)),
             _ => None,
@@ -67,12 +120,24 @@ impl Node {
 }
 
 impl Mark {
+    pub fn new(kind: &str) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            attributes: Map::new(),
+        }
+    }
+
+    pub fn with(mut self, name: &str, value: Value) -> Self {
+        self.attributes.insert(name.to_owned(), value);
+        self
+    }
+
     pub fn string(&self, name: &str) -> Option<&str> {
         self.attributes.get(name)?.as_str()
     }
 }
 
-fn read_text<T: ReadTxn>(transaction: &T, text: &XmlTextRef, nodes: &mut Vec<Node>) {
+pub fn read_text<T: ReadTxn>(transaction: &T, text: &XmlTextRef, nodes: &mut Vec<Node>) {
     for part in text.diff(transaction, YChange::identity) {
         if let Out::Any(Any::String(letters)) = part.insert {
             nodes.push(Node {
@@ -98,10 +163,14 @@ fn read_marks(attributes: &Attrs) -> Vec<Mark> {
             },
         })
         .collect();
-    // Those that are not known come last.
+    sort_marks(&mut marks);
+    marks
+}
+
+/// Puts marks into the order in which they are written. Those that are not known come last.
+pub fn sort_marks(marks: &mut [Mark]) {
     let place = |mark: &Mark| MARKS.iter().position(|known| *known == mark.kind).unwrap_or(MARKS.len());
     marks.sort_by(|one, other| place(one).cmp(&place(other)).then_with(|| one.kind.cmp(&other.kind)));
-    marks
 }
 
 /// What is `null` for the editor is the same as what is not there.
