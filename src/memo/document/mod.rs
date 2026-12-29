@@ -19,7 +19,7 @@ mod writing;
 pub use block::Block;
 pub use copy::NewWrittenPage;
 pub use parse::is_tag;
-pub use projection::{Projector, VERSION as PROJECTION_VERSION};
+pub use projection::Projector;
 pub use store::{NewUpdate, Receipt, Stored, StoredDocument};
 pub use writing::{BlockChanges, BlockMove, NewBlocks, NewText, TextChanges, Written};
 

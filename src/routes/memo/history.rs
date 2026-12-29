@@ -95,7 +95,7 @@ pub async fn restore(
 mod tests {
     use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
     use serde_json::{Value, json};
-    use sqlx::query;
+    use sqlx::{query, query_scalar};
 
     use crate::{
         routes::memo::tests::{create, id, post, read, refusal, refused, send, start},
@@ -261,7 +261,7 @@ mod tests {
             refused(409, "MEMO_NOT_IN_TRASH")
         );
         let trashed = post(&server, &format!("{path}/trash"), json!({})).await;
-        assert!(trashed["purgesAt"].is_string());
+        assert!(trashed["expiresAt"].is_string());
         assert_eq!(
             refusal(&server, Method::DELETE, &format!("/pages/{page}"), json!({})).await,
             refused(409, "MEMO_NOT_IN_TRASH")
@@ -273,41 +273,83 @@ mod tests {
         create(&server, json!({ "id": id(), "title": "다른 것" })).await;
         assert_eq!(change(&server, Method::DELETE, "/trash", json!({})).await["pageCount"], 0);
 
-        // The jobs do the same when nobody does it.
-        let old = create(&server, json!({ "title": "오래된 것", "markdown": "버릴 것" })).await;
-        post(&server, &format!("/pages/{old}/trash"), json!({})).await;
-        let kept = create(&server, json!({ "title": "남을 것", "markdown": "남을 것" })).await;
-        for (statement, id) in [
-            ("UPDATE memo_page SET trashed_at = NOW(3) - INTERVAL 31 DAY WHERE id = ?", &old),
-            ("UPDATE memo_page SET updated_at = NOW(3) - INTERVAL 5 MINUTE WHERE id = ?", &kept),
-            ("DELETE FROM memo_version WHERE page_id = ?", &kept),
-            ("UPDATE memo_document SET projection_version = 0 WHERE page_id = ?", &kept),
-        ] {
-            query(statement).bind(id).execute(database).await.unwrap();
-        }
-        let memo = &server.state.memo;
-        let expected = json!(memo.preview_settling().await.unwrap());
-        assert_eq!((&expected["projected"], &expected["versions"]), (&json!(1), &json!(1)));
-        memo.settle().await.unwrap();
-        assert_eq!(
-            json!(memo.preview_settling().await.unwrap()),
-            json!({ "projected": 0, "versions": 0 })
-        );
+        // The trash shows something for 30 days. After that it only takes space, until the user empties the trash.
+        let old = create(&server, json!({ "title": "오래된 것" })).await;
+        let before = post(&server, &format!("/pages/{old}/trash"), json!({})).await;
+        assert!(before["expiresAt"].as_str() > before["trashedAt"].as_str());
+        assert_eq!(titles("/pages?view=trash").await, ["오래된 것"]);
+        query("UPDATE memo_page SET trashed_at = NOW(3) - INTERVAL 31 DAY WHERE id = ?")
+            .bind(&old)
+            .execute(database)
+            .await
+            .unwrap();
+        assert_eq!(titles("/pages?view=trash").await, [""; 0]);
+        let counts = read(&server, "/bootstrap").await["counts"].clone();
+        assert_eq!((&counts["trash"], &counts["expired"]), (&json!(0), &json!(1)));
+        assert_eq!(change(&server, Method::DELETE, "/trash", json!({})).await["pageCount"], 1);
+        assert_eq!(read(&server, "/bootstrap").await["counts"]["expired"], 0);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn keeps_fewer_versions_the_older_they_are() {
+        let server = start("memo_old_versions").await;
+        let database = &server.state.database;
+        let page = create(&server, json!({ "title": "일기", "markdown": "오늘" })).await;
+        let path = format!("/pages/{page}/versions");
+        // What a client keeps when the writing stops. Asking again without a change makes no other.
+        let last = post(&server, &path, json!({})).await;
+        assert_eq!((&last["reason"], &last["name"]), (&json!("auto"), &json!(null)));
+        assert_eq!(post(&server, &path, json!({})).await["id"], last["id"]);
 
         query(
             "INSERT INTO memo_version (id, page_id, reason, title, state, schema_version, revision, file_ids, created_at)
-             SELECT UUID(), ?, 'auto', '', '', 1, 0, '[]', '2026-12-01 10:00:00' + INTERVAL number * 10 MINUTE
-             FROM (SELECT 0 AS number UNION SELECT 1 UNION SELECT 2 UNION SELECT 9) AS numbers",
+             SELECT UUID(), ?, 'auto', '', '', 1, 0, '[]', DATE(NOW()) - INTERVAL days DAY + INTERVAL minutes MINUTE
+             FROM (SELECT 3 AS days, 600 AS minutes UNION SELECT 3, 610 UNION SELECT 3, 690 UNION SELECT 40, 600 UNION SELECT 40, 690
+                   UNION SELECT 200, 600) AS old",
         )
-        .bind(&kept)
+        .bind(&page)
         .execute(database)
         .await
         .unwrap();
-        let preview = json!(memo.preview_purge().await.unwrap());
-        assert_eq!((&preview["pages"], &preview["versions"]), (&json!(1), &json!(2)));
-        let purged = json!(memo.purge().await.unwrap());
-        assert_eq!((&purged["pages"], &purged["versions"]), (&json!(1), &json!(2)));
-        assert_eq!(titles("/pages?view=trash").await, [""; 0]);
+        change(
+            &server,
+            Method::PATCH,
+            &format!("/pages/{page}/markdown"),
+            json!({ "append": "내일" }),
+        )
+        .await;
+        post(&server, &path, json!({})).await;
+        let ages: Vec<i64> = query_scalar(
+            "SELECT DATEDIFF(NOW(), created_at) FROM memo_version WHERE page_id = ? AND revision = 0 ORDER BY created_at DESC",
+        )
+        .bind(&page)
+        .fetch_all(database)
+        .await
+        .unwrap();
+        assert_eq!(ages, [3, 3, 40]);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn catches_up_with_a_page_that_a_server_left_behind() {
+        let server = start("memo_behind").await;
+        let database = &server.state.database;
+        let page = create(&server, json!({ "title": "밀린 것", "markdown": "찾을 말" })).await;
+        let is_behind = || {
+            query_scalar::<_, bool>("SELECT projection_version = 0 FROM memo_document WHERE page_id = ?")
+                .bind(&page)
+                .fetch_one(database)
+        };
+        query("UPDATE memo_document SET projection_version = 0 WHERE page_id = ?")
+            .bind(&page)
+            .execute(database)
+            .await
+            .unwrap();
+        assert!(is_behind().await.unwrap());
+        read(&server, &format!("/pages/{page}/document")).await;
+        server.settle().await;
+        assert!(!is_behind().await.unwrap());
         server.stop().await;
     }
 }

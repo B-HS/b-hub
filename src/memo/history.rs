@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// While somebody keeps writing, one version stays from this time.
-pub(super) const VERSION_INTERVAL: TimeDelta = TimeDelta::minutes(10);
+const VERSION_INTERVAL: TimeDelta = TimeDelta::minutes(10);
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 100;
 const MAX_NAME_CHARS: usize = 100;
@@ -33,7 +33,7 @@ const MAX_NAMED: i64 = 200;
 #[serde(rename_all = "lowercase")]
 #[sqlx(rename_all = "lowercase")]
 pub enum Reason {
-    /// Some time has passed.
+    /// Somebody was writing, or has just stopped.
     Auto,
     /// The user wanted to keep it.
     Manual,
@@ -81,7 +81,7 @@ pub struct HistoryQuery {
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct VersionName {
-    /// `null` lets the version go when its time has come.
+    /// `null` lets the version go when its time has come. Clients leave it out for the version that they keep when the writing stops.
     #[garde(inner(length(chars, min = 1, max = MAX_NAME_CHARS)))]
     #[serde(default)]
     name: Option<String>,
@@ -185,12 +185,15 @@ impl Memo {
     /// Keeps what a page is like now.
     pub async fn add_version(&self, user_id: &str, page_id: Uuid, name: VersionName) -> Result<Version> {
         let page = self.found(user_id, &page_id.to_string()).await?;
-        if name.name.is_some() {
+        let reason = if name.name.is_some() {
             self.check_named(&page.id).await?;
-        }
+            Reason::Manual
+        } else {
+            Reason::Auto
+        };
         let stored = self.stored(user_id, page_id).await?;
         let id = self
-            .keep_version(&page, stored, Reason::Manual, name.name.as_deref(), Some(user_id))
+            .keep_version(&page, stored, reason, name.name.as_deref(), Some(user_id))
             .await?;
         self.version(&page.id, &id).await
     }
@@ -261,6 +264,7 @@ impl Memo {
         )
         .execute(&self.database)
         .await?;
+        self.delete_old_history(&page.id).await?;
         Ok(id)
     }
 
@@ -289,7 +293,7 @@ impl Memo {
     }
 
     /// Keeps what a page is like now, without anybody asking for it.
-    pub(super) async fn keep_version_now(&self, page_id: Uuid) -> Result<()> {
+    async fn keep_version_now(&self, page_id: Uuid) -> Result<()> {
         let page = sqlx::query!(
             "SELECT space.user_id, page.updated_by FROM memo_page AS page JOIN memo_space AS space ON space.id = page.space_id WHERE page.id = ?",
             page_id.to_string()

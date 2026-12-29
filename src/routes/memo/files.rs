@@ -189,6 +189,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn gives_back_the_space_of_files_that_nothing_needs() {
+        let server = start("memo_file_space").await;
+        let database = &server.state.database;
+        let prepare = async |content: char| {
+            let file = post(&server, "/files/prepare", new_file(content, "a.png")).await;
+            (
+                file["file"]["id"].as_str().unwrap().to_owned(),
+                file["upload"]["assetId"].as_i64().unwrap(),
+            )
+        };
+        let is_left = async |(id, asset_id): &(String, i64)| -> (bool, bool) {
+            let is_known = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memo_file WHERE id = ?)").bind(id);
+            let is_stored = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM cloud_assets WHERE id = ? AND upload_status <> 'deleted' AND size_bytes > 0)",
+            )
+            .bind(asset_id);
+            (
+                is_known.fetch_one(database).await.unwrap(),
+                is_stored.fetch_one(database).await.unwrap(),
+            )
+        };
+        let (gone, shared, unused) = (prepare('1').await, prepare('2').await, prepare('3').await);
+        let old = create(&server, json!({ "title": "지울 것" })).await;
+        let kept = create(&server, json!({ "title": "남을 것" })).await;
+        for (page, files) in [(&old, vec![&gone.0, &shared.0]), (&kept, vec![&shared.0])] {
+            let markdown: String = files.iter().map(|id| format!("![](/app/f/{id})\n\n")).collect();
+            post(&server, &format!("/pages/{page}/blocks"), json!({ "markdown": markdown })).await;
+        }
+        wait_for_ids(&server, &format!("pageId={kept}"), &[&shared.0]).await;
+        for _ in 0..ATTEMPTS {
+            if ids(&server, &format!("pageId={old}")).await.len() == 2 {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+
+        // In the trash they still take space. Emptying it gives that back at once.
+        post(&server, &format!("/pages/{old}/trash"), json!({})).await;
+        assert_eq!(is_left(&gone).await, (true, true));
+        assert_eq!(refusal(&server, Method::DELETE, "/trash", json!({})).await.0, 200);
+        let wait_until_gone = async |file: &(String, i64)| {
+            for _ in 0..ATTEMPTS {
+                if is_left(file).await == (false, false) {
+                    return;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            panic!("{file:?} is left");
+        };
+        wait_until_gone(&gone).await;
+        assert_eq!(is_left(&shared).await, (true, true));
+
+        // What was in no text for long makes room when the user sends something else.
+        assert_eq!(is_left(&unused).await, (true, true));
+        query("UPDATE memo_file SET detached_at = NOW(3) - INTERVAL 31 DAY WHERE id = ?")
+            .bind(&unused.0)
+            .execute(database)
+            .await
+            .unwrap();
+        prepare('4').await;
+        wait_until_gone(&unused).await;
+        assert_eq!(is_left(&shared).await, (true, true));
+        server.stop().await;
+    }
+
+    #[tokio::test]
     async fn refuses_files_that_nobody_may_send() {
         let server = start("memo_file_mistakes").await;
         let invalid = refused(400, "VALIDATION_ERROR");
