@@ -2,16 +2,17 @@
 
 mod calculate;
 mod convert;
+mod csv;
 mod property;
 mod public;
 mod query;
 mod relation;
 mod row;
+mod settings;
 mod table;
+mod task;
 mod value;
 mod view;
-
-use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
 use garde::Validate;
@@ -35,12 +36,15 @@ use crate::{
 
 pub use calculate::{FormulaCheck, FormulaDraft};
 pub use convert::{Conversion, NewType};
+pub use csv::{CsvImport, CsvReceipt};
 pub use property::{Held, NewOption, NewProperty, OptionChanges, PropertyChanges, PropertyType, StatusGroup};
 pub use public::{Exhibition, PublicRow, PublicSource, PublicView, exhibit, exhibit_row, public_properties};
 pub use query::{RowQuery, RowsFound, VisitorQuery};
 pub use relation::{RelatedPages, RelationChange};
-pub use row::{Row, RowChanges};
+pub use row::{Row, RowChanges, TemplateFilling};
+pub use settings::SourceSettings;
 pub use table::NewTable;
+pub use task::TaskList;
 pub use value::{DateValue, Moment, ValueChanges, Values, files_of, values_of};
 pub use view::{NewView, View, ViewChange, ViewChanges, ViewPreference, changed_views};
 
@@ -49,7 +53,6 @@ const MAX_SOURCES: usize = 20;
 const MAX_ROWS: i64 = 20_000;
 const MAX_TITLE_CHARS: usize = 255;
 const MAX_DESCRIPTION_CHARS: usize = 2000;
-const MAX_LAYOUT: usize = 200;
 /// How long a deleted property can be brought back.
 const DELETED_KEPT: TimeDelta = TimeDelta::days(90);
 
@@ -69,24 +72,6 @@ pub struct Source {
     pub updated_at: Timestamp,
     /// In their order, with those that can still be brought back.
     pub properties: Vec<property::Property>,
-}
-
-/// How clients show the rows of a source as pages.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Validate)]
-#[serde(rename_all = "camelCase")]
-pub struct SourceSettings {
-    /// Properties that are missing here are always shown.
-    #[garde(length(max = MAX_LAYOUT))]
-    #[serde(default)]
-    layout: BTreeMap<Uuid, Visibility>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Visibility {
-    Shown,
-    HiddenWhenEmpty,
-    Hidden,
 }
 
 #[derive(Clone, Debug, Deserialize, Validate)]
@@ -363,10 +348,7 @@ impl Editor<'_> {
         let sources = sources_of(self.connection, &self.space.id, database_id).await?;
         for source in sources.iter().filter(|source| !is_copied && source.trashed_at.is_none()) {
             let id = name(&source.id).to_string();
-            let layout = source.settings.layout.iter();
-            let settings = SourceSettings {
-                layout: layout.map(|(id, visibility)| (name(&id.to_string()), *visibility)).collect(),
-            };
+            let settings = source.settings.renamed(name);
             sqlx::query!(
                 "INSERT INTO memo_source (id, database_id, title, icon, description, position, settings) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 id,
@@ -401,6 +383,9 @@ impl Editor<'_> {
     }
 
     async fn change_source(&mut self, source: &Source, changes: SourceChanges) -> Result<()> {
+        if let Some(settings) = &changes.settings {
+            source.check_settings(settings)?;
+        }
         sqlx::query!(
             "UPDATE memo_source SET title = ?, icon = ?, description = ?, position = ?, settings = ? WHERE id = ?",
             changes.title.as_ref().unwrap_or(&source.title),

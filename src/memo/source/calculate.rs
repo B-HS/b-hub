@@ -646,6 +646,32 @@ impl Calculator {
         Ok(lines)
     }
 
+    /// What somebody would read in some properties of rows.
+    pub(super) async fn texts(
+        &mut self,
+        connection: &mut MySqlConnection,
+        property_ids: &[Uuid],
+        page_ids: &[String],
+    ) -> Result<HashMap<Wanted, String>> {
+        self.find_out(connection, property_ids, page_ids).await?;
+        let mut texts = HashMap::new();
+        for _ in 0..2 {
+            self.facts.is_incomplete = false;
+            for id in property_ids {
+                for page_id in page_ids {
+                    let fact = self.facts.get(*id, page_id).cloned().unwrap_or(Fact::Nothing);
+                    let text = Run::new(&mut self.facts, clock(self.calendar), page_id).write(&fact);
+                    texts.insert((*id, page_id.clone()), text);
+                }
+            }
+            if !self.facts.is_incomplete {
+                break;
+            }
+            self.read_missing(connection).await?;
+        }
+        Ok(texts)
+    }
+
     fn lines(&mut self, property_id: Uuid, page_id: &str, kind: PropertyType, fact: &Fact, lines: &mut Vec<Line>) {
         let line = |position| Line {
             page_id: page_id.to_owned(),

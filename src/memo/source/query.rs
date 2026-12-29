@@ -297,11 +297,23 @@ pub(super) struct Plan {
     group_keys: Option<Vec<serde_json::Value>>,
     calculations: Vec<Calculation>,
     limit: Option<u32>,
+    /// Whether every row is wanted at once.
+    is_whole: bool,
     place: u32,
     calendar: Calendar,
 }
 
 impl Plan {
+    /// Every row of a view, without groups.
+    pub(super) fn of_everything(view: Option<&View>, source: &Source, calendar: Calendar) -> Result<Self> {
+        Ok(Self {
+            groupings: Vec::new(),
+            calculations: Vec::new(),
+            is_whole: true,
+            ..Self::new(&RowQuery::default(), view, source, calendar)?
+        })
+    }
+
     /// Puts together what was asked for, what the user has chosen for themselves, and what the view says.
     fn new(query: &RowQuery, view: Option<&View>, source: &Source, calendar: Calendar) -> Result<Self> {
         let empty = ViewConfig::default();
@@ -345,6 +357,7 @@ impl Plan {
                 .copied()
                 .collect(),
             limit: query.limit,
+            is_whole: false,
             place: query.cursor.map_or(0, |Offset(place)| place),
             calendar,
         })
@@ -392,7 +405,7 @@ impl Plan {
 
     /// Whether every row has to be looked at, and not only those of the answer.
     fn needs_all(&self) -> bool {
-        !self.groupings.is_empty() || !self.calculations.is_empty()
+        self.is_whole || !self.groupings.is_empty() || !self.calculations.is_empty()
     }
 
     /// What it filters and sorts by, as far as that is not stored with the rows.
@@ -411,7 +424,7 @@ impl Plan {
     }
 
     /// Finds the pages of the rows in their order.
-    async fn ids(
+    pub(super) async fn ids(
         &self,
         connection: &mut MySqlConnection,
         (user_id, space_id): (&str, &str),

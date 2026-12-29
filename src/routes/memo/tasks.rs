@@ -1,0 +1,351 @@
+//! Rows that are made of templates and tables, and the ones that are tasks.
+
+use axum::{
+    Router,
+    extract::State,
+    http::{
+        HeaderValue, StatusCode,
+        header::{CONTENT_DISPOSITION, CONTENT_TYPE},
+    },
+    middleware::from_fn_with_state,
+    response::IntoResponse,
+    routing::{get, post},
+};
+use garde::Validate;
+use serde::Deserialize;
+use uuid::Uuid;
+
+use super::limit;
+use crate::{
+    AppState,
+    error::Result,
+    extract::{CurrentUser, Id, ValidJson, ValidQuery},
+    filename::international_attachment,
+    memo::{CsvImport, CsvReceipt, Memo, Offset, Page, TaskList},
+    response::Success,
+};
+
+pub fn router(state: &AppState) -> Router<AppState> {
+    let changing = Router::new()
+        .route("/sources/{id}/csv", post(import_csv))
+        .route_layer(from_fn_with_state(state.clone(), limit));
+    Router::new()
+        .route("/sources/{id}/templates", get(templates))
+        .route("/sources/{id}/csv", get(export_csv))
+        .route("/my-tasks", get(my_tasks))
+        .merge(changing)
+}
+
+pub async fn templates(CurrentUser(user): CurrentUser, State(memo): State<Memo>, Id(id): Id<Uuid>) -> Result<Success<Vec<Page>>> {
+    memo.templates(&user.id, id).await.map(Success)
+}
+
+#[derive(Deserialize, Validate)]
+#[garde(allow_unvalidated)]
+pub struct TaskQuery {
+    cursor: Option<Offset>,
+    #[garde(inner(range(min = 1, max = 100)))]
+    limit: Option<u32>,
+}
+
+pub async fn my_tasks(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    ValidQuery(query): ValidQuery<TaskQuery>,
+) -> Result<Success<TaskList>> {
+    memo.my_tasks(&user.id, query.cursor, query.limit).await.map(Success)
+}
+
+#[derive(Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct CsvQuery {
+    /// Leaves out what the view does not show.
+    view_id: Option<Uuid>,
+}
+
+pub async fn export_csv(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id(id): Id<Uuid>,
+    ValidQuery(query): ValidQuery<CsvQuery>,
+) -> Result<impl IntoResponse> {
+    let export = memo.export_csv(&user.id, id, query.view_id).await?;
+    let headers = [
+        (CONTENT_TYPE, HeaderValue::from_static("text/csv; charset=utf-8")),
+        (CONTENT_DISPOSITION, international_attachment(&format!("{}.csv", export.title))),
+    ];
+    Ok((headers, export.text))
+}
+
+pub async fn import_csv(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id(id): Id<Uuid>,
+    ValidJson(import): ValidJson<CsvImport>,
+) -> Result<(StatusCode, Success<CsvReceipt>)> {
+    let receipt = memo.import_csv(&user.id, id, import).await?;
+    Ok((StatusCode::CREATED, Success(receipt)))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::Method;
+    use serde_json::{Value, json};
+
+    use crate::{
+        routes::memo::{
+            databases::tests::{add, change, create_database, find, name},
+            tests::{create, id, post, read, refusal, refused, send, start},
+        },
+        testing::{Actor, TestServer},
+    };
+
+    async fn values(server: &TestServer, page: &str) -> Value {
+        read(server, &format!("/pages/{page}")).await["values"].clone()
+    }
+
+    async fn set(server: &TestServer, page: &str, values: Value) {
+        change(server, Method::PATCH, &format!("/pages/{page}/values"), json!({ "values": values })).await;
+    }
+
+    async fn settle(server: &TestServer, source: &str, settings: Value) {
+        change(
+            server,
+            Method::PATCH,
+            &format!("/sources/{source}"),
+            json!({ "settings": settings }),
+        )
+        .await;
+    }
+
+    async fn markdown(server: &TestServer, page: &str) -> String {
+        let written = read(server, &format!("/pages/{page}/markdown")).await;
+        written["markdown"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn makes_rows_of_templates() {
+        let server = start("memo_template").await;
+        let (database, source) = create_database(&server, "회의").await;
+        let place = add(&server, &source, json!({ "name": "장소", "type": "text" })).await;
+        let day = add(&server, &source, json!({ "name": "날", "type": "date" })).await;
+        let who = add(&server, &source, json!({ "name": "적은 사람", "type": "person" })).await;
+        let number = add(&server, &source, json!({ "name": "번호", "type": "unique_id" })).await;
+        let template = create(
+            &server,
+            json!({
+                "sourceId": source, "title": "주간 회의", "isTemplate": true, "markdown": "## 안건\n\n- 지난주",
+                "values": { name(&place): { "text": "3층" } },
+            }),
+        )
+        .await;
+        create(&server, json!({ "parentId": template, "title": "자료" })).await;
+        settle(
+            &server,
+            &source,
+            json!({
+                "defaultTemplateId": template,
+                "templates": { template.as_str(): { name(&day): "today", name(&who): "me" } },
+            }),
+        )
+        .await;
+
+        let templates = read(&server, &format!("/sources/{source}/templates")).await;
+        assert_eq!(
+            (templates.as_array().unwrap().len(), &templates[0]["isTemplate"]),
+            (1, &json!(true))
+        );
+        let rows = post(&server, &format!("/sources/{source}/query"), json!({})).await;
+        assert_eq!(rows["items"], json!([]));
+
+        let copy = uuid::Uuid::new_v4();
+        let wanted = json!({ "id": copy, "sourceId": source, "templateId": template, "values": { name(&place): { "text": "5층" } } });
+        let row = create(&server, wanted.clone()).await;
+        // The same request again changes nothing.
+        assert_eq!(create(&server, wanted).await, row);
+        let made = read(&server, &format!("/pages/{row}")).await;
+        assert_eq!((&made["title"], &made["isTemplate"]), (&json!("주간 회의"), &json!(false)));
+        let made = &made["values"];
+        assert_eq!(made[name(&place)], json!({ "text": "5층" }));
+        assert_eq!(made[name(&number)]["number"], 1.0);
+        assert!(made[name(&day)]["date"]["from"].is_string(), "{made}");
+        assert_eq!(made[name(&who)]["person"].as_array().unwrap().len(), 1);
+        assert_eq!(markdown(&server, &row).await.trim(), "## 안건\n\n- 지난주");
+        let below = read(&server, &format!("/pages?parentId={row}")).await;
+        assert_eq!(below["items"][0]["title"], "자료");
+        assert_eq!(values(&server, &template).await[name(&place)], json!({ "text": "3층" }));
+
+        let rows = post(&server, &format!("/sources/{source}/query"), json!({})).await;
+        assert_eq!(rows["items"].as_array().unwrap().len(), 1);
+        let refusals = [
+            json!({ "sourceId": source, "templateId": row }),
+            json!({ "sourceId": source, "templateId": template, "markdown": "다른 글" }),
+        ];
+        for mut wanted in refusals {
+            wanted["id"] = json!(uuid::Uuid::new_v4());
+            wanted["kind"] = json!("page");
+            let answer = send(&server, Method::POST, Actor::User, "/pages", &wanted).await;
+            assert_eq!(refusal(&answer), refused("MEMO_NO_TEMPLATE"), "{wanted}");
+        }
+        assert_eq!(
+            read(&server, &format!("/databases/{database}")).await["sources"][0]["settings"]["defaultTemplateId"],
+            json!(template)
+        );
+    }
+
+    /// A source whose rows have parts, wait for each other, and are tasks.
+    async fn plan(server: &TestServer) -> (String, [Value; 5]) {
+        let (_, source) = create_database(server, "계획").await;
+        let itself = |name: &str, mirror: &str, is_single: bool| {
+            let config = json!({ "relation": { "sourceId": source }, "isSingle": is_single });
+            json!({ "name": name, "type": "relation", "config": config, "mirror": { "name": mirror } })
+        };
+        let parent = add(server, &source, itself("상위", "하위", true)).await;
+        let first = add(server, &source, itself("먼저 할 일", "막고 있는 일", false)).await;
+        let day = add(server, &source, json!({ "name": "날", "type": "date" })).await;
+        let done = add(server, &source, json!({ "name": "끝", "type": "checkbox" })).await;
+        let who = add(server, &source, json!({ "name": "담당", "type": "person" })).await;
+        (source, [parent, first, day, done, who])
+    }
+
+    fn date(from: &str, to: Option<&str>) -> Value {
+        json!({ "date": { "from": from, "to": to, "timeZone": null } })
+    }
+
+    #[tokio::test]
+    async fn keeps_parts_and_order_of_rows() {
+        let server = start("memo_dependency").await;
+        let (source, [parent, first, day, ..]) = plan(&server).await;
+        let row = async |title: &str, values: Value| create(&server, json!({ "sourceId": source, "title": title, "values": values })).await;
+        settle(&server, &source, json!({ "parentId": parent["id"] })).await;
+        let whole = row("전체", json!({})).await;
+        let part = row("부분", json!({ name(&parent): { "relation": [whole] } })).await;
+        let piece = row("조각", json!({ name(&parent): { "relation": [part] } })).await;
+        let circle = json!({ "values": { name(&parent): { "relation": [piece] } } });
+        let answer = send(&server, Method::PATCH, Actor::User, &format!("/pages/{whole}/values"), &circle).await;
+        assert_eq!(refusal(&answer), refused("MEMO_TREE_CYCLE"));
+
+        let settings = json!({ "dependencies": { "relationId": first["id"], "dateId": day["id"], "shift": "when_overlapping", "skipsWeekends": true } });
+        settle(&server, &source, settings).await;
+        // The 1st of February in 2027 is a Monday.
+        let plan = row("설계", json!({ name(&day): date("2027-02-01", Some("2027-02-02")) })).await;
+        let build = row(
+            "만들기",
+            json!({ name(&day): date("2027-02-03", Some("2027-02-04")), name(&first): { "relation": [plan] } }),
+        )
+        .await;
+        let test = row(
+            "시험",
+            json!({ name(&day): date("2027-02-05", None), name(&first): { "relation": [build] } }),
+        )
+        .await;
+        let party = row(
+            "잔치",
+            json!({ name(&day): date("2027-02-26", None), name(&first): { "relation": [test] } }),
+        )
+        .await;
+        set(&server, &plan, json!({ name(&day): date("2027-02-01", Some("2027-02-04")) })).await;
+        let expected = [
+            (&build, date("2027-02-05", Some("2027-02-06"))),
+            (&test, date("2027-02-08", None)),
+            (&party, date("2027-02-26", None)),
+        ];
+        for (id, expected) in expected {
+            let found = values(&server, id).await[name(&day)].clone();
+            assert_eq!(
+                (&found["date"]["from"], &found["date"]["to"]),
+                (&expected["date"]["from"], &expected["date"]["to"]),
+                "{id}"
+            );
+        }
+        let wrong = json!({ "settings": { "parentId": first["id"] } });
+        let answer = send(&server, Method::PATCH, Actor::User, &format!("/sources/{source}"), &wrong).await;
+        assert_eq!(refusal(&answer), refused("MEMO_PROPERTY_CONFIG"));
+    }
+
+    #[tokio::test]
+    async fn gathers_the_tasks_of_a_user() {
+        let server = start("memo_task").await;
+        let (source, [_, _, day, done, who]) = plan(&server).await;
+        settle(
+            &server,
+            &source,
+            json!({ "tasks": { "statusId": done["id"], "dateId": day["id"] } }),
+        )
+        .await;
+        let row = async |title: &str, values: Value| create(&server, json!({ "sourceId": source, "title": title, "values": values })).await;
+        row("언젠가", json!({})).await;
+        let late = row("늦게", json!({ name(&day): date("2027-03-01", None) })).await;
+        row("일찍", json!({ name(&day): date("2027-02-01", None) })).await;
+        row("끝난 것", json!({ name(&done): { "checkbox": true } })).await;
+        let titles = async || {
+            let tasks = read(&server, "/my-tasks").await;
+            let items = tasks["items"].as_array().unwrap().iter();
+            items.map(|row| row["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(titles().await, ["일찍", "늦게", "언젠가"]);
+        let page = read(&server, "/my-tasks?limit=2").await;
+        assert_eq!(page["items"][0]["values"][name(&day)]["date"]["from"], "2027-02-01");
+        let cursor = page["nextCursor"].to_string();
+        let rest = read(&server, &format!("/my-tasks?cursor={}", cursor.trim_matches('"'))).await;
+        assert_eq!((rest["items"].as_array().unwrap().len(), &rest["nextCursor"]), (1, &Value::Null));
+
+        // With a person, only what is theirs is a task of the user.
+        settle(
+            &server,
+            &source,
+            json!({ "tasks": { "statusId": done["id"], "dateId": day["id"], "personId": who["id"] } }),
+        )
+        .await;
+        assert!(titles().await.is_empty());
+        let me = read(&server, &format!("/pages/{late}")).await["createdBy"].clone();
+        set(&server, &late, json!({ name(&who): { "person": [me] } })).await;
+        assert_eq!(titles().await, ["늦게"]);
+    }
+
+    #[tokio::test]
+    async fn reads_and_writes_tables() {
+        let server = start("memo_csv").await;
+        let (database, source) = create_database(&server, "장보기").await;
+        let price = add(&server, &source, json!({ "name": "값", "type": "number" })).await;
+        let twice = json!({ "name": "두 배", "type": "formula", "config": { "formula": "prop(\"값\") * 2" } });
+        add(&server, &source, twice).await;
+        let import = json!({
+            "id": id(),
+            "csv": "제목,값,가게,산 날\n\"사과, 배\",\"1,200\",시장,2027-02-01\n우유,비쌈,마트,2027-02-02\n빵,900,시장,\n과자,,마트,2027-02-03 ~ 2027-02-04\n",
+        });
+        let path = format!("/sources/{source}/csv");
+        let receipt = post(&server, &path, import.clone()).await;
+        assert_eq!((&receipt["rowCount"], &receipt["lostCount"]), (&json!(4), &json!(1)));
+        let shop = find(&receipt["source"], &json!("가게"));
+        assert_eq!((&shop["type"], shop["options"].as_array().unwrap().len()), (&json!("select"), 2));
+        assert_eq!(find(&receipt["source"], &json!("산 날"))["type"], "date");
+        // The same request again adds nothing.
+        post(&server, &path, import).await;
+        let found = post(&server, &format!("/sources/{source}/query"), json!({})).await;
+        assert_eq!(found["items"].as_array().unwrap().len(), 4);
+        assert_eq!(found["items"][0]["values"][name(&price)], json!({ "number": 1200.0 }));
+
+        let export = async |query: &str| {
+            let answer = server.get(Actor::User, &format!("/api/memo{path}{query}")).await;
+            String::from_utf8(answer.bytes).unwrap().trim_start_matches('\u{feff}').to_owned()
+        };
+        let text = export("").await;
+        let mut lines = text.lines();
+        let header = lines.next().unwrap();
+        assert!(header.contains("값,두 배,가게,산 날"), "{text}");
+        assert_eq!(lines.next(), Some("\"사과, 배\",1200,2400,시장,2027-02-01"), "{text}");
+        assert_eq!(text.lines().count(), 5);
+
+        let config = json!({
+            "filter": { "conditions": [{ "propertyId": price["id"], "operator": "is_not_empty" }] },
+            "sorts": [{ "propertyId": price["id"] }],
+            "properties": [{ "propertyId": shop["id"], "isVisible": true }, { "propertyId": price["id"], "isVisible": true }],
+        });
+        let view = json!({ "type": "table", "name": "비싼 것", "sourceId": source, "config": config });
+        let view = post(&server, &format!("/databases/{database}/views"), view).await;
+        let text = export(&format!("?viewId={}", name(&view))).await;
+        assert_eq!(text.lines().skip(1).collect::<Vec<_>>(), ["빵,시장,900", "\"사과, 배\",시장,1200"]);
+    }
+}

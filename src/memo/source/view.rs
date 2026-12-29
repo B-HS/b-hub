@@ -347,6 +347,12 @@ impl ViewConfig {
     }
 
     /// The properties that somebody sees with this view, also those that the rows are put together by.
+    /// The columns of a table in their order, unless the view says nothing about them.
+    pub(super) fn columns(&self) -> Vec<String> {
+        let shown = self.properties.iter().filter(|shown| shown.is_visible);
+        shown.map(|shown| shown.property_id.to_string()).collect()
+    }
+
     pub(super) fn visible(&self) -> Vec<Uuid> {
         let shown = self
             .properties
@@ -394,6 +400,14 @@ impl ViewConfig {
         let names = ids.chain(options.map(|option| &option.id)).map(|id| (&**id, name(id).to_string()));
         let mut config = serde_json::to_value(self)?;
         rename(&mut config, &names.collect());
+        Ok(serde_json::from_value(config)?)
+    }
+}
+
+impl ViewConfig {
+    fn with_other_page(&self, page_id: &str, copy_id: &str) -> Result<Self> {
+        let mut config = serde_json::to_value(self)?;
+        rename(&mut config, &HashMap::from([(page_id, copy_id.to_owned())]));
         Ok(serde_json::from_value(config)?)
     }
 }
@@ -622,6 +636,8 @@ impl Editor<'_> {
                 Some(_) => view.config.renamed(&self.source(source_id).await?, name)?,
                 None => view.config.0,
             };
+            // A condition that means the page itself means the copy there.
+            let config = config.with_other_page(page_id, copy_id)?;
             self.insert_view(&ViewToInsert {
                 id: &name(&view.id).to_string(),
                 page_id: copy_id,

@@ -154,6 +154,7 @@ impl Memo {
             filter: None,
             source_id: None,
             values: ValueChanges::new(),
+            is_template: false,
             is_copy: false,
         };
         let page = self.create(user_id, NewWrittenPage::new(page, markdown)).await?;

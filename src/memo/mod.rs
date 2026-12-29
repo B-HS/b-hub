@@ -64,9 +64,9 @@ pub use quick_note::{FolderConversion, NewQuickNote, QuickNote, Visit};
 pub use search::{Findings, Offset, Search, TextSearch};
 pub use settings::{Settings, SettingsChanges};
 pub use source::{
-    Conversion, Database, FormulaCheck, FormulaDraft, NewOption, NewProperty, NewSource, NewType, NewView, OptionChanges, PropertyChanges,
-    PublicRow, RelatedPages, RelationChange, Row, RowChanges, RowQuery, RowsFound, Source, SourceChanges, SourceMove, StructureChange,
-    ValueChanges, View, ViewChange, ViewChanges, ViewPreference, VisitorQuery,
+    Conversion, CsvImport, CsvReceipt, Database, FormulaCheck, FormulaDraft, NewOption, NewProperty, NewSource, NewType, NewView,
+    OptionChanges, PropertyChanges, PublicRow, RelatedPages, RelationChange, Row, RowChanges, RowQuery, RowsFound, Source, SourceChanges,
+    SourceMove, StructureChange, TaskList, ValueChanges, View, ViewChange, ViewChanges, ViewPreference, VisitorQuery,
 };
 pub use sync::Changes;
 pub use tag::{DeletedTags, Tag, TagChanges, TagDeletion};

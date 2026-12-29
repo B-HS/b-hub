@@ -573,6 +573,10 @@
 | `GET /api/memo/pages/:id/values/:propertyId` | 로그인 |
 | `PATCH /api/memo/pages/:id/values/:propertyId` | 로그인 |
 | `POST /api/memo/formulas/check` | 로그인 |
+| `GET /api/memo/sources/:id/templates` | 로그인 |
+| `GET /api/memo/sources/:id/csv` | 로그인 |
+| `POST /api/memo/sources/:id/csv` | 로그인 |
+| `GET /api/memo/my-tasks` | 로그인 |
 | `POST /api/memo/sources/:id/query` | 로그인 |
 | `POST /api/memo/views` | 로그인 |
 | `PATCH /api/memo/views/:id` | 로그인 |
