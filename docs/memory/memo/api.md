@@ -47,7 +47,7 @@
 
 ### 연결
 
-페이지를 hub 의 다른 것과 잇는다. 지금은 캘린더의 일정이다. 원본은 그곳에 그대로 있고 메모에는 무엇과 이었는지만 남는다.
+페이지를 hub 의 다른 것과 잇는다. 캘린더의 일정, 메일, trend 의 기사, 저장소의 파일, 블로그의 글이다. 원본은 그곳에 그대로 있고 메모에는 무엇과 이었는지만 남는다.
 
 | 주소 | 하는 일 |
 | --- | --- |
@@ -55,7 +55,9 @@
 | `GET /pages/{id}/connections` | 이 페이지에 내가 이은 것. 이은 순서다 |
 | `POST /pages/{id}/connections` | 잇기. 201 |
 | `DELETE /connections/{id}` | 연결만 지운다. 204 |
-| `POST /connections/query` | 일정에 이어진 메모 찾기 |
+| `POST /connections/query` | 일정, 메일 같은 것에 이어진 메모 찾기 |
+| `POST /clips` | 메일, 기사, 파일, 일정으로 새 메모를 만들고 잇기. 201 |
+| `POST /pages/{id}/blog-draft` | 메모를 블로그의 초안으로 보내기. 블로그의 글을 쓸 수 있는 사람만 |
 
 ```json
 { "id": "7c21...", "kind": "event", "uid": "5d0e...@hub", "occurrenceDate": "2027-01-05" }
@@ -77,10 +79,53 @@
 - `state` 는 `on`, `off`, `ask` 다. 일정을 만든 적이 없고 다른 앱에서 구독하지도 않으면 `ask` 이고, 화면이 쓸지 물은 뒤 `PATCH /settings` 에 `{ "showsCalendar": true }` 나 `false` 를 보낸다. 쓴 적이 있으면 묻지 않고 `on` 이다. 사람이 고른 것이 늘 먼저다.
 - `occurrenceDate` 는 반복하는 일정의 한 회차가 시작하는 날이다. 없으면 일정 전체다. 반복하지 않는 일정에 보내면 버린다. 그날 시작하는 회차가 없으면 404 `CALENDAR_EVENT_NOT_FOUND` 다.
 - 같은 것을 다시 이으면 처음의 연결을 준다. 한 페이지에 한 사람이 200개까지다.
-- 일정이 지워지면 `detail` 이 `null` 이고 `title` 은 이을 때의 이름이다.
+- 원본이 지워지거나 볼 수 없게 되면 `detail` 이 `null` 이고 `title` 은 이을 때의 이름이다.
 - 회차 하나나 어느 날부터의 회차를 고치면 캘린더가 새 일정으로 나눈다. 연결은 저절로 따라간다. 일정 전체에 이은 것은 나뉜 두 일정에 모두 남는다.
-- `POST /connections/query` 의 본문은 `{ "kind": "event", "targets": ["<uid>"] }` 이고 500개까지다. 답은 `[{ "id", "kind", "uid", "occurrenceDate", "page": { "id", "title", "icon" } }]` 다. 휴지통의 메모는 나오지 않는다.
-- 토큰으로는 할 수 없다. 메모의 권한만 받은 프로그램이 일정을 읽게 되기 때문이다.
+- `POST /connections/query` 의 본문은 `{ "kind": "event", "targets": ["<uid>"] }` 이고 500개까지다. 일정이 아니면 `targets` 에 번호를 글자로 적는다. 답은 `[{ "id", "kind", "uid", "occurrenceDate", "page": { "id", "title", "icon" } }]` 다. 휴지통의 메모는 나오지 않는다.
+- 토큰으로는 할 수 없다. 메모의 권한만 받은 프로그램이 일정과 메일을 읽게 되기 때문이다.
+
+무엇과 잇는지는 `kind` 로 정한다. 보낼 때와 받을 때가 같다.
+
+| `kind` | 가리키는 값 | `detail` | 없을 때 |
+| --- | --- | --- | --- |
+| `event` | `uid`, `occurrenceDate` | 위의 예 | 404 `CALENDAR_EVENT_NOT_FOUND` |
+| `mail` | `messageId` | `accountId`, `threadId`, `from`(`name`, `address`), `snippet`, `isRead`, `hasAttachments`, `receivedAt` | 404 `MAIL_MESSAGE_NOT_FOUND` |
+| `article` | `articleId` | `url`, `sourceValue`, `publishedAt` | 404 `TRENDER_ARTICLE_NOT_FOUND` |
+| `file` | `assetId` | `mimeType`, `type`, `sizeBytes`, `folderId`, `thumbnail` | 404 `DRIVE_ASSET_NOT_FOUND` |
+| `post` | `postId` | `status`(`draft`, `scheduled`, `published`), `publishedAt`, `updatedAt` | 직접 잇지 못한다. 400 |
+
+- 메일의 제목은 연결에만 있고, 연결은 이은 사람만 본다. 메일함을 다시 받아 번호가 바뀌어도 메일의 `Message-ID` 로 찾아 저절로 잇는다.
+- 저장소의 파일은 복사하지 않는다. 저장소에서 지우면 메모에서도 열리지 않는다. 함께 보는 사람에게 파일을 주려면 본문에 첨부한다.
+
+#### 새 메모로 만들기
+
+```json
+{
+  "page": { "id": "6a1f...", "parentId": null, "title": "" },
+  "target": { "kind": "mail", "messageId": 120 },
+  "includesText": false,
+  "isTask": true
+}
+```
+
+- `page` 는 `POST /pages` 의 본문과 같다. 제목을 비우면 원본의 이름이 된다. 답은 `{ "page": {...}, "connection": {...} }` 다. 같은 `page.id` 로 다시 보내면 같은 답이다.
+- `isTask` 면 본문이 할 일 하나로 시작한다.
+- 새 메모의 제목은 메모의 것이다. 함께 보는 페이지 아래에 만들면 그 사람들에게 보인다. 메일을 그런 곳에 만들 때는 화면이 먼저 알린다.
+- 메일은 제목과 연결만 남는다. `includesText` 를 켤 때만 메일의 글을 인용으로 20,000자까지 옮긴다. **옮긴 글은 메모의 본문이라 메모를 함께 보는 사람에게 보인다.** 화면이 켜기 전에 이것을 알린다. 첨부 파일은 옮기지 않는다.
+- 기사는 글의 앞 2,000자를 인용으로 넣고 원문의 주소를 붙인다. 찾기와 AI 질문이 이 글을 쓴다. `includesText` 와 상관없다.
+
+#### 블로그의 초안으로 보내기
+
+```json
+{ "id": "7c21...", "overwrites": false, "isNew": false }
+```
+
+답은 `{ "connection": {...}, "missingFileCount": 2 }` 다.
+
+- **공개하지 않는다.** 블로그의 글을 쓸 수 있는 권한(admin, editor)이 없으면 403 이다. 자기 공간의 메모만 보낸다. 남의 메모면 403 `MEMO_NOT_ALLOWED` 다.
+- 처음이면 초안을 하나 만들고 잇는다. 다시 보내면 같은 글을 고친다. 이미 공개한 글이면 독자가 보는 글은 그대로 두고 블로그의 고치던 글로만 넣는다. 공개를 예약한 글은 409 `BLOG_POST_CONFLICT` 다. 아무도 다시 보지 않고 나가기 때문이다.
+- 지난번에 보낸 뒤 블로그에서 글을 고쳤으면 409 `BLOG_POST_CONFLICT` 다. 사용자에게 묻고 `overwrites` 를 켜서 다시 보낸다. `isNew` 면 새 초안을 만든다.
+- 메모의 첨부와 그림, 댓글, 다른 메모로 가는 링크는 빠진다. `missingFileCount` 가 빠진 첨부와 그림의 수다. 블로그의 그림은 블로그의 저장소에 따로 올려야 한다.
 
 일정을 보고 만들고 고치는 것은 캘린더의 주소를 그대로 쓴다. 따로 만들지 않아야 캘린더 앱과 늘 같다.
 
