@@ -51,6 +51,10 @@
 | `20261229074300_hub_asset_purpose` | `cloud_assets` 에 `purpose`(드라이브와 메모)를 더하고, 같은 내용의 파일을 용도마다 하나씩 둔다. 유일 제약을 새로 만드느라 표가 잠깐 쓰기를 막을 수 있다 | 없음 |
 | `20261229074301_memo_file` | 메모의 첨부 `memo_file`. 내용은 `cloud_assets` 에 있다 | 없음 |
 | `20261229074302_memo_file_page` | 어느 본문이 그 첨부를 쓰는지 `memo_file_page`. 본문에서 다시 만들 수 있다 | 없음 |
+| `20261229080500_memo_tag` | 메모의 태그와 색 `memo_tag` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229080501_memo_page_tag` | 어느 메모에 그 태그가 있는지 `memo_page_tag`. 본문에서 다시 만들 수 있다 | 없음 |
+| `20261229080502_memo_search` | 검색할 글 `memo_search`. 본문에서 다시 만들 수 있다 | 없음 |
+| `20261229080503_memo_page_state` | 사용자마다의 즐겨찾기와 마지막에 연 때 `memo_page_state` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 

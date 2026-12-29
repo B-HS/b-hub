@@ -18,7 +18,7 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /bootstrap` | 공간, 폴더의 나무, 최근 페이지 200개, 개수. 처음 화면을 빨리 그리기 위한 것이다. 설정과 태그는 H5 부터. 공간이 없으면 만든다 | read | H1 |
+| `GET /bootstrap` | 공간, 폴더의 나무, 최근 페이지 200개, 개수, 태그, 설정. 처음 화면을 빨리 그리기 위한 것이다. 공간이 없으면 만든다 | read | H1 |
 | `GET /changes?cursor=&limit=` | 커서 뒤에 바뀐 것과 지운 것. 커서가 없으면 처음부터 모두. `limit` 은 500 까지 | read | H1 |
 | `POST /mutations` | 바꾸기 100개까지를 순서대로. 하나의 트랜잭션 | 바꾸기마다 | H1 |
 | `GET /events` | 실시간 알림(SSE). `?pages=` 로 본문까지 받을 페이지를 20개까지 정한다. `?clientId=` 는 이 탭의 이름 | 없음 | H3 |
@@ -29,19 +29,19 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로, 아니면 `view` 의 것을 최근에 고친 순서로 준다. `view` 는 `all`, `trash`. `favorite`, `shared`, `archived` 는 그 기능의 PR 에서 더한다 | read | H1 |
-| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
+| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`. `shared`, `archived` 는 그 기능의 PR 에서 더한다 | read | H1 |
+| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
 | `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 내 역할은 H15 부터 | read | H1 |
-| `PATCH /pages/{id}` | 제목, 아이콘, 고정, 읽기 전용. 커버와 모양, 스마트 폴더의 조건은 H5 부터 | write | H1 |
+| `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건 | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
 | `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2-2 |
 | `POST /pages/{id}/trash`, `/restore` | 휴지통으로, 되돌리기 | delete, write | H1 |
 | `DELETE /pages/{id}` | 휴지통에 있는 것을 완전히 지우기 | 없음 | H6 |
 | `POST /pages/{id}/archive`, `/unarchive` | 보관 | write | H6 |
-| `POST /pages/{id}/convert` | `smart_folder`(폴더에서), `database`(표나 목록에서), `page`(폴더에서) | write | H5, H7 |
-| `PUT /pages/{id}/state` | 즐겨찾기, 방문, 읽음, 알림의 정도. 나에게만 | write | H5 |
-| `POST /pages/query` | 조건과 정렬로 찾기. 스마트 폴더의 미리 보기도 이것이다 | read | H5 |
-| `POST /quick-notes` | 빠른 메모. 설정에 따라 마지막 것을 이어 쓰거나 새로 만든다. `url`, `text` 를 붙인다 | write | H5 |
+| `POST /pages/{id}/convert` | 폴더를 스마트 폴더로. `{ "tag": "요리" }` 를 보내면 안의 메모는 그 태그를 받고 기본 폴더로 간다. 되돌릴 수 없다. 안에 폴더가 있으면 409. 데이터베이스로 바꾸기는 H7 | write | H5, H7 |
+| `PUT /pages/{id}/state` | `favoritePosition`(즐겨찾기의 자리, `null` 이면 빼기), `isVisited`(지금 열었다). 나에게만. 알림의 정도는 H12 | write | H5 |
+| `POST /pages/query` | 글, 조건, 정렬로 찾기. `text`, `filter`, `sorts`, `timeZone`, `limit`, `cursor`. 스마트 폴더의 미리 보기도 이것이다 | read | H5 |
+| `POST /quick-notes` | 빠른 메모. 설정이나 `isContinued` 에 따라 마지막 것을 이어 쓰거나 새로 만든다. `text`(마크다운), `url`, `title`. 답은 `{ "page", "isNew" }` | write | H5 |
 | `GET /quick-notes/lookup?url=` | 이 주소를 담은 빠른 메모 | read | H5 |
 
 ### 본문
@@ -126,10 +126,23 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /tags` | 태그와 쓰는 메모의 수 | read | H5 |
+| `GET /tags` | 태그의 이름, 색, 쓰는 메모의 수. 휴지통의 메모만 쓰는 태그는 나오지 않는다 | read | H5 |
 | `PATCH /tags/{id}` | 이름, 색. 있는 이름으로 바꾸면 합친다. 본문과 스마트 폴더까지 고친다 | write | H5 |
-| `POST /tags/delete` | 여러 개 지우기. 그 태그만 쓰는 스마트 폴더의 목록을 먼저 준다 | delete | H5 |
-| `GET /search?q=` | 검색. `filter`, `sort`, `in` | read | H5 |
+| `POST /tags/delete` | `ids` 를 본문에서 모두 지우기. 그 태그만 찾는 스마트 폴더는 휴지통으로 간다. `isTrial` 을 켜면 지우지 않고 그 스마트 폴더와 메모의 수만 알려 준다 | delete | H5 |
+| `GET /search?q=&cursor=` | 낱말로 찾기. 조건을 더하려면 `POST /pages/query` 를 쓴다 | read | H5 |
+
+태그는 본문의 `#태그` 에서 온다. 메모마다 `tags` 에 이름이 있다. 이름을 바꾸면 쓰는 메모의 본문과 스마트 폴더의 조건을 모두 고치고, 있는 태그의 이름으로 바꾸면 하나로 합친다. 대소문자만 다른 것은 같은 태그다.
+
+### 모양과 설정
+
+```json
+{ "cover": { "type": "file", "fileId": "5e0c...", "offset": 0.3 }, "style": { "font": "serif", "isWide": true, "paper": "lines" } }
+```
+
+- `cover` 는 `color`(색의 이름), `file`(첨부), `url`(https 의 그림)이다. `offset` 은 높은 그림의 어디를 보일지다. 0이 맨 위, 1이 맨 아래다.
+- `style` 은 `font`(`default`, `serif`, `mono`), `isSmall`, `isWide`, `paper`(`none`, `lines`, `wideLines`, `grid`, `wideGrid`), `color`, `sort`, `groupsByDate`, `isGallery` 다. 통째로 바꾼다. 없는 것은 설정을 따른다.
+- `GET /settings` 는 `timeZone`(기본값 `Asia/Seoul`), `weekStartsOn`, `defaultSort`(`editedAt`, `createdAt`, `title`), `groupsByDate`, `firstLine`(`title`, `heading`, `subheading`, `body`), `sortsCheckedItems`, `detectsTags`, `mathResults`(`insert`, `suggest`, `off`), `continuesQuickNote`, `client` 를 준다. `client` 는 화면이 이름을 정해 쓰는 자리이고 16KB 까지다. `PATCH` 는 보낸 것만 바꾸고, `client` 안에서 `null` 인 이름은 지운다.
+- 태그나 설정이 바뀌면 `changes` 의 답에 `tags` 나 `settings` 가 통째로 있다.
 
 ### 편집 이력
 
@@ -272,7 +285,7 @@ AI 의 연결은 있는 주소를 쓴다: `GET`, `POST /api/ai/providers`, `GET 
 
 하나가 거절돼도 나머지는 적용한다. 며칠 떨어져 있던 기기의 바꾸기 하나 때문에 모두를 잃지 않게 하기 위해서다. 앞의 것이 거절돼 뒤의 것이 뜻을 잃으면 뒤의 것도 저절로 거절된다. DB 오류처럼 다시 하면 되는 실패는 전체를 되돌리고 5xx 를 준다.
 
-바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.archive`, `state.set`, `tag.update`, `file.attach`, `file.update`, `value.set`, `option.create`, `view.update`, `preference.set`, `settings.update`. 지금은 앞의 다섯 가지만 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
+바꾸기의 종류: `page.create`, `page.update`, `page.move`, `page.trash`, `page.restore`, `page.favorite`, `page.archive`, `tag.update`, `file.attach`, `file.update`, `value.set`, `option.create`, `view.update`, `preference.set`, `settings.update`. 지금은 앞의 여섯 가지만 있고 나머지는 그 기능의 PR 에서 더한다. 공유, 잠금, 완전히 지우기는 넣지 않는다. 연결된 상태에서만 한다.
 
 ## 4. 바뀐 것 받기와 실시간
 
@@ -336,8 +349,20 @@ GET /api/memo/events?pages=6a1f...,77bd...&clientId=0d6b...
 ```
 
 - 묶음은 3단, 조건은 모두 합해 100개까지다.
-- 스마트 폴더의 칸: `tag`, `createdAt`, `editedAt`, `shared`, `mention`, `checklist`, `attachment`, `folder`, `quickNote`, `pinned`, `locked`. macOS 메모의 11가지다. 여기에 `text`, `title`, `kind`, `icon`, `linksTo` 를 더한다.
-- 데이터베이스의 칸은 `{ "propertyId": "..." }` 다.
+- 조건이 하나도 없으면 모든 메모다. 폴더, 휴지통, 보관한 것은 나오지 않는다.
+- 답은 `{ "items": [...], "nextCursor": "50" }` 이다. 글로 찾으면 메모마다 맞은 자리의 앞뒤 글 `excerpt` 가 있다. 정렬이 없으면 제목이 맞는 것, 최근에 고친 순이다. 낱말이 여럿이면 모두 있어야 한다.
+
+| 메모의 칸 | 연산자와 값 |
+| --- | --- |
+| `tag`, `folder`, `linksTo`, `attachment` | `any_of`, `all_of`, `none_of`, `empty`, `not_empty`. 태그는 이름, 폴더와 링크는 페이지의 id, 첨부는 종류(`image`, `video`, `audio`, `pdf`, `scan`, `drawing`, `file`). 폴더는 하위까지 본다 |
+| `createdAt`, `editedAt` | `is`, `before`, `after`, `on_or_before`, `on_or_after`, `between`, `within`. 값은 날짜(`2026-12-29`)나 시각 |
+| `title`, `text` | `is`, `is_not`, `contains`, `not_contains`, `starts_with`, `ends_with`, `empty`, `not_empty`. `text` 는 제목, 본문, 첨부에서 읽은 글자 모두다 |
+| `checklist` | `is` 에 `any`(할 일이 있다), `unchecked`(남은 것이 있다), `checked`(모두 했다) |
+| `quickNote`, `pinned`, `favorite`, `readOnly` | `is` 에 `true`, `false` |
+
+macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 에서 더한다.
+
+데이터베이스의 칸은 `{ "propertyId": "..." }` 다.
 
 | 속성 | 연산자 |
 | --- | --- |
@@ -352,7 +377,7 @@ GET /api/memo/events?pages=6a1f...,77bd...&clientId=0d6b...
 | 롤업 | `any`, `every`, `none` 안에 위의 조건 |
 | 수식 | 결과의 종류를 따른다 |
 
-`within` 은 `{ "last": 7, "unit": "day" }`, `{ "next": 1, "unit": "month" }`, `{ "this": "week" }` 다. "오늘" 은 요청의 `timeZone` 과 설정의 한 주의 시작 요일로 정한다. 정렬은 `[{ "field": "...", "direction": "asc" }]` 이고 10개까지다.
+`within` 은 `{ "last": 7, "unit": "day" }`, `{ "next": 1, "unit": "month" }`, `{ "this": "week" }` 다. 단위는 `day`, `week`, `month`, `year` 이고 오늘을 넣어 센다. "오늘" 은 요청의 `timeZone` 과 설정의 한 주의 시작 요일로 정한다. 정렬은 `[{ "field": "...", "direction": "asc" }]` 이고 10개까지다.
 
 ### 데이터베이스의 조회
 
@@ -385,6 +410,10 @@ GET /api/memo/events?pages=6a1f...,77bd...&clientId=0d6b...
 | 404 | `MEMO_BLOCK_NOT_FOUND` | 그 id 의 블록이 없거나, 글이나 체크 칸이 없는 블록이다. 없는 제목을 가리켜도 같다 |
 | 404 | `MEMO_TEXT_NOT_FOUND` | `find` 의 글이 없다 |
 | 409 | `MEMO_TEXT_AMBIGUOUS` | `find` 의 글이 여러 곳에 있다 |
+| 404 | `MEMO_FILE_NOT_FOUND`, `MEMO_TAG_NOT_FOUND` | 없는 첨부나 태그 |
+| 409 | `MEMO_NO_SMART_FOLDER` | 스마트 폴더가 아닌 것에 조건을 넣었거나, 조건 없이 스마트 폴더를 만들었다 |
+| 409 | `MEMO_SMART_FOLDER_IS_NO_PLACE` | 스마트 폴더 안에 넣으려고 했다 |
+| 409 | `MEMO_NO_FOLDER`, `MEMO_FOLDER_HAS_FOLDERS` | 스마트 폴더로 바꿀 수 없다 |
 | 409 | `MEMO_CONFLICT` | `revision` 이 다르다. 다시 읽고 보낸다 |
 | 409 | `MEMO_ID_TAKEN` | 남이 쓰는 id |
 | 409 | `MEMO_PAGE_IN_TRASH` | 휴지통의 페이지로 옮기거나 그것을 배포하려 한다 |
