@@ -64,7 +64,7 @@ pub struct TakenPages {
 }
 
 /// A page that is about to be created, with everything that is written on it.
-struct WrittenPage {
+pub(super) struct WrittenPage {
     page: NewPage,
     text: Option<PageUpdate>,
     original: Option<Original>,
@@ -88,6 +88,15 @@ impl NewWrittenPage {
         }
     }
 
+    pub(super) fn id(&self) -> Uuid {
+        self.page.id
+    }
+
+    /// The name of the page and its title, for links to it.
+    pub(super) fn title(&self) -> (String, String) {
+        (self.page.id.to_string(), self.page.title.clone())
+    }
+
     /// What a template makes on its own.
     pub fn from_template(id: Uuid, template_id: Uuid) -> Self {
         Self {
@@ -99,8 +108,16 @@ impl NewWrittenPage {
 }
 
 impl WrittenPage {
+    pub(super) fn id(&self) -> Uuid {
+        self.page.id
+    }
+
+    pub(super) fn has_text(&self) -> bool {
+        self.text.is_some()
+    }
+
     /// Creates the page. If it is there already with a text, the request was sent before.
-    async fn create(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str) -> Result<Page> {
+    pub(super) async fn create(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str) -> Result<Page> {
         let mut editor = Editor {
             connection: &mut *connection,
             space: &mut *space,
@@ -147,22 +164,31 @@ impl Memo {
         if let Some(template_id) = new.template_id {
             return self.create_from(user_id, template_id, new).await;
         }
+        let page = self.written(user_id, new, &Titles::new()).await?;
+        self.create_all(user_id, &[page]).await
+    }
+
+    /// Reads what somebody has written for a page. It may lead to others that are created together with it.
+    pub(super) async fn written(&self, user_id: &str, new: NewWrittenPage, others: &Titles) -> Result<WrittenPage> {
+        if new.template_id.is_some() {
+            return Err(AppError::MemoNoTemplate);
+        }
         let text = match new.markdown {
             Some(_) if new.page.kind != PageKind::Page => return Err(AppError::MemoPageHasNoText),
             Some(markdown) => {
                 let mut nodes = parse(&markdown).map_err(|TooDeep| AppError::MemoDocumentTooLarge)?;
-                let titles = self.titles(user_id, &mentioned_pages(&nodes)).await?;
+                let mut titles = self.titles(user_id, &mentioned_pages(&nodes)).await?;
+                titles.extend(others.iter().map(|(id, title)| (id.clone(), title.clone())));
                 find_mentions(&mut nodes, &titles);
                 compose(new.page.id, nodes).await?
             }
             None => None,
         };
-        let page = WrittenPage {
+        Ok(WrittenPage {
             page: new.page,
             text,
             original: None,
-        };
-        self.create_all(user_id, &[page]).await
+        })
     }
 
     /// Copies a page with everything below it. The copy goes to the end of the same place. Links among the copied pages lead to the

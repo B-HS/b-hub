@@ -345,7 +345,8 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 | `GET /vault`, `POST /vault`, `PATCH /vault` | 감싼 열쇠와 힌트, 처음 만들기, 비밀번호 바꾸기 | 없음 | H13 |
 | `POST /vault/reset` | 새 비밀번호로 다시 시작. 앞의 메모는 옛 열쇠에 남는다. 다시 로그인한 지 10분 안이어야 한다 | 없음 | H13 |
 | `POST /pages/{id}/lock`, `/unlock` | 암호문과 바꾸기, 읽을 수 있는 본문과 바꾸기 | 없음 | H13 |
-| `POST /transfers`, `GET /transfers`, `GET /transfers/{id}` | 가져오기와 내보내기 | 없음 | H14 |
+| `POST /pages/import` | 페이지를 100개까지 한 번에 만들기. 원래의 시각을 지킨다 | write | H14 |
+| `POST /pages/export` | 페이지를 100개까지 본문과 값과 함께 읽기 | read | H14 |
 
 리마인더는 날짜에 딸려 있다. 따로 만들지 않고, 날짜를 쓰면 hub 가 예약을 만든다.
 
@@ -391,6 +392,13 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 - `POST /pages/{id}/unlock` 은 `{ "revision", "schemaVersion", "update" }` 다. `update` 는 본문 전체를 담은 Yjs 의 조각이다.
 - 제목, 아이콘, 표지, 데이터베이스의 값은 잠기지 않는다. 태그가 있거나, 자신이나 위의 폴더를 배포했거나, 빠른 메모나 템플릿이면 409 `MEMO_CANNOT_LOCK` 이다. 배포한 폴더 안으로 옮긴 잠긴 메모는 방문자에게 보이지 않는다. 블록, 마크다운, 복제, 버전, 배포는 409 `MEMO_PAGE_LOCKED` 다.
 - `POST /vault/reset` 은 로그인한 지 10분이 지났으면 403 `MEMO_SIGN_IN_AGAIN` 이다.
+
+가져오기와 내보내기는 화면이 한다. hub 는 여러 페이지를 한 번에 받고 준다.
+
+- `POST /pages/import` 는 `{ "pages": [...] }` 다. 하나하나는 `POST /pages` 와 같고 `createdAt`, `updatedAt` 을 더 받는다. 위의 폴더가 아래보다 먼저 와야 한다. `id` 를 화면이 정해 두면 서로를 가리키는 링크(`[제목](/app/p/{id})`)가 같은 묶음이나 먼저 보낸 페이지로 이어진다. 본문은 하나에 1MiB, 요청은 8MiB 까지다.
+- 답은 `{ "seq", "results": [{ "id", "status": "created" }] }` 이고 순서가 같다. 거절된 것은 `"rejected"` 와 `error` 이고 나머지는 만들어진다. 같은 요청을 다시 보내면 `created` 가 다시 온다.
+- 첨부는 `POST /files/prepare` 로 먼저 올리고 본문에 `/app/f/{id}` 로 적는다. 표는 `POST /sources/{id}/csv` 로 넣는다.
+- `POST /pages/export` 는 `{ "ids": [...] }` 다. 답의 `items` 는 `{ "page", "markdown", "fileIds", "values" }` 이고, 글이 4MiB 를 넘으면 나머지 id 가 `remainingIds` 에 온다. 없는 것은 `missingIds` 다. 본문이 없거나 잠긴 페이지는 `markdown` 이 `null` 이다. 잠긴 메모는 화면이 열어서 넣는다.
 
 앱의 로그인은 이렇게 한다. hub 의 사이트를 여는 앱이면 메모가 아니어도 쓸 수 있다.
 
