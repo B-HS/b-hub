@@ -585,8 +585,10 @@ impl Memo {
             new.message,
             user.id
         );
+        inserted.execute(&mut *connection).await?;
         // Asking again changes the request, but nobody hears of it twice.
-        if inserted.execute(&mut *connection).await?.rows_affected() != 1 {
+        let is_new = sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM memo_invite WHERE id = ?) AS "is_new: bool""#, id);
+        if !is_new.fetch_one(&mut *connection).await? {
             return Ok(());
         }
         let grants = grants(&mut connection, &page_id).await?;
