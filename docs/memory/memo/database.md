@@ -459,7 +459,7 @@ CREATE TABLE `memo_view_preference` (
 - `page_id` 는 보기가 놓인 페이지, `block_id` 는 본문 안에 끼운 보기일 때의 블록이다. 데이터베이스 페이지의 보기는 `block_id` 가 없다.
 - `source_id` 가 없는 것은 여러 소스를 담는 대시보드뿐이다.
 
-## 9. 예약 (H10)
+## 9. 예약 (H12)
 
 ```sql
 CREATE TABLE `memo_schedule` (
