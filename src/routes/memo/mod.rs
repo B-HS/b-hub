@@ -1,3 +1,4 @@
+mod asks;
 mod documents;
 mod files;
 mod history;
@@ -16,6 +17,7 @@ use std::sync::Arc;
 use axum::{
     Router,
     extract::{Request, State},
+    http::Method,
     middleware::{Next, from_fn, from_fn_with_state},
     response::Response,
     routing::{delete, get, patch, post, put},
@@ -61,6 +63,10 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/link-preview", get(files::preview_link))
         .route("/passages", post(index::passages))
         .route_layer(from_fn_with_state(state.clone(), limit));
+    let asking = Router::new()
+        .route("/asks/{id}/messages", get(asks::messages).post(asks::ask))
+        .route("/asks/{id}/prompt", post(asks::prompt))
+        .route_layer(from_fn_with_state(state.clone(), limit_asking));
     let public = Router::new()
         .route("/public", get(publications::sites))
         .route("/public/{slug}", get(publications::show_site))
@@ -102,6 +108,9 @@ pub fn router(state: &AppState) -> Router<AppState> {
         )
         .route("/publications", get(publications::list))
         .route("/publications/slug-check", get(publications::check_slug))
+        .route("/asks", get(asks::list).post(asks::add))
+        .route("/asks/{id}", patch(asks::change).delete(asks::remove))
+        .route("/asks/{id}/answers", post(asks::add_answer))
         .route("/rag/settings", get(index::settings).put(index::choose))
         .route("/rag/model", get(index::models).put(index::choose_model))
         .route("/rag/work", post(index::work))
@@ -113,6 +122,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/webhooks/{id}/secret", post(webhooks::renew_secret))
         .route("/webhooks/{id}/deliveries", get(webhooks::deliveries))
         .merge(public)
+        .merge(asking)
         .merge(writing)
         .merge(changing)
         .layer(from_fn(with_program))
@@ -136,6 +146,14 @@ async fn limit(user: Requester, State(limits): State<Arc<RateLimits>>, request: 
 /// Editors send what was written every second.
 async fn limit_writing(user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
     enforce(&limits.memo_updates, user, request, next).await
+}
+
+async fn limit_asking(user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
+    // Reading a conversation costs nothing.
+    if request.method() == Method::GET {
+        return next.run(request).await;
+    }
+    enforce(&limits.memo_asks, user, request, next).await
 }
 
 /// The server that draws the pages asks for all of its visitors.

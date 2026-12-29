@@ -30,7 +30,7 @@ pub use chat::{Answer, ChatEvent, NewCompletion, NewMessage};
 pub use connection::{Connection, ConnectionChanges, NewConnection, NewStatus};
 pub use model::Model;
 pub use prompt::{NewPrompt, Prompt, PromptChanges, PromptFilter};
-pub use provider::ProviderName;
+pub use provider::{ChatMessage, ProviderName, Question, Role};
 pub use session::{Message, NewSession, Session, SessionChanges, SessionFilter};
 
 const MAX_RENEWAL_LOCKS: u64 = 1000;

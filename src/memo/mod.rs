@@ -1,4 +1,5 @@
 mod activity;
+mod ask;
 mod backlink;
 mod chunk;
 mod courier;
@@ -32,6 +33,7 @@ use sqlx::MySqlPool;
 use crate::{background::Background, cipher::Cipher, drive::Drive, outbound::Outbound};
 
 pub use activity::as_program;
+pub use ask::{Ask, AskChanges, AskEvent, AskList, AskMessage, AskQuery, NewAnswer, NewAsk, NewQuestion, Prompt, PromptRequest};
 pub use backlink::Backlink;
 use courier::Courier;
 use document::Projector;

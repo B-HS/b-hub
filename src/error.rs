@@ -312,6 +312,9 @@ pub enum AppError {
     #[error("이 기기가 색인하도록 고르지 않았습니다")]
     #[strum(props(status = 409))]
     MemoIndexedElsewhere,
+    #[error("대화를 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoAskNotFound,
     #[error("이미 쓰고 있는 주소입니다")]
     #[strum(props(status = 409))]
     MemoSlugTaken,
