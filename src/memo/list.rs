@@ -6,6 +6,8 @@ use uuid::Uuid;
 use super::{
     MAX_DEPTH, Memo,
     page::{Icon, Page, PageKind, select_pages},
+    settings::Settings,
+    tag::Tag,
 };
 use crate::{error::Result, time::Timestamp};
 
@@ -24,6 +26,8 @@ pub struct Overview {
     folders: Vec<Page>,
     recent_pages: Vec<Page>,
     counts: Counts,
+    tags: Vec<Tag>,
+    settings: Settings,
 }
 
 #[derive(Debug, Serialize)]
@@ -40,6 +44,10 @@ pub enum View {
     /// All pages that are not in the trash, those edited last first.
     #[default]
     All,
+    /// Those that the user has chosen, in the order that they have given them.
+    Favorite,
+    /// Those that the user has opened, the last one first.
+    Recent,
     /// What was put into the trash, without what went there together with it.
     Trash,
 }
@@ -147,7 +155,7 @@ impl Memo {
     pub async fn overview(&self, user_id: &str) -> Result<Overview> {
         let space = self.space(user_id).await?;
         let folders = select_pages!(
-            "page.kind = 'folder' AND page.trashed_at IS NULL ORDER BY page.position, page.id",
+            "page.kind IN ('folder', 'smart_folder') AND page.trashed_at IS NULL ORDER BY page.position, page.id",
             space.id
         );
         let recent_pages = select_pages!(
@@ -172,6 +180,8 @@ impl Memo {
             folders,
             recent_pages,
             counts,
+            tags: self.tags(user_id).await?,
+            settings: self.settings(user_id).await?,
         })
     }
 
@@ -179,7 +189,26 @@ impl Memo {
         let space = self.space(user_id).await?;
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
         if let Some(parent_id) = query.parent_id {
-            return self.children(&space.id, parent_id, query.cursor, limit).await;
+            return self.children(user_id, &space.id, parent_id, query.cursor, limit).await;
+        }
+        if query.view == View::Favorite {
+            let (position, id) = query
+                .cursor
+                .map_or((None, None), |cursor| (Some(cursor.key), Some(cursor.id.to_string())));
+            let pages = select_pages!(
+                "memo_page_state.favorite_position IS NOT NULL AND page.trashed_at IS NULL
+                 AND (? IS NULL OR (memo_page_state.favorite_position, page.id) > (?, ?))
+                 ORDER BY memo_page_state.favorite_position, page.id LIMIT ?",
+                space.id,
+                position,
+                position,
+                id,
+                limit + 1
+            );
+            let pages = pages.fetch_all(&self.database).await?;
+            return Ok(PageList::new(pages, limit, |page| {
+                page.favorite_position.clone().unwrap_or_default()
+            }));
         }
         let (time, id) = query
             .cursor
@@ -198,6 +227,21 @@ impl Memo {
                 .fetch_all(&self.database)
                 .await?,
                 |page| page.updated_at,
+            ),
+            View::Favorite | View::Recent => (
+                select_pages!(
+                    "memo_page_state.visited_at IS NOT NULL AND page.trashed_at IS NULL
+                     AND (? IS NULL OR (memo_page_state.visited_at, page.id) < (?, ?))
+                     ORDER BY memo_page_state.visited_at DESC, page.id DESC LIMIT ?",
+                    space.id,
+                    time,
+                    time,
+                    id,
+                    limit + 1
+                )
+                .fetch_all(&self.database)
+                .await?,
+                |page| page.visited_at.unwrap_or(page.updated_at),
             ),
             View::Trash => (
                 select_pages!(
@@ -218,9 +262,23 @@ impl Memo {
     }
 
     /// Lists what is directly below a page. In the trash that is what went there together with it.
-    async fn children(&self, space_id: &str, parent_id: Uuid, cursor: Option<Cursor>, limit: u32) -> Result<PageList> {
+    async fn children(&self, user_id: &str, space_id: &str, parent_id: Uuid, cursor: Option<Cursor>, limit: u32) -> Result<PageList> {
         let mut connection = self.database.acquire().await?;
         let parent = Page::find(&mut connection, space_id, &parent_id.to_string()).await?;
+        if parent.kind == PageKind::SmartFolder {
+            drop(connection);
+            let place = cursor.map_or(0, |cursor| cursor.key.parse().unwrap_or(0));
+            let found = self.pages_of_smart_folder(user_id, &parent, limit, place).await?;
+            let next_place = found.next_place();
+            let items = found.into_pages();
+            let next_cursor = next_place.zip(items.last()).and_then(|(place, last)| {
+                Some(Cursor {
+                    key: place.to_string(),
+                    id: last.id.parse().ok()?,
+                })
+            });
+            return Ok(PageList { items, next_cursor });
+        }
         let (position, id) = cursor.map_or((None, None), |cursor| (Some(cursor.key), Some(cursor.id.to_string())));
         let pages = select_pages!(
             "page.parent_id = ? AND page.trash_root_id <=> ? AND (? IS NULL OR (page.position, page.id) > (?, ?))

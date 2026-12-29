@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
-    memo::{Destination, Memo, NewWrittenPage, Operation, Page, PageChanges, PageDetail, PageList, PageQuery},
+    memo::{Destination, Memo, NewWrittenPage, Operation, Page, PageChanges, PageDetail, PageList, PageQuery, SmartConversion, Visit},
     response::Success,
 };
 
@@ -37,6 +37,25 @@ pub async fn create(
 ) -> Result<(StatusCode, Success<Page>)> {
     let page = memo.create(&user.id, page).await?;
     Ok((StatusCode::CREATED, Success(page)))
+}
+
+/// Turns a folder into a smart one.
+pub async fn convert(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id(page_id): Id<Uuid>,
+    ValidJson(conversion): ValidJson<SmartConversion>,
+) -> Result<Success<Page>> {
+    memo.make_smart_folder(&user.id, page_id, conversion).await.map(Success)
+}
+
+pub async fn note_visit(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id(page_id): Id<Uuid>,
+    ValidJson(visit): ValidJson<Visit>,
+) -> Result<Success<Page>> {
+    memo.note_visit(&user.id, page_id, visit).await.map(Success)
 }
 
 /// Copies a page with everything below it.

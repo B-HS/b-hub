@@ -21,18 +21,46 @@ pub struct Space {
     pub forgotten_seq: u64,
 }
 
+/// What there is once in every space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Tags,
+    Settings,
+}
+
+impl Choice {
+    /// What the changes call it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tags => "tag",
+            Self::Settings => "settings",
+        }
+    }
+}
+
 impl Space {
     /// Notes that a page has changed.
     pub async fn record(&mut self, connection: &mut MySqlConnection, page_id: &str) -> sqlx::Result<()> {
+        self.record_entity(connection, "page", page_id, Some(page_id)).await
+    }
+
+    /// Notes that the tags or the settings have changed. Clients get all of them again.
+    pub async fn record_choice(&mut self, connection: &mut MySqlConnection, choice: Choice) -> sqlx::Result<()> {
+        let id = self.id.clone();
+        self.record_entity(connection, choice.name(), &id, None).await
+    }
+
+    async fn record_entity(&mut self, connection: &mut MySqlConnection, entity: &str, id: &str, page_id: Option<&str>) -> sqlx::Result<()> {
         self.seq += 1;
         let now = Timestamp::now();
         sqlx::query!(
             "
-            INSERT INTO memo_change (space_id, entity, entity_id, seq, page_id, changed_at) VALUES (?, 'page', ?, ?, ?, ?) AS new
+            INSERT INTO memo_change (space_id, entity, entity_id, seq, page_id, changed_at) VALUES (?, ?, ?, ?, ?, ?) AS new
             ON DUPLICATE KEY UPDATE seq = new.seq, is_deleted = FALSE, changed_at = new.changed_at
             ",
             self.id,
-            page_id,
+            entity,
+            id,
             self.seq,
             page_id,
             now

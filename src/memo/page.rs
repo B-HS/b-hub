@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
 
-use super::position::is_position;
+use super::{filter::Filter, position::is_position, search::Sort};
 use crate::{
     error::{AppError, Result},
     extract::{Patch, Reason},
@@ -14,6 +14,7 @@ const MAX_TITLE_CHARS: usize = 1000;
 /// Families and flags are made of many characters that show as one.
 const MAX_EMOJI_BYTES: usize = 64;
 const MAX_ICON_NAME_BYTES: usize = 50;
+const MAX_ADDRESS_BYTES: usize = 2048;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
@@ -24,6 +25,8 @@ pub enum PageKind {
     Page,
     /// Only holds pages and other folders.
     Folder,
+    /// Shows the pages that fit its conditions, wherever they are.
+    SmartFolder,
 }
 
 /// Folders that the hub makes itself. They cannot be renamed, moved or deleted.
@@ -32,6 +35,8 @@ pub enum PageKind {
 #[sqlx(rename_all = "snake_case")]
 pub enum SystemName {
     Notes,
+    /// What was written in a hurry, from anywhere. It is made when it is first needed.
+    QuickNotes,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Validate)]
@@ -51,9 +56,76 @@ pub enum Icon {
     },
 }
 
-/// The names of colors. Clients decide what they look like.
+/// What a page has at its top.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Validate)]
+#[serde(tag = "type", rename_all = "lowercase", rename_all_fields = "camelCase")]
+#[garde(allow_unvalidated)]
+pub enum Cover {
+    Color {
+        color: Color,
+    },
+    File {
+        file_id: Uuid,
+        /// Which part of a high picture is shown, from its top at 0 to its bottom at 1.
+        #[garde(range(min = 0.0, max = 1.0))]
+        #[serde(default)]
+        offset: f64,
+    },
+    Url {
+        #[garde(length(bytes, min = 1, max = MAX_ADDRESS_BYTES), prefix("https://"))]
+        url: String,
+        #[garde(range(min = 0.0, max = 1.0))]
+        #[serde(default)]
+        offset: f64,
+    },
+}
+
+/// How a page looks, and how the pages in it are sorted. Whatever is missing is as in the settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Style {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<Font>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_small: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_wide: Option<bool>,
+    /// What the background looks like, as for writing by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper: Option<Paper>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<Sort>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groups_by_date: Option<bool>,
+    /// Whether the pages in it show as pictures.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_gallery: Option<bool>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum Font {
+    Default,
+    Serif,
+    Mono,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Paper {
+    None,
+    Lines,
+    WideLines,
+    Grid,
+    WideGrid,
+}
+
+/// The names of colors. Clients decide what they look like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase")]
 pub enum Color {
     Gray,
     Brown,
@@ -76,6 +148,16 @@ pub struct Page {
     pub position: String,
     pub title: String,
     pub icon: Option<Json<Icon>>,
+    pub cover: Option<Json<Cover>>,
+    pub style: Option<Json<Style>>,
+    /// What a smart folder shows.
+    pub filter: Option<Json<Filter>>,
+    /// The names of the tags in the text.
+    pub tags: Json<Vec<String>>,
+    /// The place among the favorites of the user, if it is one of them.
+    pub favorite_position: Option<String>,
+    /// When the user has last opened it.
+    pub visited_at: Option<Timestamp>,
     pub is_pinned: bool,
     /// Keeps the title, the icon and the text as they are until somebody takes this back.
     pub is_read_only: bool,
@@ -99,14 +181,24 @@ macro_rules! select_pages {
     ($condition:literal, $space_id:expr $(, $argument:expr)* $(,)?) => {
         sqlx::query_as!(
             $crate::memo::page::Page,
-            r#"SELECT page.id, page.kind AS "kind: crate::memo::page::PageKind",
-                      page.system_name AS "system_name: crate::memo::page::SystemName", page.parent_id, page.position, page.title,
-                      page.icon AS "icon: sqlx::types::Json<crate::memo::page::Icon>", page.is_pinned AS "is_pinned: bool", page.is_read_only AS "is_read_only: bool",
-                      page.trashed_at, page.trash_root_id, page.revision,
-                      memo_document.revision AS "document_revision?", memo_document.snippet AS "snippet?", memo_change.seq,
-                      page.created_at, page.updated_at
+            r#"SELECT page.id AS "id!", page.kind AS "kind!: crate::memo::page::PageKind",
+                      page.system_name AS "system_name: crate::memo::page::SystemName", page.parent_id, page.position AS "position!", page.title AS "title!",
+                      page.icon AS "icon: sqlx::types::Json<crate::memo::page::Icon>",
+                      page.cover AS "cover: sqlx::types::Json<crate::memo::page::Cover>",
+                      page.style AS "style: sqlx::types::Json<crate::memo::page::Style>",
+                      page.filter AS "filter: sqlx::types::Json<crate::memo::filter::Filter>",
+                      (SELECT COALESCE(JSON_ARRAYAGG(memo_tag.name), JSON_ARRAY()) FROM memo_page_tag
+                       JOIN memo_tag ON memo_tag.id = memo_page_tag.tag_id WHERE memo_page_tag.page_id = page.id)
+                          AS "tags!: sqlx::types::Json<Vec<String>>",
+                      memo_page_state.favorite_position AS "favorite_position?",
+                      memo_page_state.visited_at AS "visited_at?", page.is_pinned AS "is_pinned!: bool", page.is_read_only AS "is_read_only!: bool",
+                      page.trashed_at, page.trash_root_id, page.revision AS "revision!",
+                      memo_document.revision AS "document_revision?", memo_document.snippet AS "snippet?", memo_change.seq AS "seq!",
+                      page.created_at AS "created_at!", page.updated_at AS "updated_at!"
                FROM memo_page AS page
                JOIN memo_change ON memo_change.space_id = page.space_id AND memo_change.entity = 'page' AND memo_change.entity_id = page.id
+               JOIN memo_space ON memo_space.id = page.space_id
+               LEFT JOIN memo_page_state ON memo_page_state.page_id = page.id AND memo_page_state.user_id = memo_space.user_id
                LEFT JOIN memo_document ON memo_document.page_id = page.id
                WHERE page.space_id = ? AND "# + $condition,
             $space_id
@@ -135,6 +227,12 @@ pub struct NewPage {
     pub(super) title: String,
     #[garde(dive)]
     pub(super) icon: Option<Icon>,
+    #[garde(dive)]
+    pub(super) cover: Option<Cover>,
+    pub(super) style: Option<Style>,
+    /// What a smart folder shows. Others have none.
+    #[garde(dive)]
+    pub(super) filter: Option<Filter>,
 }
 
 #[derive(Clone, Debug, Deserialize, Validate)]
@@ -146,6 +244,13 @@ pub struct PageChanges {
     #[serde(default)]
     #[garde(dive)]
     icon: Patch<Icon>,
+    #[serde(default)]
+    #[garde(dive)]
+    cover: Patch<Cover>,
+    #[serde(default)]
+    style: Patch<Style>,
+    #[garde(dive)]
+    filter: Option<Filter>,
     is_pinned: Option<bool>,
     is_read_only: Option<bool>,
 }
@@ -172,6 +277,11 @@ impl Page {
         self.trashed_at.is_some()
     }
 
+    /// How the pages in it are sorted, if it has an order of its own.
+    pub fn sorts(&self) -> Vec<Sort> {
+        self.style.and_then(|Json(style)| style.sort).into_iter().collect()
+    }
+
     pub fn refuse_if_system(&self) -> Result<()> {
         if self.system_name.is_some() {
             Err(AppError::MemoSystemFolder)
@@ -184,10 +294,19 @@ impl Page {
     pub(super) fn changed(&self, changes: PageChanges) -> Result<Option<Self>> {
         let icon = changes.icon.or_keep(self.icon.clone().map(|Json(icon)| icon)).map(Json);
         let title = changes.title.unwrap_or_else(|| self.title.clone());
-        let is_edited = title != self.title || icon != self.icon;
+        let cover = changes.cover.or_keep(self.cover.clone().map(|Json(cover)| cover)).map(Json);
+        let style = changes.style.or_keep(self.style.map(|Json(style)| style)).map(Json);
+        let filter = changes.filter.map(Json).or_else(|| self.filter.clone());
+        if self.kind != PageKind::SmartFolder && filter.is_some() {
+            return Err(AppError::MemoNoSmartFolder);
+        }
+        let is_edited = title != self.title || icon != self.icon || cover != self.cover || filter != self.filter;
         let changed = Self {
             title,
             icon,
+            cover,
+            style,
+            filter,
             is_pinned: changes.is_pinned.unwrap_or(self.is_pinned),
             is_read_only: changes.is_read_only.unwrap_or(self.is_read_only),
             updated_at: if is_edited { Timestamp::now() } else { self.updated_at },
@@ -199,7 +318,8 @@ impl Page {
                 return Err(AppError::MemoPageReadOnly);
             }
         }
-        let is_same = !is_edited && changed.is_pinned == self.is_pinned && changed.is_read_only == self.is_read_only;
+        let is_same =
+            !is_edited && changed.style == self.style && changed.is_pinned == self.is_pinned && changed.is_read_only == self.is_read_only;
         Ok((!is_same).then_some(changed))
     }
 }

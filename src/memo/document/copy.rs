@@ -50,6 +50,15 @@ struct WrittenPage {
     text: Option<PageUpdate>,
 }
 
+impl NewWrittenPage {
+    pub fn new(page: NewPage, markdown: String) -> Self {
+        Self {
+            page,
+            markdown: Some(markdown),
+        }
+    }
+}
+
 impl WrittenPage {
     /// Creates the page. If it is there already with a text, the request was sent before.
     async fn create(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str) -> Result<Page> {
@@ -119,6 +128,9 @@ impl Memo {
                 position: (!is_first).then_some(page.position),
                 title: page.title,
                 icon: page.icon.map(|icon| icon.0),
+                cover: page.cover.map(|cover| cover.0),
+                style: page.style.map(|style| style.0),
+                filter: page.filter.map(|filter| filter.0),
             };
             written.push(WrittenPage { page, text });
         }

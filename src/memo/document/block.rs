@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -12,6 +12,7 @@ use super::{
 
 /// What the database takes as the name of a block. Clients use a UUID.
 const MAX_ID_BYTES: usize = 36;
+const MAX_TAG_CHARS: usize = 100;
 
 /// The titles of pages that a text mentions. Without them, a mention is empty.
 pub type Titles = HashMap<String, String>;
@@ -52,6 +53,9 @@ pub struct Outline {
     pub links: Vec<Link>,
     /// The files that it shows.
     pub files: HashSet<Uuid>,
+    pub tags: BTreeSet<String>,
+    /// Where the links to other sites lead.
+    pub addresses: BTreeSet<String>,
 }
 
 struct Reader<'a> {
@@ -70,6 +74,16 @@ impl Outline {
         };
         reader.read_all(nodes, None, "");
         reader.outline
+    }
+
+    /// Everything that is written, for the search, with the addresses at the end.
+    pub fn text(&self) -> String {
+        let lines = self.blocks.iter().flat_map(|block| {
+            let address = block.props.get("url").and_then(Value::as_str);
+            [Some(&*block.text), address].into_iter().flatten().filter(|text| !text.is_empty())
+        });
+        let lines = lines.chain(self.addresses.iter().map(String::as_str));
+        lines.collect::<Vec<_>>().join("\n")
     }
 
     /// The beginning of the text, for lists of pages.
@@ -206,6 +220,19 @@ impl Reader<'_> {
         self.add_link(block, block_id);
         while let Some(node) = open.pop() {
             self.add_link(node, block_id);
+            let address = node
+                .marks
+                .iter()
+                .find(|mark| mark.kind == "link")
+                .and_then(|mark| mark.string("href"));
+            if let Some(address) = address.filter(|address| address.starts_with("http")) {
+                self.outline.addresses.insert(address.to_owned());
+            }
+            if &*node.kind == "tag"
+                && let Some(name) = node.string("name").filter(|name| !name.is_empty())
+            {
+                self.outline.tags.insert(name.chars().take(MAX_TAG_CHARS).collect());
+            }
             open.extend(node.children.iter().rev());
         }
     }
@@ -246,6 +273,21 @@ fn files_of(node: &Node) -> impl Iterator<Item = Uuid> {
         _ => &[],
     };
     names.iter().filter_map(|name| Uuid::parse_str(node.string(name)?).ok())
+}
+
+/// Gives tags another name, or takes them out of the text.
+pub fn exchange_tags(nodes: &mut Vec<Node>, names: &[String], new: Option<&str>) {
+    nodes.retain_mut(|node| {
+        let is_meant = &*node.kind == "tag"
+            && node
+                .string("name")
+                .is_some_and(|tag| names.iter().any(|name| name.to_lowercase() == tag.to_lowercase()));
+        if let Some(new) = new.filter(|_| is_meant) {
+            node.attributes.insert("name".to_owned(), json!(new));
+        }
+        exchange_tags(&mut node.children, names, new);
+        !is_meant || new.is_some()
+    });
 }
 
 /// The page that something points to, and the place on it.

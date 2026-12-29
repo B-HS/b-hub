@@ -2,6 +2,7 @@ mod documents;
 mod files;
 mod live;
 mod pages;
+mod search;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -40,6 +41,12 @@ pub fn router(state: &AppState) -> Router<AppState> {
     let changing = Router::new()
         .route("/mutations", post(sync::mutate))
         .route("/pages/{id}/duplicate", post(pages::duplicate))
+        .route("/pages/{id}/convert", post(pages::convert))
+        .route("/pages/query", post(search::query))
+        .route("/quick-notes", post(search::write_quick_note))
+        .route("/search", get(search::search))
+        .route("/tags/delete", post(search::delete_tags))
+        .route("/tags/{id}", patch(search::change_tag))
         .route("/files/prepare", post(files::prepare))
         .route("/link-preview", get(files::preview_link))
         .route_layer(from_fn_with_state(state.clone(), limit));
@@ -54,6 +61,10 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/pages/{id}/move", post(pages::relocate))
         .route("/pages/{id}/trash", post(pages::trash))
         .route("/pages/{id}/restore", post(pages::restore))
+        .route("/pages/{id}/state", put(pages::note_visit))
+        .route("/quick-notes/lookup", get(search::quick_notes))
+        .route("/settings", get(search::settings).patch(search::change_settings))
+        .route("/tags", get(search::tags))
         .route("/pages/{id}/document", get(documents::show))
         .route("/pages/{id}/blocks", get(documents::blocks))
         .route("/pages/{id}/markdown", get(documents::markdown))

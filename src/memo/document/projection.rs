@@ -2,7 +2,7 @@
 //! this can be made again from them.
 
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet, hash_map::Entry},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -22,11 +22,11 @@ use super::{
 use crate::{
     background::Background,
     error::{Result, retry_locked},
-    memo::{Memo, file, space::Space},
+    memo::{Memo, file, search, space::Space, tag},
 };
 
 /// Goes up when the tables get something else from the same documents. What was written by an older version is written again.
-const VERSION: u16 = 2;
+const VERSION: u16 = 3;
 /// How long nobody writes before the tables follow.
 const QUIET: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 2000 });
 /// How long they may stay behind while somebody keeps writing.
@@ -180,6 +180,11 @@ impl Memo {
         projection.write_blocks(&mut transaction).await?;
         projection.write_links(&mut transaction).await?;
         file::write_uses(&mut transaction, &projection.page_id, &projection.outline.files).await?;
+        search::write_body(&mut transaction, &projection.page_id, &projection.outline.text()).await?;
+        search::write_file_texts(&mut transaction, &HashSet::from([projection.page_id.clone()])).await?;
+        let user_id = space.user_id.clone();
+        let has_other_tags = tag::write_tags(&mut transaction, &user_id, &projection.page_id, &projection.outline.tags).await?;
+        let is_shown_differently = has_other_tags || current.snippet != projection.snippet;
         sqlx::query!(
             "UPDATE memo_document SET projected_update_id = ?, projection_version = ?, snippet = ? WHERE page_id = ?",
             projection.update_id,
@@ -192,12 +197,12 @@ impl Memo {
         if let Some(state) = &projection.state {
             projection.put_together(&mut transaction, state).await?;
         }
-        if current.snippet != projection.snippet {
+        if is_shown_differently {
             space.record(&mut transaction, &projection.page_id).await?;
             space.save(&mut transaction).await?;
         }
         transaction.commit().await?;
-        if current.snippet != projection.snippet {
+        if is_shown_differently {
             self.live.changed(&space.user_id, space.seq);
         }
         Ok(())
