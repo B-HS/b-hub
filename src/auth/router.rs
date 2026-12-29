@@ -19,7 +19,7 @@ use url::Url;
 use super::{
     Auth, AuthError, ProviderId, Session, SessionWithUser, SignIn, SignInRequest,
     account::LinkedAccount,
-    admin,
+    admin, app,
     error::Refusal,
     oauth::{Callback, Link},
     session::{Lookup, client_ip},
@@ -52,6 +52,7 @@ pub fn router<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
         .route("/revoke-other-sessions", post(revoke_other_sessions))
         .route("/update-session", post(update_session))
         .merge(tokens::router())
+        .merge(app::router())
         .merge(admin::router())
         .route("/ok", get(async || Json(Health { ok: true })))
         .route("/error", get(explain_error))
@@ -92,7 +93,7 @@ struct Health {
 }
 
 #[derive(Serialize)]
-struct Done {
+pub struct Done {
     status: bool,
 }
 
@@ -107,7 +108,7 @@ struct Redirect {
     redirect: bool,
 }
 
-const DONE: Json<Done> = Json(Done { status: true });
+pub const DONE: Json<Done> = Json(Done { status: true });
 
 pub fn set_cookies(cookies: impl IntoIterator<Item = HeaderValue>) -> AppendHeaders<Vec<(axum::http::HeaderName, HeaderValue)>> {
     AppendHeaders(cookies.into_iter().map(|cookie| (SET_COOKIE, cookie)).collect())

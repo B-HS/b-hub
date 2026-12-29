@@ -476,6 +476,8 @@
 | `POST /api/auth/admin/stop-impersonating` | 로그인 |
 | `POST /api/auth/admin/unban-user` | admin |
 | `POST /api/auth/admin/update-user` | admin |
+| `POST /api/auth/app/exchange` | 공개 |
+| `POST /api/auth/app/start` | 로그인 |
 | `POST /api/auth/get-access-token` | 공개 |
 | `POST /api/auth/link-social` | 로그인 |
 | `POST /api/auth/refresh-token` | 공개 |

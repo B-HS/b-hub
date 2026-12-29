@@ -346,6 +346,14 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 | `POST /pages/{id}/lock`, `/unlock` | 암호문과 바꾸기, 평문과 바꾸기 | 없음 | H13 |
 | `POST /transfers`, `GET /transfers`, `GET /transfers/{id}` | 가져오기와 내보내기 | 없음 | H14 |
 
+앱의 로그인은 이렇게 한다. hub 의 사이트를 여는 앱이면 메모가 아니어도 쓸 수 있다.
+
+1. 앱이 43자 이상의 무작위 값(`verifier`)을 만들고 SHA-256 을 base64url 로 적은 것(`challenge`)을 시스템 브라우저에 넘긴다.
+2. 로그인한 브라우저의 화면이 `POST /api/auth/app/start` 에 `{ "challenge" }` 를 보낸다. 답은 `{ "code", "expiresAt" }` 다. 화면이 코드를 붙여 앱의 주소를 연다.
+3. 앱의 webview 가 `POST /api/auth/app/exchange` 에 `{ "code", "verifier" }` 를 보낸다. 새 세션의 쿠키가 온다. 브라우저의 세션과 따로라서 하나만 로그아웃할 수 있다.
+
+코드는 60초 동안 한 번만 된다. `verifier` 가 틀린 시도에도 코드는 없어진다. 그 사이에 브라우저가 로그아웃하거나 세션이 끊겨도 400 `INVALID_CODE` 다. 관리자가 다른 사용자로 보고 있을 때는 코드를 받을 수 없다(403).
+
 ### 공유와 댓글
 
 | 주소 | 하는 일 | 토큰 | 단계 |

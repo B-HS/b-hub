@@ -246,7 +246,7 @@ Google 은 앱 안의 webview 에서 하는 로그인을 막는다([안내](http
 
 1. 앱이 무작위 값을 만들고 그 해시를 붙여 시스템 브라우저로 `https://memo.gumyo.net/login?app=...` 을 연다.
 2. 사용자가 늘 쓰는 브라우저에서 로그인한다. 이미 로그인돼 있으면 "이 앱에서 계속" 만 누른다.
-3. hub 가 60초 동안 한 번만 쓸 수 있는 코드를 만들어 앱의 주소로 돌려보낸다.
+3. 화면이 `POST /api/auth/app/start` 로 60초 동안 한 번만 쓸 수 있는 코드를 받아 앱의 주소를 연다. 버튼을 누르기 전에는 받지 않는다. 어느 앱이 여는지와 지금 로그인한 계정을 버튼 위에 보인다.
 4. 앱의 webview 가 코드와 처음의 무작위 값을 `POST /api/auth/app/exchange` 로 보내고 세션 쿠키를 받는다. 코드를 가로채도 무작위 값이 없으면 쓸 수 없다.
 
 돌아오는 주소는 `https://memo.gumyo.net/app-link/` 다. iOS 의 Universal Link 와 Android 의 App Link 로 등록한다. 등록하지 않은 앱이 가로챌 수 있는 `memo://` 는 macOS 와 Windows 에서만 쓴다.
