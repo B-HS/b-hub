@@ -1,0 +1,20 @@
+CREATE TABLE `memo_webhook_delivery` (
+	`id` varchar(36) NOT NULL,
+	`webhook_id` varchar(36) NOT NULL,
+	`page_id` varchar(36) DEFAULT NULL,
+	`event` varchar(50) NOT NULL,
+	`payload` json NOT NULL,
+	`status` enum('waiting','sending','delivered','failed') NOT NULL DEFAULT 'waiting',
+	`attempts` tinyint unsigned NOT NULL DEFAULT 0,
+	`next_at` timestamp(3) NULL DEFAULT (now(3)),
+	`response_status` smallint unsigned DEFAULT NULL,
+	`failure` varchar(255) DEFAULT NULL,
+	`duration_ms` int unsigned DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_webhook_delivery_next_idx` (`next_at`),
+	KEY `memo_webhook_delivery_page_idx` (`page_id`,`status`),
+	KEY `memo_webhook_delivery_log_idx` (`webhook_id`,`created_at`),
+	KEY `memo_webhook_delivery_created_idx` (`created_at`),
+	CONSTRAINT `memo_webhook_delivery_webhook_fk` FOREIGN KEY (`webhook_id`) REFERENCES `memo_webhook` (`id`) ON DELETE CASCADE
+);

@@ -415,3 +415,9 @@ INSERT INTO `memo_search` (`page_id`, `title`, `body`, `file_text`) VALUES
 
 INSERT INTO `memo_publication` (`page_id`, `slug`, `audience`, `options`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000003', 'admin-page', 'signed_in', '{}');
+
+INSERT INTO `memo_webhook` (`id`, `user_id`, `name`, `url`, `secret`, `events`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000009', 'compare-user-admin', '관리자의 웹훅', 'https://hooks.example.com/memo', 'unreadable', '["page.updated"]');
+
+INSERT INTO `memo_webhook_delivery` (`id`, `webhook_id`, `event`, `payload`, `status`, `attempts`, `next_at`, `failure`, `created_at`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000010', '6f1d2c3b-0000-4000-8000-000000000009', 'page.updated', '{}', 'failed', 10, NULL, '받는 서버가 답하지 않았습니다.', '2026-07-01 00:00:00.000');

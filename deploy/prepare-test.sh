@@ -47,7 +47,7 @@ query "
 "
 # The tables of the apps are only there once the hub in production has them.
 change_if_present() { if [[ -n $(query "SHOW TABLES FROM $TARGET LIKE '$1'") ]]; then query "$2"; fi; }
-for table in site_session rbms_api_token rbms_ai_credential trip_ai_key trip_developer_api_token; do
+for table in site_session rbms_api_token rbms_ai_credential trip_ai_key trip_developer_api_token memo_webhook; do
     change_if_present "$table" "DELETE FROM $TARGET.$table"
 done
 for table in rbms_account iidx_account; do

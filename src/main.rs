@@ -148,6 +148,12 @@ async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
         // The database may start later than this server, which has always been able to wait for it.
         Err(error) => tracing::warn!(%error, "the structure of the database is unknown"),
     }
+    let memo = state.memo.clone();
+    state.background.spawn("memo-resume", async move {
+        if let Err(error) = memo.resume().await {
+            tracing::warn!(%error, "webhooks that are due have to wait for the next change");
+        }
+    });
     // Given the router itself, axum would prepare every route again for each connection.
     let service = hub::router(state.clone()).into_make_service();
     let background = state.background.clone();

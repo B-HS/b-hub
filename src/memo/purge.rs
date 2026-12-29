@@ -162,6 +162,13 @@ impl Memo {
         sqlx::query!("DELETE FROM memo_mutation WHERE created_at < ? LIMIT ?", now - KEPT, ROWS_AT_ONCE)
             .execute(&self.database)
             .await?;
+        sqlx::query!(
+            "DELETE FROM memo_webhook_delivery WHERE created_at < ? LIMIT ?",
+            now - KEPT,
+            ROWS_AT_ONCE
+        )
+        .execute(&self.database)
+        .await?;
         Ok(())
     }
 }

@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
+    config::Config,
     storage::StorageConfig,
     testing::{Actor, Answer, TestServer},
 };
@@ -12,6 +13,10 @@ const ORIGIN: &str = "https://memo.example.test";
 
 /// Changes only count when they come from a site that the hub knows.
 pub async fn start(name: &str) -> TestServer {
+    start_with(name, |_| ()).await
+}
+
+pub async fn start_with(name: &str, change: impl FnOnce(&mut Config)) -> TestServer {
     TestServer::start_configured(name, |config| {
         config.trusted_origins = vec![ORIGIN.parse().unwrap()];
         config.max_upload_bytes = 1024 * 1024;
@@ -21,6 +26,7 @@ pub async fn start(name: &str) -> TestServer {
             secret_access_key: "secret".to_owned(),
             bucket: "files".to_owned(),
         });
+        change(config);
     })
     .await
 }

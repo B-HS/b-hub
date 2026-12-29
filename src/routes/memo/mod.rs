@@ -8,6 +8,7 @@ mod search;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod webhooks;
 
 use std::sync::Arc;
 
@@ -54,6 +55,8 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/tags/delete", post(search::delete_tags))
         .route("/tags/{id}", patch(search::change_tag))
         .route("/files/prepare", post(files::prepare))
+        .route("/webhooks/{id}/test", post(webhooks::test))
+        .route("/webhook-deliveries/{id}/redeliver", post(webhooks::send_again))
         .route("/link-preview", get(files::preview_link))
         .route_layer(from_fn_with_state(state.clone(), limit));
     let public = Router::new()
@@ -97,6 +100,10 @@ pub fn router(state: &AppState) -> Router<AppState> {
         )
         .route("/publications", get(publications::list))
         .route("/publications/slug-check", get(publications::check_slug))
+        .route("/webhooks", get(webhooks::list).post(webhooks::add))
+        .route("/webhooks/{id}", patch(webhooks::change).delete(webhooks::remove))
+        .route("/webhooks/{id}/secret", post(webhooks::renew_secret))
+        .route("/webhooks/{id}/deliveries", get(webhooks::deliveries))
         .merge(public)
         .merge(writing)
         .merge(changing)

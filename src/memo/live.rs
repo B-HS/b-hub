@@ -22,7 +22,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{Memo, page::Page};
+use super::{Memo, courier::Courier, page::Page};
 use crate::error::Result;
 
 /// How many devices and tabs of one user may listen. The one that has listened for longest makes room.
@@ -37,6 +37,8 @@ const RECHECK: Duration = Duration::from_mins(5);
 /// Everybody who listens now.
 #[derive(Clone, Default)]
 pub struct Live {
+    /// Hears of the same changes. Missing only in tests.
+    courier: Option<Courier>,
     listeners: Arc<Mutex<HashMap<String, Vec<Listener>>>>,
     count: Arc<AtomicU64>,
 }
@@ -115,6 +117,13 @@ impl LiveEvent {
 }
 
 impl Live {
+    pub fn new(courier: Courier) -> Self {
+        Self {
+            courier: Some(courier),
+            ..Self::default()
+        }
+    }
+
     fn listeners(&self) -> MutexGuard<'_, HashMap<String, Vec<Listener>>> {
         self.listeners.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -159,6 +168,9 @@ impl Live {
 
     pub fn changed(&self, user_id: &str, seq: u64) {
         self.send(user_id, &LiveEvent::Changed { seq });
+        if let Some(courier) = &self.courier {
+            courier.call(user_id);
+        }
     }
 
     pub fn written(&self, user_id: &str, page_id: Uuid, revision: u32, update: &[u8]) {
