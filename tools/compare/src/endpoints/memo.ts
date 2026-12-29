@@ -9,6 +9,7 @@ const ADMIN_TAG = '6f1d2c3b-0000-4000-8000-000000000006'
 const ADMIN_VERSION = '6f1d2c3b-0000-4000-8000-000000000008'
 
 const ADMIN_WEBHOOK = '6f1d2c3b-0000-4000-8000-000000000009'
+const FOREIGN_ASK = `${MEMO}/asks/6f1d2c3b-0000-4000-8000-000000000011`
 const FOREIGN_FILE = `${MEMO}/files/6f1d2c3b-0000-4000-8000-000000000004`
 const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
 
@@ -135,6 +136,25 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'PUT', path: `${MEMO}/rag/results`, access: ['admin'] },
     { method: 'GET', path: `${MEMO}/embeddings/pending`, access: 'login', foreign: 'none' },
     { method: 'PUT', path: `${MEMO}/embeddings`, access: 'login', foreign: 'none' },
+    { method: 'GET', path: `${MEMO}/asks`, access: 'login', foreign: { path: `${MEMO}/asks`, status: 200 } },
+    { method: 'POST', path: `${MEMO}/asks`, access: 'login', foreign: 'none' },
+    { method: 'PATCH', path: `${MEMO}/asks/:id`, access: 'login', foreign: { path: FOREIGN_ASK, json: { title: '제목' } } },
+    { method: 'DELETE', path: `${MEMO}/asks/:id`, access: 'login', foreign: { path: FOREIGN_ASK } },
+    { method: 'GET', path: `${MEMO}/asks/:id/messages`, access: 'login', foreign: { path: `${FOREIGN_ASK}/messages` } },
+    // Costs whoever asks something, so the owner does not send it either.
+    { method: 'POST', path: `${MEMO}/asks/:id/messages`, access: 'login', foreign: 'none' },
+    {
+        method: 'POST',
+        path: `${MEMO}/asks/:id/prompt`,
+        access: 'login',
+        foreign: { path: `${FOREIGN_ASK}/prompt`, json: { content: '관리자의 글' } },
+    },
+    {
+        method: 'POST',
+        path: `${MEMO}/asks/:id/answers`,
+        access: 'login',
+        foreign: { path: `${FOREIGN_ASK}/answers`, json: { question: '질문', content: '답', modelId: 'local' } },
+    },
     { method: 'GET', path: `${MEMO}/webhooks`, access: 'login', foreign: { path: `${MEMO}/webhooks`, status: 200 } },
     { method: 'POST', path: `${MEMO}/webhooks`, access: 'login', foreign: 'none' },
     {

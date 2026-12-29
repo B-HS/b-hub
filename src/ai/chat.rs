@@ -82,10 +82,10 @@ pub struct Answer {
     id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<Role>,
-    content: String,
-    model_id: String,
-    input_tokens: Option<u32>,
-    output_tokens: Option<u32>,
+    pub content: String,
+    pub model_id: String,
+    pub input_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
     duration_ms: u32,
 }
 
@@ -192,6 +192,24 @@ impl Ai {
         completion: NewCompletion,
     ) -> Result<impl Stream<Item = Result<ChatEvent>> + Send + use<>> {
         let (prepared, question) = self.prepare_completion(user_id, completion).await?;
+        self.stream(prepared, question, None).await
+    }
+
+    /// Asks something for another part of the hub, which keeps the answer itself.
+    pub async fn stream_question(
+        &self,
+        user_id: &str,
+        provider: ProviderName,
+        feature_key: &str,
+        question: Question,
+    ) -> Result<impl Stream<Item = Result<ChatEvent>> + Send + use<>> {
+        let prepared = Prepared {
+            connection: self.usable_connection(user_id, provider).await?,
+            usage: Usage {
+                kind: Kind::Completion,
+                details: details(json!({ "provider": provider, "model": question.model_id, "featureKey": feature_key })),
+            },
+        };
         self.stream(prepared, question, None).await
     }
 

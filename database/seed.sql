@@ -421,3 +421,12 @@ INSERT INTO `memo_webhook` (`id`, `user_id`, `name`, `url`, `secret`, `events`) 
 
 INSERT INTO `memo_webhook_delivery` (`id`, `webhook_id`, `event`, `payload`, `status`, `attempts`, `next_at`, `failure`, `created_at`) VALUES
     ('6f1d2c3b-0000-4000-8000-000000000010', '6f1d2c3b-0000-4000-8000-000000000009', 'page.updated', '{}', 'failed', 10, NULL, '받는 서버가 답하지 않았습니다.', '2026-07-01 00:00:00.000');
+
+INSERT INTO `memo_chunk` (`id`, `page_id`, `position`, `block_id`, `content`, `content_hash`) VALUES
+    (1, '6f1d2c3b-0000-4000-8000-000000000003', 0, NULL, 'memo 관리자의 글', UNHEX(SHA2('관리자 메모\nmemo 관리자의 글', 256)));
+
+INSERT INTO `memo_ask` (`id`, `user_id`, `title`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000011', 'compare-user-admin', '관리자의 질문');
+
+INSERT INTO `memo_ask_message` (`id`, `ask_id`, `position`, `role`, `content`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000012', '6f1d2c3b-0000-4000-8000-000000000011', 0, 'user', '관리자의 질문');
