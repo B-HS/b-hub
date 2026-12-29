@@ -177,6 +177,24 @@ impl Change<'_> {
         .execute(&mut *self.transaction)
         .await?;
         self.concerns_clients = true;
+        Ok(CalendarEvent {
+            content,
+            sequence,
+            updated_at: self.now,
+            ..current
+        })
+    }
+
+    /// Changes an event as a whole, whatever its rule was. Its repetitions may take place on the same days afterwards.
+    async fn replace(&mut self, current: CalendarEvent, content: EventContent) -> sqlx::Result<CalendarEvent> {
+        if !content.keeps_days_of(&current.content, self.zone) {
+            self.note_shift(&current, &content);
+        }
+        self.update(current, content).await
+    }
+
+    /// Notes that all repetitions are as many days later as the first one.
+    fn note_shift(&mut self, current: &CalendarEvent, content: &EventContent) {
         let days = days_between(current.content.dtstart, content.dtstart);
         if days != 0 {
             self.moves.push(Move {
@@ -187,12 +205,6 @@ impl Change<'_> {
                 is_rest_gone: false,
             });
         }
-        Ok(CalendarEvent {
-            content,
-            sequence,
-            updated_at: self.now,
-            ..current
-        })
     }
 
     /// Removes an event and remembers that it existed, so that subscribed clients remove it as well.
@@ -274,7 +286,7 @@ impl Calendar {
         let current = calendar.event(uid).await?;
         let content = change(current.content.clone())?;
         calendar.check_group(Some(&current.content), &content).await?;
-        let event = calendar.update(current, content).await?;
+        let event = calendar.replace(current, content).await?;
         calendar.finish().await?;
         Ok(event)
     }
@@ -293,6 +305,7 @@ impl Calendar {
         let content = selected.change(change)?;
         calendar.check_group(Some(&current.content), &content).await?;
         let event = if selected.is_whole_event() {
+            calendar.note_shift(&current, &content);
             calendar.update(current, content).await?
         } else {
             let rest = selected.rest();
@@ -329,7 +342,7 @@ impl Calendar {
                     group_id: current.content.group_id.clone(),
                     ..content
                 };
-                calendar.update(current, content).await?
+                calendar.replace(current, content).await?
             }
             None => calendar.insert(uid.to_owned(), content).await?,
         };
