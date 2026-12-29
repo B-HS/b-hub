@@ -2,14 +2,27 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::testing::{Actor, Answer, TestServer};
+use crate::{
+    storage::StorageConfig,
+    testing::{Actor, Answer, TestServer},
+};
 
 const BASE: &str = "/api/memo";
 const ORIGIN: &str = "https://memo.example.test";
 
 /// Changes only count when they come from a site that the hub knows.
 pub async fn start(name: &str) -> TestServer {
-    TestServer::start_configured(name, |config| config.trusted_origins = vec![ORIGIN.parse().unwrap()]).await
+    TestServer::start_configured(name, |config| {
+        config.trusted_origins = vec![ORIGIN.parse().unwrap()];
+        config.max_upload_bytes = 1024 * 1024;
+        config.storage = Some(StorageConfig {
+            endpoint: "https://account.r2.example.test".parse().unwrap(),
+            access_key_id: "id".to_owned(),
+            secret_access_key: "secret".to_owned(),
+            bucket: "files".to_owned(),
+        });
+    })
+    .await
 }
 
 pub fn id() -> String {
