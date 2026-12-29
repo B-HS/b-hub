@@ -113,10 +113,10 @@ CREATE TABLE `memo_document` (
 	`state` longblob NOT NULL,
 	`schema_version` smallint unsigned NOT NULL,
 	`revision` int unsigned NOT NULL DEFAULT 1,
+	`size` int unsigned NOT NULL,
 	`snippet` varchar(300) NOT NULL DEFAULT '',
-	`character_count` int unsigned NOT NULL DEFAULT 0,
 	`projected_update_id` bigint unsigned NOT NULL DEFAULT 0,
-	`updated_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`projection_version` smallint unsigned NOT NULL DEFAULT 0,
 	PRIMARY KEY (`page_id`),
 	CONSTRAINT `memo_document_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
 );
@@ -136,8 +136,8 @@ CREATE TABLE `memo_document_update` (
 
 CREATE TABLE `memo_block` (
 	`page_id` varchar(36) NOT NULL,
-	`id` varchar(36) NOT NULL,
-	`parent_id` varchar(36) DEFAULT NULL,
+	`id` varchar(36) COLLATE utf8mb4_0900_bin NOT NULL,
+	`parent_id` varchar(36) COLLATE utf8mb4_0900_bin DEFAULT NULL,
 	`position` int unsigned NOT NULL,
 	`type` varchar(40) NOT NULL,
 	`text` mediumtext NOT NULL,
@@ -152,7 +152,7 @@ CREATE TABLE `memo_block` (
 CREATE TABLE `memo_link` (
 	`id` bigint unsigned NOT NULL AUTO_INCREMENT,
 	`page_id` varchar(36) NOT NULL,
-	`block_id` varchar(36) DEFAULT NULL,
+	`block_id` varchar(36) COLLATE utf8mb4_0900_bin DEFAULT NULL,
 	`kind` enum('page','block','synced','user','url') NOT NULL,
 	`target_page_id` varchar(36) DEFAULT NULL,
 	`target_block_id` varchar(36) DEFAULT NULL,
@@ -170,11 +170,14 @@ CREATE TABLE `memo_link` (
 ```
 
 - `memo_document.state` 는 합친 Yjs 상태, 잠긴 페이지에서는 암호문이다. 어느 쪽인지는 `memo_page.encryption` 이 정한다.
-- `projected_update_id` 는 읽기용 블록이 어느 조각까지 담았는지다. 서버가 도중에 끝나도 이 값으로 이어 만든다.
+- `size` 는 상태와 아직 합치지 않은 조각을 더한 바이트다. 상태를 읽지 않고 한도를 견준다.
+- `projected_update_id` 는 읽기용 블록이 어느 조각까지 담았는지다. 서버가 도중에 끝나도 이 값으로 이어 만든다. `projection_version` 은 읽는 방법의 버전이다. 새 표를 채우게 되면 올리고, 낮은 문서를 다시 읽는다.
 - `snippet` 은 목록에 보일 글의 앞부분이다. 목록을 그릴 때 본문을 읽지 않게 한다.
 - `memo_document_update` 의 유일 제약이 두 번 보낸 조각을 막는다.
 - `memo_block`, `memo_link` 는 원본에서 다시 만들 수 있다. 백업에서 빼도 된다.
+- 블록의 id 는 문서에서 온 글자라 바이트로 견준다. 대소문자만 다른 두 id 가 한 행이 되지 않는다.
 - `memo_link.target_page_id` 에는 외래 키가 없다. 링크의 대상이 지워져도 본문에는 링크가 남아 있고, 대상을 되살리면 다시 이어져야 한다.
+- H2 는 `memo_block` 의 기본 키와 `memo_link` 의 페이지 링크만 만든다. 할 일을 찾는 열과 색인, `memo_link` 의 사용자와 주소는 쓰는 단계(H5, H16)에서 더한다.
 - `url_hash` 는 "이 주소를 담은 빠른 메모" 를 찾는 색인이다. 주소에서 조각(`#`)과 추적용 값을 뺀 뒤 SHA-256 을 낸다.
 
 ## 4. 첨부 (H4)

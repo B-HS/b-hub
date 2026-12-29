@@ -1,0 +1,27 @@
+//! The text of pages. The editor keeps it as a document of Yjs, which puts together what several devices have written without asking
+//! anybody. The hub stores what they send, and reads it for everything that is not the editor.
+
+mod block;
+mod content;
+mod markdown;
+mod node;
+mod projection;
+mod scan;
+mod store;
+#[cfg(test)]
+mod tests;
+
+pub use block::Block;
+pub use projection::Projector;
+pub use store::{NewUpdate, Receipt, StoredDocument};
+
+/// Which blocks there are, and what they have. `contract/memo/schema.json` has them. An editor that does not know some of them would
+/// delete them, so it must not write to a document that a newer one has written to.
+const SCHEMA_VERSION: u16 = 1;
+/// Where the text is in a document. There is nothing else in it.
+const ROOT: &str = "body";
+/// Where the application shows a page.
+const PAGE_ADDRESS: &str = "/app/p/";
+const MAX_BLOCKS: usize = 10_000;
+const MAX_UPDATE_BYTES: usize = 1024 * 1024;
+const MAX_DOCUMENT_BYTES: usize = 5 * 1024 * 1024;

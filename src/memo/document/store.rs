@@ -1,0 +1,338 @@
+use std::collections::HashSet;
+
+use base64::{
+    Engine,
+    prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD},
+};
+use garde::Validate;
+use serde::{Deserialize, Serialize};
+use sqlx::{MySqlConnection, types::Json};
+use uuid::Uuid;
+use yrs::StateVector;
+
+use super::{
+    MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES, SCHEMA_VERSION,
+    block::{Block, Outline, Titles, mentioned_pages},
+    content::{Document, check_update, decode_state_vector},
+    markdown,
+    node::Node,
+};
+use crate::{
+    domain::Domain,
+    error::{AppError, Result, retry_locked},
+    heavy::{self, Lane},
+    memo::{
+        Memo,
+        mutation::split,
+        page::{Page, PageKind},
+        space::Space,
+    },
+    time::Timestamp,
+};
+
+/// A document without anything in it, as Yjs writes it.
+const EMPTY: [u8; 2] = [0, 0];
+/// Updates up to this size are still taken when a document is full, because deleting something makes it longer at first.
+const SMALL_UPDATE_BYTES: usize = 4 * 1024;
+/// Working with documents from this size on takes so much memory that only one is read at a time.
+const LARGE_BYTES: usize = 1024 * 1024;
+
+/// What the database has of a document.
+#[derive(Debug)]
+pub struct Stored {
+    pub state: Vec<u8>,
+    pub schema_version: u16,
+    pub revision: u32,
+    /// How many bytes everything takes that is stored.
+    pub size: u32,
+    pub projected_update_id: u64,
+    pub projection_version: u16,
+    /// What has come in since the state was written, beginning with the oldest.
+    pub updates: Vec<StoredUpdate>,
+}
+
+#[derive(Debug)]
+pub struct StoredUpdate {
+    pub id: u64,
+    pub content: Vec<u8>,
+}
+
+/// What an editor needs to open a page, or to catch up with it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredDocument {
+    revision: u32,
+    /// Editors that only know an older version show the page, but must not write to it.
+    schema_version: u16,
+    /// Everything that the client does not have yet.
+    update: String,
+    /// What the hub has. The client sends what is missing from this.
+    state_vector: String,
+}
+
+/// Something that somebody has written.
+#[derive(Clone, Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct NewUpdate {
+    /// Names the update, so that it only counts once however often it is sent.
+    #[garde(skip)]
+    id: Uuid,
+    #[garde(range(min = 1, max = SCHEMA_VERSION))]
+    schema_version: u16,
+    /// In base64.
+    #[garde(skip)]
+    update: String,
+}
+
+/// What became of an update.
+#[derive(Debug, Serialize)]
+pub struct Receipt {
+    /// How often the document has changed.
+    revision: u32,
+    /// The number of the last change in the space.
+    seq: u64,
+}
+
+impl Stored {
+    /// Reads a document as it is at one moment. `None` means that nobody has written anything yet.
+    pub async fn read(connection: &mut MySqlConnection, page_id: &str) -> sqlx::Result<Option<Self>> {
+        let document = sqlx::query!(
+            "SELECT state, schema_version, revision, size, projected_update_id, projection_version FROM memo_document WHERE page_id = ?",
+            page_id
+        );
+        let Some(document) = document.fetch_optional(&mut *connection).await? else {
+            return Ok(None);
+        };
+        let updates = sqlx::query_as!(
+            StoredUpdate,
+            "SELECT id, content FROM memo_document_update WHERE page_id = ? ORDER BY id",
+            page_id
+        );
+        Ok(Some(Self {
+            state: document.state,
+            schema_version: document.schema_version,
+            revision: document.revision,
+            size: document.size,
+            projected_update_id: document.projected_update_id,
+            projection_version: document.projection_version,
+            updates: updates.fetch_all(connection).await?,
+        }))
+    }
+
+    fn empty() -> Self {
+        Self {
+            state: EMPTY.into(),
+            schema_version: SCHEMA_VERSION,
+            revision: 0,
+            size: 0,
+            projected_update_id: 0,
+            projection_version: 0,
+            updates: Vec::new(),
+        }
+    }
+
+    /// Does something with the document where it does not keep others waiting.
+    pub async fn with<T: Send + 'static>(self, work: impl FnOnce(&[u8], &[Vec<u8>]) -> Result<T> + Send + 'static) -> Result<T> {
+        let lane = if self.size as usize >= LARGE_BYTES {
+            Lane::Large
+        } else {
+            Lane::Shared
+        };
+        let updates: Vec<_> = self.updates.into_iter().map(|update| update.content).collect();
+        heavy::run(Domain::Memo, lane, move || work(&self.state, &updates)).await?
+    }
+}
+
+/// An update that fits to what is stored.
+struct CheckedUpdate {
+    id: String,
+    schema_version: u16,
+    content: Vec<u8>,
+}
+
+impl CheckedUpdate {
+    /// Adds this to the document of a page, unless it is there already.
+    async fn write(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str, page_id: &str) -> Result<Receipt> {
+        if Page::find(connection, &space.id, page_id).await?.is_read_only {
+            return Err(AppError::MemoPageReadOnly);
+        }
+        let known = sqlx::query!(
+            "SELECT schema_version, revision FROM memo_document WHERE page_id = ? FOR UPDATE",
+            page_id
+        )
+        .fetch_optional(&mut *connection)
+        .await?;
+        if let Some(known) = &known {
+            if known.schema_version > self.schema_version {
+                return Err(AppError::MemoClientOutdated);
+            }
+            let is_stored = sqlx::query_scalar!(
+                "SELECT id FROM memo_document_update WHERE page_id = ? AND mutation_id = ?",
+                page_id,
+                self.id
+            );
+            if is_stored.fetch_optional(&mut *connection).await?.is_some() {
+                return Ok(Receipt {
+                    revision: known.revision,
+                    seq: space.seq,
+                });
+            }
+        }
+        sqlx::query!(
+            "INSERT INTO memo_document (page_id, state, schema_version, size) VALUES (?, ?, ?, ?) AS new
+             ON DUPLICATE KEY UPDATE schema_version = new.schema_version, size = memo_document.size + new.size,
+                                     revision = memo_document.revision + 1",
+            page_id,
+            &EMPTY[..],
+            self.schema_version,
+            u32::try_from(self.content.len()).unwrap_or(u32::MAX)
+        )
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query!(
+            "INSERT INTO memo_document_update (page_id, mutation_id, content, created_by) VALUES (?, ?, ?, ?)",
+            page_id,
+            self.id,
+            self.content,
+            user_id
+        )
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query!(
+            "UPDATE memo_page SET updated_at = ?, updated_by = ? WHERE id = ?",
+            Timestamp::now(),
+            user_id,
+            page_id
+        )
+        .execute(&mut *connection)
+        .await?;
+        space.record(connection, page_id).await?;
+        Ok(Receipt {
+            revision: known.map_or(1, |known| known.revision + 1),
+            seq: space.seq,
+        })
+    }
+}
+
+impl Memo {
+    /// Reads the text of a page for an editor, which may tell what it has already.
+    pub async fn document(&self, user_id: &str, page_id: Uuid, state_vector: Option<&str>) -> Result<StoredDocument> {
+        let known = state_vector.map(|text| {
+            BASE64_URL_SAFE_NO_PAD
+                .decode(text)
+                .ok()
+                .and_then(|bytes| decode_state_vector(&bytes))
+        });
+        let known = match known {
+            Some(None) => return Err(AppError::MemoInvalidUpdate),
+            Some(Some(known)) => known,
+            None => StateVector::default(),
+        };
+        let stored = self.stored(user_id, page_id).await?;
+        let (revision, schema_version) = (stored.revision, stored.schema_version);
+        let encoded = stored.with(move |state, updates| {
+            let document = Document::load(state, updates)?;
+            Ok((document.encode_since(&known), document.state_vector()))
+        });
+        let (update, state_vector) = encoded.await?;
+        Ok(StoredDocument {
+            revision,
+            schema_version,
+            update: BASE64_STANDARD.encode(update),
+            state_vector: BASE64_STANDARD.encode(state_vector),
+        })
+    }
+
+    /// Stores what an editor has written, once it is sure that it fits to the rest. The tables follow a little later.
+    pub async fn add_update(&self, user_id: &str, page_id: Uuid, new: NewUpdate) -> Result<Receipt> {
+        let update = BASE64_STANDARD.decode(&new.update).map_err(|_| AppError::MemoInvalidUpdate)?;
+        let stored = self.stored(user_id, page_id).await?;
+        let limit = MAX_DOCUMENT_BYTES * if update.len() <= SMALL_UPDATE_BYTES { 2 } else { 1 };
+        if update.len() > MAX_UPDATE_BYTES || stored.size as usize + update.len() > limit {
+            return Err(AppError::MemoDocumentTooLarge);
+        }
+        if stored.schema_version > new.schema_version {
+            return Err(AppError::MemoClientOutdated);
+        }
+        let revision = stored.revision;
+        let content = stored
+            .with(move |state, updates| Ok(check_update(state, updates, &update)?.then_some(update)))
+            .await?;
+        let Some(content) = content else {
+            let Space { seq, .. } = self.space(user_id).await?;
+            return Ok(Receipt { revision, seq });
+        };
+        let checked = CheckedUpdate {
+            id: new.id.to_string(),
+            schema_version: new.schema_version,
+            content,
+        };
+        let receipt = retry_locked(|| self.try_add_update(user_id, page_id, &checked)).await??;
+        self.projector.schedule(self.clone(), page_id);
+        Ok(receipt)
+    }
+
+    async fn try_add_update(&self, user_id: &str, page_id: Uuid, checked: &CheckedUpdate) -> sqlx::Result<Result<Receipt>> {
+        let mut transaction = self.database.begin().await?;
+        let mut space = Space::lock(&mut transaction, user_id).await?;
+        match split(checked.write(&mut transaction, &mut space, user_id, &page_id.to_string()).await)? {
+            Ok(receipt) => {
+                space.save(&mut transaction).await?;
+                transaction.commit().await?;
+                Ok(Ok(receipt))
+            }
+            Err(refusal) => Ok(Err(refusal)),
+        }
+    }
+
+    /// Lists what is written on a page, for programs.
+    pub async fn blocks(&self, user_id: &str, page_id: Uuid) -> Result<Vec<Block>> {
+        let (nodes, titles) = self.nodes(user_id, page_id).await?;
+        Ok(Outline::read(&nodes, &titles).blocks)
+    }
+
+    /// Writes what is on a page as Markdown. The title is not a part of it.
+    pub async fn markdown(&self, user_id: &str, page_id: Uuid) -> Result<String> {
+        let (nodes, titles) = self.nodes(user_id, page_id).await?;
+        Ok(markdown::write(&nodes, &titles))
+    }
+
+    /// Reads what is on a page, with the titles of the pages that it names.
+    async fn nodes(&self, user_id: &str, page_id: Uuid) -> Result<(Vec<Node>, Titles)> {
+        let stored = self.stored(user_id, page_id).await?;
+        let nodes = stored.with(|state, updates| Ok(Document::load(state, updates)?.nodes())).await?;
+        let titles = self.titles(user_id, &mentioned_pages(&nodes)).await?;
+        Ok((nodes, titles))
+    }
+
+    /// Finds the document of a page. Those that nobody has written to are empty.
+    async fn stored(&self, user_id: &str, page_id: Uuid) -> Result<Stored> {
+        let space = self.space(user_id).await?;
+        // Both parts of a document have to be from the same moment, because the one is written into the other from time to time.
+        let mut transaction = self.database.begin().await?;
+        let page_id = page_id.to_string();
+        if Page::find(&mut transaction, &space.id, &page_id).await?.kind != PageKind::Page {
+            return Err(AppError::MemoPageHasNoText);
+        }
+        let stored = Stored::read(&mut transaction, &page_id).await?;
+        transaction.commit().await?;
+        Ok(stored.unwrap_or_else(Stored::empty))
+    }
+
+    async fn titles(&self, user_id: &str, page_ids: &HashSet<Uuid>) -> Result<Titles> {
+        if page_ids.is_empty() {
+            return Ok(Titles::new());
+        }
+        let ids: Vec<_> = page_ids.iter().map(Uuid::to_string).collect();
+        let titles = sqlx::query!(
+            r#"SELECT page.id, page.title FROM memo_page AS page
+               JOIN memo_space AS space ON space.id = page.space_id
+               JOIN JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS named ON named.id = page.id
+               WHERE space.user_id = ?"#,
+            Json(&ids),
+            user_id
+        );
+        let titles = titles.fetch_all(&self.database).await?;
+        Ok(titles.into_iter().map(|page| (page.id, page.title)).collect())
+    }
+}

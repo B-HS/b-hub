@@ -106,6 +106,9 @@ pub const GRANTS: &[Grant] = grants! {
         GET "/api/memo/changes",
         GET "/api/memo/pages",
         GET "/api/memo/pages/{id}",
+        GET "/api/memo/pages/{id}/backlinks",
+        GET "/api/memo/pages/{id}/blocks",
+        GET "/api/memo/pages/{id}/markdown",
     }
     own Memo Write {
         POST "/api/memo/mutations",

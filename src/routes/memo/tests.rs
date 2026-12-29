@@ -8,15 +8,15 @@ const BASE: &str = "/api/memo";
 const ORIGIN: &str = "https://memo.example.test";
 
 /// Changes only count when they come from a site that the hub knows.
-async fn start(name: &str) -> TestServer {
+pub async fn start(name: &str) -> TestServer {
     TestServer::start_configured(name, |config| config.trusted_origins = vec![ORIGIN.parse().unwrap()]).await
 }
 
-fn id() -> String {
+pub fn id() -> String {
     Uuid::new_v4().to_string()
 }
 
-async fn send(server: &TestServer, method: Method, actor: Actor, path: &str, body: &Value) -> Answer {
+pub async fn send(server: &TestServer, method: Method, actor: Actor, path: &str, body: &Value) -> Answer {
     let headers = HeaderMap::from_iter([
         (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
         (header::ORIGIN, HeaderValue::from_static(ORIGIN)),
@@ -27,19 +27,19 @@ async fn send(server: &TestServer, method: Method, actor: Actor, path: &str, bod
 }
 
 /// Reads something of the user, who has to be allowed to.
-async fn read(server: &TestServer, path: &str) -> Value {
+pub async fn read(server: &TestServer, path: &str) -> Value {
     let answer = server.get(Actor::User, &format!("{BASE}{path}")).await;
     assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.body);
     answer.body["data"].clone()
 }
 
-async fn post(server: &TestServer, path: &str, body: Value) -> Value {
+pub async fn post(server: &TestServer, path: &str, body: Value) -> Value {
     let answer = send(server, Method::POST, Actor::User, path, &body).await;
     assert!(answer.status.is_success(), "{path}: {}", answer.body);
     answer.body["data"].clone()
 }
 
-async fn refusal(server: &TestServer, method: Method, path: &str, body: Value) -> (u16, String) {
+pub async fn refusal(server: &TestServer, method: Method, path: &str, body: Value) -> (u16, String) {
     let answer = send(server, method, Actor::User, path, &body).await;
     (
         answer.status.as_u16(),
@@ -47,11 +47,11 @@ async fn refusal(server: &TestServer, method: Method, path: &str, body: Value) -
     )
 }
 
-async fn create(server: &TestServer, body: Value) -> String {
+pub async fn create(server: &TestServer, body: Value) -> String {
     post(server, "/pages", body).await["id"].as_str().unwrap().to_owned()
 }
 
-async fn mutate(server: &TestServer, mutations: Value) -> Value {
+pub async fn mutate(server: &TestServer, mutations: Value) -> Value {
     post(server, "/mutations", json!({ "mutations": mutations })).await
 }
 
@@ -64,7 +64,7 @@ fn titles(pages: &Value) -> Vec<&str> {
         .collect()
 }
 
-fn refused(status: u16, code: &str) -> (u16, String) {
+pub fn refused(status: u16, code: &str) -> (u16, String) {
     (status, code.to_owned())
 }
 

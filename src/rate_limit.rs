@@ -39,6 +39,8 @@ pub struct RateLimits {
     pub mail_history: RateLimiter,
     /// Clients send what they have changed all the time, but several changes at once.
     pub memo_changes: RateLimiter,
+    /// Editors send what was written about once a second.
+    pub memo_updates: RateLimiter,
     pub blog_search: RateLimiter,
     pub trender_search: RateLimiter,
     pub luck: RateLimiter,
@@ -57,6 +59,7 @@ impl Default for RateLimits {
             mail: RateLimiter::new(20, MINUTE),
             mail_history: RateLimiter::new(120, MINUTE),
             memo_changes: RateLimiter::new(120, MINUTE),
+            memo_updates: RateLimiter::new(300, MINUTE),
             blog_search: RateLimiter::new(30, MINUTE),
             trender_search: RateLimiter::new(30, MINUTE),
             luck: RateLimiter::new(120, MINUTE),

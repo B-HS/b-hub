@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "root": "body",
+  "nodes": {
+    "doc": { "content": "block+" },
+    "text": { "group": "inline" },
+    "paragraph": {
+      "content": "inline*",
+      "group": "block",
+      "attributes": ["id", "color", "background", "textAlign"]
+    },
+    "heading": {
+      "content": "inline*",
+      "group": "block",
+      "attributes": [
+        "id",
+        "level",
+        "isCollapsible",
+        "color",
+        "background",
+        "textAlign"
+      ]
+    },
+    "blockquote": {
+      "content": "block+",
+      "group": "block",
+      "attributes": ["id", "color", "background"]
+    },
+    "callout": {
+      "content": "block+",
+      "group": "block",
+      "attributes": ["id", "icon", "color", "background"]
+    },
+    "horizontalRule": { "group": "block", "attributes": ["id"] },
+    "codeBlock": {
+      "content": "text*",
+      "group": "block",
+      "attributes": ["id", "language", "caption", "isWrapped"],
+      "marks": "",
+      "code": true
+    },
+    "blockMath": { "group": "block", "attributes": ["id", "latex"] },
+    "bulletList": {
+      "content": "listItem+",
+      "group": "block",
+      "attributes": ["style"]
+    },
+    "orderedList": {
+      "content": "listItem+",
+      "group": "block",
+      "attributes": ["start", "style"]
+    },
+    "listItem": {
+      "content": "paragraph block*",
+      "attributes": ["id", "color", "background"]
+    },
+    "taskList": { "content": "taskItem+", "group": "block" },
+    "taskItem": {
+      "content": "paragraph block*",
+      "attributes": ["id", "checked", "color", "background"]
+    },
+    "details": {
+      "content": "detailsSummary detailsContent",
+      "group": "block",
+      "attributes": ["id", "color", "background"]
+    },
+    "detailsSummary": { "content": "inline*" },
+    "detailsContent": { "content": "block+" },
+    "columnList": { "content": "column{2,5}", "group": "block" },
+    "column": { "content": "block+", "attributes": ["width"] },
+    "tabList": { "content": "tab+", "group": "block", "attributes": ["id"] },
+    "tab": { "content": "block+", "attributes": ["id", "title", "icon"] },
+    "table": {
+      "content": "tableRow+",
+      "group": "block",
+      "attributes": ["id", "hasHeaderRow", "hasHeaderColumn", "isFullWidth"]
+    },
+    "tableRow": { "content": "(tableCell | tableHeader)+" },
+    "tableHeader": {
+      "content": "block+",
+      "attributes": ["colspan", "rowspan", "colwidth", "color", "background"]
+    },
+    "tableCell": {
+      "content": "block+",
+      "attributes": ["colspan", "rowspan", "colwidth", "color", "background"]
+    },
+    "tableOfContents": { "group": "block", "attributes": ["id", "color"] },
+    "breadcrumb": { "group": "block", "attributes": ["id"] },
+    "childPage": { "group": "block", "attributes": ["id", "pageId"] },
+    "pageLink": { "group": "block", "attributes": ["id", "pageId", "blockId"] },
+    "syncedBlock": {
+      "content": "block*",
+      "group": "block",
+      "attributes": ["id", "sourcePageId", "sourceBlockId"]
+    },
+    "unsupported": { "group": "block", "attributes": ["id", "type", "data"] },
+    "hardBreak": { "group": "inline", "inline": true },
+    "inlineMath": {
+      "group": "inline",
+      "attributes": ["latex"],
+      "inline": true
+    },
+    "pageMention": {
+      "group": "inline",
+      "attributes": ["pageId", "blockId"],
+      "inline": true
+    },
+    "dateMention": {
+      "group": "inline",
+      "attributes": ["from", "to", "timeZone"],
+      "inline": true
+    },
+    "tag": { "group": "inline", "attributes": ["name"], "inline": true }
+  },
+  "marks": {
+    "link": { "attributes": ["href"] },
+    "bold": {},
+    "italic": {},
+    "underline": {},
+    "strike": {},
+    "code": {},
+    "textStyle": { "attributes": ["color", "fontFamily", "fontSize"] },
+    "highlight": { "attributes": ["color"] }
+  }
+}

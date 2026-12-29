@@ -44,6 +44,10 @@
 | `20261228050000_hub_api_token_permissions` | API 토큰의 권한 `api_token.permissions` 와 마지막 네 글자 `api_token.last4`. 전에 만든 토큰은 둘 다 NULL 이다 | 없음 |
 | `20261228050100_hub_api_limit` | API 토큰의 요청 한도 `api_limit`(사용자마다), `api_limit_default`(기본값) | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261229033500_memo_create` | 메모의 표 4개: `memo_space`, `memo_page`, `memo_change`, `memo_mutation` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229065500_memo_document` | 메모의 본문 `memo_document`. 합친 Yjs 상태와 목록에 보일 글 | 없음 |
+| `20261229065501_memo_document_update` | 아직 합치지 않은 본문의 조각 `memo_document_update` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229065502_memo_block` | 본문을 블록으로 읽는 표 `memo_block`. 본문에서 다시 만들 수 있다 | 없음 |
+| `20261229065503_memo_link` | 메모에서 메모로 가는 링크 `memo_link`. 본문에서 다시 만들 수 있다 | 없음 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 
