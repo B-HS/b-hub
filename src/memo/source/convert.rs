@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     error::{AppError, Result},
-    memo::{Memo, schedule, tree::Editor},
+    memo::{Memo, access::Role, schedule, tree::Editor},
 };
 
 /// What stands between several names in one text.
@@ -267,7 +267,7 @@ impl Editor<'_> {
 impl Memo {
     /// Tells what would become of the values of a property with another type.
     pub async fn try_conversion(&self, user_id: &str, id: Uuid, new: NewType) -> Result<Conversion> {
-        let mut space = self.space(user_id).await?;
+        let mut space = self.home(user_id, id, Role::Editor).await?;
         // Nothing is stored, and the transaction only lets everything fit together.
         let mut transaction = self.database.begin().await?;
         let mut editor = Editor {

@@ -451,9 +451,14 @@ impl Memo {
         let visible = roles(&mut connection, user_id, &above).await?;
         path.retain(|page| visible.contains_key(&page.id));
         drop(connection);
+        let values = if page.source_id.is_some() {
+            Some(self.row(user_id, page.clone()).await?.into_values())
+        } else {
+            None
+        };
         Ok(PageDetail {
             publication: None,
-            values: None,
+            values,
             path,
             page,
             child_count: i64::try_from(child_count).unwrap_or(i64::MAX),

@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use super::{
     MAX_DEPTH, Memo,
+    access::Role,
     mutation::split,
     page::{Icon, Page, PageKind, is_place},
     position,
@@ -163,6 +164,28 @@ pub enum StructureChange {
     AddOption(Uuid, NewOption),
     ChangeOption(Uuid, OptionChanges),
     DeleteOption(Uuid),
+}
+
+impl StructureChange {
+    /// What it changes.
+    fn id(&self) -> Uuid {
+        match self {
+            Self::AddSource(id, _)
+            | Self::ChangeSource(id, _)
+            | Self::MoveSource(id, _)
+            | Self::TrashSource(id)
+            | Self::RestoreSource(id)
+            | Self::AddProperty(id, _)
+            | Self::ChangeProperty(id, _)
+            | Self::ConvertProperty(id, _)
+            | Self::DeleteProperty(id)
+            | Self::RestoreProperty(id)
+            | Self::DuplicateProperty(id, _)
+            | Self::AddOption(id, _)
+            | Self::ChangeOption(id, _)
+            | Self::DeleteOption(id) => *id,
+        }
+    }
 }
 
 macro_rules! select_sources {
@@ -632,25 +655,74 @@ impl Editor<'_> {
 
 impl Memo {
     pub async fn database(&self, user_id: &str, id: Uuid) -> Result<Database> {
-        let space = self.space(user_id).await?;
+        let (page, opened) = self.open_page(user_id, &id.to_string(), Role::Viewer).await?;
         let mut connection = self.database.acquire().await?;
-        let page = Page::find(&mut connection, &space.id, &id.to_string()).await?;
         if page.kind != PageKind::Database {
             return Err(AppError::MemoNoDatabase);
         }
-        let sources = sources_of(&mut connection, &space.id, &page.id).await?;
-        let views = view::views_of(&mut connection, user_id, &space.id, &page.id).await?;
+        let sources = sources_of(&mut connection, &opened.space.id, &page.id).await?;
+        let views = view::views_of(&mut connection, user_id, &opened.space.id, &page.id).await?;
         Ok(Database { page, sources, views })
     }
 
     pub async fn restructure(&self, user_id: &str, change: StructureChange) -> Result<Source> {
-        self.space(user_id).await?;
-        retry_locked(|| self.try_restructure(user_id, change.clone())).await?
+        let space = match &change {
+            StructureChange::AddSource(database_id, _) => self.open(user_id, &database_id.to_string(), Role::Editor).await?.space,
+            change => self.home(user_id, change.id(), Role::Editor).await?,
+        };
+        if space.user_id != user_id {
+            self.check_reach(user_id, &space, &change).await?;
+        }
+        retry_locked(|| self.try_restructure(user_id, &space.user_id, change.clone())).await?
     }
 
-    async fn try_restructure(&self, user_id: &str, change: StructureChange) -> sqlx::Result<Result<Source>> {
+    /// Relations, and what is worked out from them, show what other databases have. Somebody who may not see those does not get to it by
+    /// adding a property here.
+    async fn check_reach(&self, user_id: &str, space: &Space, change: &StructureChange) -> Result<()> {
+        let config = match change {
+            StructureChange::AddProperty(_, new) => &new.config,
+            StructureChange::ChangeProperty(_, changes) => match changes.config() {
+                Some(config) => config,
+                None => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        if let Some(relation) = &config.relation {
+            self.see_database_of(user_id, space, relation.source_id).await?;
+        }
+        if config.rollup.is_some() || config.formula.is_some() {
+            self.see_related(user_id, space, change.id()).await?;
+        }
+        Ok(())
+    }
+
+    /// Refuses unless the user may see everything that a source leads to, which is named by itself or by one of its properties.
+    pub(super) async fn see_related(&self, user_id: &str, space: &Space, id: Uuid) -> Result<()> {
+        let targets = sqlx::query_scalar!(
+            r#"SELECT DISTINCT config->>'$.relation.sourceId' AS "id!" FROM memo_property
+               WHERE type = 'relation' AND deleted_at IS NULL AND config->>'$.relation.sourceId' IS NOT NULL
+                 AND source_id IN (SELECT ? UNION SELECT source_id FROM memo_property AS named WHERE named.id = ?)"#,
+            id.to_string(),
+            id.to_string()
+        );
+        for target in targets.fetch_all(&self.database).await? {
+            self.see_database_of(user_id, space, Uuid::parse_str(&target).unwrap_or_default())
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn see_database_of(&self, user_id: &str, space: &Space, source_id: Uuid) -> Result<()> {
+        if self.home(user_id, source_id, Role::Viewer).await?.id == space.id {
+            Ok(())
+        } else {
+            Err(AppError::MemoNotAllowed)
+        }
+    }
+
+    async fn try_restructure(&self, user_id: &str, owner_id: &str, change: StructureChange) -> sqlx::Result<Result<Source>> {
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut space = Space::lock(&mut transaction, owner_id).await?;
         let mut editor = Editor {
             connection: &mut transaction,
             space: &mut space,

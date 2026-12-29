@@ -27,6 +27,7 @@ use crate::{
     heavy::{self, Lane},
     memo::{
         Memo,
+        access::Role,
         filter::Calendar,
         formula::{self, Clock, Fact, Formula, Gap, Kind, Mistake, Rows, Run},
         page::Page,
@@ -911,7 +912,13 @@ impl Memo {
 
     /// Reads a formula without storing it.
     pub async fn check_formula(&self, user_id: &str, draft: FormulaDraft) -> Result<FormulaCheck> {
-        let space = self.space(user_id).await?;
+        let space = self.home(user_id, draft.source_id, Role::Editor).await?;
+        if space.user_id != user_id {
+            self.see_related(user_id, &space, draft.source_id).await?;
+            if let Some(page_id) = draft.page_id {
+                self.open(user_id, &page_id.to_string(), Role::Viewer).await?;
+            }
+        }
         let calendar = self.calendar(user_id, None).await?;
         let mut connection = self.database.acquire().await?;
         let source = Source::find(&mut connection, &space.id, &draft.source_id.to_string()).await?;

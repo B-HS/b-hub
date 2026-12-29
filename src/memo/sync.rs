@@ -1,4 +1,7 @@
-use std::{collections::HashMap, str::FromStr};
+use std::{
+    collections::{BTreeMap, HashMap},
+    str::FromStr,
+};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use serde::Serialize;
@@ -6,6 +9,7 @@ use serde::Serialize;
 use super::{
     Memo,
     page::{Page, select_pages},
+    received::{AllReceived, Received},
     schedule::{self, Schedule},
     settings::Settings,
     source::{Source, Values, View, changed_sources, changed_views, values_of},
@@ -15,10 +19,19 @@ use super::{
 use crate::error::{AppError, Result};
 
 /// How far a client has read the changes. Clients keep it as it is and never look into it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncCursor {
     /// The last change that the client has.
     seq: u64,
+    /// The same for the spaces of others, by their id.
+    pub(super) spaces: BTreeMap<String, Place>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Place {
+    pub seq: u64,
+    /// What the user may see there had last changed with this number. When it does again, the client needs everything again.
+    pub access: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,6 +58,12 @@ pub struct Changes {
     tags: Option<Vec<Tag>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     settings: Option<Settings>,
+    /// What has changed on the pages that others share with the user. It comes when everything of the user is there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    received: Vec<Received>,
+    /// Spaces of others where the user may not see anything anymore.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    left_space_ids: Vec<String>,
     next_cursor: String,
     has_more: bool,
 }
@@ -56,8 +75,30 @@ pub struct Deleted {
 }
 
 impl SyncCursor {
-    fn encode(self) -> String {
-        BASE64_URL_SAFE_NO_PAD.encode(self.seq.to_string())
+    fn encode(&self) -> String {
+        let spaces = self
+            .spaces
+            .iter()
+            .map(|(id, place)| format!(";{id}={}.{}", place.seq, place.access));
+        BASE64_URL_SAFE_NO_PAD.encode(format!("{}{}", self.seq, spaces.collect::<String>()))
+    }
+
+    fn decode(text: &str) -> Option<Self> {
+        let mut parts = text.split(';');
+        let seq = parts.next()?.parse().ok()?;
+        let spaces = parts.map(|part| {
+            let (id, place) = part.split_once('=')?;
+            let (seq, access) = place.split_once('.')?;
+            let place = Place {
+                seq: seq.parse().ok()?,
+                access: access.parse().ok()?,
+            };
+            Some((id.to_owned(), place))
+        });
+        Some(Self {
+            seq,
+            spaces: spaces.collect::<Option<_>>()?,
+        })
     }
 }
 
@@ -67,8 +108,8 @@ impl FromStr for SyncCursor {
 
     fn from_str(cursor: &str) -> Result<Self> {
         let decoded = BASE64_URL_SAFE_NO_PAD.decode(cursor).ok();
-        let seq = decoded.and_then(|bytes| String::from_utf8(bytes).ok()?.parse().ok());
-        seq.map(|seq| Self { seq }).ok_or(AppError::MemoCursorExpired)
+        let cursor = decoded.and_then(|bytes| Self::decode(&String::from_utf8(bytes).ok()?));
+        cursor.ok_or(AppError::MemoCursorExpired)
     }
 }
 
@@ -76,7 +117,7 @@ impl Memo {
     /// Lists what has changed since a client last asked. Without a cursor it begins with the oldest, and ends up with everything.
     pub async fn changes(&self, user_id: &str, cursor: Option<SyncCursor>, limit: u32) -> Result<Changes> {
         let space = self.space(user_id).await?;
-        let mut cursor = cursor.unwrap_or(SyncCursor { seq: 0 });
+        let mut cursor = cursor.unwrap_or_default();
         // Numbers from the future come from a database that was put back to an earlier state.
         if cursor.seq > space.seq {
             return Err(AppError::MemoCursorExpired);
@@ -131,6 +172,12 @@ impl Memo {
         } else {
             None
         };
+        let count = u32::try_from(changes.len()).unwrap_or(limit);
+        let received = if has_more {
+            AllReceived::default()
+        } else {
+            self.received(user_id, &mut cursor, limit.saturating_sub(count)).await?
+        };
         Ok(Changes {
             pages,
             values,
@@ -148,7 +195,36 @@ impl Memo {
                 })
                 .collect(),
             next_cursor: cursor.encode(),
-            has_more,
+            has_more: has_more || received.has_more,
+            received: received.spaces,
+            left_space_ids: received.left,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembers_every_space() {
+        let place = Place { seq: 9, access: 4 };
+        let cursor = SyncCursor {
+            seq: 12,
+            spaces: BTreeMap::from([("a".to_owned(), place)]),
+        };
+        assert_eq!(cursor.encode().parse::<SyncCursor>().unwrap(), cursor);
+        // What an earlier version has written.
+        let old = BASE64_URL_SAFE_NO_PAD.encode("12");
+        assert_eq!(
+            old.parse::<SyncCursor>().unwrap(),
+            SyncCursor {
+                seq: 12,
+                ..SyncCursor::default()
+            }
+        );
+        for broken in ["", "x", "12;a", "12;a=1"] {
+            assert!(BASE64_URL_SAFE_NO_PAD.encode(broken).parse::<SyncCursor>().is_err(), "{broken}");
+        }
     }
 }

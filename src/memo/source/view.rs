@@ -16,6 +16,7 @@ use crate::{
     extract::Patch,
     memo::{
         Memo,
+        access::Role,
         filter::RowFilter,
         mutation::split,
         page::{Color, Icon, Page, PageKind, is_place},
@@ -794,13 +795,26 @@ struct ViewToInsert<'a> {
 impl Memo {
     /// Changes how a source is shown. Returns the view as it is now, unless it is gone.
     pub async fn change_view(&self, user_id: &str, change: ViewChange) -> Result<Option<View>> {
-        self.space(user_id).await?;
-        retry_locked(|| self.try_change_view(user_id, change.clone())).await?
+        let space = match &change {
+            ViewChange::Add(new) => {
+                let space = self.open(user_id, &new.page_id.to_string(), Role::Editor).await?.space;
+                // Somebody who was let in only shows what they may see.
+                if space.user_id != user_id && self.home(user_id, new.source_id, Role::Viewer).await?.id != space.id {
+                    return Err(AppError::MemoSourceNotFound);
+                }
+                space
+            }
+            ViewChange::Change(id, _) | ViewChange::Duplicate(id, _) | ViewChange::Delete(id) => {
+                self.home(user_id, *id, Role::Editor).await?
+            }
+            ViewChange::Prefer(id, _) => self.home(user_id, *id, Role::Viewer).await?,
+        };
+        retry_locked(|| self.try_change_view(user_id, &space.user_id, change.clone())).await?
     }
 
-    async fn try_change_view(&self, user_id: &str, change: ViewChange) -> sqlx::Result<Result<Option<View>>> {
+    async fn try_change_view(&self, user_id: &str, owner_id: &str, change: ViewChange) -> sqlx::Result<Result<Option<View>>> {
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut space = Space::lock(&mut transaction, owner_id).await?;
         let mut editor = Editor {
             connection: &mut transaction,
             space: &mut space,

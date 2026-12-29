@@ -20,6 +20,7 @@ use crate::{
     error::{AppError, Result, retry_locked},
     memo::{
         Memo,
+        access::Role,
         filter::Calendar,
         formula::Clock,
         mutation::split,
@@ -247,18 +248,26 @@ impl Editor<'_> {
 impl Memo {
     /// Adds the lines of a table to a source as rows. Columns without a property get one.
     pub async fn import_csv(&self, user_id: &str, source_id: Uuid, import: CsvImport) -> Result<CsvReceipt> {
-        self.space(user_id).await?;
+        // Columns without a property get one.
+        let owner_id = self.home(user_id, source_id, Role::Editor).await?.user_id;
         let calendar = self.calendar(user_id, None).await?;
-        retry_locked(|| self.try_import(user_id, source_id, import.clone(), calendar)).await?
+        retry_locked(|| self.try_import(user_id, &owner_id, source_id, import.clone(), calendar)).await?
     }
 
-    async fn try_import(&self, user_id: &str, source_id: Uuid, import: CsvImport, calendar: Calendar) -> sqlx::Result<Result<CsvReceipt>> {
+    async fn try_import(
+        &self,
+        user_id: &str,
+        owner_id: &str,
+        source_id: Uuid,
+        import: CsvImport,
+        calendar: Calendar,
+    ) -> sqlx::Result<Result<CsvReceipt>> {
         let clock = Clock {
             zone: calendar.zone,
             now: calendar.now,
         };
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut space = Space::lock(&mut transaction, owner_id).await?;
         let mut editor = Editor {
             connection: &mut transaction,
             space: &mut space,
@@ -277,7 +286,8 @@ impl Memo {
 
     /// Writes every row that a view shows, with the columns that it shows. Without a view, that is everything.
     pub async fn export_csv(&self, user_id: &str, source_id: Uuid, view_id: Option<Uuid>) -> Result<CsvExport> {
-        let space = self.space(user_id).await?;
+        let space = self.home(user_id, source_id, Role::Viewer).await?;
+        let hidden = self.rows_kept_from(user_id, &space, source_id, view_id).await?;
         let calendar = self.calendar(user_id, None).await?;
         let mut connection = self.database.acquire().await?;
         let source = Source::find(&mut connection, &space.id, &source_id.to_string()).await?;
@@ -291,7 +301,8 @@ impl Memo {
         let database = Page::find(&mut connection, &space.id, &source.database_id).await?;
         let mut calculator = Calculator::new(&mut connection, &space.id, source.clone(), calendar, true).await?;
         let seen = calculator.seen(&source);
-        let plan = Plan::of_everything(view.as_ref(), &seen, calendar)?;
+        let mut plan = Plan::of_everything(view.as_ref(), &seen, calendar)?;
+        plan.hidden = hidden;
         let ids = plan.ids(&mut connection, (user_id, &space.id), &seen, &mut calculator).await?;
         let columns = view.map_or_default(|view| view.config.columns());
         let (titles, others): (Vec<_>, Vec<_>) = source.living().partition(|property| property.kind == PropertyType::Title);

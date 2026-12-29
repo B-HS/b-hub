@@ -18,6 +18,7 @@ use crate::{
     error::{AppError, Result, retry_locked},
     memo::{
         Memo,
+        access::{Role, hidden_rows, show_to},
         activity::ActivityKind,
         file,
         filter::Calendar,
@@ -54,6 +55,12 @@ impl Row {
 pub struct RowChanges {
     #[garde(length(min = 1, max = MAX_CHANGED), dive)]
     rows: Vec<RowChange>,
+}
+
+impl RowChanges {
+    fn page_ids(&self) -> impl Iterator<Item = Uuid> {
+        self.rows.iter().map(|row| row.page_id)
+    }
 }
 
 /// What makes a row of a template.
@@ -515,15 +522,32 @@ impl Editor<'_> {
 
 impl Memo {
     pub async fn change_rows(&self, user_id: &str, source_id: Uuid, changes: RowChanges) -> Result<Vec<Row>> {
-        let space = self.space(user_id).await?;
-        let mut rows = retry_locked(|| self.try_change_rows(user_id, source_id, changes.clone())).await??;
+        let space = self.home(user_id, source_id, Role::ContentEditor).await?;
+        if space.user_id != user_id {
+            let mut connection = self.database.acquire().await?;
+            let hidden = hidden_rows(&mut connection, user_id, &source_id.to_string()).await?;
+            if changes.page_ids().any(|id| hidden.contains(&id.to_string())) {
+                return Err(AppError::MemoPageNotFound);
+            }
+        }
+        let mut rows = retry_locked(|| self.try_change_rows(user_id, &space.user_id, source_id, changes.clone())).await??;
         self.calculate(user_id, &space.id, &mut rows).await?;
+        self.show_rows_to(user_id, &space, &mut rows).await?;
         Ok(rows)
     }
 
-    async fn try_change_rows(&self, user_id: &str, source_id: Uuid, changes: RowChanges) -> sqlx::Result<Result<Vec<Row>>> {
+    /// Lets rows look as they do to somebody else.
+    pub(super) async fn show_rows_to(&self, user_id: &str, space: &Space, rows: &mut [Row]) -> Result<()> {
+        if space.user_id != user_id {
+            let pages = rows.iter_mut().map(|row| &mut row.page);
+            show_to(&mut *self.database.acquire().await?, user_id, pages).await?;
+        }
+        Ok(())
+    }
+
+    async fn try_change_rows(&self, user_id: &str, owner_id: &str, source_id: Uuid, changes: RowChanges) -> sqlx::Result<Result<Vec<Row>>> {
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
+        let mut space = Space::lock(&mut transaction, owner_id).await?;
         let mut editor = Editor {
             connection: &mut transaction,
             space: &mut space,
@@ -542,9 +566,10 @@ impl Memo {
 
     /// See [`Editor::bring_back`].
     pub(in crate::memo) async fn restore_values(&self, user_id: &str, page_id: Uuid, values: &Values) -> Result<()> {
+        let owner_id = self.open(user_id, &page_id.to_string(), Role::Editor).await?.space.user_id;
         let restore = async || {
             let mut transaction = self.database.begin().await?;
-            let mut space = Space::lock(&mut transaction, user_id).await?;
+            let mut space = Space::lock(&mut transaction, &owner_id).await?;
             let mut editor = Editor {
                 connection: &mut transaction,
                 space: &mut space,
@@ -569,7 +594,7 @@ impl Memo {
 
     /// A page with its values, and with what its source works out from them.
     pub(in crate::memo) async fn row(&self, user_id: &str, page: Page) -> Result<Row> {
-        let space = self.space(user_id).await?;
+        let space = self.open(user_id, &page.id, Role::Viewer).await?.space;
         let mut connection = self.database.acquire().await?;
         let mut values = values_of(&mut connection, &[&page.id]).await?;
         drop(connection);

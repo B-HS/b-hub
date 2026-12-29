@@ -18,6 +18,7 @@ use crate::{
     error::{AppError, Result},
     memo::{
         Memo, Operation,
+        access::{Role, roles},
         page::{Icon, Page},
         search::Offset,
         tree::Editor,
@@ -486,11 +487,10 @@ impl Memo {
 
     /// Lists every row that a relation leads to, without those in the trash.
     pub async fn related(&self, user_id: &str, page_id: Uuid, property_id: Uuid, cursor: Option<Offset>) -> Result<RelatedPages> {
-        let space = self.space(user_id).await?;
+        let (page, opened) = self.open_page(user_id, &page_id.to_string(), Role::Viewer).await?;
         let mut connection = self.database.acquire().await?;
-        let page = Page::find(&mut connection, &space.id, &page_id.to_string()).await?;
         let source_id = page.source_id.as_deref().ok_or(AppError::MemoNoRow)?;
-        let source = Source::find(&mut connection, &space.id, source_id).await?;
+        let source = Source::find(&mut connection, &opened.space.id, source_id).await?;
         if source.property(property_id)?.kind != PropertyType::Relation {
             return Err(AppError::MemoValueInvalid);
         }
@@ -505,7 +505,12 @@ impl Memo {
                WHERE page.trashed_at IS NULL ORDER BY wanted.place"#,
             Json(ids)
         );
-        let pages = pages.fetch_all(&mut *connection).await?;
+        let mut pages = pages.fetch_all(&mut *connection).await?;
+        if !opened.is_own() {
+            let ids: Vec<_> = pages.iter().map(|page| &*page.id).collect();
+            let visible = roles(&mut connection, user_id, &ids).await?;
+            pages.retain(|page| visible.contains_key(&page.id));
+        }
         let Offset(place) = cursor.unwrap_or_default();
         let end = place.saturating_add(MAX_LIMIT);
         Ok(RelatedPages {
