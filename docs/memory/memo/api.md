@@ -288,15 +288,23 @@
 | `PUT /rag/results` | RAG 서버가 벡터를 올린다. 해시가 다르면 `stale` 로 알려 준다 | `all:memo:index` | H22 |
 | `GET /rag/model`, `PUT /rag/model` | hub 가 쓰는 모델과 바꿀 모델. 관리자만 | `all:memo:write` | H22 |
 | `POST /passages` | 질문에 맞는 조각과 출처. `{ query, scope?, limit, vector? }`. 답의 `usedVectors` 가 거짓이면 글자로만 찾은 것이다. AI 를 부르지 않는다 | read | H22 |
-| `GET /asks`, `POST /asks`, `PATCH`, `DELETE /asks/{id}` | 대화. `scope` 는 페이지, 폴더, 태그, 기간 | 없음 | H23 |
+| `GET /asks`, `POST /asks`, `PATCH`, `DELETE /asks/{id}` | 대화. `title`, `scope`. 제목을 정하지 않으면 첫 질문이 제목이다 | 없음 | H23 |
 | `GET /asks/{id}/messages` | 질문과 답, 출처 | 없음 | H23 |
-| `POST /asks/{id}/messages` | 묻기. 답은 SSE 로 온다: `sources`, `delta`, `done` | 없음 | H23 |
-| `POST /asks/{id}/prompt` | 로컬 LLM 에 줄 글과 출처. 기기가 이것으로 직접 부른다 | 없음 | H23 |
-| `POST /asks/{id}/answers` | 로컬 LLM 의 답을 저장한다. 번호를 확인한다 | 없음 | H23 |
+| `POST /asks/{id}/messages` | 묻기. `{ content, provider, modelId }`. 답은 SSE 로 온다: `sources`, `delta`, `done` | 없음 | H23 |
+| `POST /asks/{id}/prompt` | 로컬 LLM 에 줄 글과 출처. `{ content }`. 기기가 이것으로 직접 부른다 | 없음 | H23 |
+| `POST /asks/{id}/answers` | 로컬 LLM 의 답을 저장한다. `{ question, content, modelId, sources }`. 번호를 확인한다 | 없음 | H23 |
 
 - `scope` 는 `{ "pageIds": [...], "filter": {...} }` 다. 둘 다 없어도 되고, `filter` 는 5절의 조건과 같다. 폴더, 태그, 기간은 `filter` 로 적는다.
 - 조각의 답은 `pageId`, `pageTitle`, `blockId`(시작하는 블록), `content` 다. 맞는 순서대로 12개, 많으면 50개까지 준다.
 - `vector` 는 hub 의 모델을 직접 돌리는 기기가 질문의 벡터를 넣는 자리다. 모양은 RAG 서버가 올리는 것과 같다.
+
+- `sources` 사건은 `{ "usedVectors", "sources" }` 다. 출처 하나는 `number`, `pageId`, `pageTitle`, `blockId`, `quote`(앞 300자)다. `delta` 는 `{ "text" }`, `done` 은 저장된 답이다. 도중에 실패하면 `error` 가 오고 아무것도 저장하지 않는다.
+- `delta` 를 이어 붙인 글에는 없는 번호가 있을 수 있다. `done` 의 `content` 로 바꿔 보인다. `done` 의 `sources` 에는 답이 실제로 단 번호만 있다.
+- 찾은 것이 없으면 AI 를 부르지 않고 "메모에서 찾지 못했습니다." 로 답한다. `prompt` 의 `messages` 는 이때 비어 있다.
+- `prompt` 의 답은 `system`, `messages`(`role`, `content`), `usedVectors`, `sources` 다. 기기는 받은 `sources` 를 `answers` 에 그대로 돌려준다.
+- 앞의 질문과 답 10개까지를 함께 보내므로 "그럼 언제?" 처럼 이어 물을 수 있다. 한 대화에 질문과 답이 400개까지다.
+- 출처의 페이지를 지우거나 휴지통에 넣으면 `pageTitle` 과 `quote` 가 `null` 이다.
+- 질문과 `prompt` 는 합해서 1분에 20회까지다.
 
 AI 의 연결은 있는 주소를 쓴다: `GET`, `POST /api/ai/providers`, `GET /api/ai/{provider}/models`. H21 뒤에는 Codex 의 `credentials` 가 `{ "apiKey": "..." }` 도 받는다. 로컬 LLM 의 주소와 키는 hub 에 보내지 않는다.
 
@@ -478,6 +486,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 409 | `MEMO_SYSTEM_FOLDER` | 기본 폴더를 옮기거나 지우거나 이름을 바꾸려 한다 |
 | 409 | `MEMO_PAGE_READ_ONLY` | 읽기 전용으로 둔 페이지 |
 | 409 | `MEMO_SLUG_TAKEN` | 배포할 주소를 이미 쓴다 |
+| 404 | `MEMO_ASK_NOT_FOUND` | 없는 대화다 |
 | 409 | `MEMO_OTHER_MODEL` | hub 의 모델이 아닌 모델로 일을 받거나 벡터를 올린다 |
 | 409 | `MEMO_INDEXED_ELSEWHERE` | 이 사용자는 기기가 색인하도록 정하지 않았다 |
 | 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더나 스마트 폴더를 배포하려 한다 |

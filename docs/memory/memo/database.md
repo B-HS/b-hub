@@ -836,7 +836,7 @@ CREATE TABLE `memo_ask_message` (
 ```
 
 - hub 의 `ai_sessions` 를 쓰지 않는다. 그 표의 제목은 관리 화면에 보이고 메일의 대화 목록에도 섞인다. 메모에 관한 질문은 메모의 내용과 같게 다룬다.
-- `sources` 는 `[{ "number", "pageId", "blockId", "quote" }]` 다. 읽을 때 지금 볼 수 있는 페이지인지 다시 확인하고, 아니면 인용한 글을 뺀다.
+- `sources` 는 `[{ "number", "pageId", "blockId", "quote" }]` 다. 답이 번호를 단 것만 남긴다. 읽을 때 지금 볼 수 있는 페이지인지 다시 확인하고, 아니면 인용한 글을 뺀다.
 
 ## 20. 있는 표를 고치는 것 (H4)
 
