@@ -167,10 +167,11 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
+| `GET /embeddings/models` | 쓸 수 있는 모델의 목록. 차원, 앞에 붙일 글, 라이선스, 파일의 해시 | read | H22 |
 | `GET /embeddings/pending?model=&limit=` | 벡터가 없거나 옛것인 조각. `{ items: [{ chunkId, contentHash, content }], remaining }` | read | H22 |
 | `PUT /embeddings` | 기기가 만든 벡터 100개까지. 해시가 다르면 `stale` 로 알려 준다 | write | H22 |
-| `GET /embeddings/status`, `PUT /embeddings/model` | 모델과 진행. 모델을 바꾸면 옛 벡터를 지운다 | read, 없음 | H22 |
-| `POST /passages` | 질문에 맞는 조각과 출처. `{ query, vector?, scope?, limit }`. AI 를 부르지 않는다 | read | H22 |
+| `GET /embeddings/status`, `PUT /embeddings/large-model` | 작은 색인과 큰 색인의 진행, 큰 색인의 모델 고르기와 끄기. 새것이 다 되면 옛것을 지운다 | read, 없음 | H22 |
+| `POST /passages` | 질문에 맞는 조각과 출처. `{ query, embedding?: { model, vector }, scope?, limit }`. AI 를 부르지 않는다 | read | H22 |
 | `GET /asks`, `POST /asks`, `PATCH`, `DELETE /asks/{id}` | 대화. `scope` 는 페이지, 폴더, 태그, 기간 | 없음 | H23 |
 | `GET /asks/{id}/messages` | 질문과 답, 출처 | 없음 | H23 |
 | `POST /asks/{id}/messages` | 묻기. 답은 SSE 로 온다: `sources`, `delta`, `done` | 없음 | H23 |
@@ -329,7 +330,7 @@ SSE 의 이벤트:
 | 409 | `MEMO_SYSTEM_FOLDER` | 기본 폴더를 옮기거나 지우거나 이름을 바꾸려 한다 |
 | 409 | `MEMO_PAGE_READ_ONLY` | 읽기 전용으로 둔 페이지 |
 | 409 | `MEMO_SLUG_TAKEN` | 배포할 주소를 이미 쓴다 |
-| 409 | `MEMO_EMBEDDING_MODEL_MISMATCH` | 정한 모델과 다른 모델의 벡터다 |
+| 409 | `MEMO_EMBEDDING_MODEL_UNUSED` | 이 사용자가 쓰지 않는 모델의 벡터다 |
 | 409 | `MEMO_CLIENT_OUTDATED` | 화면의 스키마 버전이 낮다 |
 | 409 | `MEMO_PAGE_LOCKED` | 잠긴 페이지에 할 수 없는 일 |
 | 409 | `MEMO_CANNOT_LOCK` | 공유했거나 태그가 있거나 빠른 메모다. `fields` 에 이유 |
