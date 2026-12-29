@@ -286,11 +286,12 @@ impl Replacement {
                    SELECT 1 FROM memo_grant JOIN above ON above.id = memo_grant.page_id WHERE memo_grant.role <> 'none'
                ) OR EXISTS (
                    SELECT 1 FROM memo_invite JOIN above ON above.id = memo_invite.page_id WHERE memo_invite.kind = 'invite' AND memo_invite.expires_at > ?
-               ) AS "is_shown!: bool""#,
+               ) OR EXISTS (SELECT 1 FROM memo_thread WHERE memo_thread.page_id = ?) AS "is_shown!: bool""#,
             page.id,
             page.id,
             SystemName::QuickNotes,
-            Timestamp::now()
+            Timestamp::now(),
+            page.id
         );
         if is_shown.fetch_one(connection).await? || !page.tags.is_empty() || page.is_template {
             return Err(AppError::MemoCannotLock);

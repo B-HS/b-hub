@@ -678,6 +678,7 @@ impl Memo {
             let new = NewNotification {
                 user_id: &due.user_id,
                 kind: Kind::Reminder,
+                actor_id: None,
                 page_id: Some(&due.page_id),
                 schedule_id: Some(&due.id),
                 data: json!({ "at": due.next_at, "alert": due.alert, "blockId": due.block_id, "propertyId": due.property_id }),

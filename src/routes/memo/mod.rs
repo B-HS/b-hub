@@ -1,4 +1,5 @@
 mod asks;
+mod comments;
 mod databases;
 mod documents;
 mod files;
@@ -126,6 +127,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/webhooks/{id}/deliveries", get(webhooks::deliveries))
         .merge(databases::router(state))
         .merge(relations::router(state))
+        .merge(comments::router(state))
         .merge(tasks::router(state))
         .merge(notifications::router(state))
         .merge(views::router(state))

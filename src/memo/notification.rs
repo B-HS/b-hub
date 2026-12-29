@@ -1,12 +1,18 @@
 //! What a user has to know of, in one list for all of their devices.
 
+use std::collections::HashSet;
+
 use chrono::TimeDelta;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{MySqlConnection, types::Json};
 
-use super::{Memo, page::Icon};
+use super::{
+    Memo,
+    access::{Person, roles},
+    page::Icon,
+};
 use crate::{error::Result, time::Timestamp};
 
 const MAX_LIMIT: u32 = 100;
@@ -32,9 +38,23 @@ pub enum Kind {
     Transfer,
 }
 
+/// What of a page a user wants to hear of. Without a choice, owners hear of everything and others of what has to do with them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase")]
+pub enum Notify {
+    None,
+    Mentions,
+    /// Also what is said where the user has said something.
+    Replies,
+    All,
+}
+
 pub struct NewNotification<'a> {
     pub user_id: &'a str,
     pub kind: Kind,
+    /// Who has caused it, unless it was the hub itself.
+    pub actor_id: Option<&'a str>,
     pub page_id: Option<&'a str>,
     pub schedule_id: Option<&'a str>,
     pub data: Value,
@@ -49,6 +69,7 @@ pub struct Notification {
     pub page_title: Option<String>,
     page_icon: Option<Json<Icon>>,
     pub schedule_id: Option<String>,
+    actor: Option<Json<Person>>,
     pub data: Option<Json<Value>>,
     pub read_at: Option<Timestamp>,
     archived_at: Option<Timestamp>,
@@ -112,9 +133,10 @@ impl NewNotification<'_> {
         .execute(&mut *connection)
         .await?;
         let inserted = sqlx::query!(
-            "INSERT INTO memo_notification (user_id, kind, page_id, schedule_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO memo_notification (user_id, kind, actor_id, page_id, schedule_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             self.user_id,
             self.kind,
+            self.actor_id,
             self.page_id,
             self.schedule_id,
             Json(self.data),
@@ -130,8 +152,10 @@ macro_rules! select_notifications {
             Notification,
             r#"SELECT notification.id, notification.kind AS "kind: Kind", notification.page_id, page.title AS "page_title?",
                       page.icon AS "page_icon: Json<Icon>", notification.schedule_id, notification.data AS "data: Json<Value>",
+                      IF(actor.id IS NULL, NULL, JSON_OBJECT('id', actor.id, 'name', actor.name, 'image', actor.image)) AS "actor?: Json<Person>",
                       notification.read_at, notification.archived_at, notification.created_at
-               FROM memo_notification AS notification LEFT JOIN memo_page AS page ON page.id = notification.page_id "# + $condition,
+               FROM memo_notification AS notification LEFT JOIN memo_page AS page ON page.id = notification.page_id
+                    LEFT JOIN user AS actor ON actor.id = notification.actor_id "# + $condition,
             $($argument),*
         )
     };
@@ -154,11 +178,34 @@ impl Memo {
         let mut items = items.fetch_all(&self.database).await?;
         let has_more = items.len() > limit as usize;
         items.truncate(limit as usize);
+        self.hide_titles(user_id, &mut items).await?;
         Ok(NotificationList {
             next_cursor: items.last().filter(|_| has_more).map(|last| last.id.to_string()),
             items,
             unread_count: self.unread(user_id).await?,
         })
+    }
+
+    /// Takes away what the pages are called that the user may not see anymore.
+    async fn hide_titles(&self, user_id: &str, items: &mut [Notification]) -> Result<()> {
+        let ids: Vec<_> = items.iter().filter_map(|item| item.page_id.as_deref()).collect();
+        let mut connection = self.database.acquire().await?;
+        let own = sqlx::query_scalar!(
+            "SELECT page.id FROM memo_page AS page JOIN memo_space AS space ON space.id = page.space_id
+             JOIN JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS named ON named.id = page.id WHERE space.user_id = ?",
+            Json(&ids),
+            user_id
+        );
+        let mut visible: HashSet<_> = own.fetch_all(&mut *connection).await?.into_iter().collect();
+        let others: Vec<_> = ids.into_iter().filter(|id| !visible.contains(*id)).collect();
+        visible.extend(roles(&mut connection, user_id, &others).await?.into_keys());
+        for item in items
+            .iter_mut()
+            .filter(|item| item.page_id.as_ref().is_some_and(|id| !visible.contains(id)))
+        {
+            (item.page_title, item.page_icon) = (None, None);
+        }
+        Ok(())
     }
 
     pub async fn unread(&self, user_id: &str) -> Result<i64> {

@@ -1,0 +1,21 @@
+CREATE TABLE `memo_thread` (
+	`id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	`kind` enum('comment','suggestion') NOT NULL DEFAULT 'comment',
+	`block_id` varchar(36) DEFAULT NULL,
+	`property_id` varchar(36) DEFAULT NULL,
+	`anchor` json DEFAULT NULL,
+	`suggestion` json DEFAULT NULL,
+	`outcome` enum('accepted','rejected') DEFAULT NULL,
+	`resolved_at` timestamp(3) NULL DEFAULT NULL,
+	`resolved_by` varchar(36) DEFAULT NULL,
+	`created_by` varchar(36) DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_thread_page_idx` (`page_id`,`created_at`,`id`),
+	KEY `memo_thread_resolved_by_idx` (`resolved_by`),
+	KEY `memo_thread_created_by_idx` (`created_by`),
+	CONSTRAINT `memo_thread_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_thread_resolved_by_fk` FOREIGN KEY (`resolved_by`) REFERENCES `user` (`id`) ON DELETE SET NULL,
+	CONSTRAINT `memo_thread_created_by_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE SET NULL
+);

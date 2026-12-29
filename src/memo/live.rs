@@ -80,6 +80,8 @@ pub enum LiveEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         notification_id: Option<u64>,
     },
+    /// Somebody has said something about a page, or answered there.
+    Thread { page_id: Uuid, thread_id: String },
     /// The hub ends the connection.
     Bye {},
 }
@@ -112,6 +114,7 @@ impl LiveEvent {
             Self::Shared { .. } => "shared",
             Self::Presence { .. } => "presence",
             Self::Notified { .. } => "notification",
+            Self::Thread { .. } => "thread",
             Self::Bye {} => "bye",
         }
     }
@@ -120,7 +123,7 @@ impl LiveEvent {
         match self {
             Self::Changed { .. } | Self::Notified { .. } | Self::Bye {} => true,
             Self::Shared { owner_id, .. } => listener.hosts.contains(owner_id),
-            Self::Document { page_id, .. } => listener.pages.contains(page_id),
+            Self::Document { page_id, .. } | Self::Thread { page_id, .. } => listener.pages.contains(page_id),
             Self::Presence { presence, .. } => listener.pages.contains(&presence.page_id) && listener.client_id != Some(presence.client_id),
         }
     }
@@ -196,6 +199,14 @@ impl Live {
             let update = BASE64_STANDARD.encode(update);
             self.send_all(&LiveEvent::Document { page_id, revision, update });
         }
+    }
+
+    /// Tells whoever has the page open to read what is said there again.
+    pub fn talked(&self, page_id: Uuid, thread_id: &str) {
+        self.send_all(&LiveEvent::Thread {
+            page_id,
+            thread_id: thread_id.to_owned(),
+        });
     }
 
     /// Lets the devices of a user come back, because the user may see something else now.

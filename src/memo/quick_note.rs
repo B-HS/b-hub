@@ -10,6 +10,7 @@ use super::{
     document::{NewWrittenPage, is_tag},
     filter::{Condition, Filter, Rule, SetTest},
     mutation::split,
+    notification::Notify,
     page::{NewPage, Page, PageKind, SystemName, select_pages},
     source::ValueChanges,
     space::Space,
@@ -67,6 +68,9 @@ pub struct Visit {
     /// Notes that the user has opened the page now.
     #[serde(default, rename = "isVisited")]
     is_visited: bool,
+    /// What of the page the user wants to hear of. `null` leaves it to the hub.
+    #[serde(default)]
+    notify: Patch<Notify>,
 }
 
 /// What becomes of a folder.
@@ -208,7 +212,7 @@ impl Memo {
 
     /// Notes what a page is for this user alone. Nobody else sees it, and the page itself stays as it is.
     pub async fn note_visit(&self, user_id: &str, page_id: Uuid, visit: Visit) -> Result<Page> {
-        let page = match visit.favorite_position {
+        let mut page = match visit.favorite_position {
             Patch::Keep => self.open_page(user_id, &page_id.to_string(), Role::Viewer).await?.0,
             Patch::Clear => self.change(user_id, super::Operation::Favorite { page_id, position: None }).await?,
             Patch::Set(position) => {
@@ -227,6 +231,20 @@ impl Memo {
             .execute(&self.database)
             .await?;
         }
+        let notify = match visit.notify {
+            Patch::Keep => return Ok(page),
+            Patch::Clear => None,
+            Patch::Set(notify) => Some(notify),
+        };
+        sqlx::query!(
+            "INSERT INTO memo_page_state (user_id, page_id, notify) VALUES (?, ?, ?) AS new ON DUPLICATE KEY UPDATE notify = new.notify",
+            user_id,
+            page.id,
+            notify
+        )
+        .execute(&self.database)
+        .await?;
+        page.notify = notify;
         Ok(page)
     }
 

@@ -628,23 +628,29 @@ CREATE TABLE `memo_thread` (
 	`property_id` varchar(36) DEFAULT NULL,
 	`anchor` json DEFAULT NULL,
 	`suggestion` json DEFAULT NULL,
+	`outcome` enum('accepted','rejected') DEFAULT NULL,
 	`resolved_at` timestamp(3) NULL DEFAULT NULL,
 	`resolved_by` varchar(36) DEFAULT NULL,
+	`created_by` varchar(36) DEFAULT NULL,
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
-	KEY `memo_thread_page_idx` (`page_id`,`resolved_at`),
-	CONSTRAINT `memo_thread_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+	KEY `memo_thread_page_idx` (`page_id`,`created_at`,`id`),
+	KEY `memo_thread_resolved_by_idx` (`resolved_by`),
+	KEY `memo_thread_created_by_idx` (`created_by`),
+	CONSTRAINT `memo_thread_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_thread_resolved_by_fk` FOREIGN KEY (`resolved_by`) REFERENCES `user` (`id`) ON DELETE SET NULL,
+	CONSTRAINT `memo_thread_created_by_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE SET NULL
 );
 
 CREATE TABLE `memo_comment` (
 	`id` varchar(36) NOT NULL,
 	`thread_id` varchar(36) NOT NULL,
 	`author_id` varchar(36) DEFAULT NULL,
-	`content` json NOT NULL,
+	`text` text NOT NULL,
 	`edited_at` timestamp(3) NULL DEFAULT NULL,
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
-	KEY `memo_comment_thread_idx` (`thread_id`,`created_at`),
+	KEY `memo_comment_thread_idx` (`thread_id`,`created_at`,`id`),
 	KEY `memo_comment_author_idx` (`author_id`),
 	CONSTRAINT `memo_comment_thread_fk` FOREIGN KEY (`thread_id`) REFERENCES `memo_thread` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_comment_author_fk` FOREIGN KEY (`author_id`) REFERENCES `user` (`id`) ON DELETE SET NULL
@@ -654,15 +660,20 @@ CREATE TABLE `memo_reaction` (
 	`comment_id` varchar(36) NOT NULL,
 	`user_id` varchar(36) NOT NULL,
 	`emoji` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`comment_id`,`user_id`,`emoji`),
 	KEY `memo_reaction_user_idx` (`user_id`),
 	CONSTRAINT `memo_reaction_comment_fk` FOREIGN KEY (`comment_id`) REFERENCES `memo_comment` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `memo_reaction_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
 );
+
+ALTER TABLE `memo_page_state` ADD COLUMN `notify` enum('all','replies','mentions','none') DEFAULT NULL;
 ```
 
-- `anchor` 는 글자의 자리를 Yjs 의 상대 위치로 저장한다. 앞에 글이 들어와도 댓글이 제자리에 있다. 가리키던 글이 모두 지워지면 "원래 글이 지워짐" 으로 보인다.
-- `suggestion` 은 넣기, 지우기, 바꾸기의 내용이다. 받아들이면 hub 가 본문에 적용한다.
+- `anchor` 는 글자의 자리를 Yjs 의 상대 위치로 저장하고, 그때의 글자(`quote`)를 함께 둔다. 앞에 글이 들어와도 댓글이 제자리에 있다.
+- `suggestion` 은 넣기, 지우기, 바꾸기의 내용과 제안할 때의 글(`before`)이다. 받아들이면 hub 가 본문에 적용한다. 대화의 id 를 쓰기의 id 로 써서 두 번 적용되지 않는다.
+- `memo_comment.text` 는 마크다운이다. 부른 사람과 첨부는 글에서 읽는다. 첨부는 `memo_file_page` 에 넣어 페이지의 다른 첨부와 똑같이 보이고 지워진다.
+- `memo_page_state.notify` 는 고르지 않았으면 `null` 이다. 이 열을 모르는 앞 버전의 서버도 그대로 동작한다.
 
 ## 15. 페이지 배포 (H17)
 

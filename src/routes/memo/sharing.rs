@@ -115,7 +115,7 @@ async fn answer_request(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use axum::http::Method;
     use serde_json::{Value, json};
 
@@ -127,23 +127,23 @@ mod tests {
         testing::{Actor, TestServer},
     };
 
-    const GUEST: &str = "compare-user-admin";
+    pub const GUEST: &str = "compare-user-admin";
     const GUEST_EMAIL: &str = "Admin@example.test";
 
     /// Does something as the guest.
-    async fn guest(server: &TestServer, method: Method, path: &str, body: Value) -> (u16, Value) {
+    pub async fn guest(server: &TestServer, method: Method, path: &str, body: Value) -> (u16, Value) {
         let answer = send(server, method, Actor::Admin, path, &body).await;
         let data = answer.body.get("data").or_else(|| answer.body.pointer("/error/code"));
         (answer.status.as_u16(), data.cloned().unwrap_or_default())
     }
 
-    async fn see(server: &TestServer, path: &str) -> Value {
+    pub async fn see(server: &TestServer, path: &str) -> Value {
         let (status, data) = guest(server, Method::GET, path, json!({})).await;
         assert_eq!(status, 200, "{path}: {data}");
         data
     }
 
-    async fn let_in(server: &TestServer, page: &str, role: &str) {
+    pub async fn let_in(server: &TestServer, page: &str, role: &str) {
         let invite = post(
             server,
             &format!("/pages/{page}/invites"),

@@ -66,7 +66,7 @@
 | `page.updated` | 제목, 본문, 보관, 값이 바뀌고 1분 동안 조용할 때 한 번. 계속 고치면 10분마다 한 번 |
 | `page.published`, `page.unpublished` | 바로 |
 | `reminder.due` | 리마인더의 시각 |
-| `comment.created` | 댓글(H16 뒤) |
+| `comment.created` | 댓글과 답글. `comment` 에 `id`, `threadId`, `blockId`, `text`, `author` 가 있다 |
 | `ping` | 시험 보내기 |
 
 ```http

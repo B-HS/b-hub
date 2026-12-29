@@ -304,6 +304,13 @@ fn deciding(grants: &[Grant]) -> Vec<&Grant> {
     deciding.filter(|grant| grant.role != Role::None || grant.depth == 1).collect()
 }
 
+/// Everybody who may see a page, except for its owner.
+pub(super) async fn members_of(connection: &mut MySqlConnection, page_id: &str) -> sqlx::Result<Vec<String>> {
+    let grants = grants(connection, page_id).await?;
+    let members = deciding(&grants).into_iter().filter(|grant| grant.role != Role::None);
+    Ok(members.map(|grant| grant.user_id.clone()).collect())
+}
+
 /// The address that a user has proven to be theirs. Case does not matter in addresses.
 fn address_of(user: &User) -> Option<String> {
     user.email_verified.then(|| user.email.to_lowercase())
@@ -358,7 +365,7 @@ impl Memo {
         })
     }
 
-    fn tell_of(&self, notifications: &[(String, u64)]) {
+    pub(super) fn tell_of(&self, notifications: &[(String, u64)]) {
         for (user_id, notification) in notifications {
             self.live.notified(user_id, Some(*notification));
             self.tell_devices(user_id, *notification);
@@ -896,6 +903,7 @@ async fn notify(
     let new = NewNotification {
         user_id: &user_id,
         kind,
+        actor_id: None,
         page_id,
         schedule_id: None,
         data,
