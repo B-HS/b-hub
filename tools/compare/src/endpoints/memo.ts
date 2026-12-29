@@ -385,7 +385,8 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         access: 'login',
         foreign: { path: `${MEMO}/access-requests/${ADMIN_REQUEST}`, json: { role: 'viewer' } },
     },
-    { method: 'GET', path: `${MEMO}/invites`, access: 'login', foreign: { path: `${MEMO}/invites`, status: 200 } },
+    // Nobody is invited in the sample data, so everybody hears the same. The tests of the hub send invites and look who sees them.
+    { method: 'GET', path: `${MEMO}/invites`, access: 'login', foreign: 'none' },
     // Belongs to whoever is invited, who changes the page of somebody else by it.
     { method: 'POST', path: `${MEMO}/invites/accept`, access: 'login', foreign: 'none' },
     { method: 'DELETE', path: `${MEMO}/invites/:id`, access: 'login', foreign: { path: `${MEMO}/invites/${ADMIN_INVITE}` } },
