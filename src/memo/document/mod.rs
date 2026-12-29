@@ -4,6 +4,7 @@
 mod block;
 mod chunk;
 mod content;
+mod convert;
 mod copy;
 mod edit;
 mod markdown;
@@ -21,6 +22,7 @@ mod writing;
 pub use block::{Block, Titles};
 pub use chunk::Chunk;
 pub use content::Document;
+pub use convert::{BlockConversion, ConvertedBlock};
 pub use copy::{NewWrittenPage, TakenPages};
 pub use node::Node;
 pub use parse::is_tag;

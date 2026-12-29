@@ -42,6 +42,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
             "/pages/{id}/blocks/{blockId}",
             patch(documents::change_block).delete(documents::delete_block),
         )
+        .route("/pages/{id}/blocks/{blockId}/convert", post(documents::convert_block))
         .route(
             "/pages/{id}/markdown",
             put(documents::replace_markdown).patch(documents::change_markdown),
@@ -74,6 +75,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/public/{slug}", get(publications::show_site))
         .route("/public/{slug}/pages/{id}", get(publications::show_page))
         .route("/public/{slug}/files/{fileId}", get(publications::show_file))
+        .route("/public/{slug}/query/{viewId}", post(publications::find_rows))
         .route_layer(from_fn_with_state(state.clone(), limit_visitors));
     Router::new()
         .route("/bootstrap", get(sync::bootstrap))

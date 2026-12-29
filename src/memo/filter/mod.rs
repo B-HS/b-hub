@@ -465,6 +465,42 @@ impl Validate for RowFilter {
 }
 
 impl RowFilter {
+    /// Whether nothing is asked about the page itself.
+    pub fn is_only_about_properties(&self) -> bool {
+        fn is_only(filter: &Filter) -> bool {
+            filter.conditions.iter().all(|rule| match rule {
+                Rule::Group(filter) => is_only(filter),
+                Rule::Property(_) => true,
+                Rule::Condition(_) => false,
+            })
+        }
+        is_only(&self.0)
+    }
+
+    /// The properties that it asks about.
+    pub fn property_ids(&self) -> Vec<Uuid> {
+        fn collect(filter: &Filter, ids: &mut Vec<Uuid>) {
+            for rule in &filter.conditions {
+                match rule {
+                    Rule::Group(filter) => collect(filter, ids),
+                    Rule::Property(rule) => ids.push(rule.property_id),
+                    Rule::Condition(_) => {}
+                }
+            }
+        }
+        let mut ids = Vec::new();
+        collect(&self.0, &mut ids);
+        ids
+    }
+
+    /// Finds the rows for which another one is true as well.
+    pub fn and(self, other: Self) -> Self {
+        Self(Filter {
+            mode: Match::All,
+            conditions: vec![Rule::Group(self.0), Rule::Group(other.0)],
+        })
+    }
+
     /// Reads the conditions for properties as their types want it. Returns whether all of them fit. Those that do not are taken away.
     pub fn fit(&mut self, kind_of: &impl Fn(Uuid) -> Option<PropertyType>) -> bool {
         let mut is_fine = true;

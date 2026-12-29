@@ -1,6 +1,6 @@
 //! Pages that everybody may read, under an address of their own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ use super::{
     document::{Document, Node, Titles, keep_public, to_json},
     mutation::split,
     page::{Cover, Icon, Page, PageKind, Style},
+    source::{Exhibition, PublicRow, PublicSource, PublicView, RowsFound, VisitorQuery, exhibit, exhibit_row, public_properties},
     space::Space,
     tree::Editor,
 };
@@ -154,6 +155,7 @@ pub struct PublicLink {
 pub struct PublicPage {
     site: Site,
     id: String,
+    kind: PageKind,
     title: String,
     icon: Option<Json<Icon>>,
     cover: Option<Json<Cover>>,
@@ -161,6 +163,15 @@ pub struct PublicPage {
     updated_at: Timestamp,
     /// The text, as the editor writes it.
     content: Value,
+    /// The views of the database, or those that stand in the text.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    views: Vec<PublicView>,
+    /// What the rows in these views are like.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sources: Vec<PublicSource>,
+    /// What the page has in the properties of its source, if it is a row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    row: Option<PublicRow>,
     /// The pages above it, beginning with the published one. Empty when that is not shown.
     path: Vec<PublicLink>,
     /// The pages directly below it.
@@ -181,9 +192,11 @@ struct Site {
 }
 
 /// A page that visitors may see, without its text.
+#[derive(Clone)]
 struct Shown {
     id: String,
     parent_id: Option<String>,
+    kind: PageKind,
     title: String,
     icon: Option<Json<Icon>>,
 }
@@ -328,7 +341,7 @@ impl Memo {
         if page.is_in_trash() {
             return Ok(Err(AppError::MemoPageInTrash));
         }
-        if page.system_name.is_some() || matches!(page.kind, PageKind::SmartFolder | PageKind::Database) {
+        if page.system_name.is_some() || page.kind == PageKind::SmartFolder {
             return Ok(Err(AppError::MemoCannotPublish));
         }
         if page.is_published {
@@ -442,7 +455,7 @@ impl Memo {
         })
     }
 
-    /// Lists the pages of a publication. The published one comes first.
+    /// Lists the pages of a publication. The published one comes first. Rows of databases are not among them, because there may be many.
     async fn shown_pages(&self, found: &Found) -> sqlx::Result<Vec<Shown>> {
         let root_id = &found.publication.page_id;
         sqlx::query_as!(
@@ -451,9 +464,9 @@ impl Memo {
                    SELECT id, 1 FROM memo_page WHERE id = ?
                    UNION ALL
                    SELECT child.id, below.depth + 1 FROM memo_page AS child JOIN below ON child.parent_id = below.id
-                   WHERE ? AND child.trashed_at IS NULL AND child.kind NOT IN ('smart_folder', 'database') AND below.depth < ?
+                   WHERE ? AND child.trashed_at IS NULL AND child.kind <> 'smart_folder' AND child.source_id IS NULL AND below.depth < ?
                )
-               SELECT page.id AS "id!", page.parent_id, page.title AS "title!", page.icon AS "icon: Json<Icon>"
+               SELECT page.id AS "id!", page.parent_id, page.kind AS "kind!: PageKind", page.title AS "title!", page.icon AS "icon: Json<Icon>"
                FROM memo_page AS page JOIN below ON below.id = page.id
                ORDER BY below.depth, page.position, page.id LIMIT ?"#,
             root_id,
@@ -465,20 +478,88 @@ impl Memo {
         .await
     }
 
+    /// Adds those of some pages that are below a row of the publication, with everything between.
+    async fn add_shown(&self, found: &Found, shown: &mut Vec<Shown>, ids: impl Iterator<Item = String>) -> sqlx::Result<()> {
+        let mut known: HashSet<String> = shown.iter().map(|page| page.id.clone()).collect();
+        let wanted: Vec<_> = ids.filter(|id| !known.contains(id)).collect();
+        if wanted.is_empty() || !found.publication.options.includes_children {
+            return Ok(());
+        }
+        let above = sqlx::query_as!(
+            Shown,
+            r#"WITH RECURSIVE way (id, parent_id, depth) AS (
+                   SELECT id, parent_id, 1 FROM memo_page
+                   WHERE space_id = ? AND id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)
+                   UNION DISTINCT
+                   SELECT parent.id, parent.parent_id, way.depth + 1 FROM memo_page AS parent JOIN way ON parent.id = way.parent_id
+                   WHERE way.depth < ?
+               )
+               SELECT page.id AS "id!", page.parent_id, page.kind AS "kind!: PageKind", page.title AS "title!", page.icon AS "icon: Json<Icon>"
+               FROM memo_page AS page
+               WHERE page.id IN (SELECT id FROM way) AND page.trashed_at IS NULL AND page.kind <> 'smart_folder'"#,
+            found.space_id,
+            Json(&wanted),
+            MAX_DEPTH as u64
+        );
+        let above = above.fetch_all(&self.database).await?;
+        let above: HashMap<_, _> = above.into_iter().map(|page| (page.id.clone(), page)).collect();
+        for id in wanted {
+            let mut way = Vec::new();
+            let mut next = Some(&id);
+            // It ends at a page that is known to be shown, or somewhere outside of the publication.
+            let is_shown = loop {
+                match next {
+                    Some(id) if known.contains(id) => break true,
+                    Some(id) => match above.get(id) {
+                        Some(page) if way.len() < MAX_DEPTH => {
+                            way.push(page.clone());
+                            next = page.parent_id.as_ref();
+                        }
+                        _ => break false,
+                    },
+                    None => break false,
+                }
+            };
+            if is_shown {
+                known.extend(way.iter().map(|page| page.id.clone()));
+                shown.extend(way);
+            }
+        }
+        Ok(())
+    }
+
+    /// The pages directly below one, for the list on it. Rows are in the views instead.
+    async fn shown_below(&self, found: &Found, id: &str) -> sqlx::Result<Vec<PublicLink>> {
+        if !found.publication.options.includes_children {
+            return Ok(Vec::new());
+        }
+        sqlx::query_as!(
+            PublicLink,
+            r#"SELECT id, title, icon AS "icon: Json<Icon>" FROM memo_page
+               WHERE parent_id = ? AND trashed_at IS NULL AND kind <> 'smart_folder' AND source_id IS NULL ORDER BY position, id LIMIT ?"#,
+            id,
+            MAX_PAGES as u64
+        )
+        .fetch_all(&self.database)
+        .await
+    }
+
     /// Shows a page of a publication to a visitor. Without the name of one, that is the published page itself.
     pub async fn public_page(&self, slug: &str, page_id: Option<Uuid>, is_signed_in: bool) -> Result<PublicPage> {
         let found = self.visible(slug, is_signed_in).await?;
-        let shown = self.shown_pages(&found).await?;
+        let mut shown = self.shown_pages(&found).await?;
         let root_id = found.publication.page_id.clone();
         let id = page_id.map_or_else(|| root_id.clone(), |id| id.to_string());
-        let places: HashMap<&str, &Shown> = shown.iter().map(|page| (&*page.id, page)).collect();
-        if !places.contains_key(&*id) {
+        self.add_shown(&found, &mut shown, std::iter::once(id.clone())).await?;
+        if !shown.iter().any(|page| page.id == id) {
             return Err(AppError::MemoPageNotFound);
         }
         let page = self.found(&found.user_id, &id).await?;
-        let titles: Titles = shown.iter().map(|page| (page.id.clone(), page.title.clone())).collect();
         let content = if page.document_revision.is_some() {
             let stored = self.stored(&found.user_id, uuid(&id)?).await?;
+            let mentioned = self.pages_in(&stored).await?;
+            self.add_shown(&found, &mut shown, mentioned.iter().map(Uuid::to_string)).await?;
+            let titles: Titles = shown.iter().map(|page| (page.id.clone(), page.title.clone())).collect();
             let write = move |state: &[u8], updates: &[Vec<u8>]| {
                 let mut nodes = Document::load(state, updates)?.nodes();
                 keep_public(&mut nodes, &titles);
@@ -488,6 +569,22 @@ impl Memo {
         } else {
             Value::Array(Vec::new())
         };
+        let places: HashMap<&str, &Shown> = shown.iter().map(|page| (&*page.id, page)).collect();
+        let owner = (&*found.user_id, &*found.space_id);
+        let mut connection = self.database.acquire().await?;
+        let Exhibition { views, mut sources } = exhibit(&mut connection, owner, &id, |id| places.contains_key(id)).await?;
+        let mut row = None;
+        // Nobody has published the database of a row that is published alone.
+        if id != root_id
+            && let Some((source, own)) = exhibit_row(&mut connection, owner, &page).await?
+        {
+            if !sources.iter().any(|known| known.is(&source)) {
+                sources.push(source);
+            }
+            row = Some(own);
+        }
+        drop(connection);
+        let children = self.shown_below(&found, &id).await?;
         let options = found.publication.options;
         let mut path = Vec::new();
         let mut above = Some(&*id).filter(|id| options.shows_path && *id != root_id);
@@ -496,12 +593,12 @@ impl Memo {
             above = Some(&*parent.id).filter(|id| *id != root_id);
         }
         path.reverse();
-        let children = shown
-            .iter()
-            .filter(|page| page.id != root_id && page.parent_id.as_ref() == Some(&id));
         Ok(PublicPage {
-            children: children.map(PublicLink::of).collect(),
+            children,
             path,
+            views,
+            sources,
+            row,
             site: Site {
                 slug: found.publication.slug,
                 is_indexed: options.is_indexed,
@@ -513,6 +610,7 @@ impl Memo {
                 root_id,
             },
             id: page.id,
+            kind: page.kind,
             title: page.title,
             icon: page.icon,
             cover: page.cover,
@@ -522,27 +620,68 @@ impl Memo {
         })
     }
 
+    /// Finds the rows of a view that is on some page of a publication.
+    pub async fn public_rows(&self, slug: &str, view_id: Uuid, is_signed_in: bool, query: VisitorQuery) -> Result<RowsFound<PublicRow>> {
+        let found = self.visible(slug, is_signed_in).await?;
+        let (view, database_id) = self.view_with_database(&found.user_id, &found.space_id, view_id).await?;
+        let mut shown = self.shown_pages(&found).await?;
+        let places = [view.page_id.clone(), database_id];
+        self.add_shown(&found, &mut shown, places.iter().cloned()).await?;
+        if !places.iter().all(|id| shown.iter().any(|page| page.id == *id)) {
+            return Err(AppError::MemoViewNotFound);
+        }
+        self.rows_for_visitors((&found.user_id, &found.space_id), &view, query).await
+    }
+
     /// Where a visitor finds the content of a file for a few minutes. It has to be on a page that they may see.
     pub async fn public_file(&self, slug: &str, file_id: Uuid, is_signed_in: bool) -> Result<String> {
         let found = self.visible(slug, is_signed_in).await?;
-        let shown = self.shown_pages(&found).await?;
         let id = file_id.to_string();
-        let file = sqlx::query!(
-            r#"SELECT file.asset_id, EXISTS (
-                   SELECT 1 FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS shown
-                   JOIN memo_page AS page ON page.id = shown.id LEFT JOIN memo_file_page AS used ON used.page_id = page.id AND used.file_id = file.id
-                   WHERE used.file_id IS NOT NULL OR page.cover->>'$.fileId' = file.id
-               ) AS "is_shown!: bool"
-               FROM memo_file AS file WHERE file.id = ? AND file.space_id = ?"#,
-            Json(shown.iter().map(|page| &page.id).collect::<Vec<_>>()),
-            id,
-            found.space_id
-        );
+        let file = sqlx::query!("SELECT asset_id FROM memo_file WHERE id = ? AND space_id = ?", id, found.space_id);
         let file = file.fetch_optional(&self.database).await?.ok_or(AppError::MemoFileNotFound)?;
-        if !file.is_shown && found.publication.options.image_file_id != Some(file_id) {
+        if found.publication.options.image_file_id != Some(file_id) && !self.is_file_shown(&found, &id).await? {
             return Err(AppError::MemoFileNotFound);
         }
         self.drive.shown_address(file.asset_id, &found.user_id).await
+    }
+
+    /// Whether a file is on a page that visitors may see: in the text, as its cover, or in a property that is shown.
+    async fn is_file_shown(&self, found: &Found, file_id: &str) -> Result<bool> {
+        let uses = sqlx::query!(
+            r#"SELECT page_id AS "page_id!", NULL AS "property_id: String", NULL AS "database_id: String" FROM memo_file_page WHERE file_id = ?
+               UNION ALL
+               SELECT id, NULL, NULL FROM memo_page WHERE space_id = ? AND cover->>'$.fileId' = ?
+               UNION ALL
+               SELECT value.page_id, value.property_id, source.database_id FROM memo_value AS value
+               JOIN memo_property AS property ON property.id = value.property_id AND property.deleted_at IS NULL
+               JOIN memo_page AS page ON page.id = value.page_id AND page.source_id = property.source_id
+               JOIN memo_source AS source ON source.id = property.source_id
+               WHERE value.file_id = ?"#,
+            file_id,
+            found.space_id,
+            file_id,
+            file_id
+        );
+        let uses = uses.fetch_all(&self.database).await?;
+        let mut shown = self.shown_pages(found).await?;
+        self.add_shown(found, &mut shown, uses.iter().map(|used| used.page_id.clone()))
+            .await?;
+        let shown: HashSet<_> = shown.into_iter().map(|page| page.id).collect();
+        for used in uses.into_iter().filter(|used| shown.contains(&used.page_id)) {
+            let (Some(property_id), Some(database_id)) = (used.property_id, used.database_id) else {
+                return Ok(true);
+            };
+            if !shown.contains(&database_id) {
+                continue;
+            }
+            let mut connection = self.database.acquire().await?;
+            let owner = (&*found.user_id, &*found.space_id);
+            let visible = public_properties(&mut connection, owner, &database_id).await?;
+            if visible.contains(&uuid(&property_id)?) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Reads a publication for a copy, without what only its owner has.
@@ -551,7 +690,12 @@ impl Memo {
         if !found.publication.options.allows_duplicate {
             return Err(AppError::MemoCannotCopy);
         }
-        let shown = self.shown_pages(&found).await?;
+        let mut shown = self.shown_pages(&found).await?;
+        // The rows would have to come with their source, and with everything that only its owner knows.
+        shown.retain(|page| page.kind != PageKind::Database);
+        if shown.is_empty() {
+            return Err(AppError::MemoCannotCopy);
+        }
         let titles: Titles = shown.iter().map(|page| (page.id.clone(), page.title.clone())).collect();
         let mut pages = Vec::with_capacity(shown.len());
         for one in shown {

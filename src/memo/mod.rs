@@ -39,8 +39,8 @@ pub use backlink::Backlink;
 use courier::Courier;
 use document::Projector;
 pub use document::{
-    Block, BlockChanges, BlockMove, NewBlocks, NewText, NewUpdate, NewWrittenPage, Receipt, StoredDocument, TakenPages, TextChanges,
-    Written,
+    Block, BlockChanges, BlockConversion, BlockMove, ConvertedBlock, NewBlocks, NewText, NewUpdate, NewWrittenPage, Receipt,
+    StoredDocument, TakenPages, TextChanges, Written,
 };
 pub use file::{File, FileChanges, FileDetail, FileList, FileQuery, NewFile, PreparedFile};
 pub use history::{History, HistoryQuery, Restoration, Version, VersionDetail, VersionName};
@@ -63,8 +63,9 @@ pub use quick_note::{FolderConversion, NewQuickNote, QuickNote, Visit};
 pub use search::{Findings, Search, TextSearch};
 pub use settings::{Settings, SettingsChanges};
 pub use source::{
-    Conversion, Database, NewOption, NewProperty, NewSource, NewType, NewView, OptionChanges, PropertyChanges, Row, RowChanges, RowQuery,
-    RowsFound, Source, SourceChanges, SourceMove, StructureChange, ValueChanges, View, ViewChange, ViewChanges, ViewPreference,
+    Conversion, Database, NewOption, NewProperty, NewSource, NewType, NewView, OptionChanges, PropertyChanges, PublicRow, Row, RowChanges,
+    RowQuery, RowsFound, Source, SourceChanges, SourceMove, StructureChange, ValueChanges, View, ViewChange, ViewChanges, ViewPreference,
+    VisitorQuery,
 };
 pub use sync::Changes;
 pub use tag::{DeletedTags, Tag, TagChanges, TagDeletion};

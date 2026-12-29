@@ -1,4 +1,4 @@
-use axum::extract::State;
+use axum::{extract::State, http::StatusCode};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -6,7 +6,10 @@ use uuid::Uuid;
 use crate::{
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
-    memo::{Backlink, Block, BlockChanges, BlockMove, Memo, NewBlocks, NewText, NewUpdate, Receipt, StoredDocument, TextChanges, Written},
+    memo::{
+        Backlink, Block, BlockChanges, BlockConversion, BlockMove, ConvertedBlock, Memo, NewBlocks, NewText, NewUpdate, Receipt,
+        StoredDocument, TextChanges, Written,
+    },
     response::Success,
 };
 
@@ -72,6 +75,17 @@ pub async fn delete_block(
     Id((page_id, block_id)): Id<(Uuid, String)>,
 ) -> Result<Success<Written>> {
     memo.delete_block(&user.id, page_id, block_id).await.map(Success)
+}
+
+/// Makes a database of a table or a list.
+pub async fn convert_block(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id((page_id, block_id)): Id<(Uuid, String)>,
+    ValidJson(conversion): ValidJson<BlockConversion>,
+) -> Result<(StatusCode, Success<ConvertedBlock>)> {
+    let converted = memo.convert_block(&user.id, page_id, block_id, conversion).await?;
+    Ok((StatusCode::CREATED, Success(converted)))
 }
 
 pub async fn move_blocks(
@@ -481,6 +495,85 @@ mod tests {
         assert_eq!(markdown_of(&server, copied).await, "- [x] 여권\n");
         let expected = format!("[짐](/app/p/{copied}) 과 [다른 메모](/app/p/{other}) 와 [목록](/app/p/{copied})\n");
         assert_eq!(markdown_of(&server, copy).await, expected);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn makes_databases_of_tables_and_lists() {
+        let server = start("memo_convert").await;
+        let table = "앞\n\n| 책 | 값 | |\n| --- | --- | --- |\n| 하나 | 12,000 | |\n| 둘 | | 좋음 |\n\n- [x] 우유\n  - 두 개\n- [ ] 빵";
+        let page = create(&server, json!({ "title": "정리", "markdown": table })).await;
+        let blocks = read(&server, &format!("/pages/{page}/blocks")).await;
+        let of = |kind: &str| {
+            blocks.as_array().unwrap().iter().find(|block| block["type"] == kind).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let path = format!("/pages/{page}/blocks/{}/convert", of("table"));
+        let conversion = json!({ "id": id(), "kind": "database", "title": "책장" });
+        let converted = post(&server, &path, conversion.clone()).await;
+        assert_eq!(
+            (&converted["page"]["id"], &converted["page"]["parentId"]),
+            (&conversion["id"], &json!(page))
+        );
+        // The same request again finds what is there.
+        assert_eq!(post(&server, &path, conversion).await["blockIds"], converted["blockIds"]);
+
+        let database = read(&server, &format!("/databases/{}", converted["page"]["id"].as_str().unwrap())).await;
+        let properties = &database["sources"][0]["properties"];
+        let names: Vec<_> = properties
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|property| property["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["책", "값", "열 3"]);
+        let query = format!("/sources/{}/query", database["sources"][0]["id"].as_str().unwrap());
+        let rows = post(&server, &query, json!({})).await["items"].clone();
+        let price = properties[1]["id"].as_str().unwrap();
+        assert_eq!(
+            (&rows[0]["title"], &rows[0]["values"]),
+            (&json!("하나"), &json!({ price: { "text": "12,000" } }))
+        );
+        assert_eq!(rows[1]["title"], "둘");
+
+        // A block that shows the rows stands where the table was, and a copy of the page shows a copy of them.
+        let after = read(&server, &format!("/pages/{page}/blocks")).await;
+        assert_eq!(
+            (&after[1]["type"], &after[1]["id"]),
+            (&json!("childPage"), &converted["blockIds"][0])
+        );
+        assert_eq!(after[0]["id"], blocks[0]["id"], "the others keep their names");
+        let views = |changes: &Value, page: &str| {
+            let views = changes["views"].as_array().unwrap().iter();
+            views.filter(|view| view["pageId"] == json!(page)).cloned().collect::<Vec<_>>()
+        };
+        let changes = read(&server, "/changes").await;
+        assert_eq!(views(&changes, &page)[0]["blockId"], converted["blockIds"][0]);
+        let copy = post(&server, &format!("/pages/{page}/duplicate"), json!({})).await;
+        let copied = views(&read(&server, "/changes").await, copy["id"].as_str().unwrap());
+        assert_eq!((copied.len(), &copied[0]["blockId"]), (1, &converted["blockIds"][0]));
+        assert_ne!(copied[0]["sourceId"], database["sources"][0]["id"]);
+
+        let path = format!("/pages/{page}/blocks/{}/convert", of("taskItem"));
+        let list = post(&server, &path, json!({ "kind": "database" })).await;
+        let list = read(&server, &format!("/databases/{}", list["page"]["id"].as_str().unwrap())).await;
+        let query = format!("/sources/{}/query", list["sources"][0]["id"].as_str().unwrap());
+        let rows = post(&server, &query, json!({})).await["items"].clone();
+        let done = list["sources"][0]["properties"][1]["id"].as_str().unwrap();
+        assert_eq!(
+            (&rows[0]["title"], &rows[0]["values"][done]),
+            (&json!("우유"), &json!({ "checkbox": true }))
+        );
+        let milk = read(&server, &format!("/pages/{}/markdown", rows[0]["id"].as_str().unwrap())).await;
+        assert_eq!(milk["markdown"].as_str().unwrap().trim(), "- 두 개");
+
+        let path = format!("/pages/{page}/blocks/{}/convert", of("paragraph"));
+        assert_eq!(
+            refusal(&server, Method::POST, &path, json!({ "kind": "database" })).await,
+            refused(404, "MEMO_BLOCK_NOT_FOUND")
+        );
         server.stop().await;
     }
 }

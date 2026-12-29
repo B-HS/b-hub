@@ -14,7 +14,9 @@ use crate::{
     error::{AppError, Result},
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
     fingerprint::{etag, fingerprint, is_unchanged},
-    memo::{ListedSite, Memo, NewPublication, Publication, PublishedPage, SlugCheck, SlugQuery, TakenPages},
+    memo::{
+        ListedSite, Memo, NewPublication, PublicRow, Publication, PublishedPage, RowsFound, SlugCheck, SlugQuery, TakenPages, VisitorQuery,
+    },
     response::Success,
     routes::memo::pages::NewCopy,
 };
@@ -86,6 +88,18 @@ async fn show(memo: &Memo, slug: &str, page_id: Option<Uuid>, is_signed_in: bool
     Ok((always, robots, Success(page)).into_response())
 }
 
+/// Finds rows as a view of a published database has them.
+pub async fn find_rows(
+    user: Option<CurrentUser>,
+    State(memo): State<Memo>,
+    Path((slug, view_id)): Path<(String, String)>,
+    ValidJson(query): ValidJson<VisitorQuery>,
+) -> Result<([(&'static str, &'static str); 1], Success<RowsFound<PublicRow>>)> {
+    let view_id = view_id.parse().map_err(|_| AppError::MemoViewNotFound)?;
+    let rows = memo.public_rows(&slug, view_id, user.is_some(), query).await?;
+    Ok(([HIDDEN], Success(rows)))
+}
+
 /// Leads to the content of a file. The address there works for a few minutes, so pages have this one instead.
 pub async fn show_file(
     user: Option<CurrentUser>,
@@ -118,7 +132,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::{
-        routes::memo::tests::{create, id, post, read, refusal, refused, send, start},
+        routes::memo::{
+            databases::tests::{add, change, name},
+            tests::{create, id, post, read, refusal, refused, send, start},
+        },
         testing::{Actor, TestServer},
     };
 
@@ -253,6 +270,195 @@ mod tests {
         );
         post(&server, &format!("/pages/{page}/restore"), json!({})).await;
         assert_eq!(read(&server, "/publications").await, json!([]), "the user decides again");
+        server.stop().await;
+    }
+
+    /// What somebody packs for a trip, published as the first view shows it.
+    struct Packing {
+        trip: String,
+        database: String,
+        view: String,
+        kind: Value,
+        cost: Value,
+        who: Value,
+        rows: Vec<String>,
+        below: String,
+        user: String,
+    }
+
+    async fn pack(server: &TestServer) -> Packing {
+        let trip = create(server, json!({ "title": "여행" })).await;
+        let database = create(server, json!({ "kind": "database", "parentId": trip, "title": "준비물" })).await;
+        let source = read(server, &format!("/databases/{database}")).await["sources"][0]["id"].clone();
+        let source = source.as_str().unwrap();
+        let kind = json!({ "name": "종류", "type": "select", "options": [{ "name": "옷" }, { "name": "약" }] });
+        let kind = add(server, source, kind).await;
+        let cost = add(server, source, json!({ "name": "몰래 산 값", "type": "number" })).await;
+        let who = add(server, source, json!({ "name": "누가", "type": "person" })).await;
+        let done = add(server, source, json!({ "name": "챙김", "type": "checkbox" })).await;
+        let user = sqlx::query!(
+            "SELECT user_id FROM memo_space WHERE id = (SELECT space_id FROM memo_page WHERE id = ?)",
+            trip
+        );
+        let user = user.fetch_one(&server.state.database).await.unwrap().user_id;
+        let mut rows = Vec::new();
+        for (title, option, price, is_done) in [("양말", 0, 3000.0, false), ("감기약", 1, 9000.0, false), ("모자", 0, 20000.0, true)]
+        {
+            let values = json!({
+                name(&kind): { "select": kind["options"][option]["id"] }, name(&cost): { "number": price },
+                name(&who): { "person": [user] }, name(&done): { "checkbox": is_done },
+            });
+            rows.push(
+                create(
+                    server,
+                    json!({ "sourceId": source, "title": title, "values": values, "markdown": "글" }),
+                )
+                .await,
+            );
+        }
+        let below = create(server, json!({ "parentId": rows[0], "title": "양말 가게" })).await;
+        let left = json!({ "conditions": [{ "propertyId": done["id"], "operator": "is", "value": false }] });
+        let shown = |property: &Value, is_visible: bool| json!({ "propertyId": property["id"], "isVisible": is_visible });
+        let config = json!({
+            "filter": left, "sorts": [{ "propertyId": cost["id"], "direction": "desc" }], "group": { "propertyId": kind["id"] },
+            "properties": [shown(&who, true), shown(&cost, false)],
+            "calculations": [{ "propertyId": cost["id"], "function": "sum" }],
+        });
+        let first = read(server, &format!("/databases/{database}")).await["views"][0].clone();
+        change(
+            server,
+            Method::PATCH,
+            &format!("/views/{}", name(&first)),
+            json!({ "config": config }),
+        )
+        .await;
+        publish(server, &trip, json!({ "slug": "trip" })).await;
+        Packing {
+            view: name(&first).to_owned(),
+            trip,
+            database,
+            kind,
+            cost,
+            who,
+            rows,
+            below,
+            user,
+        }
+    }
+
+    async fn find(server: &TestServer, view: &str, query: Value) -> Value {
+        let path = format!("/public/trip/query/{view}");
+        send(server, Method::POST, Actor::Nobody, &path, &query).await.body
+    }
+
+    #[tokio::test]
+    async fn shows_databases_as_their_views_do() {
+        let server = start("memo_public_database").await;
+        let Packing {
+            database,
+            view,
+            kind,
+            cost,
+            who,
+            user,
+            ..
+        } = pack(&server).await;
+        let (_, site) = visit(&server, Actor::Nobody, "trip").await;
+        assert_eq!(site["children"][0]["title"], "준비물");
+        let (status, page) = visit(&server, Actor::Nobody, &format!("trip/pages/{database}")).await;
+        assert_eq!((status, &page["kind"], &page["children"]), (200, &json!("database"), &json!([])));
+        let shown = &page["views"][0];
+        assert_eq!((shown["config"].get("filter"), shown["config"].get("calculations")), (None, None));
+        let properties = page["sources"][0]["properties"].as_array().unwrap().iter();
+        assert_eq!(
+            properties.map(|property| &property["name"]).collect::<Vec<_>>(),
+            ["이름", "종류", "누가"]
+        );
+        let everything = page.to_string();
+        assert!(!everything.contains("몰래") && !everything.contains(&user), "{everything}");
+
+        let found = find(&server, &view, json!({})).await["data"].clone();
+        let titles = |group: &Value| {
+            group["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["title"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            (titles(&found["groups"][0]), titles(&found["groups"][1])),
+            (vec![json!("양말")], vec![json!("감기약")])
+        );
+        let row = &found["groups"][0]["items"][0];
+        assert_eq!(row["values"].as_object().unwrap().len(), 2, "{row}");
+        assert_ne!(row["values"][name(&who)]["person"][0], json!(user), "only the name");
+        assert_eq!((row.get("createdAt"), row.get("itemNumber")), (None, None));
+        let medicine = json!({ "propertyId": kind["id"], "operator": "any_of", "value": [kind["options"][1]["id"]] });
+        let found = find(&server, &view, json!({ "filter": { "conditions": [medicine] } })).await["data"].clone();
+        assert_eq!((&found["count"], titles(&found["groups"][0])), (&json!(1), vec![json!("감기약")]));
+        // Nobody finds out what is hidden by asking for it.
+        for query in [
+            json!({ "filter": { "conditions": [{ "propertyId": cost["id"], "operator": ">", "value": 5000 }] } }),
+            json!({ "filter": { "conditions": [{ "field": "text", "operator": "contains", "value": "글" }] } }),
+            json!({ "sorts": [{ "propertyId": cost["id"] }] }),
+        ] {
+            assert_eq!(find(&server, &view, query).await["error"]["code"], "MEMO_FILTER_INVALID");
+        }
+        assert_eq!(find(&server, &id(), json!({})).await["error"]["code"], "MEMO_VIEW_NOT_FOUND");
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn publishes_rows_with_their_database() {
+        let server = start("memo_public_rows").await;
+        let Packing {
+            trip,
+            database,
+            view,
+            rows,
+            below,
+            ..
+        } = pack(&server).await;
+        let found = find(&server, &view, json!({})).await;
+
+        // Rows are pages of the publication, and so is what is below them.
+        let (_, sock) = visit(&server, Actor::Nobody, &format!("trip/pages/{}", rows[0])).await;
+        assert_eq!(
+            (&sock["row"]["values"], sock["path"].as_array().unwrap().len()),
+            (&found["data"]["groups"][0]["items"][0]["values"], 2)
+        );
+        assert_eq!(sock["children"][0]["id"], json!(below));
+        assert_eq!(visit(&server, Actor::Nobody, &format!("trip/pages/{below}")).await.0, 200);
+
+        // Somebody else's database is not in the publication, even if a view of it is on the page.
+        let secret = create(&server, json!({ "kind": "database", "title": "비밀" })).await;
+        let secret = read(&server, &format!("/databases/{secret}")).await["sources"][0]["id"].clone();
+        let linked = json!({ "pageId": trip, "sourceId": secret, "blockId": "block", "type": "table" });
+        let linked = post(&server, "/views", linked).await;
+        assert_eq!(visit(&server, Actor::Nobody, "trip").await.1.get("views"), None);
+        assert_eq!(
+            find(&server, name(&linked), json!({})).await["error"]["code"],
+            "MEMO_VIEW_NOT_FOUND"
+        );
+
+        publish(
+            &server,
+            &database,
+            json!({ "slug": "list", "includesChildren": false, "allowsDuplicate": true }),
+        )
+        .await;
+        assert_eq!(visit(&server, Actor::Nobody, "list").await.1["views"].as_array().unwrap().len(), 1);
+        assert_eq!(visit(&server, Actor::Nobody, &format!("list/pages/{}", rows[0])).await.0, 404);
+        let taken = send(
+            &server,
+            Method::POST,
+            Actor::Admin,
+            "/public/list/duplicate",
+            &json!({ "id": id() }),
+        )
+        .await;
+        assert_eq!(taken.body["error"]["code"], "MEMO_CANNOT_COPY");
         server.stop().await;
     }
 

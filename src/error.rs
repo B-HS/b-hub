@@ -318,7 +318,7 @@ pub enum AppError {
     #[error("이미 쓰고 있는 주소입니다")]
     #[strum(props(status = 409))]
     MemoSlugTaken,
-    #[error("기본 폴더, 스마트 폴더, 데이터베이스는 배포할 수 없습니다")]
+    #[error("기본 폴더와 스마트 폴더는 배포할 수 없습니다")]
     #[strum(props(status = 409))]
     MemoCannotPublish,
     #[error("복제를 허용하지 않은 페이지입니다")]

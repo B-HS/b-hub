@@ -279,6 +279,48 @@ pub struct PageChanges {
     is_read_only: Option<bool>,
 }
 
+impl NewPage {
+    pub(super) fn id(&self) -> Uuid {
+        self.id
+    }
+
+    fn plain(id: Uuid, title: String) -> Self {
+        Self {
+            id,
+            kind: PageKind::Page,
+            parent_id: Patch::Keep,
+            position: None,
+            title,
+            icon: None,
+            cover: None,
+            style: None,
+            filter: None,
+            source_id: None,
+            values: ValueChanges::new(),
+            is_copy: false,
+        }
+    }
+
+    /// A row that has only what somebody has written for it.
+    pub(super) fn row(id: Uuid, source_id: Uuid, title: String, values: ValueChanges) -> Self {
+        Self {
+            source_id: Some(source_id),
+            values,
+            ..Self::plain(id, title)
+        }
+    }
+
+    /// A database that gets its sources from elsewhere.
+    pub(super) fn database(id: Uuid, parent_id: Uuid, title: String) -> Self {
+        Self {
+            kind: PageKind::Database,
+            parent_id: Patch::Set(parent_id),
+            is_copy: true,
+            ..Self::plain(id, title)
+        }
+    }
+}
+
 /// A rule for positions.
 pub(super) fn is_place(position: &str, (): &()) -> garde::Result {
     if is_position(position) {

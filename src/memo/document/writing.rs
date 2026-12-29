@@ -118,6 +118,12 @@ pub struct Written {
     block_ids: Vec<String>,
 }
 
+impl Written {
+    pub(super) fn new(revision: u32, seq: u64, block_ids: Vec<String>) -> Self {
+        Self { revision, seq, block_ids }
+    }
+}
+
 /// A change of one text.
 enum Change {
     Insert {
@@ -460,7 +466,7 @@ impl Memo {
         self.store(user_id, id, &[PageUpdate { page_id, content }], block_ids).await
     }
 
-    async fn pages_in(&self, stored: &Stored) -> Result<HashSet<Uuid>> {
+    pub(in crate::memo) async fn pages_in(&self, stored: &Stored) -> Result<HashSet<Uuid>> {
         let pages = stored
             .clone()
             .with(|state, updates| Ok(mentioned_pages(&Document::load(state, updates)?.nodes())));
@@ -526,7 +532,7 @@ impl Memo {
 }
 
 /// The table also has what clients have sent as mutations, which all have a status.
-fn with_status(written: &Written) -> Value {
+pub(super) fn with_status(written: &Written) -> Value {
     let mut response = json!(written);
     response["status"] = json!("applied");
     response
