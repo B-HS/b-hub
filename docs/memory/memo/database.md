@@ -1,6 +1,6 @@
 # 메모의 표
 
-작성: 2026-12-29. 상태: 설계안. 표 39개의 SQL 을 로컬의 MySQL 9.7.4 에서, 지금 hub 의 스키마를 복사한 DB 에 만들어 확인했다. 앞뒤 맥락은 [design.md](./design.md) 에 있다.
+작성: 2026-12-29. 상태: 설계안. 표 40개의 SQL 을 로컬의 MySQL 9.7.4 에서, 지금 hub 의 스키마를 복사한 DB 에 만들어 확인했다. 앞뒤 맥락은 [design.md](./design.md) 에 있다.
 
 ## 1. 공통
 
@@ -186,8 +186,8 @@ CREATE TABLE `memo_link` (
 CREATE TABLE `memo_file` (
 	`id` varchar(36) NOT NULL,
 	`space_id` varchar(36) NOT NULL,
-	`page_id` varchar(36) DEFAULT NULL,
 	`asset_id` int NOT NULL,
+	`file_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 	`kind` enum('image','video','audio','pdf','scan','drawing','file') NOT NULL,
 	`name` varchar(255) NOT NULL,
 	`width` int unsigned DEFAULT NULL,
@@ -195,21 +195,28 @@ CREATE TABLE `memo_file` (
 	`duration_ms` int unsigned DEFAULT NULL,
 	`text` longtext,
 	`transcript` json DEFAULT NULL,
-	`detached_at` timestamp(3) NULL DEFAULT NULL,
+	`detached_at` timestamp(3) NULL DEFAULT (now(3)),
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
 	KEY `memo_file_asset_idx` (`asset_id`),
-	KEY `memo_file_space_idx` (`space_id`,`kind`,`created_at`),
-	KEY `memo_file_page_idx` (`page_id`),
+	KEY `memo_file_hash_idx` (`space_id`,`file_hash`),
+	KEY `memo_file_created_idx` (`space_id`,`created_at`),
 	KEY `memo_file_detached_idx` (`detached_at`),
-	CONSTRAINT `memo_file_space_fk` FOREIGN KEY (`space_id`) REFERENCES `memo_space` (`id`) ON DELETE CASCADE,
-	CONSTRAINT `memo_file_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE SET NULL,
-	CONSTRAINT `memo_file_asset_fk` FOREIGN KEY (`asset_id`) REFERENCES `cloud_assets` (`id`) ON DELETE CASCADE
+	CONSTRAINT `memo_file_space_fk` FOREIGN KEY (`space_id`) REFERENCES `memo_space` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_file_page` (
+	`file_id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	PRIMARY KEY (`file_id`,`page_id`),
+	KEY `memo_file_page_page_idx` (`page_id`),
+	CONSTRAINT `memo_file_page_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
 );
 ```
 
-- 파일의 실체는 `cloud_assets` 다. 페이지를 복제하면 `memo_file` 만 늘고 저장하는 파일은 하나다. 마지막 `memo_file` 이 지워질 때 드라이브의 삭제를 부른다.
-- `detached_at` 은 본문에서 빠진 시각이다. 30일 뒤 정리한다.
+- 파일의 실체는 `cloud_assets` 다. 다른 도메인의 표라 외래 키를 두지 않는다. 같은 내용은 `file_hash` 로 알아보고 한 번만 저장한다. 그 내용을 쓰는 마지막 `memo_file` 이 지워질 때 드라이브의 삭제를 부른다.
+- `memo_file_page` 는 어느 본문이 그 파일을 쓰는지다. 본문에서 다시 만들 수 있다. 페이지를 복제하거나 그림을 다른 메모에 붙여 넣어도 `memo_file` 은 그대로고 이 표의 행만 늘어난다. 본문에는 다른 기기가 아직 준비하지 않은 첨부나 지운 첨부의 id 도 있을 수 있어서 `file_id` 에는 외래 키가 없다.
+- `detached_at` 은 어느 본문에도 없게 된 시각이다. 올리기만 하고 쓰지 않은 파일은 만든 시각이다. 30일 뒤 정리한다(H6).
 - `transcript` 는 `[{ "startMs": 0, "endMs": 1200, "text": "..." }]` 다. 소리의 그 자리로 옮겨 가려면 시각이 있어야 한다.
 
 ## 5. 태그, 검색, 사용자마다의 상태 (H5)
@@ -808,15 +815,14 @@ CREATE TABLE `memo_ask_message` (
 | `cloud_assets` | `purpose enum('drive','memo') NOT NULL DEFAULT 'drive'` 를 더한다 | 드라이브의 화면에서 메모의 첨부를 가리기 위해서다 |
 | `cloud_assets` | `uq_cloud_assets_user_hash` 를 `(user_id, purpose, file_hash)` 로 바꾼다 | 드라이브에 있는 사진을 메모에도 넣을 수 있어야 한다 |
 
-- 바로 앞의 이미지로 되돌려도 동작해야 한다. 열은 기본값이 있어 옛 코드가 그대로 쓸 수 있다. 유일 제약은 새것을 먼저 만들고 옛것을 지운다. 문장 하나에 파일 하나다.
-- 옛 제약을 지운 뒤 바로 앞의 이미지로 되돌리면, 옛 코드가 같은 해시를 찾을 때 메모의 파일을 고를 수 있다. 그래서 `purpose` 를 읽는 코드를 먼저 배포하고 제약은 다음 PR 에서 지운다.
-- 드라이브의 목록, 폴더, 정리, 관리 화면의 조회에 `purpose` 를 넣는다. 용량의 합에는 넣지 않는다.
+- 바로 앞의 이미지로 되돌려도 동작한다. 열은 기본값이 있어 옛 코드가 그대로 쓸 수 있다. 옛 코드는 같은 해시를 찾을 때 메모의 파일을 고를 수 있지만, 메모의 첨부를 쓰는 화면이 아직 없어서 그런 파일이 없다. 화면이 나온 뒤에는 이 앞으로 되돌리지 않는다.
+- 드라이브의 목록과 폴더, 종류마다의 크기에는 메모의 파일이 나오지 않는다. 용량의 합에는 넣는다. 관리 화면은 모두 보여 준다.
 
 ## 21. 확인한 결과
 
 | 확인한 것 | 결과 |
 | --- | --- |
-| 표 39개 만들기 | 오류 없음. 외래 키의 형과 콜레이션이 `user`, `cloud_assets` 와 맞는다 |
+| 표 40개 만들기 | 오류 없음. 외래 키의 형과 콜레이션이 `user`, `cloud_assets` 와 맞는다 |
 | 같은 항목을 여러 번 바꾸기 | `memo_change` 는 한 행이고 `seq` 만 새것이다 |
 | 사용자 지우기 | 공간, 페이지, 본문, 바뀐 기록이 모두 0 행이 된다 |
 

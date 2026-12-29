@@ -32,7 +32,7 @@
 | `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로, 아니면 `view` 의 것을 최근에 고친 순서로 준다. `view` 는 `all`, `trash`. `favorite`, `shared`, `archived` 는 그 기능의 PR 에서 더한다 | read | H1 |
 | `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
 | `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 내 역할은 H15 부터 | read | H1 |
-| `PATCH /pages/{id}` | 제목, 아이콘, 고정, 읽기 전용. 커버와 모양은 H4, 스마트 폴더의 조건은 H5 부터 | write | H1 |
+| `PATCH /pages/{id}` | 제목, 아이콘, 고정, 읽기 전용. 커버와 모양, 스마트 폴더의 조건은 H5 부터 | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
 | `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2-2 |
 | `POST /pages/{id}/trash`, `/restore` | 휴지통으로, 되돌리기 | delete, write | H1 |
@@ -58,10 +58,10 @@
 | `GET /pages/{id}/markdown` | 마크다운으로 읽기. 제목은 넣지 않는다 | read | H2 |
 | `PUT /pages/{id}/markdown`, `PATCH` | 마크다운으로 바꾸기, 덧붙이기나 찾아 바꾸기 | write | H2-2 |
 | `GET /pages/{id}/backlinks` | 이 페이지를 가리키는 곳 200개까지. 페이지, 블록, 그 블록의 글. 볼 수 있는 것만 | read | H2 |
-| `GET /link-preview?url=` | 북마크의 제목, 설명, 그림 | 없음 | H4 |
+| `GET /link-preview?url=` | 북마크의 제목, 설명, 사이트 이름, 그림과 아이콘의 주소 | 없음 | H4 |
 
 ```json
-{ "id": "0d6b...", "schemaVersion": 1, "update": "AQHKq..." }
+{ "id": "0d6b...", "schemaVersion": 2, "update": "AQHKq..." }
 ```
 
 답은 문서의 새 번호 `revision` 과 공간의 번호 `seq` 다. 같은 `id` 를 다시 보내면 지금의 번호를 준다. 이미 문서에 있는 것이면 `id` 가 달라도 저장하지 않고 지금의 번호를 준다. `GET document` 의 답은 `revision`, `schemaVersion`, `update`, `stateVector`(둘 다 base64)다. 아직 아무도 쓰지 않은 페이지는 `revision` 이 0인 빈 문서다.
@@ -94,22 +94,33 @@
 | 밑줄, 형광펜 | `<u>`, `<mark>` |
 | 수식 | `$x$`, `$$` 로 감싼 블록 |
 | 다른 메모 | `[제목](/app/p/<페이지 id>)`. 글이 그 메모의 제목과 같으면 제목을 따라 바뀌는 멘션이 된다 |
+| 그림 | 문단에 그림만 있으면 그림 블록이 된다. 첨부는 `![설명](/app/f/<첨부 id>)`, 다른 사이트의 그림은 그 주소 |
+| 영상, 소리, 파일, 북마크, 넣은 화면 | 링크로 적힌다. 읽기만 되고, 바꾸지 않은 것은 그대로 남는다 |
 | 태그 | `#여행`, `#일/회의`. 숫자만 있으면 태그가 아니다 |
 
 목차와 이동 경로는 마크다운에 나오지 않는다. 본문을 통째로 바꿔도 지워지지 않는다.
 
-화면은 `document` 를, 토큰을 쓰는 프로그램은 `blocks` 와 `markdown` 을 쓴다. 본문의 조각은 편집기의 내부 형식이라 토큰에는 열지 않는다. `link-preview` 는 남이 준 주소를 여는 일이므로 `public_host` 의 검사를 거치고, 512KB 와 5초까지만 읽는다.
+화면은 `document` 를, 토큰을 쓰는 프로그램은 `blocks` 와 `markdown` 을 쓴다. 본문의 조각은 편집기의 내부 형식이라 토큰에는 열지 않는다. `link-preview` 는 남이 준 주소를 여는 일이므로 `public_host` 의 검사를 거치고, 512KB 와 5초까지만 읽는다. 읽지 못한 주소는 오류가 아니라 `url` 만 있는 답을 준다.
 
 ### 첨부
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `POST /files/prepare` | 드라이브의 준비와 같다. 올릴 주소와 표를 준다. 이미 있는 내용이면 바로 끝난다 | write | H4 |
-| `GET /files?kind=&pageId=` | 첨부 모아 보기. 잠긴 페이지의 것은 뺀다 | read | H4 |
-| `GET /files/{id}` | 정보와 5분짜리 주소 | read | H4 |
+| `POST /files/prepare` | 올릴 자리를 잡는다. 이미 있는 내용이면 올리지 않는다 | write | H4 |
+| `GET /files?kind=&pageId=&cursor=` | 첨부 모아 보기. 본문에 있는 것만, 새것부터. 휴지통의 페이지에만 있는 것은 뺀다 | read | H4 |
+| `GET /files/{id}` | 정보, 뽑아낸 글자와 받아쓴 글, 5분짜리 주소 | read | H4 |
 | `PATCH /files/{id}` | 이름, 뽑아낸 글자, 받아쓴 글, 폭과 높이 | write | H4 |
-| `POST /files/{id}/replace` | 잘라 내거나 그린 결과로 바꾸기. 옛 파일은 버전 기록이 쓴다 | write | H4 |
-| `DELETE /files/{id}` | 지우기 | delete | H4 |
+| `DELETE /files/{id}` | 모든 본문에서 지우기. 되살릴 수 없다 | delete | H4 |
+
+```json
+{ "id": "5e0c...", "name": "숙소.png", "mimeType": "image/png", "sizeBytes": 48213, "fileHash": "9f86...", "width": 1200, "height": 800 }
+```
+
+- `fileHash` 는 내용의 SHA-256(소문자 16진수 64자)이고 꼭 있어야 한다. `kind` 는 `mimeType` 에서 정한다. 스캔과 그리기만 `scan`, `drawing` 이라고 적는다.
+- 답은 `{ "file": {...}, "upload": {...} }` 다. `upload` 는 드라이브의 준비와 같은 모양(`uploadUrl`, `uploadToken`)이고, 내용은 드라이브와 같은 방법으로 보낸다. 같은 내용이 이미 있으면 `upload` 가 `null` 이고 바로 쓸 수 있다.
+- 본문에는 `fileId` 만 적는다. 올리기가 끝나기 전에 넣어도 된다. 다른 기기는 `status` 가 `ready` 가 될 때까지 기다리는 모습을 보인다. 내용이 없어진 파일은 `status` 가 `null` 이다.
+- 자르거나 표시한 그림, 다시 그린 그림은 새 파일로 올리고 본문의 `fileId` 를 바꾼다. 옛 파일은 되돌리기와 편집 이력이 쓰므로 30일 동안 남는다.
+- 첨부는 드라이브의 용량을 함께 쓴다. 드라이브의 목록에는 나오지 않는다. 드라이브에 있는 것과 같은 내용이어도 따로 저장한다. 드라이브에서 지워도 메모에 남아야 하기 때문이다.
 
 ### 태그와 검색
 
