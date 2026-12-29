@@ -338,7 +338,7 @@ mod tests {
         assert_eq!(text.lines().count(), 5);
 
         let config = json!({
-            "filter": { "conditions": [{ "propertyId": price["id"], "operator": "is_not_empty" }] },
+            "filter": { "conditions": [{ "propertyId": price["id"], "operator": "not_empty" }] },
             "sorts": [{ "propertyId": price["id"] }],
             "properties": [{ "propertyId": shop["id"], "isVisible": true }, { "propertyId": price["id"], "isVisible": true }],
         });
