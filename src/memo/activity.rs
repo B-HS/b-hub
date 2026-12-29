@@ -32,6 +32,9 @@ pub enum ActivityKind {
     Restored,
     Archived,
     Unarchived,
+    /// Nobody but the devices of the user can read it from then on.
+    Locked,
+    Unlocked,
     VersionRestored,
     /// Something in the properties of a row.
     ValuesChanged,

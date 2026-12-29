@@ -14,6 +14,7 @@ use super::{
     MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES, SCHEMA_VERSION,
     block::{Block, Outline, Titles, mentioned_pages},
     content::{Document, check_update, decode_state_vector},
+    lock::{Encryption, LOCKED},
     markdown,
     node::Node,
     projection::VERSION as PROJECTION_VERSION,
@@ -59,10 +60,27 @@ pub struct StoredUpdate {
     pub content: Vec<u8>,
 }
 
+/// What a device gets of the text of a page.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum StoredDocument {
+    Open(OpenDocument),
+    Locked(LockedDocument),
+}
+
+/// The text of a locked page, which the device has to decrypt.
+#[derive(Debug, Serialize)]
+pub struct LockedDocument {
+    revision: u32,
+    encryption: Encryption,
+    /// In base64: the vector, the text and the tag.
+    content: String,
+}
+
 /// What an editor needs to open a page, or to catch up with it.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StoredDocument {
+pub struct OpenDocument {
     revision: u32,
     /// Editors that only know an older version show the page, but must not write to it.
     schema_version: u16,
@@ -92,7 +110,7 @@ pub struct Receipt {
     /// How often the document has changed.
     pub revision: u32,
     /// The number of the last change in the space.
-    seq: u64,
+    pub seq: u64,
 }
 
 impl Stored {
@@ -131,6 +149,11 @@ impl Stored {
             projection_version: 0,
             updates: Vec::new(),
         }
+    }
+
+    /// Whether nobody but the devices of the user can read it.
+    pub fn is_locked(&self) -> bool {
+        self.schema_version == LOCKED
     }
 
     /// Whether the tables have less than the document, because a server ended before they followed.
@@ -180,7 +203,9 @@ pub struct CheckedUpdate {
 impl CheckedUpdate {
     /// Adds this to the document of a page, unless it is there already.
     pub async fn write(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str, page_id: &str) -> Result<Receipt> {
-        if Page::find(connection, &space.id, page_id).await?.is_read_only {
+        let page = Page::find(connection, &space.id, page_id).await?;
+        page.refuse_if_locked()?;
+        if page.is_read_only {
             return Err(AppError::MemoPageReadOnly);
         }
         let known = sqlx::query!(
@@ -256,18 +281,41 @@ impl Memo {
             Some(Some(known)) => known,
             None => StateVector::default(),
         };
-        let stored = self.stored(user_id, page_id).await?;
+        let stored = match self.stored(user_id, page_id).await {
+            Err(AppError::MemoPageLocked) => return self.locked_document(user_id, page_id).await.map(StoredDocument::Locked),
+            stored => stored?,
+        };
         let (revision, schema_version) = (stored.revision, stored.schema_version);
         let encoded = stored.with(move |state, updates| {
             let document = Document::load(state, updates)?;
             Ok((document.encode_since(&known), document.state_vector()))
         });
         let (update, state_vector) = encoded.await?;
-        Ok(StoredDocument {
+        Ok(StoredDocument::Open(OpenDocument {
             revision,
             schema_version,
             update: BASE64_STANDARD.encode(update),
             state_vector: BASE64_STANDARD.encode(state_vector),
+        }))
+    }
+
+    async fn locked_document(&self, user_id: &str, page_id: Uuid) -> Result<LockedDocument> {
+        let space = self.space(user_id).await?;
+        let document = sqlx::query!(
+            r#"SELECT document.revision, document.state, page.encryption AS "encryption: Json<Encryption>"
+               FROM memo_document AS document JOIN memo_page AS page ON page.id = document.page_id WHERE page.id = ? AND page.space_id = ?"#,
+            page_id.to_string(),
+            space.id
+        );
+        let document = document.fetch_one(&self.database).await?;
+        // Another device has unlocked it just now.
+        let Some(Json(encryption)) = document.encryption else {
+            return Err(AppError::MemoConflict);
+        };
+        Ok(LockedDocument {
+            revision: document.revision,
+            encryption,
+            content: BASE64_STANDARD.encode(document.state),
         })
     }
 
@@ -350,9 +398,11 @@ impl Memo {
         // Both parts of a document have to be from the same moment, because the one is written into the other from time to time.
         let mut transaction = self.database.begin().await?;
         let page_id = id.to_string();
-        if Page::find(&mut transaction, &space.id, &page_id).await?.kind != PageKind::Page {
+        let page = Page::find(&mut transaction, &space.id, &page_id).await?;
+        if page.kind != PageKind::Page {
             return Err(AppError::MemoPageHasNoText);
         }
+        page.refuse_if_locked()?;
         let stored = Stored::read(&mut transaction, &page_id).await?;
         transaction.commit().await?;
         let stored = stored.unwrap_or_else(Stored::empty);

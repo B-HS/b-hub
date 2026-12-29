@@ -29,6 +29,7 @@ mod space;
 mod sync;
 mod tag;
 mod tree;
+mod vault;
 mod webhook;
 
 use std::{ops::Deref, sync::Arc};
@@ -52,8 +53,8 @@ use courier::Courier;
 pub use device::{DeviceList, DeviceState, Trial};
 use document::Projector;
 pub use document::{
-    Block, BlockChanges, BlockConversion, BlockMove, ConvertedBlock, NewBlocks, NewText, NewUpdate, NewWrittenPage, Receipt,
-    StoredDocument, TakenPages, TextChanges, Written,
+    Block, BlockChanges, BlockConversion, BlockMove, ConvertedBlock, LockedContent, NewBlocks, NewLock, NewText, NewUpdate, NewWrittenPage,
+    Receipt, StoredDocument, TakenPages, TextChanges, Unlock, Written,
 };
 pub use file::{File, FileChanges, FileDetail, FileList, FileQuery, NewFile, PreparedFile};
 pub use history::{History, HistoryQuery, Restoration, Version, VersionDetail, VersionName};
@@ -85,6 +86,7 @@ pub use source::{
 pub use sync::Changes;
 pub use tag::{DeletedTags, Tag, TagChanges, TagDeletion};
 pub use tree::Destination;
+pub use vault::{NewPassword, NewVault, Vault};
 pub use webhook::{Delivery, DeliveryList, DeliveryQuery, NewWebhook, Webhook, WebhookChanges, WebhookWithSecret};
 
 /// Whom push services can ask.

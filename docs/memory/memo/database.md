@@ -546,22 +546,23 @@ CREATE TABLE `memo_device` (
 CREATE TABLE `memo_key` (
 	`id` varchar(36) NOT NULL,
 	`user_id` varchar(36) NOT NULL,
-	`is_current` boolean DEFAULT NULL,
 	`derivation` json NOT NULL,
-	`wrapped_key` varchar(255) NOT NULL,
-	`recovery_wrapped_key` varchar(255) NOT NULL,
-	`hint` varchar(100) DEFAULT NULL,
+	`wrapped_key` varchar(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`recovery_key` varchar(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`hint` varchar(200) DEFAULT NULL,
+	`revision` int unsigned NOT NULL DEFAULT 1,
+	`retired_at` timestamp(3) NULL DEFAULT NULL,
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	`updated_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
-	UNIQUE KEY `memo_key_current_unique` (`user_id`,`is_current`),
-	CONSTRAINT `memo_key_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
-	CONSTRAINT `memo_key_current_check` CHECK (`is_current` IS NULL OR `is_current` = 1)
+	KEY `memo_key_user_idx` (`user_id`,`retired_at`),
+	CONSTRAINT `memo_key_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
 );
 ```
 
-- `is_current` 는 1 이거나 비어 있다. 유일 제약에서 `NULL` 은 겹쳐도 되므로 지금의 열쇠는 사용자마다 하나이고 옛 열쇠는 여럿이다. 비밀번호를 재설정하기 전에 잠근 메모가 옛 열쇠를 쓴다.
-- 감싼 열쇠 말고는 아무것도 없다. 비밀번호의 해시도 두지 않는다.
+- 지금의 열쇠는 `retired_at` 이 비어 있고 사용자마다 하나다. 공간의 행을 잠그고 바꾸므로 둘이 되지 않는다. 재설정하기 전에 잠근 메모는 물러난 열쇠를 쓴다. 여는 메모가 없는 물러난 열쇠는 다음 재설정에서 지운다.
+- `wrapped_key` 와 `recovery_key` 는 같은 열쇠를 비밀번호와 복구 키로 감싼 것이다. 비밀번호의 해시도 두지 않는다.
+- 잠긴 본문은 `memo_document.state` 에 암호문으로 있고 `schema_version` 과 `projection_version` 이 65535 다. 열쇠를 모르는 옛 서버도 이런 문서에는 조각을 더하지 않고 표를 다시 만들지 않는다. 페이지 열쇠는 `memo_page.encryption` 에 있다.
 
 ## 12. 가져오기와 내보내기 (H14)
 

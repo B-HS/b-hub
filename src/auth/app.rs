@@ -19,6 +19,7 @@ use super::{
     error::Refusal,
     random,
     router::{DONE, parse, set_cookies},
+    session::SessionWithUser,
 };
 use crate::time::Timestamp;
 
@@ -78,8 +79,7 @@ fn identifier(code: &str) -> String {
 }
 
 impl Auth {
-    async fn create_code(&self, headers: &HeaderMap, challenge: String) -> Result<Code, AuthError> {
-        let current = self.require_session(headers).await?;
+    async fn create_code(&self, current: SessionWithUser, challenge: String) -> Result<Code, AuthError> {
         // It would last much longer than what administrators get to look at the site as somebody else.
         if current.session.impersonated_by.is_some() {
             return Err(IMPERSONATING.into());
@@ -131,8 +131,9 @@ impl Auth {
 }
 
 async fn start(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) -> Result<Json<Code>, AuthError> {
+    let current = auth.require_session(&headers).await?;
     let Start { challenge } = parse(&body)?;
-    auth.create_code(&headers, challenge).await.map(Json)
+    auth.create_code(current, challenge).await.map(Json)
 }
 
 async fn exchange(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) -> Result<Response, AuthError> {

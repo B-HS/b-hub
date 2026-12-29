@@ -341,6 +341,9 @@ impl Memo {
         if page.is_in_trash() {
             return Ok(Err(AppError::MemoPageInTrash));
         }
+        if page.encryption.is_some() {
+            return Ok(Err(AppError::MemoPageLocked));
+        }
         if page.system_name.is_some() || page.kind == PageKind::SmartFolder {
             return Ok(Err(AppError::MemoCannotPublish));
         }
@@ -464,7 +467,7 @@ impl Memo {
                    SELECT id, 1 FROM memo_page WHERE id = ?
                    UNION ALL
                    SELECT child.id, below.depth + 1 FROM memo_page AS child JOIN below ON child.parent_id = below.id
-                   WHERE ? AND child.trashed_at IS NULL AND child.kind <> 'smart_folder' AND child.source_id IS NULL AND below.depth < ?
+                   WHERE ? AND child.trashed_at IS NULL AND child.encryption IS NULL AND child.kind <> 'smart_folder' AND child.source_id IS NULL AND below.depth < ?
                )
                SELECT page.id AS "id!", page.parent_id, page.kind AS "kind!: PageKind", page.title AS "title!", page.icon AS "icon: Json<Icon>"
                FROM memo_page AS page JOIN below ON below.id = page.id
@@ -496,7 +499,7 @@ impl Memo {
                )
                SELECT page.id AS "id!", page.parent_id, page.kind AS "kind!: PageKind", page.title AS "title!", page.icon AS "icon: Json<Icon>"
                FROM memo_page AS page
-               WHERE page.id IN (SELECT id FROM way) AND page.trashed_at IS NULL AND page.kind <> 'smart_folder'"#,
+               WHERE page.id IN (SELECT id FROM way) AND page.trashed_at IS NULL AND page.encryption IS NULL AND page.kind <> 'smart_folder'"#,
             found.space_id,
             Json(&wanted),
             MAX_DEPTH as u64

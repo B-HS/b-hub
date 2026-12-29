@@ -18,6 +18,13 @@ const ADMIN_OPTION = '6f1d2c3b-0000-4000-8000-000000000018'
 const ADMIN_VIEW = '6f1d2c3b-0000-4000-8000-000000000021'
 const ADMIN_SCHEDULE = '6f1d2c3b-0000-4000-8000-000000000023'
 const ADMIN_DEVICE = '6f1d2c3b-0000-4000-8000-000000000024'
+const ADMIN_KEY = '6f1d2c3b-0000-4000-8000-000000000026'
+const SEALED = Buffer.alloc(60, 1).toString('base64')
+const VAULT = {
+    derivation: { algorithm: 'PBKDF2-SHA256', iterations: 600_000, salt: Buffer.alloc(16, 1).toString('base64') },
+    wrappedKey: SEALED,
+    recoveryKey: SEALED,
+}
 const FOREIGN_ASK = `${MEMO}/asks/6f1d2c3b-0000-4000-8000-000000000011`
 const FOREIGN_FILE = `${MEMO}/files/6f1d2c3b-0000-4000-8000-000000000004`
 const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
@@ -242,6 +249,35 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: `${MEMO}/sources/:id/csv`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/csv` } },
     { method: 'POST', path: `${MEMO}/sources/:id/csv`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/csv`, json: { csv: 'a\n1' } } },
     { method: 'GET', path: `${MEMO}/my-tasks`, access: 'login', foreign: { path: `${MEMO}/my-tasks`, status: 200 } },
+    { method: 'GET', path: `${MEMO}/vault`, access: 'login', foreign: { path: `${MEMO}/vault`, status: 200 } },
+    { method: 'POST', path: `${MEMO}/vault`, access: 'login', foreign: 'none' },
+    { method: 'PATCH', path: `${MEMO}/vault`, access: 'login', foreign: { path: `${MEMO}/vault`, json: { ...VAULT, revision: 1 } } },
+    { method: 'POST', path: `${MEMO}/vault/reset`, access: 'login', foreign: 'none' },
+    {
+        method: 'POST',
+        path: `${MEMO}/pages/:id/lock`,
+        access: 'login',
+        foreign: {
+            path: `${MEMO}/pages/${ADMIN_ROW}/lock`,
+            json: { encryption: { keyId: ADMIN_KEY, wrappedKey: SEALED }, revision: 0, content: SEALED },
+        },
+    },
+    {
+        method: 'PUT',
+        path: `${MEMO}/pages/:id/document`,
+        access: 'login',
+        foreign: { path: `${FOREIGN_PAGE}/document`, json: { content: SEALED }, ownerIsRefused: '시험 자료의 메모는 잠겨 있지 않다' },
+    },
+    {
+        method: 'POST',
+        path: `${MEMO}/pages/:id/unlock`,
+        access: 'login',
+        foreign: {
+            path: `${FOREIGN_PAGE}/unlock`,
+            json: { revision: 1, schemaVersion: 2, update: 'AAA=' },
+            ownerIsRefused: '시험 자료의 메모는 잠겨 있지 않다',
+        },
+    },
     { method: 'GET', path: `${MEMO}/schedules`, access: 'login', foreign: { path: `${MEMO}/schedules`, status: 200 } },
     { method: 'POST', path: `${MEMO}/schedules/:id/complete`, access: 'login', foreign: { path: `${MEMO}/schedules/${ADMIN_SCHEDULE}/complete` } },
     {

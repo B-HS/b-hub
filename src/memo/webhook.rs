@@ -169,6 +169,7 @@ impl Event {
             ActivityKind::ValuesChanged => (Self::Updated, &["values"]),
             ActivityKind::Renamed => (Self::Updated, &["title"]),
             ActivityKind::Archived | ActivityKind::Unarchived => (Self::Updated, &["archivedAt"]),
+            ActivityKind::Locked | ActivityKind::Unlocked => (Self::Updated, &["encryption", "document"]),
         }
     }
 

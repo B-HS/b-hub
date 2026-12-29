@@ -591,6 +591,13 @@
 | `PUT /api/memo/devices/:id` | 로그인 |
 | `DELETE /api/memo/devices/:id` | 로그인 |
 | `POST /api/memo/devices/:id/test` | 로그인 |
+| `GET /api/memo/vault` | 로그인 |
+| `POST /api/memo/vault` | 로그인 |
+| `PATCH /api/memo/vault` | 로그인 |
+| `POST /api/memo/vault/reset` | 로그인 |
+| `POST /api/memo/pages/:id/lock` | 로그인 |
+| `PUT /api/memo/pages/:id/document` | 로그인 |
+| `POST /api/memo/pages/:id/unlock` | 로그인 |
 | `POST /api/memo/sources/:id/query` | 로그인 |
 | `POST /api/memo/views` | 로그인 |
 | `PATCH /api/memo/views/:id` | 로그인 |
