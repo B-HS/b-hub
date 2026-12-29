@@ -112,12 +112,12 @@ impl Outline {
     pub fn digest(&self) -> Option<TextDigest> {
         let tasks: Vec<_> = self.blocks.iter().filter_map(|block| block.is_checked).collect();
         let file_id = |block: &Block| Uuid::parse_str(block.props.get("fileId")?.as_str()?).ok();
-        let pictures = self.blocks.iter().filter(|block| matches!(&*block.kind, "image" | "drawing"));
+        let mut pictures = self.blocks.iter().filter(|block| matches!(&*block.kind, "image" | "drawing"));
         let digest = TextDigest {
             task_count: tasks.len(),
             done_count: tasks.iter().filter(|is_checked| **is_checked).count(),
             file_count: self.blocks.iter().filter(|block| file_id(block).is_some()).count(),
-            image_id: pictures.filter_map(file_id).next(),
+            image_id: pictures.find_map(file_id),
         };
         (digest != TextDigest::default()).then_some(digest)
     }
