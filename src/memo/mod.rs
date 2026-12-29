@@ -1,5 +1,6 @@
 mod activity;
 mod backlink;
+mod courier;
 mod document;
 mod file;
 mod filter;
@@ -19,15 +20,17 @@ mod space;
 mod sync;
 mod tag;
 mod tree;
+mod webhook;
 
 use std::{ops::Deref, sync::Arc};
 
 use sqlx::MySqlPool;
 
-use crate::{background::Background, drive::Drive, outbound::Outbound};
+use crate::{background::Background, cipher::Cipher, drive::Drive, outbound::Outbound};
 
 pub use activity::as_program;
 pub use backlink::Backlink;
+use courier::Courier;
 use document::Projector;
 pub use document::{
     Block, BlockChanges, BlockMove, NewBlocks, NewText, NewUpdate, NewWrittenPage, Receipt, StoredDocument, TakenPages, TextChanges,
@@ -51,6 +54,7 @@ pub use settings::{Settings, SettingsChanges};
 pub use sync::Changes;
 pub use tag::{DeletedTags, Tag, TagChanges, TagDeletion};
 pub use tree::Destination;
+pub use webhook::{Delivery, DeliveryList, DeliveryQuery, NewWebhook, Webhook, WebhookChanges, WebhookWithSecret};
 
 /// How many pages the tree may have below each other.
 const MAX_DEPTH: usize = 50;
@@ -67,17 +71,20 @@ pub struct Parts {
     database: MySqlPool,
     projector: Projector,
     live: Live,
+    courier: Courier,
     background: Background,
     drive: Drive,
     outbound: Outbound,
 }
 
 impl Memo {
-    pub fn new(database: MySqlPool, background: Background, drive: Drive, outbound: Outbound) -> Self {
+    pub fn new(database: MySqlPool, background: Background, drive: Drive, outbound: Outbound, secret: Option<&str>) -> Self {
+        let courier = Courier::new(database.clone(), background.clone(), outbound.clone(), secret.map(Cipher::new));
         Self(Arc::new(Parts {
             database,
             projector: Projector::new(background.clone()),
-            live: Live::default(),
+            live: Live::new(courier.clone()),
+            courier,
             background,
             drive,
             outbound,

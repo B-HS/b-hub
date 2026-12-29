@@ -58,6 +58,8 @@
 | `20261229083000_memo_version` | 메모의 버전 `memo_version`. 그때의 문서 전체가 있어 메모의 표 가운데 가장 커진다 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261229083001_memo_activity` | 누가 언제 무엇을 했는지 `memo_activity` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261229093000_memo_publication` | 누구나 보는 메모의 주소와 설정 `memo_publication` | 없음 |
+| `20261229103000_memo_webhook` | 메모의 변화를 알릴 주소 `memo_webhook`. 비밀은 `AI_ENCRYPTION_KEY` 로 암호화한다 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229103001_memo_webhook_delivery` | 보낸 것과 보낼 것 `memo_webhook_delivery`. 30일 뒤에 지운다 | 없음 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 

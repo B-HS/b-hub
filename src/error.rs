@@ -303,6 +303,9 @@ pub enum AppError {
     #[error("그때의 메모를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     MemoVersionNotFound,
+    #[error("웹훅을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoWebhookNotFound,
     #[error("이미 쓰고 있는 주소입니다")]
     #[strum(props(status = 409))]
     MemoSlugTaken,

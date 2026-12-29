@@ -47,6 +47,7 @@
 | `DELETE /api/memo/pages/:id/publication` | 로그인 |
 | `DELETE /api/memo/pages/:id/versions/:versionId` | 로그인 |
 | `DELETE /api/memo/trash` | 로그인 |
+| `DELETE /api/memo/webhooks/:id` | 로그인 |
 | `DELETE /api/metrics/tokens/:id` | admin, operator |
 | `DELETE /api/rbms/auth/token/current` | 로그인 |
 | `DELETE /api/rbms/fe/account/link` | 로그인 |
@@ -243,6 +244,8 @@
 | `GET /api/memo/search` | 로그인 |
 | `GET /api/memo/settings` | 로그인 |
 | `GET /api/memo/tags` | 로그인 |
+| `GET /api/memo/webhooks` | 로그인 |
+| `GET /api/memo/webhooks/:id/deliveries` | 로그인 |
 | `GET /api/metrics/devices` | admin, operator |
 | `GET /api/metrics/logs` | admin, operator |
 | `GET /api/metrics/series` | admin, operator |
@@ -430,6 +433,7 @@
 | `PATCH /api/memo/pages/:id/versions/:versionId` | 로그인 |
 | `PATCH /api/memo/settings` | 로그인 |
 | `PATCH /api/memo/tags/:id` | 로그인 |
+| `PATCH /api/memo/webhooks/:id` | 로그인 |
 | `PATCH /api/rbms/fe/me/ai/credentials/:provider` | 로그인 |
 | `PATCH /api/rbms/fe/me/folders/:folderId` | 로그인 |
 | `PATCH /api/resume/:id` | 로그인 |
@@ -554,6 +558,10 @@
 | `POST /api/memo/public/:slug/duplicate` | 로그인 |
 | `POST /api/memo/quick-notes` | 로그인 |
 | `POST /api/memo/tags/delete` | 로그인 |
+| `POST /api/memo/webhook-deliveries/:id/redeliver` | 로그인 |
+| `POST /api/memo/webhooks` | 로그인 |
+| `POST /api/memo/webhooks/:id/secret` | 로그인 |
+| `POST /api/memo/webhooks/:id/test` | 로그인 |
 | `POST /api/metrics/ingest` | 키·토큰 |
 | `POST /api/metrics/ingest/batch` | 키·토큰 |
 | `POST /api/metrics/tokens` | admin, operator |

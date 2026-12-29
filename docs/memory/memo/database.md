@@ -697,6 +697,7 @@ CREATE TABLE `memo_webhook` (
 CREATE TABLE `memo_webhook_delivery` (
 	`id` varchar(36) NOT NULL,
 	`webhook_id` varchar(36) NOT NULL,
+	`page_id` varchar(36) DEFAULT NULL,
 	`event` varchar(50) NOT NULL,
 	`payload` json NOT NULL,
 	`status` enum('waiting','sending','delivered','failed') NOT NULL DEFAULT 'waiting',
@@ -708,6 +709,7 @@ CREATE TABLE `memo_webhook_delivery` (
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
 	KEY `memo_webhook_delivery_next_idx` (`next_at`),
+	KEY `memo_webhook_delivery_page_idx` (`page_id`,`status`),
 	KEY `memo_webhook_delivery_log_idx` (`webhook_id`,`created_at`),
 	KEY `memo_webhook_delivery_created_idx` (`created_at`),
 	CONSTRAINT `memo_webhook_delivery_webhook_fk` FOREIGN KEY (`webhook_id`) REFERENCES `memo_webhook` (`id`) ON DELETE CASCADE
@@ -717,6 +719,8 @@ CREATE TABLE `memo_webhook_delivery` (
 - `secret` 은 hub 의 `Cipher` 로 암호화해 둔다. 보낼 때마다 서명해야 하므로 해시로는 안 된다. 만들 때와 바꿀 때 한 번만 보여 준다.
 - `previous_secret` 은 비밀을 바꾼 뒤 24시간 동안 함께 서명하는 옛 값이다.
 - `page_id` 가 있으면 그 페이지와 하위의 사건만 보낸다. 없으면 공간 전체다.
+- `page_id` 는 아직 보내지 않은 `page.updated` 를 찾아 뒤의 변화를 더하는 데 쓴다. 지워진 페이지의 기록도 남아야 해서 외래 키가 없다.
+- `next_at` 은 보낼 때다. 보내는 동안에는 2분 뒤로 해 두어, 서버가 도중에 끝나면 다른 서버가 다시 보낸다. 다 끝난 것은 `NULL` 이다.
 - `memo_webhook_delivery.id` 가 `webhook-id` 머리글이다. 다시 보내도 같아서 받는 쪽이 두 번 온 것을 가린다. 30일 뒤에 지운다.
 
 ## 17. 자동화 (H19)

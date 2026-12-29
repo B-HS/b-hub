@@ -8,6 +8,7 @@ use serde_json::Value;
 use sqlx::{MySqlConnection, types::Json};
 use tokio::task_local;
 
+use super::webhook;
 use crate::time::Timestamp;
 
 /// Doing the same again within this time only makes the entry longer.
@@ -76,6 +77,7 @@ pub async fn note(
 ) -> sqlx::Result<()> {
     let program = PROGRAM.try_with(Clone::clone).ok().flatten();
     let source = if program.is_some() { Source::Token } else { Source::App };
+    webhook::queue(connection, page_id, kind, source, program.as_deref()).await?;
     let now = Timestamp::now();
     let last = sqlx::query!(
         r#"SELECT id, user_id, source AS "source: Source", token_name, kind AS "kind: String", ended_at, details AS "details: Json<Value>"

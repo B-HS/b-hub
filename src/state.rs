@@ -235,7 +235,13 @@ impl AppState {
             logs,
             ai,
             mail,
-            memo: Memo::new(app_databases.memo.clone(), background.clone(), drive.clone(), outbound.clone()),
+            memo: Memo::new(
+                app_databases.memo.clone(),
+                background.clone(),
+                drive.clone(),
+                outbound.clone(),
+                config.ai_encryption_key.as_deref(),
+            ),
             upload_server: Arc::new(UploadServer {
                 url: public_url.to(IMAGE_UPLOAD_PATH),
                 secret: config.upload_server_secret,
