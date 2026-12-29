@@ -96,7 +96,7 @@ mod tests {
     use crate::{
         routes::memo::{
             databases::tests::{add, change, create_database, find, name},
-            tests::{create, id, post, read, refusal, refused, send, start},
+            tests::{create, id, post, read, refusal, refused, start},
         },
         testing::{Actor, TestServer},
     };
@@ -185,8 +185,8 @@ mod tests {
         for mut wanted in refusals {
             wanted["id"] = json!(uuid::Uuid::new_v4());
             wanted["kind"] = json!("page");
-            let answer = send(&server, Method::POST, Actor::User, "/pages", &wanted).await;
-            assert_eq!(refusal(&answer), refused("MEMO_NO_TEMPLATE"), "{wanted}");
+            let refusal = refusal(&server, Method::POST, "/pages", wanted.clone()).await;
+            assert_eq!(refusal, refused(409, "MEMO_NO_TEMPLATE"), "{wanted}");
         }
         assert_eq!(
             read(&server, &format!("/databases/{database}")).await["sources"][0]["settings"]["defaultTemplateId"],
@@ -223,8 +223,8 @@ mod tests {
         let part = row("부분", json!({ name(&parent): { "relation": [whole] } })).await;
         let piece = row("조각", json!({ name(&parent): { "relation": [part] } })).await;
         let circle = json!({ "values": { name(&parent): { "relation": [piece] } } });
-        let answer = send(&server, Method::PATCH, Actor::User, &format!("/pages/{whole}/values"), &circle).await;
-        assert_eq!(refusal(&answer), refused("MEMO_TREE_CYCLE"));
+        let refusal = refusal(&server, Method::PATCH, &format!("/pages/{whole}/values"), circle).await;
+        assert_eq!(refusal, refused(400, "MEMO_TREE_CYCLE"));
 
         let settings = json!({ "dependencies": { "relationId": first["id"], "dateId": day["id"], "shift": "when_overlapping", "skipsWeekends": true } });
         settle(&server, &source, settings).await;
@@ -260,8 +260,8 @@ mod tests {
             );
         }
         let wrong = json!({ "settings": { "parentId": first["id"] } });
-        let answer = send(&server, Method::PATCH, Actor::User, &format!("/sources/{source}"), &wrong).await;
-        assert_eq!(refusal(&answer), refused("MEMO_PROPERTY_CONFIG"));
+        let refusal = refusal(&server, Method::PATCH, &format!("/sources/{source}"), wrong).await;
+        assert_eq!(refusal, refused(400, "MEMO_PROPERTY_CONFIG"));
     }
 
     #[tokio::test]
@@ -309,7 +309,7 @@ mod tests {
         let server = start("memo_csv").await;
         let (database, source) = create_database(&server, "장보기").await;
         let price = add(&server, &source, json!({ "name": "값", "type": "number" })).await;
-        let twice = json!({ "name": "두 배", "type": "formula", "config": { "formula": "prop(\"값\") * 2" } });
+        let twice = json!({ "name": "두 배", "type": "formula", "config": { "formula": { "expression": "prop(\"값\") * 2" } } });
         add(&server, &source, twice).await;
         let import = json!({
             "id": id(),
