@@ -66,6 +66,11 @@
 | `20261229113003_memo_index_model` | hub 가 쓰는 색인 모델 `memo_index_model` | 없음 |
 | `20261229123000_memo_ask` | 메모에 관한 대화 `memo_ask` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261229123001_memo_ask_message` | 질문과 답 `memo_ask_message` | 없음 |
+| `20261229150000_memo_source` | 데이터베이스의 소스 `memo_source` | 없음 |
+| `20261229150001_memo_property` | 소스의 속성 `memo_property` | 없음 |
+| `20261229150002_memo_option` | 속성의 선택지 `memo_option` | 없음 |
+| `20261229150003_memo_value` | 행의 값 `memo_value` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261229150004_memo_version_values` | `memo_version` 에 그때의 값 `property_values` | 없음 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 
