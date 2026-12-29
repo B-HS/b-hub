@@ -449,6 +449,9 @@ mod tests {
         )
         .await;
         let view = read(&server, &format!("/databases/{}", work.tasks.0)).await["views"][0]["id"].clone();
+        let shown = [&written, &work.project].map(|property| json!({ "propertyId": property["id"], "isVisible": true }));
+        let path = format!("/views/{}", view.as_str().unwrap());
+        change(&server, Method::PATCH, &path, json!({ "config": { "properties": shown } })).await;
         let query = format!("/public/tasks/query/{}", view.as_str().unwrap());
         let found = send(
             &server,
