@@ -7,6 +7,7 @@ import { IIDX_ENDPOINTS } from './endpoints/iidx'
 import { LAZY_ENDPOINTS } from './endpoints/lazy'
 import { LUCK_ENDPOINTS } from './endpoints/luck'
 import { MAIL_ENDPOINTS } from './endpoints/mail'
+import { MEMO_ENDPOINTS } from './endpoints/memo'
 import { RBMS_ENDPOINTS } from './endpoints/rbms'
 import { RESUME_ENDPOINTS } from './endpoints/resume'
 import { TRIP_ENDPOINTS } from './endpoints/trip'
@@ -29,6 +30,7 @@ export const HUB_ENDPOINTS: HubEndpoint[] = [
     ...DRIVE_ENDPOINTS,
     ...EXTRA_ENDPOINTS,
     ...MAIL_ENDPOINTS,
+    ...MEMO_ENDPOINTS,
     ...RESUME_ENDPOINTS,
     ...LUCK_ENDPOINTS,
     ...LAZY_ENDPOINTS,

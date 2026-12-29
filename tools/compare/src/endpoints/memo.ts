@@ -1,0 +1,29 @@
+import type { HubEndpoint } from './types'
+
+const MEMO = '/api/memo'
+/** A page of the administrator. */
+const ADMIN_PAGE = '6f1d2c3b-0000-4000-8000-000000000003'
+const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
+
+/** Endpoints of the memos. */
+export const MEMO_ENDPOINTS: HubEndpoint[] = [
+    { method: 'GET', path: `${MEMO}/bootstrap`, access: 'login', foreign: { path: `${MEMO}/bootstrap`, status: 200 } },
+    { method: 'GET', path: `${MEMO}/changes`, access: 'login', foreign: { path: `${MEMO}/changes`, status: 200 } },
+    {
+        method: 'POST',
+        path: `${MEMO}/mutations`,
+        access: 'login',
+        foreign: {
+            path: `${MEMO}/mutations`,
+            json: { mutations: [{ id: crypto.randomUUID(), type: 'page.trash', pageId: ADMIN_PAGE }] },
+            status: 200,
+        },
+    },
+    { method: 'GET', path: `${MEMO}/pages`, access: 'login', foreign: { path: `${MEMO}/pages`, status: 200 } },
+    { method: 'POST', path: `${MEMO}/pages`, access: 'login', foreign: { path: `${MEMO}/pages`, json: { parentId: ADMIN_PAGE } } },
+    { method: 'GET', path: `${MEMO}/pages/:id`, access: 'login', foreign: { path: FOREIGN_PAGE } },
+    { method: 'PATCH', path: `${MEMO}/pages/:id`, access: 'login', foreign: { path: FOREIGN_PAGE, json: { title: '이름' } } },
+    { method: 'POST', path: `${MEMO}/pages/:id/move`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/move`, json: { parentId: null } } },
+    { method: 'POST', path: `${MEMO}/pages/:id/trash`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/trash` } },
+    { method: 'POST', path: `${MEMO}/pages/:id/restore`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/restore` } },
+]
