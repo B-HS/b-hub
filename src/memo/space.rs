@@ -42,6 +42,24 @@ impl Space {
         self.record_entity(connection, "page", page_id, Some(page_id)).await
     }
 
+    /// Notes that a source has changed, or something that belongs to it. Clients get all of it again.
+    pub async fn record_source(&mut self, connection: &mut MySqlConnection, id: &str, database_id: &str) -> sqlx::Result<()> {
+        self.record_entity(connection, "source", id, Some(database_id)).await
+    }
+
+    /// Notes that a source is gone for good. Those of a database that is gone are not noted.
+    pub async fn record_deleted_source(&mut self, connection: &mut MySqlConnection, id: &str) -> sqlx::Result<()> {
+        self.record_entity(connection, "source", id, None).await?;
+        sqlx::query!(
+            "UPDATE memo_change SET is_deleted = TRUE WHERE space_id = ? AND entity = 'source' AND entity_id = ?",
+            self.id,
+            id
+        )
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
+
     /// Notes that the tags or the settings have changed. Clients get all of them again.
     pub async fn record_choice(&mut self, connection: &mut MySqlConnection, choice: Choice) -> sqlx::Result<()> {
         let id = self.id.clone();
@@ -54,7 +72,7 @@ impl Space {
         sqlx::query!(
             "
             INSERT INTO memo_change (space_id, entity, entity_id, seq, page_id, changed_at) VALUES (?, ?, ?, ?, ?, ?) AS new
-            ON DUPLICATE KEY UPDATE seq = new.seq, is_deleted = FALSE, changed_at = new.changed_at
+            ON DUPLICATE KEY UPDATE seq = new.seq, page_id = new.page_id, is_deleted = FALSE, changed_at = new.changed_at
             ",
             self.id,
             entity,

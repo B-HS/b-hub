@@ -103,6 +103,8 @@ pub const GRANTS: &[Grant] = grants! {
     }
     own Memo Read {
         GET "/api/memo/bootstrap",
+        GET "/api/memo/databases/{id}",
+        POST "/api/memo/properties/{id}/type",
         GET "/api/memo/changes",
         GET "/api/memo/files",
         GET "/api/memo/files/{id}",
@@ -149,11 +151,27 @@ pub const GRANTS: &[Grant] = grants! {
         POST "/api/memo/pages/{id}/blocks/move",
         PUT "/api/memo/pages/{id}/markdown",
         PATCH "/api/memo/pages/{id}/markdown",
+        PATCH "/api/memo/pages/{id}/values",
+        POST "/api/memo/databases/{id}/sources",
+        PATCH "/api/memo/sources/{id}",
+        POST "/api/memo/sources/{id}/move",
+        POST "/api/memo/sources/{id}/restore",
+        POST "/api/memo/sources/{id}/properties",
+        PATCH "/api/memo/sources/{id}/values",
+        PATCH "/api/memo/properties/{id}",
+        PUT "/api/memo/properties/{id}/type",
+        POST "/api/memo/properties/{id}/restore",
+        POST "/api/memo/properties/{id}/duplicate",
+        POST "/api/memo/properties/{id}/options",
+        PATCH "/api/memo/options/{id}",
     }
     own Memo Delete {
         DELETE "/api/memo/files/{id}",
         POST "/api/memo/tags/delete",
         POST "/api/memo/pages/{id}/trash",
+        DELETE "/api/memo/sources/{id}",
+        DELETE "/api/memo/properties/{id}",
+        DELETE "/api/memo/options/{id}",
     }
     own Memo Share {
         PUT "/api/memo/pages/{id}/publication",

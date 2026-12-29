@@ -176,8 +176,10 @@ macro_rules! select_files {
             Row,
             r#"SELECT file.id AS "id!", file.kind AS "kind!: FileKind", file.name AS "name!", file.width, file.height, file.duration_ms,
                       file.text IS NOT NULL OR file.transcript IS NOT NULL AS "has_text!: bool", file.created_at AS "created_at!",
-                      (SELECT COALESCE(JSON_ARRAYAGG(used.page_id), JSON_ARRAY()) FROM memo_file_page AS used
-                       JOIN memo_page AS page ON page.id = used.page_id AND page.space_id = file.space_id WHERE used.file_id = file.id)
+                      (SELECT COALESCE(JSON_ARRAYAGG(used.page_id), JSON_ARRAY()) FROM (
+                           SELECT page_id FROM memo_file_page WHERE file_id = file.id UNION SELECT page_id FROM memo_value WHERE file_id = file.id
+                       ) AS used
+                       JOIN memo_page AS page ON page.id = used.page_id AND page.space_id = file.space_id)
                           AS "page_ids!: Json<Vec<String>>",
                       asset.mime_type AS "mime_type?", asset.size_bytes AS "size_bytes?", asset.upload_status AS "status?",
                       asset.thumbnail_blob AS "thumbnail?"
@@ -284,7 +286,7 @@ impl Memo {
         row.map(Into::into).ok_or(AppError::MemoFileNotFound)
     }
 
-    /// Lists the files that are in a text, the latest first. Pages in the trash take theirs along.
+    /// Lists the files that are in a text or a property, the latest first. Pages in the trash take theirs along.
     pub async fn files(&self, user_id: &str, query: FileQuery) -> Result<FileList> {
         let space = self.space(user_id).await?;
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
@@ -292,8 +294,10 @@ impl Memo {
         let (time, id) = query.cursor.map_or((None, None), |cursor| (cursor.time(), Some(cursor.id())));
         let rows = select_files!(
             "EXISTS (
-                 SELECT 1 FROM memo_file_page AS used JOIN memo_page AS page ON page.id = used.page_id
-                 WHERE used.file_id = file.id AND page.space_id = file.space_id AND page.trashed_at IS NULL AND (? IS NULL OR page.id = ?)
+                 SELECT 1 FROM (
+                     SELECT page_id FROM memo_file_page WHERE file_id = file.id UNION SELECT page_id FROM memo_value WHERE file_id = file.id
+                 ) AS used JOIN memo_page AS page ON page.id = used.page_id
+                 WHERE page.space_id = file.space_id AND page.trashed_at IS NULL AND (? IS NULL OR page.id = ?)
              ) AND (? IS NULL OR file.kind = ?) AND (? IS NULL OR (file.created_at, file.id) < (?, ?))
              ORDER BY file.created_at DESC, file.id DESC LIMIT ?",
             space.id,
@@ -440,10 +444,17 @@ pub(super) async fn write_uses(connection: &mut MySqlConnection, page_id: &str, 
     )
     .execute(&mut *connection)
     .await?;
+    note_uses(connection, &changed).await
+}
+
+/// Notes since when files are neither in a text nor in the properties of a row, after either of them has changed.
+pub(super) async fn note_uses(connection: &mut MySqlConnection, file_ids: &Json<Vec<&String>>) -> sqlx::Result<()> {
     sqlx::query!(
-        "UPDATE memo_file SET detached_at = IF(EXISTS (SELECT 1 FROM memo_file_page WHERE file_id = memo_file.id), NULL, NOW(3))
-         WHERE id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS changed)",
-        changed
+        "UPDATE memo_file SET detached_at = IF(
+             EXISTS (SELECT 1 FROM memo_file_page WHERE file_id = memo_file.id) OR EXISTS (SELECT 1 FROM memo_value WHERE file_id = memo_file.id),
+             NULL, COALESCE(detached_at, NOW(3))
+         ) WHERE id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS changed)",
+        file_ids
     )
     .execute(connection)
     .await?;

@@ -7,7 +7,7 @@ use crate::{
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
     memo::{
-        Destination, Memo, NewWrittenPage, Operation, Page, PageChanges, PageDetail, PageList, PageQuery, Purged, SmartConversion, Visit,
+        Destination, FolderConversion, Memo, NewWrittenPage, Operation, Page, PageChanges, PageDetail, PageList, PageQuery, Purged, Visit,
     },
     response::Success,
 };
@@ -41,14 +41,14 @@ pub async fn create(
     Ok((StatusCode::CREATED, Success(page)))
 }
 
-/// Turns a folder into a smart one.
+/// Turns a folder into a smart one or a database.
 pub async fn convert(
     CurrentUser(user): CurrentUser,
     State(memo): State<Memo>,
     Id(page_id): Id<Uuid>,
-    ValidJson(conversion): ValidJson<SmartConversion>,
+    ValidJson(conversion): ValidJson<FolderConversion>,
 ) -> Result<Success<Page>> {
-    memo.make_smart_folder(&user.id, page_id, conversion).await.map(Success)
+    memo.convert_folder(&user.id, page_id, conversion).await.map(Success)
 }
 
 pub async fn note_visit(

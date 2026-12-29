@@ -9,6 +9,11 @@ const ADMIN_TAG = '6f1d2c3b-0000-4000-8000-000000000006'
 const ADMIN_VERSION = '6f1d2c3b-0000-4000-8000-000000000008'
 
 const ADMIN_WEBHOOK = '6f1d2c3b-0000-4000-8000-000000000009'
+const ADMIN_DATABASE = '6f1d2c3b-0000-4000-8000-000000000013'
+const ADMIN_SOURCE = '6f1d2c3b-0000-4000-8000-000000000014'
+const ADMIN_ROW = '6f1d2c3b-0000-4000-8000-000000000015'
+const ADMIN_PROPERTY = '6f1d2c3b-0000-4000-8000-000000000017'
+const ADMIN_OPTION = '6f1d2c3b-0000-4000-8000-000000000018'
 const FOREIGN_ASK = `${MEMO}/asks/6f1d2c3b-0000-4000-8000-000000000011`
 const FOREIGN_FILE = `${MEMO}/files/6f1d2c3b-0000-4000-8000-000000000004`
 const FOREIGN_PAGE = `${MEMO}/pages/${ADMIN_PAGE}`
@@ -201,4 +206,22 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
         access: 'login',
         foreign: { path: `${FOREIGN_PAGE}/versions/${ADMIN_VERSION}/restore`, json: {} },
     },
+    { method: 'GET', path: `${MEMO}/databases/:id`, access: 'login', foreign: { path: `${MEMO}/databases/${ADMIN_DATABASE}` } },
+    { method: 'POST', path: `${MEMO}/databases/:id/sources`, access: 'login', foreign: { path: `${MEMO}/databases/${ADMIN_DATABASE}/sources`, json: { title: '소스' } } },
+    { method: 'PATCH', path: `${MEMO}/sources/:id`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}`, json: { title: '소스' } } },
+    { method: 'DELETE', path: `${MEMO}/sources/:id`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}` } },
+    { method: 'POST', path: `${MEMO}/sources/:id/move`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/move`, json: { databaseId: ADMIN_DATABASE } } },
+    { method: 'POST', path: `${MEMO}/sources/:id/restore`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/restore` } },
+    { method: 'POST', path: `${MEMO}/sources/:id/properties`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/properties`, json: { name: '속성', type: 'text' } } },
+    { method: 'PATCH', path: `${MEMO}/sources/:id/values`, access: 'login', foreign: { path: `${MEMO}/sources/${ADMIN_SOURCE}/values`, json: { rows: [{ pageId: ADMIN_ROW, values: { [ADMIN_PROPERTY]: null } }] } } },
+    { method: 'PATCH', path: `${MEMO}/properties/:id`, access: 'login', foreign: { path: `${MEMO}/properties/${ADMIN_PROPERTY}`, json: { name: '속성' } } },
+    { method: 'DELETE', path: `${MEMO}/properties/:id`, access: 'login', foreign: { path: `${MEMO}/properties/${ADMIN_PROPERTY}` } },
+    { method: 'POST', path: `${MEMO}/properties/:id/type`, access: 'login', foreign: { path: `${MEMO}/properties/${ADMIN_PROPERTY}/type`, json: { type: 'text' } } },
+    { method: 'PUT', path: `${MEMO}/properties/:id/type`, access: 'login', foreign: { path: `${MEMO}/properties/${ADMIN_PROPERTY}/type`, json: { type: 'text' } } },
+    { method: 'POST', path: `${MEMO}/properties/:id/restore`, access: 'login', foreign: { path: `${MEMO}/properties/${ADMIN_PROPERTY}/restore` } },
+    { method: 'POST', path: `${MEMO}/properties/:id/duplicate`, access: 'login', foreign: { path: `${MEMO}/properties/${ADMIN_PROPERTY}/duplicate`, json: {} } },
+    { method: 'POST', path: `${MEMO}/properties/:id/options`, access: 'login', foreign: { path: `${MEMO}/properties/${ADMIN_PROPERTY}/options`, json: { name: '선택지' } } },
+    { method: 'PATCH', path: `${MEMO}/options/:id`, access: 'login', foreign: { path: `${MEMO}/options/${ADMIN_OPTION}`, json: { name: '선택지' } } },
+    { method: 'DELETE', path: `${MEMO}/options/:id`, access: 'login', foreign: { path: `${MEMO}/options/${ADMIN_OPTION}` } },
+    { method: 'PATCH', path: `${MEMO}/pages/:id/values`, access: 'login', foreign: { path: `${MEMO}/pages/${ADMIN_ROW}/values`, json: { values: { [ADMIN_PROPERTY]: null } } } },
 ]

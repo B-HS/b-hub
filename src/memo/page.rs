@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
 
-use super::{filter::Filter, position::is_position, search::Sort};
+use super::{filter::Filter, position::is_position, search::Sort, source::ValueChanges};
 use crate::{
     error::{AppError, Result},
     extract::{Patch, Reason},
@@ -27,6 +27,8 @@ pub enum PageKind {
     Folder,
     /// Shows the pages that fit its conditions, wherever they are.
     SmartFolder,
+    /// Holds sources, whose rows are the pages below it.
+    Database,
 }
 
 /// Folders that the hub makes itself. They cannot be renamed, moved or deleted.
@@ -145,6 +147,10 @@ pub struct Page {
     pub kind: PageKind,
     pub system_name: Option<SystemName>,
     pub parent_id: Option<String>,
+    /// The source whose row it is.
+    pub source_id: Option<String>,
+    /// Counts the rows of the source, also those that are gone.
+    pub item_number: Option<u32>,
     pub position: String,
     pub title: String,
     pub icon: Option<Json<Icon>>,
@@ -188,7 +194,8 @@ macro_rules! select_pages {
         sqlx::query_as!(
             $crate::memo::page::Page,
             r#"SELECT page.id AS "id!", page.kind AS "kind!: crate::memo::page::PageKind",
-                      page.system_name AS "system_name: crate::memo::page::SystemName", page.parent_id, page.position AS "position!", page.title AS "title!",
+                      page.system_name AS "system_name: crate::memo::page::SystemName", page.parent_id, page.source_id,
+                      page.item_number, page.position AS "position!", page.title AS "title!",
                       page.icon AS "icon: sqlx::types::Json<crate::memo::page::Icon>",
                       page.cover AS "cover: sqlx::types::Json<crate::memo::page::Cover>",
                       page.style AS "style: sqlx::types::Json<crate::memo::page::Style>",
@@ -241,6 +248,15 @@ pub struct NewPage {
     /// What a smart folder shows. Others have none.
     #[garde(dive)]
     pub(super) filter: Option<Filter>,
+    /// Makes the page a row of a source. A page below a database without this goes to the first one.
+    pub(super) source_id: Option<Uuid>,
+    /// What the row has in the properties. Those that are missing get their default.
+    #[garde(length(max = 200))]
+    #[serde(default)]
+    pub(super) values: ValueChanges,
+    /// Whether it gets its values and sources from another page, and not from here.
+    #[serde(skip)]
+    pub(super) is_copy: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Validate)]

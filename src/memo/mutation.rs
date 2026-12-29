@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::{
     Memo,
     page::{NewPage, Page, PageChanges, is_place},
+    source::ValueChanges,
     space::Space,
     tree::{Destination, Editor},
 };
@@ -44,6 +45,13 @@ pub enum Operation {
         #[serde(flatten)]
         #[garde(dive)]
         destination: Destination,
+    },
+    /// Changes what a row has in the properties of its source.
+    #[serde(rename = "value.set")]
+    SetValues {
+        page_id: Uuid,
+        #[garde(length(max = 200))]
+        values: ValueChanges,
     },
     /// `null` takes the page away from the favorites.
     #[serde(rename = "page.favorite")]
@@ -105,6 +113,7 @@ impl Operation {
             Self::Create { page } => editor.create(page).await,
             Self::Update { page_id, changes } => editor.update(page_id, changes).await,
             Self::Move { page_id, destination } => editor.relocate(page_id, destination).await,
+            Self::SetValues { page_id, values } => editor.set_values(page_id, values).await,
             Self::Favorite { page_id, position } => editor.set_favorite(page_id, position).await,
             Self::Archive { page_id } => editor.archive(page_id, true).await,
             Self::Unarchive { page_id } => editor.archive(page_id, false).await,

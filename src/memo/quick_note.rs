@@ -10,6 +10,7 @@ use super::{
     filter::{Condition, Filter, Rule, SetTest},
     mutation::split,
     page::{NewPage, Page, PageKind, SystemName, select_pages},
+    source::ValueChanges,
     space::Space,
     tree::Editor,
 };
@@ -67,11 +68,27 @@ pub struct Visit {
     is_visited: bool,
 }
 
-/// Lets a folder show the pages with a tag from now on.
+/// What becomes of a folder.
 #[derive(Debug, Deserialize, Validate)]
-pub struct SmartConversion {
-    #[garde(length(chars, min = 1, max = 100), custom(is_tag_name))]
-    tag: String,
+#[serde(untagged)]
+pub enum FolderConversion {
+    /// It shows the pages with a tag from now on.
+    Smart {
+        #[garde(length(chars, min = 1, max = 100), custom(is_tag_name))]
+        tag: String,
+    },
+    /// Its pages become the rows of a database.
+    Database {
+        #[garde(skip)]
+        #[serde(rename = "kind")]
+        _kind: DatabaseKind,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+pub enum DatabaseKind {
+    #[serde(rename = "database")]
+    Database,
 }
 
 fn is_tag_name(name: &str, (): &()) -> garde::Result {
@@ -135,6 +152,9 @@ impl Memo {
             cover: None,
             style: None,
             filter: None,
+            source_id: None,
+            values: ValueChanges::new(),
+            is_copy: false,
         };
         let page = self.create(user_id, NewWrittenPage::new(page, markdown)).await?;
         Ok(QuickNote { page, is_new: true })
@@ -207,9 +227,19 @@ impl Memo {
         Ok(page)
     }
 
+    /// Turns a folder into something else.
+    pub async fn convert_folder(&self, user_id: &str, id: Uuid, conversion: FolderConversion) -> Result<Page> {
+        match conversion {
+            FolderConversion::Smart { tag } => self.make_smart_folder(user_id, id, tag).await,
+            FolderConversion::Database { .. } => {
+                self.space(user_id).await?;
+                retry_locked(|| self.try_make_folder(user_id, id, None)).await?
+            }
+        }
+    }
+
     /// Turns a folder into a smart one. The pages in it get the tag, and go to the default folder.
-    pub async fn make_smart_folder(&self, user_id: &str, id: Uuid, conversion: SmartConversion) -> Result<Page> {
-        let tag = conversion.tag;
+    async fn make_smart_folder(&self, user_id: &str, id: Uuid, tag: String) -> Result<Page> {
         let filter = Filter {
             conditions: vec![Rule::Condition(Condition::Tag(SetTest::AnyOf(vec![tag.clone()])))],
             ..Filter::default()
@@ -221,7 +251,7 @@ impl Memo {
             id.to_string()
         );
         let pages = pages.fetch_all(&self.database).await?;
-        let folder = retry_locked(|| self.try_make_smart_folder(user_id, id, &filter)).await??;
+        let folder = retry_locked(|| self.try_make_folder(user_id, id, Some(&filter))).await??;
         for page in pages {
             let is_tagged = page.tags.iter().any(|known| known.to_lowercase() == tag.to_lowercase());
             if !is_tagged {
@@ -232,7 +262,8 @@ impl Memo {
         Ok(folder)
     }
 
-    async fn try_make_smart_folder(&self, user_id: &str, id: Uuid, filter: &Filter) -> sqlx::Result<Result<Page>> {
+    /// Makes a smart folder with these conditions, or a database without any.
+    async fn try_make_folder(&self, user_id: &str, id: Uuid, filter: Option<&Filter>) -> sqlx::Result<Result<Page>> {
         let mut transaction = self.database.begin().await?;
         let mut space = Space::lock(&mut transaction, user_id).await?;
         let mut editor = Editor {
@@ -240,7 +271,11 @@ impl Memo {
             space: &mut space,
             user_id,
         };
-        let folder = match split(editor.make_smart(id, filter).await)? {
+        let made = match filter {
+            Some(filter) => editor.make_smart(id, filter).await,
+            None => editor.make_database(id).await,
+        };
+        let folder = match split(made)? {
             Ok(folder) => folder,
             Err(refusal) => return Ok(Err(refusal)),
         };

@@ -33,6 +33,8 @@ pub enum ActivityKind {
     Archived,
     Unarchived,
     VersionRestored,
+    /// Something in the properties of a row.
+    ValuesChanged,
     Published,
     Unpublished,
 }
@@ -95,11 +97,11 @@ pub async fn note(
     });
     if let Some(same) = same {
         // It still began where the first of them did.
-        let details = details.map(|mut details| {
-            if let Some(from) = same.details.as_ref().and_then(|Json(known)| known.get("from")) {
-                details["from"] = from.clone();
-            }
-            Json(details)
+        let details = details.map(|details| {
+            Json(match &same.details {
+                Some(Json(known)) => together(known, details),
+                None => details,
+            })
         });
         sqlx::query!(
             "UPDATE memo_activity SET ended_at = ?, details = ? WHERE id = ?",
@@ -125,6 +127,25 @@ pub async fn note(
     .execute(connection)
     .await?;
     Ok(())
+}
+
+/// Puts what was before and after two changes together into one.
+fn together(known: &Value, mut details: Value) -> Value {
+    for (side, is_first) in [("from", true), ("to", false)] {
+        match (known.get(side), details.get_mut(side)) {
+            // Each property has a value of its own on both sides.
+            (Some(Value::Object(known)), Some(Value::Object(new))) => {
+                for (name, value) in known {
+                    if is_first || !new.contains_key(name) {
+                        new.insert(name.clone(), value.clone());
+                    }
+                }
+            }
+            (Some(known), Some(new)) if is_first => *new = known.clone(),
+            _ => {}
+        }
+    }
+    details
 }
 
 /// The names of kinds that a later version has added are not known here.

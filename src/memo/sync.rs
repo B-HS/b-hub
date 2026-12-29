@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{collections::HashMap, str::FromStr};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use serde::Serialize;
@@ -7,6 +7,7 @@ use super::{
     Memo,
     page::{Page, select_pages},
     settings::Settings,
+    source::{Source, Values, changed_sources, values_of},
     space::Choice,
     tag::Tag,
 };
@@ -24,6 +25,12 @@ pub struct SyncCursor {
 pub struct Changes {
     /// As they are now. A page that has changed twice is here once.
     pages: Vec<Page>,
+    /// What the rows among them have in their properties, by the name of the page.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    values: HashMap<String, Values>,
+    /// Sources that have changed, each with all of its properties.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sources: Vec<Source>,
     /// What is gone for good. Pages in the trash are among the others.
     deleted: Vec<Deleted>,
     /// All of them, if the name or the color of one has changed.
@@ -90,6 +97,15 @@ impl Memo {
         )
         .fetch_all(&self.database)
         .await?;
+        let mut connection = self.database.acquire().await?;
+        let rows: Vec<_> = pages.iter().filter(|page| page.source_id.is_some()).map(|page| &*page.id).collect();
+        let values = values_of(&mut connection, &rows).await?;
+        let sources = if changes.iter().any(|change| change.entity == "source" && !change.is_deleted) {
+            changed_sources(&mut connection, &space.id, first, cursor.seq).await?
+        } else {
+            Vec::new()
+        };
+        drop(connection);
         let has = |choice: Choice| changes.iter().any(|change| change.entity == choice.name());
         let tags = if has(Choice::Tags) { Some(self.tags(user_id).await?) } else { None };
         let settings = if has(Choice::Settings) {
@@ -99,6 +115,8 @@ impl Memo {
         };
         Ok(Changes {
             pages,
+            values,
+            sources,
             tags,
             settings,
             deleted: changes

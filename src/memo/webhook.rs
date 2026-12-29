@@ -164,6 +164,7 @@ impl Event {
             ActivityKind::Published => (Self::Published, &[]),
             ActivityKind::Unpublished => (Self::Unpublished, &[]),
             ActivityKind::Edited | ActivityKind::VersionRestored => (Self::Updated, &["document"]),
+            ActivityKind::ValuesChanged => (Self::Updated, &["values"]),
             ActivityKind::Renamed => (Self::Updated, &["title"]),
             ActivityKind::Archived | ActivityKind::Unarchived => (Self::Updated, &["archivedAt"]),
         }

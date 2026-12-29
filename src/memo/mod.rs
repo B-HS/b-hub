@@ -20,6 +20,7 @@ mod purge;
 mod quick_note;
 mod search;
 mod settings;
+mod source;
 mod space;
 mod sync;
 mod tag;
@@ -58,9 +59,13 @@ pub use page::{Page, PageChanges};
 pub use passage::{PassageQuery, Passages};
 pub use publication::{ListedSite, NewPublication, Publication, PublishedPage, SlugCheck, SlugQuery};
 pub use purge::Purged;
-pub use quick_note::{NewQuickNote, QuickNote, SmartConversion, Visit};
+pub use quick_note::{FolderConversion, NewQuickNote, QuickNote, Visit};
 pub use search::{Findings, Search, TextSearch};
 pub use settings::{Settings, SettingsChanges};
+pub use source::{
+    Conversion, Database, NewOption, NewProperty, NewSource, NewType, OptionChanges, PropertyChanges, Row, RowChanges, Source,
+    SourceChanges, SourceMove, StructureChange, ValueChanges,
+};
 pub use sync::Changes;
 pub use tag::{DeletedTags, Tag, TagChanges, TagDeletion};
 pub use tree::Destination;

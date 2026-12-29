@@ -9,6 +9,7 @@ use super::{
     page::{Icon, Page, PageKind, select_pages},
     publication::Publication,
     settings::Settings,
+    source::Values,
     tag::Tag,
 };
 use crate::{error::Result, time::Timestamp};
@@ -27,6 +28,7 @@ pub struct Overview {
     space_id: String,
     /// The number of the last change.
     seq: u64,
+    /// Folders, smart ones and databases.
     folders: Vec<Page>,
     recent_pages: Vec<Page>,
     counts: Counts,
@@ -36,7 +38,7 @@ pub struct Overview {
 
 #[derive(Debug, Serialize)]
 struct Counts {
-    /// Without folders and what is in the trash.
+    /// Without folders, rows and what is in the trash.
     pages: i64,
     trash: i64,
     /// What the trash does not show anymore. Its files take space until the user empties the trash.
@@ -47,7 +49,7 @@ struct Counts {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum View {
-    /// All pages that are not in the trash, those edited last first.
+    /// All pages that are not in the trash, those edited last first. Rows of databases are not among them.
     #[default]
     All,
     /// Those that the user has chosen, in the order that they have given them.
@@ -98,6 +100,9 @@ pub struct PageDetail {
     /// How many pages are directly below it.
     child_count: i64,
     publication: Option<Publication>,
+    /// What it has in the properties of its source, if it is a row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    values: Option<Values>,
 }
 
 #[derive(Debug, Serialize)]
@@ -164,18 +169,18 @@ impl Memo {
     pub async fn overview(&self, user_id: &str) -> Result<Overview> {
         let space = self.space(user_id).await?;
         let folders = select_pages!(
-            "page.kind IN ('folder', 'smart_folder') AND page.trashed_at IS NULL AND page.archived_at IS NULL ORDER BY page.position, page.id",
+            "page.kind IN ('folder', 'smart_folder', 'database') AND page.trashed_at IS NULL AND page.archived_at IS NULL ORDER BY page.position, page.id",
             space.id
         );
         let recent_pages = select_pages!(
-            "page.kind = 'page' AND page.trashed_at IS NULL AND page.archived_at IS NULL ORDER BY page.updated_at DESC, page.id DESC LIMIT ?",
+            "page.kind = 'page' AND page.source_id IS NULL AND page.trashed_at IS NULL AND page.archived_at IS NULL ORDER BY page.updated_at DESC, page.id DESC LIMIT ?",
             space.id,
             RECENT_PAGES
         );
         let expired = Timestamp::now() - TRASH_SHOWN;
         let counts = sqlx::query_as!(
             Counts,
-            r#"SELECT COUNT(IF(trashed_at IS NULL AND archived_at IS NULL AND kind = 'page', 1, NULL)) AS "pages!",
+            r#"SELECT COUNT(IF(trashed_at IS NULL AND archived_at IS NULL AND kind = 'page' AND source_id IS NULL, 1, NULL)) AS "pages!",
                       COUNT(IF(trash_root_id = id AND trashed_at > ?, 1, NULL)) AS "trash!", COUNT(IF(trash_root_id = id AND trashed_at <= ?, 1, NULL)) AS "expired!"
                FROM memo_page WHERE space_id = ?"#,
             expired,
@@ -229,7 +234,7 @@ impl Memo {
         let (pages, key): (_, fn(&Page) -> Timestamp) = match query.view {
             View::All => (
                 select_pages!(
-                    "page.kind = 'page' AND page.trashed_at IS NULL AND page.archived_at IS NULL AND (? IS NULL OR (page.updated_at, page.id) < (?, ?))
+                    "page.kind = 'page' AND page.source_id IS NULL AND page.trashed_at IS NULL AND page.archived_at IS NULL AND (? IS NULL OR (page.updated_at, page.id) < (?, ?))
                      ORDER BY page.updated_at DESC, page.id DESC LIMIT ?",
                     space.id,
                     time,
@@ -343,6 +348,7 @@ impl Memo {
         drop(connection);
         Ok(PageDetail {
             publication: self.publication(user_id, &page.id).await?,
+            values: self.values_of_page(&page).await?,
             path,
             page,
             child_count,
