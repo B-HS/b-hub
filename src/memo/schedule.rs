@@ -144,7 +144,7 @@ pub struct Schedule {
 pub struct TemplateRecurrence {
     /// When the first row is made.
     starts_at: Timestamp,
-    #[garde(custom(is_zone))]
+    #[garde(inner(custom(is_zone)))]
     #[serde(default)]
     time_zone: Option<String>,
     #[garde(dive)]
@@ -173,8 +173,8 @@ fn plainly<S: serde::Serializer>(rule: &Option<Json<Recurrence>>, serializer: S)
     rule.as_ref().map(|rule| &rule.0).serialize(serializer)
 }
 
-fn is_zone(zone: &Option<String>, (): &()) -> garde::Result {
-    if zone.as_ref().is_none_or(|zone| Tz::from_str(zone).is_ok()) {
+fn is_zone(zone: &str, (): &()) -> garde::Result {
+    if Tz::from_str(zone).is_ok() {
         Ok(())
     } else {
         Err(Reason::InvalidValue.into())
@@ -192,12 +192,8 @@ impl TryFrom<String> for Before {
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
         const MISTAKE: &str = "not a period such as PT15M or P1D";
-        let (days, rest) = text
-            .strip_prefix('P')
-            .ok_or(MISTAKE)?
-            .split_once('T')
-            .map_or((text.as_str(), ""), |parts| parts);
-        let days = days.strip_prefix('P').unwrap_or(days);
+        let period = text.strip_prefix('P').ok_or(MISTAKE)?;
+        let (days, rest) = period.split_once('T').unwrap_or((period, ""));
         let mut minutes: i64 = 0;
         let mut has_any = false;
         for (part, units) in [(days, [('W', 7 * 24 * 60), ('D', 24 * 60)]), (rest, [('H', 60), ('M', 1)])] {
@@ -223,20 +219,16 @@ impl TryFrom<String> for Before {
 impl From<Before> for String {
     fn from(Before(before): Before) -> Self {
         let (days, minutes) = (before.num_days(), before.num_minutes() % (24 * 60));
-        let mut text = Self::from("P");
-        if days > 0 {
-            text += &format!("{days}D");
+        let (hours, minutes) = (minutes / 60, minutes % 60);
+        match (days, hours, minutes) {
+            (0, 0, _) => format!("PT{minutes}M"),
+            (0, _, 0) => format!("PT{hours}H"),
+            (0, ..) => format!("PT{hours}H{minutes}M"),
+            (_, 0, 0) => format!("P{days}D"),
+            (_, 0, _) => format!("P{days}DT{minutes}M"),
+            (_, _, 0) => format!("P{days}DT{hours}H"),
+            _ => format!("P{days}DT{hours}H{minutes}M"),
         }
-        if minutes > 0 || days == 0 {
-            text.push('T');
-            if minutes >= 60 {
-                text += &format!("{}H", minutes / 60);
-            }
-            if minutes % 60 > 0 || minutes == 0 {
-                text += &format!("{}M", minutes % 60);
-            }
-        }
-        text
     }
 }
 
