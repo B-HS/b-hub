@@ -9,6 +9,15 @@
 
 필요해지면 한다: 앱의 스위치를 바꾸는 관리 API(지금은 `/hub domain`), 앱의 계정으로 로그인하는 도구.
 
+## 메모 앱
+
+계정마다 쓰는 메모 앱을 hub 의 새 도메인으로 만든다. macOS 메모의 기능 전부와 Notion 에 견줄 기능이 범위다(사용자 요청 2026-12-29). 설계는 [memory/memo/design.md](./memory/memo/design.md), Web 과 webview 앱의 요구 사항은 [memory/memo/fe-prd.md](./memory/memo/fe-prd.md) 에 있다.
+
+- [x] macOS 메모 250개와 Notion 395개의 기능을 대조표로 정리([parity.md](./memory/memo/parity.md))
+- [x] 표 32개를 로컬 MySQL 에 만들어 확인, Tiptap 의 문서를 `yrs` 로 읽고 고쳐 합치는 시험
+- [ ] 사용자가 정할 것 5가지(설계 1절)
+- [ ] 1단계 메모(H1~H6), 2단계 데이터베이스(H7~H10), 3단계 앱과 잠금(H11~H14), 4단계 공유(H15~H17), 5단계 자동화(H18~H20)
+
 ## 다른 컴퓨터에서 이어서 하기
 
 `dev` 브랜치를 받으면 코드와 진행 기록이 모두 있다. 아래는 git 에 없어서 따로 준비해야 하는 것이다.

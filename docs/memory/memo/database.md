@@ -1,0 +1,685 @@
+# 메모의 표
+
+작성: 2026-12-29. 상태: 설계안. 표 32개의 SQL 을 로컬의 MySQL 9.7.4 에서, 지금 hub 의 스키마를 복사한 DB 에 만들어 확인했다. 앞뒤 맥락은 [design.md](./design.md) 에 있다.
+
+## 1. 공통
+
+- 표는 만드는 PR 마다 나눠 넣는다. PR 의 번호는 `design.md` 15절이다. 첫 파일은 `<시각>_memo_create.sql` 이고, 나중 파일은 저장소의 규칙대로 문장 하나씩이다.
+- `user.id` 를 가리키는 열은 `varchar(36)` 이고 콜레이션을 적지 않는다. 메모의 id 도 같은 모양이다.
+- `user` 를 가리키는 외래 키마다 `database/checks/<시각>_memo_*.sql` 을 둔다.
+- 시각은 모두 UTC 의 `timestamp(3)` 이다. 속성의 날짜만 `datetime(3)` 이다. 1970년 이전과 2038년 이후도 넣을 수 있어야 한다.
+- 사용자가 지워지면 공간과 그 아래가 모두 지워진다. 저장된 파일은 남으므로 메모의 `UserCleanup` 을 만들어 R2 와 Google Drive 에서 지운다(H4). 지금 `UserCleanup` 이 있는 것은 iidx, trip, rbms 이고 드라이브에는 없다.
+
+이름 앞의 `memo_` 는 trender 의 표와 같은 방식이다. 그래야 이관 도구와 시험이 앱을 이름으로 가른다.
+
+## 2. 공간과 나무 (H1)
+
+```sql
+CREATE TABLE `memo_space` (
+	`id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`seq` bigint unsigned NOT NULL DEFAULT 0,
+	`forgotten_seq` bigint unsigned NOT NULL DEFAULT 0,
+	`settings` json NOT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`updated_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_space_user_unique` (`user_id`),
+	CONSTRAINT `memo_space_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_page` (
+	`id` varchar(36) NOT NULL,
+	`space_id` varchar(36) NOT NULL,
+	`parent_id` varchar(36) DEFAULT NULL,
+	`kind` enum('page','folder','smart_folder','database') NOT NULL,
+	`system_name` enum('notes','quick_notes','math_notes','call_recordings','imported') DEFAULT NULL,
+	`source_id` varchar(36) DEFAULT NULL,
+	`item_number` int unsigned DEFAULT NULL,
+	`is_template` boolean NOT NULL DEFAULT false,
+	`position` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`title` varchar(1000) NOT NULL DEFAULT '',
+	`icon` json DEFAULT NULL,
+	`cover` json DEFAULT NULL,
+	`style` json DEFAULT NULL,
+	`filter` json DEFAULT NULL,
+	`inherits_access` boolean NOT NULL DEFAULT true,
+	`is_pinned` boolean NOT NULL DEFAULT false,
+	`is_read_only` boolean NOT NULL DEFAULT false,
+	`encryption` json DEFAULT NULL,
+	`archived_at` timestamp(3) NULL DEFAULT NULL,
+	`trashed_at` timestamp(3) NULL DEFAULT NULL,
+	`trashed_by` varchar(36) DEFAULT NULL,
+	`trash_root_id` varchar(36) DEFAULT NULL,
+	`revision` int unsigned NOT NULL DEFAULT 1,
+	`seq` bigint unsigned NOT NULL,
+	`created_by` varchar(36) DEFAULT NULL,
+	`updated_by` varchar(36) DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`updated_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_page_system_unique` (`space_id`,`system_name`),
+	UNIQUE KEY `memo_page_number_unique` (`source_id`,`item_number`),
+	KEY `memo_page_tree_idx` (`space_id`,`parent_id`,`position`),
+	KEY `memo_page_parent_idx` (`parent_id`),
+	KEY `memo_page_source_idx` (`source_id`,`trashed_at`,`position`),
+	KEY `memo_page_updated_idx` (`space_id`,`trashed_at`,`updated_at`),
+	KEY `memo_page_trash_idx` (`trash_root_id`),
+	CONSTRAINT `memo_page_space_fk` FOREIGN KEY (`space_id`) REFERENCES `memo_space` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_page_created_by_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE SET NULL,
+	CONSTRAINT `memo_page_updated_by_fk` FOREIGN KEY (`updated_by`) REFERENCES `user` (`id`) ON DELETE SET NULL
+);
+
+CREATE TABLE `memo_change` (
+	`space_id` varchar(36) NOT NULL,
+	`entity` enum('page','document','tag','file','source','property','view','grant','thread','settings') NOT NULL,
+	`entity_id` varchar(36) NOT NULL,
+	`seq` bigint unsigned NOT NULL,
+	`page_id` varchar(36) DEFAULT NULL,
+	`is_deleted` boolean NOT NULL DEFAULT false,
+	`changed_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`space_id`,`entity`,`entity_id`),
+	UNIQUE KEY `memo_change_seq_unique` (`space_id`,`seq`),
+	KEY `memo_change_deleted_idx` (`is_deleted`,`changed_at`),
+	CONSTRAINT `memo_change_space_fk` FOREIGN KEY (`space_id`) REFERENCES `memo_space` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_mutation` (
+	`user_id` varchar(36) NOT NULL,
+	`id` varchar(36) NOT NULL,
+	`response` json NOT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`user_id`,`id`),
+	KEY `memo_mutation_created_idx` (`created_at`),
+	CONSTRAINT `memo_mutation_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+```
+
+- `memo_space.seq` 는 이 공간에서 바뀐 순서의 번호다. 바꾸는 트랜잭션이 이 행을 잠그고 올린다. 그래서 번호의 순서와 커밋의 순서가 같고, 커서로 받는 기기가 하나도 놓치지 않는다. 한 공간의 저장이 줄을 서지만 한 번에 몇 ms 다.
+- `memo_space.forgotten_seq` 는 지운 기록을 없앤 자리다. 커서가 이보다 작으면 410 이다.
+- `memo_page.parent_id` 에는 외래 키가 없다. InnoDB 는 자기를 가리키는 연쇄 삭제를 15단에서 멈춘다. 하위까지 지우는 일은 hub 가 `trash_root_id` 로 한다.
+- `memo_page.source_id` 에도 외래 키가 없다. 소스가 페이지에 딸리고 행이 소스에 딸려 서로를 가리키기 때문이다. 소스를 완전히 지울 때 hub 가 행을 먼저 지운다. 남은 것이 없는지 `memo/purge` 가 확인한다.
+- `kind = 'database'` 인 페이지의 행은 `parent_id` 가 그 페이지이고 `source_id` 가 소스다. 사이드바의 나무는 `source_id IS NULL` 인 것만 읽는다.
+- `system_name` 은 지우거나 이름을 바꿀 수 없는 폴더다. `NULL` 은 유일 제약에 걸리지 않으므로 공간마다 이름별로 하나만 생긴다.
+- `position` 은 ASCII 이진 순서로 견준다. 라이브러리가 만드는 글자의 순서와 같아야 하기 때문이다.
+- `icon`, `cover`, `style`, `filter`, `encryption` 은 화면이 통째로 읽고 쓰는 값이라 JSON 이다. 들어올 때 `garde` 로 모양을 검사한다.
+- `memo_change` 는 항목마다 한 행이다. 같은 페이지를 백 번 고쳐도 한 행의 `seq` 만 바뀐다.
+- `memo_mutation` 은 같은 요청이 다시 왔을 때 줄 답이다. 30일 뒤에 지운다.
+
+## 3. 본문 (H2)
+
+```sql
+CREATE TABLE `memo_document` (
+	`page_id` varchar(36) NOT NULL,
+	`state` longblob NOT NULL,
+	`schema_version` smallint unsigned NOT NULL,
+	`revision` int unsigned NOT NULL DEFAULT 1,
+	`snippet` varchar(300) NOT NULL DEFAULT '',
+	`character_count` int unsigned NOT NULL DEFAULT 0,
+	`projected_update_id` bigint unsigned NOT NULL DEFAULT 0,
+	`updated_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`page_id`),
+	CONSTRAINT `memo_document_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_document_update` (
+	`id` bigint unsigned NOT NULL AUTO_INCREMENT,
+	`page_id` varchar(36) NOT NULL,
+	`mutation_id` varchar(36) NOT NULL,
+	`content` mediumblob NOT NULL,
+	`created_by` varchar(36) DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_document_update_mutation_unique` (`page_id`,`mutation_id`),
+	CONSTRAINT `memo_document_update_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_document_update_user_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE SET NULL
+);
+
+CREATE TABLE `memo_block` (
+	`page_id` varchar(36) NOT NULL,
+	`id` varchar(36) NOT NULL,
+	`parent_id` varchar(36) DEFAULT NULL,
+	`position` int unsigned NOT NULL,
+	`type` varchar(40) NOT NULL,
+	`text` mediumtext NOT NULL,
+	`is_checked` boolean DEFAULT NULL,
+	`props` json DEFAULT NULL,
+	PRIMARY KEY (`page_id`,`id`),
+	KEY `memo_block_order_idx` (`page_id`,`position`),
+	KEY `memo_block_type_idx` (`type`,`is_checked`),
+	CONSTRAINT `memo_block_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_link` (
+	`id` bigint unsigned NOT NULL AUTO_INCREMENT,
+	`page_id` varchar(36) NOT NULL,
+	`block_id` varchar(36) DEFAULT NULL,
+	`kind` enum('page','block','synced','user','url') NOT NULL,
+	`target_page_id` varchar(36) DEFAULT NULL,
+	`target_block_id` varchar(36) DEFAULT NULL,
+	`target_user_id` varchar(36) DEFAULT NULL,
+	`url` text,
+	`url_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+	PRIMARY KEY (`id`),
+	KEY `memo_link_page_idx` (`page_id`),
+	KEY `memo_link_target_idx` (`target_page_id`,`kind`),
+	KEY `memo_link_url_idx` (`url_hash`),
+	KEY `memo_link_user_idx` (`target_user_id`),
+	CONSTRAINT `memo_link_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_link_user_fk` FOREIGN KEY (`target_user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+```
+
+- `memo_document.state` 는 합친 Yjs 상태, 잠긴 페이지에서는 암호문이다. 어느 쪽인지는 `memo_page.encryption` 이 정한다.
+- `projected_update_id` 는 읽기용 블록이 어느 조각까지 담았는지다. 서버가 도중에 끝나도 이 값으로 이어 만든다.
+- `snippet` 은 목록에 보일 글의 앞부분이다. 목록을 그릴 때 본문을 읽지 않게 한다.
+- `memo_document_update` 의 유일 제약이 두 번 보낸 조각을 막는다.
+- `memo_block`, `memo_link` 는 원본에서 다시 만들 수 있다. 백업에서 빼도 된다.
+- `memo_link.target_page_id` 에는 외래 키가 없다. 링크의 대상이 지워져도 본문에는 링크가 남아 있고, 대상을 되살리면 다시 이어져야 한다.
+- `url_hash` 는 "이 주소를 담은 빠른 메모" 를 찾는 색인이다. 주소에서 조각(`#`)과 추적용 값을 뺀 뒤 SHA-256 을 낸다.
+
+## 4. 첨부 (H4)
+
+```sql
+CREATE TABLE `memo_file` (
+	`id` varchar(36) NOT NULL,
+	`space_id` varchar(36) NOT NULL,
+	`page_id` varchar(36) DEFAULT NULL,
+	`asset_id` int NOT NULL,
+	`kind` enum('image','video','audio','pdf','scan','drawing','file') NOT NULL,
+	`name` varchar(255) NOT NULL,
+	`width` int unsigned DEFAULT NULL,
+	`height` int unsigned DEFAULT NULL,
+	`duration_ms` int unsigned DEFAULT NULL,
+	`text` longtext,
+	`transcript` json DEFAULT NULL,
+	`detached_at` timestamp(3) NULL DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_file_asset_idx` (`asset_id`),
+	KEY `memo_file_space_idx` (`space_id`,`kind`,`created_at`),
+	KEY `memo_file_page_idx` (`page_id`),
+	KEY `memo_file_detached_idx` (`detached_at`),
+	CONSTRAINT `memo_file_space_fk` FOREIGN KEY (`space_id`) REFERENCES `memo_space` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_file_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE SET NULL,
+	CONSTRAINT `memo_file_asset_fk` FOREIGN KEY (`asset_id`) REFERENCES `cloud_assets` (`id`) ON DELETE CASCADE
+);
+```
+
+- 파일의 실체는 `cloud_assets` 다. 페이지를 복제하면 `memo_file` 만 늘고 저장하는 파일은 하나다. 마지막 `memo_file` 이 지워질 때 드라이브의 삭제를 부른다.
+- `detached_at` 은 본문에서 빠진 시각이다. 30일 뒤 정리한다.
+- `transcript` 는 `[{ "startMs": 0, "endMs": 1200, "text": "..." }]` 다. 소리의 그 자리로 옮겨 가려면 시각이 있어야 한다.
+
+## 5. 태그, 검색, 사용자마다의 상태 (H5)
+
+```sql
+CREATE TABLE `memo_tag` (
+	`id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`name` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
+	`color` varchar(20) DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_tag_name_unique` (`user_id`,`name`),
+	CONSTRAINT `memo_tag_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_page_tag` (
+	`page_id` varchar(36) NOT NULL,
+	`tag_id` varchar(36) NOT NULL,
+	PRIMARY KEY (`page_id`,`tag_id`),
+	KEY `memo_page_tag_tag_idx` (`tag_id`),
+	CONSTRAINT `memo_page_tag_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_page_tag_tag_fk` FOREIGN KEY (`tag_id`) REFERENCES `memo_tag` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_search` (
+	`page_id` varchar(36) NOT NULL,
+	`title` varchar(1000) NOT NULL,
+	`body` longtext NOT NULL,
+	`file_text` longtext NOT NULL,
+	PRIMARY KEY (`page_id`),
+	FULLTEXT KEY `memo_search_text_idx` (`title`,`body`,`file_text`) WITH PARSER ngram,
+	CONSTRAINT `memo_search_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_page_state` (
+	`user_id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	`favorite_position` varchar(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+	`visited_at` timestamp(3) NULL DEFAULT NULL,
+	`read_seq` bigint unsigned NOT NULL DEFAULT 0,
+	`notify` enum('all','mentions','none') NOT NULL DEFAULT 'mentions',
+	PRIMARY KEY (`user_id`,`page_id`),
+	KEY `memo_page_state_visited_idx` (`user_id`,`visited_at`),
+	KEY `memo_page_state_page_idx` (`page_id`),
+	CONSTRAINT `memo_page_state_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_page_state_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+```
+
+- 태그는 공간이 아니라 사용자의 것이다. 공유한 메모에서도 태그가 사람마다 따로인 macOS 메모와 같다.
+- 태그의 이름은 `utf8mb4_0900_as_ci` 로 견준다. 대소문자는 같게, 악센트는 다르게 본다. 블로그의 태그(`20261226000300_hub_tag_names`)와 같은 규칙이다.
+- 쓰는 메모가 없는 태그는 `memo/settle` 이 지운다.
+- `memo_search` 는 잠긴 페이지에서 `body` 와 `file_text` 가 빈 글자다.
+- `memo_page_state` 는 즐겨찾기, 마지막 방문, 읽은 곳, 알림의 정도다. 사람마다 다르고 페이지의 `revision` 을 바꾸지 않는다.
+
+## 6. 버전 (H6)
+
+```sql
+CREATE TABLE `memo_version` (
+	`id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	`reason` enum('auto','manual','restore','import') NOT NULL,
+	`name` varchar(100) DEFAULT NULL,
+	`title` varchar(1000) NOT NULL,
+	`state` longblob NOT NULL,
+	`property_values` json DEFAULT NULL,
+	`created_by` varchar(36) DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_version_page_idx` (`page_id`,`created_at`),
+	CONSTRAINT `memo_version_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_version_user_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE SET NULL
+);
+```
+
+- `state` 는 그때의 문서 전체다. 조각으로 나누지 않아서 하나를 지워도 다른 버전에 영향이 없다. 대신 크기를 차지하므로 `design.md` 11절의 규칙으로 줄인다.
+- `property_values` 는 데이터베이스의 행일 때 그때의 값이다.
+
+## 7. 데이터베이스 (H7)
+
+```sql
+CREATE TABLE `memo_source` (
+	`id` varchar(36) NOT NULL,
+	`database_id` varchar(36) NOT NULL,
+	`title` varchar(255) NOT NULL DEFAULT '',
+	`icon` json DEFAULT NULL,
+	`description` text,
+	`position` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`last_item_number` int unsigned NOT NULL DEFAULT 0,
+	`settings` json DEFAULT NULL,
+	`trashed_at` timestamp(3) NULL DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`updated_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_source_database_idx` (`database_id`,`position`),
+	CONSTRAINT `memo_source_database_fk` FOREIGN KEY (`database_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_property` (
+	`id` varchar(36) NOT NULL,
+	`source_id` varchar(36) NOT NULL,
+	`name` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
+	`type` enum('title','text','number','select','multi_select','status','date','person','files','checkbox','url','email','phone','relation','rollup','formula','unique_id','created_time','created_by','edited_time','edited_by','place','button','verification') NOT NULL,
+	`config` json DEFAULT NULL,
+	`description` varchar(500) DEFAULT NULL,
+	`position` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`deleted_at` timestamp(3) NULL DEFAULT NULL,
+	PRIMARY KEY (`id`),
+	KEY `memo_property_source_idx` (`source_id`,`deleted_at`,`position`),
+	CONSTRAINT `memo_property_source_fk` FOREIGN KEY (`source_id`) REFERENCES `memo_source` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_option` (
+	`id` varchar(36) NOT NULL,
+	`property_id` varchar(36) NOT NULL,
+	`name` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
+	`color` varchar(20) NOT NULL DEFAULT 'default',
+	`description` varchar(255) DEFAULT NULL,
+	`status_group` enum('todo','in_progress','complete') DEFAULT NULL,
+	`position` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_option_name_unique` (`property_id`,`name`),
+	CONSTRAINT `memo_option_property_fk` FOREIGN KEY (`property_id`) REFERENCES `memo_property` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_value` (
+	`page_id` varchar(36) NOT NULL,
+	`property_id` varchar(36) NOT NULL,
+	`position` smallint unsigned NOT NULL DEFAULT 0,
+	`text` mediumtext,
+	`number` double DEFAULT NULL,
+	`date_from` datetime(3) DEFAULT NULL,
+	`date_to` datetime(3) DEFAULT NULL,
+	`has_time` boolean NOT NULL DEFAULT false,
+	`time_zone` varchar(64) DEFAULT NULL,
+	`option_id` varchar(36) DEFAULT NULL,
+	`target_page_id` varchar(36) DEFAULT NULL,
+	`target_user_id` varchar(36) DEFAULT NULL,
+	`content` json DEFAULT NULL,
+	PRIMARY KEY (`page_id`,`property_id`,`position`),
+	KEY `memo_value_number_idx` (`property_id`,`number`),
+	KEY `memo_value_date_idx` (`property_id`,`date_from`),
+	KEY `memo_value_text_idx` (`property_id`,`text`(64)),
+	KEY `memo_value_option_idx` (`option_id`),
+	KEY `memo_value_target_idx` (`target_page_id`),
+	KEY `memo_value_user_idx` (`target_user_id`),
+	CONSTRAINT `memo_value_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_value_property_fk` FOREIGN KEY (`property_id`) REFERENCES `memo_property` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_value_option_fk` FOREIGN KEY (`option_id`) REFERENCES `memo_option` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_value_target_fk` FOREIGN KEY (`target_page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_value_user_fk` FOREIGN KEY (`target_user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+```
+
+- 속성의 이름을 유일하게 막지 않는다. 지운 속성(`deleted_at`)이 이름을 쥐고 있으면 같은 이름을 다시 만들 수 없다. 살아 있는 것끼리의 중복은 hub 가 소스의 행을 잠그고 확인한다.
+- `memo_value` 의 열이 여럿인 것은 종류마다 색인으로 거르고 정렬하기 위해서다. 한 행은 자기 종류의 열만 채운다.
+
+| 속성의 종류 | 쓰는 열 |
+| --- | --- |
+| 글자, URL, 이메일, 전화 | `text`. 꾸밈이 있는 글은 `content` 에 함께 |
+| 숫자, 체크박스 | `number` (체크박스는 0과 1) |
+| 날짜 | `date_from`, `date_to`, `has_time`, `time_zone`. 시각이 있으면 UTC, 없으면 그날의 0시다 |
+| 선택, 다중 선택, 상태 | `option_id`. 여러 개면 `position` 마다 한 행 |
+| 관계 | `target_page_id` |
+| 사람 | `target_user_id` |
+| 파일, 장소, 확인 | `content` |
+| 수식, 롤업, 만든 시각, 만든 사람, 고친 시각, 고친 사람, 일련번호 | 저장하지 않는다. 읽을 때 계산하거나 `memo_page` 에서 읽는다 |
+
+- 제목은 `memo_page.title` 이다. `memo_value` 에 두지 않는다.
+
+## 8. 보기 (H8)
+
+```sql
+CREATE TABLE `memo_view` (
+	`id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	`source_id` varchar(36) DEFAULT NULL,
+	`block_id` varchar(36) DEFAULT NULL,
+	`name` varchar(100) NOT NULL DEFAULT '',
+	`icon` json DEFAULT NULL,
+	`type` enum('table','board','list','gallery','calendar','timeline','feed','chart','map','form','dashboard') NOT NULL,
+	`config` json NOT NULL,
+	`position` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`revision` int unsigned NOT NULL DEFAULT 1,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`updated_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_view_page_idx` (`page_id`,`block_id`,`position`),
+	KEY `memo_view_source_idx` (`source_id`),
+	CONSTRAINT `memo_view_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_view_source_fk` FOREIGN KEY (`source_id`) REFERENCES `memo_source` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_view_preference` (
+	`user_id` varchar(36) NOT NULL,
+	`view_id` varchar(36) NOT NULL,
+	`config` json NOT NULL,
+	PRIMARY KEY (`user_id`,`view_id`),
+	KEY `memo_view_preference_view_idx` (`view_id`),
+	CONSTRAINT `memo_view_preference_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_view_preference_view_fk` FOREIGN KEY (`view_id`) REFERENCES `memo_view` (`id`) ON DELETE CASCADE
+);
+```
+
+- `page_id` 는 보기가 놓인 페이지, `block_id` 는 본문 안에 끼운 보기일 때의 블록이다. 데이터베이스 페이지의 보기는 `block_id` 가 없다.
+- `source_id` 가 없는 것은 여러 소스를 담는 대시보드뿐이다.
+
+## 9. 예약 (H10)
+
+```sql
+CREATE TABLE `memo_schedule` (
+	`id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`kind` enum('reminder','template') NOT NULL,
+	`block_id` varchar(36) DEFAULT NULL,
+	`property_id` varchar(36) DEFAULT NULL,
+	`rule` json DEFAULT NULL,
+	`next_at` timestamp(3) NULL DEFAULT NULL,
+	`last_run_at` timestamp(3) NULL DEFAULT NULL,
+	PRIMARY KEY (`id`),
+	KEY `memo_schedule_next_idx` (`next_at`),
+	KEY `memo_schedule_page_idx` (`page_id`),
+	KEY `memo_schedule_user_idx` (`user_id`),
+	CONSTRAINT `memo_schedule_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_schedule_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+```
+
+- 리마인더와 반복 템플릿이 함께 쓴다. `next_at` 이 지난 것을 `memo/run-due` 가 처리하고 `rule` 로 다음 시각을 정한다. 반복이 아니면 `next_at` 을 비운다.
+- 처리하는 순서는 "다음 시각을 저장하고 커밋한 뒤 보내기" 다. 두 번 보내는 것보다 한 번 놓치는 편이 낫다고 보았다. 받은 알림 화면에는 같은 트랜잭션에서 남으므로 밀어 주는 알림만 놓칠 수 있다.
+
+## 10. 알림 (H12)
+
+```sql
+CREATE TABLE `memo_notification` (
+	`id` bigint unsigned NOT NULL AUTO_INCREMENT,
+	`user_id` varchar(36) NOT NULL,
+	`kind` enum('reminder','mention','comment','reply','reaction','invite','access_request','suggestion','assigned','automation','transfer') NOT NULL,
+	`page_id` varchar(36) DEFAULT NULL,
+	`actor_id` varchar(36) DEFAULT NULL,
+	`data` json DEFAULT NULL,
+	`read_at` timestamp(3) NULL DEFAULT NULL,
+	`archived_at` timestamp(3) NULL DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_notification_user_idx` (`user_id`,`archived_at`,`id`),
+	KEY `memo_notification_page_idx` (`page_id`),
+	CONSTRAINT `memo_notification_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_notification_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_notification_actor_fk` FOREIGN KEY (`actor_id`) REFERENCES `user` (`id`) ON DELETE SET NULL
+);
+
+CREATE TABLE `memo_device` (
+	`id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`platform` enum('web','ios','android','macos','windows') NOT NULL,
+	`name` varchar(100) DEFAULT NULL,
+	`endpoint_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	`subscription` json NOT NULL,
+	`last_used_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_device_endpoint_unique` (`endpoint_hash`),
+	KEY `memo_device_user_idx` (`user_id`),
+	CONSTRAINT `memo_device_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+```
+
+- `memo_device.subscription` 은 밀어 주는 알림의 주소와 열쇠다. 비밀이므로 어떤 답에도 넣지 않는다.
+
+## 11. 잠금 (H13)
+
+```sql
+CREATE TABLE `memo_key` (
+	`id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`is_current` boolean DEFAULT NULL,
+	`derivation` json NOT NULL,
+	`wrapped_key` varchar(255) NOT NULL,
+	`recovery_wrapped_key` varchar(255) NOT NULL,
+	`hint` varchar(100) DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	`updated_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_key_current_unique` (`user_id`,`is_current`),
+	CONSTRAINT `memo_key_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_key_current_check` CHECK (`is_current` IS NULL OR `is_current` = 1)
+);
+```
+
+- `is_current` 는 1 이거나 비어 있다. 유일 제약에서 `NULL` 은 겹쳐도 되므로 지금의 열쇠는 사용자마다 하나이고 옛 열쇠는 여럿이다. 비밀번호를 재설정하기 전에 잠근 메모가 옛 열쇠를 쓴다.
+- 감싼 열쇠 말고는 아무것도 없다. 비밀번호의 해시도 두지 않는다.
+
+## 12. 가져오기와 내보내기 (H14)
+
+```sql
+CREATE TABLE `memo_transfer` (
+	`id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`kind` enum('import','export') NOT NULL,
+	`format` varchar(20) NOT NULL,
+	`status` enum('waiting','running','succeeded','partial','failed') NOT NULL DEFAULT 'waiting',
+	`options` json DEFAULT NULL,
+	`progress` json DEFAULT NULL,
+	`report` json DEFAULT NULL,
+	`storage_key` varchar(255) DEFAULT NULL,
+	`expires_at` timestamp(3) NULL DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_transfer_user_idx` (`user_id`,`created_at`),
+	KEY `memo_transfer_status_idx` (`status`,`created_at`),
+	CONSTRAINT `memo_transfer_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+```
+
+## 13. 공유 (H15)
+
+```sql
+CREATE TABLE `memo_grant` (
+	`page_id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`role` enum('none','viewer','commenter','content_editor','editor','manager') NOT NULL,
+	`granted_by` varchar(36) DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`page_id`,`user_id`),
+	KEY `memo_grant_user_idx` (`user_id`),
+	CONSTRAINT `memo_grant_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_grant_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_grant_by_fk` FOREIGN KEY (`granted_by`) REFERENCES `user` (`id`) ON DELETE SET NULL
+);
+
+CREATE TABLE `memo_invite` (
+	`id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	`kind` enum('invite','request') NOT NULL,
+	`email` varchar(255) COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
+	`user_id` varchar(36) DEFAULT NULL,
+	`role` enum('viewer','commenter','content_editor','editor','manager') NOT NULL,
+	`token_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+	`created_by` varchar(36) NOT NULL,
+	`expires_at` timestamp(3) NULL DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	UNIQUE KEY `memo_invite_email_unique` (`page_id`,`email`),
+	UNIQUE KEY `memo_invite_token_unique` (`token_hash`),
+	KEY `memo_invite_created_by_idx` (`created_by`),
+	KEY `memo_invite_user_idx` (`user_id`),
+	CONSTRAINT `memo_invite_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_invite_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_invite_created_by_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+```
+
+- `memo_grant` 에 주인은 없다. 공간의 `user_id` 가 주인이다.
+- 초대 링크의 값은 해시만 저장한다. API 토큰과 같다.
+
+## 14. 댓글 (H16)
+
+```sql
+CREATE TABLE `memo_thread` (
+	`id` varchar(36) NOT NULL,
+	`page_id` varchar(36) NOT NULL,
+	`kind` enum('comment','suggestion') NOT NULL DEFAULT 'comment',
+	`block_id` varchar(36) DEFAULT NULL,
+	`property_id` varchar(36) DEFAULT NULL,
+	`anchor` json DEFAULT NULL,
+	`suggestion` json DEFAULT NULL,
+	`resolved_at` timestamp(3) NULL DEFAULT NULL,
+	`resolved_by` varchar(36) DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_thread_page_idx` (`page_id`,`resolved_at`),
+	CONSTRAINT `memo_thread_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+
+CREATE TABLE `memo_comment` (
+	`id` varchar(36) NOT NULL,
+	`thread_id` varchar(36) NOT NULL,
+	`author_id` varchar(36) DEFAULT NULL,
+	`content` json NOT NULL,
+	`edited_at` timestamp(3) NULL DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_comment_thread_idx` (`thread_id`,`created_at`),
+	KEY `memo_comment_author_idx` (`author_id`),
+	CONSTRAINT `memo_comment_thread_fk` FOREIGN KEY (`thread_id`) REFERENCES `memo_thread` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_comment_author_fk` FOREIGN KEY (`author_id`) REFERENCES `user` (`id`) ON DELETE SET NULL
+);
+
+CREATE TABLE `memo_reaction` (
+	`comment_id` varchar(36) NOT NULL,
+	`user_id` varchar(36) NOT NULL,
+	`emoji` varchar(64) COLLATE utf8mb4_bin NOT NULL,
+	PRIMARY KEY (`comment_id`,`user_id`,`emoji`),
+	KEY `memo_reaction_user_idx` (`user_id`),
+	CONSTRAINT `memo_reaction_comment_fk` FOREIGN KEY (`comment_id`) REFERENCES `memo_comment` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_reaction_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+```
+
+- `anchor` 는 글자의 자리를 Yjs 의 상대 위치로 저장한다. 앞에 글이 들어와도 댓글이 제자리에 있다. 가리키던 글이 모두 지워지면 "원래 글이 지워짐" 으로 보인다.
+- `suggestion` 은 넣기, 지우기, 바꾸기의 내용이다. 받아들이면 hub 가 본문에 적용한다.
+
+## 15. 공개 (H17)
+
+```sql
+CREATE TABLE `memo_publication` (
+	`page_id` varchar(36) NOT NULL,
+	`slug` varchar(80) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
+	`audience` enum('anyone','signed_in') NOT NULL,
+	`role` enum('viewer','commenter','content_editor','editor') NOT NULL DEFAULT 'viewer',
+	`options` json DEFAULT NULL,
+	`expires_at` timestamp(3) NULL DEFAULT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`page_id`),
+	UNIQUE KEY `memo_publication_slug_unique` (`slug`),
+	CONSTRAINT `memo_publication_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+```
+
+## 16. 자동화 (H18)
+
+```sql
+CREATE TABLE `memo_automation` (
+	`id` varchar(36) NOT NULL,
+	`source_id` varchar(36) NOT NULL,
+	`view_id` varchar(36) DEFAULT NULL,
+	`name` varchar(100) NOT NULL,
+	`trigger` json NOT NULL,
+	`actions` json NOT NULL,
+	`is_active` boolean NOT NULL DEFAULT true,
+	`failure` json DEFAULT NULL,
+	`next_at` timestamp(3) NULL DEFAULT NULL,
+	`created_by` varchar(36) NOT NULL,
+	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
+	PRIMARY KEY (`id`),
+	KEY `memo_automation_source_idx` (`source_id`,`is_active`),
+	KEY `memo_automation_next_idx` (`next_at`),
+	KEY `memo_automation_user_idx` (`created_by`),
+	CONSTRAINT `memo_automation_source_fk` FOREIGN KEY (`source_id`) REFERENCES `memo_source` (`id`) ON DELETE CASCADE,
+	CONSTRAINT `memo_automation_user_fk` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE CASCADE
+);
+```
+
+- 자동화는 만든 사람의 권한으로 돈다. 그 사람이 권한을 잃으면 `is_active` 를 끄고 `failure` 에 이유를 남긴다.
+
+## 17. 있는 표를 고치는 것 (H4)
+
+| 표 | 바꾸는 것 | 이유 |
+| --- | --- | --- |
+| `cloud_assets` | `purpose enum('drive','memo') NOT NULL DEFAULT 'drive'` 를 더한다 | 드라이브의 화면에서 메모의 첨부를 가리기 위해서다 |
+| `cloud_assets` | `uq_cloud_assets_user_hash` 를 `(user_id, purpose, file_hash)` 로 바꾼다 | 드라이브에 있는 사진을 메모에도 넣을 수 있어야 한다 |
+
+- 바로 앞의 이미지로 되돌려도 동작해야 한다. 열은 기본값이 있어 옛 코드가 그대로 쓸 수 있다. 유일 제약은 새것을 먼저 만들고 옛것을 지운다. 문장 하나에 파일 하나다.
+- 옛 제약을 지운 뒤 바로 앞의 이미지로 되돌리면, 옛 코드가 같은 해시를 찾을 때 메모의 파일을 고를 수 있다. 그래서 `purpose` 를 읽는 코드를 먼저 배포하고 제약은 다음 PR 에서 지운다.
+- 드라이브의 목록, 폴더, 정리, 관리 화면의 조회에 `purpose` 를 넣는다. 용량의 합에는 넣지 않는다.
+
+## 18. 확인한 결과
+
+| 확인한 것 | 결과 |
+| --- | --- |
+| 표 32개 만들기 | 오류 없음. 외래 키의 형과 콜레이션이 `user`, `cloud_assets` 와 맞는다 |
+| 같은 항목을 여러 번 바꾸기 | `memo_change` 는 한 행이고 `seq` 만 새것이다 |
+| 사용자 지우기 | 공간, 페이지, 본문, 바뀐 기록이 모두 0 행이 된다 |
+
+행 20,000개, 속성 4개, 값 80,000개, 검색 글 20,000개를 넣고 쟀다. 로컬 컨테이너에서 한 번씩 잰 값이라 운영의 값과 다르다.
+
+| 조회 | 시간 |
+| --- | --- |
+| 상태와 날짜로 거르고 날짜로 정렬해 100개 | 99ms |
+| 상태로 거른 개수 | 59ms |
+| 드문 말 검색 | 2ms |
+| 모든 메모에 있는 말 검색 | 135ms |
+| 한 글자 검색(`LIKE`) | 74ms |
