@@ -16,7 +16,7 @@
 - [x] macOS 메모 250개와 Notion 395개의 기능을 대조표로 정리([parity.md](./memory/memo/parity.md))
 - [x] 표 39개를 로컬 MySQL 에 만들어 확인, Tiptap 의 문서를 `yrs` 로 읽고 고쳐 합치는 시험
 - [x] 사용자가 정할 것 5가지(설계 1절, 추천대로)
-- [x] 사용자가 더한 것: 페이지 배포, 편집 이력, 웹훅, AI 질문과 기기가 만드는 색인, 로컬 LLM, CLI, iOS 와 Android 앱의 알림([features.md](./memory/memo/features.md))
+- [x] 사용자가 더한 것: 페이지 배포, 편집 이력, 웹훅, AI 질문과 homelab 의 RAG 서버(`hub-memo-rag`), 로컬 LLM, CLI, iOS 와 Android 앱의 알림([features.md](./memory/memo/features.md))
 - [ ] 1단계 메모(H1~H6), 2단계 데이터베이스(H7~H10), 3단계 앱과 잠금(H11~H14), 4단계 공유(H15~H17), 5단계 자동화와 AI(H18~H24)
 
 ## 다른 컴퓨터에서 이어서 하기
