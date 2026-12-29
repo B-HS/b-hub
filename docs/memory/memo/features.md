@@ -130,7 +130,7 @@ RAG 서버가 hub 에 **먼저 접속한다.** 집의 공유기에 포트를 열
 
 1. RAG 서버가 쓰는 모델의 이름을 적어 `POST /rag/work` 를 부른다. hub 의 모델과 다르면 409 를 받는다. 할 일이 없으면 hub 가 25초까지 기다렸다가 빈 답을 준다. 답을 받으면 바로 다시 부른다.
 2. hub 는 질문을 먼저, 그다음 조각을 준다. 조각은 한 번에 32개까지이고 2분 동안 그 서버가 맡는다. 답이 없으면 다시 준다.
-3. RAG 서버가 벡터를 만들어 `PUT /rag/results` 로 보낸다. hub 는 조각의 해시가 그대로일 때만 받는다. 그 사이 글이 바뀌었으면 버리고 새 글을 다시 준다.
+3. RAG 서버가 벡터를 만들어 `PUT /rag/results` 로 보낸다. hub 는 조각의 해시가 그대로일 때만 받는다. 그 사이 글이 바뀌었으면 버리고 새 글을 다시 준다. 모델이 받지 못한 조각은 `failed` 로 알리고, hub 는 글이 바뀔 때까지 다시 주지 않는다.
 
 ```json
 {
@@ -152,7 +152,7 @@ RAG 서버는 모델을 직접 돌리지 않고 같은 컴퓨터의 **임베딩 
 
 | 컴퓨터 | 임베딩 서버 | 추천하는 모델 |
 | --- | --- | --- |
-| Apple Silicon(M1 Max) | [oMLX](https://github.com/jundot/omlx) | [`KURE-v1`](https://huggingface.co/nlpai-lab/KURE-v1) 5.7억. oMLX 의 안내에 있는 구조(bge-m3)라 이것으로 시작한다 |
+| Apple Silicon(M1 Max) | text-embeddings-inference 의 Metal 판(Homebrew). [oMLX](https://github.com/jundot/omlx) 는 MLX 형식의 모델이 있으면 된다 | [`KURE-v1`](https://huggingface.co/nlpai-lab/KURE-v1) 5.7억. 두 서버의 안내에 모두 있는 구조(bge-m3)라 이것으로 시작한다 |
 | x86 서버(i5-10500, GPU 없음) | [text-embeddings-inference](https://github.com/huggingface/text-embeddings-inference) 의 CPU 판 | [`KURE-v1`](https://huggingface.co/nlpai-lab/KURE-v1), [`bge-m3`](https://huggingface.co/BAAI/bge-m3), [`snowflake-arctic-embed-l-v2.0-ko`](https://huggingface.co/dragonkue/snowflake-arctic-embed-l-v2.0-ko) 5.7억 |
 
 - **더 큰 모델.** 점수가 가장 높은 [`KURE-v3`](https://huggingface.co/nlpai-lab/KURE-v3) 11억은 Ministral 3 구조인데, oMLX 의 안내에 적힌 임베딩 구조(BERT, bge-m3, ModernBERT, EmbeddingGemma)에 없다. [`Qwen3-Embedding-4B`](https://huggingface.co/Qwen/Qwen3-Embedding-4B) 와 [`pplx-embed-v1-4b`](https://huggingface.co/perplexity-ai/pplx-embed-v1-4b) 도 마찬가지다. 다른 임베딩 서버로 띄워 견준 뒤, 더 나으면 바꾼다.
