@@ -620,9 +620,10 @@ mod tests {
             "it has properties of its own"
         );
 
-        // What is on it goes with it, and is not what a source is shown with.
+        // What is on it goes with it.
         change(&server, Method::DELETE, &path, json!({})).await;
         assert_eq!(own(&views(database).await, &dashboard), [Value::Null; 0]);
+        change(&server, Method::DELETE, &format!("/views/{}", name(&copy)), json!({})).await;
         let table = all.iter().find(|view| view["type"] == "table").unwrap();
         let last = refusal(&server, Method::DELETE, &format!("/views/{}", name(table)), json!({})).await;
         assert_eq!(last, refused(409, "MEMO_LAST_VIEW"));
