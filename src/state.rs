@@ -211,6 +211,7 @@ impl AppState {
             sites: sites.clone(),
             user_cleanups: user_cleanups.clone(),
         };
+        let calendar = Calendar::new(database.clone(), background.clone());
         let auth = Auth::new(auth_config, database.clone(), outbound.clone());
         let drive = Drive::new(
             database.clone(),
@@ -238,6 +239,7 @@ impl AppState {
             memo: Memo::new(
                 app_databases.memo.clone(),
                 background.clone(),
+                calendar.clone(),
                 drive.clone(),
                 outbound.clone(),
                 config.ai_encryption_key.as_deref(),
@@ -254,7 +256,7 @@ impl AppState {
             public_url,
             caldav_url,
             console,
-            calendar: Calendar::new(database.clone(), background.clone()),
+            calendar,
             badges: Badges::new(background.clone(), outbound.clone(), config.font_directory),
             blog: Blog::new(database.clone(), background.clone(), storage.clone()),
             trender: Trender::new(

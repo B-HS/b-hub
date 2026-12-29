@@ -235,7 +235,8 @@ mod tests {
         })
         .await;
         assert_eq!(list[0]["failure"]["error"]["code"], "MEMO_VALUE_INVALID");
-        let told = read(&server, "/notifications").await["items"][0].clone();
+        // The automation is off a moment before anybody hears of it.
+        let told = wait_for(&server, "/notifications", |found| found["items"][0]["kind"] == "automation").await["items"][0].clone();
         assert_eq!(
             (&told["kind"], &told["data"]["failure"]["code"]),
             (&json!("automation"), &json!("MEMO_VALUE_INVALID"))

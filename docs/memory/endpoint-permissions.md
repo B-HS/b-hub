@@ -49,6 +49,7 @@
 | `DELETE /api/memo/pages/:id/versions/:versionId` | 로그인 |
 | `DELETE /api/memo/trash` | 로그인 |
 | `DELETE /api/memo/automations/:id` | 로그인 |
+| `DELETE /api/memo/connections/:id` | 로그인 |
 | `DELETE /api/memo/webhooks/:id` | 로그인 |
 | `DELETE /api/metrics/tokens/:id` | admin, operator |
 | `DELETE /api/rbms/auth/token/current` | 로그인 |
@@ -232,6 +233,8 @@
 | `GET /api/memo/link-preview` | 로그인 |
 | `GET /api/memo/pages` | 로그인 |
 | `GET /api/memo/pages/:id/automations` | 로그인 |
+| `GET /api/memo/pages/:id/connections` | 로그인 |
+| `GET /api/memo/calendar` | 로그인 |
 | `GET /api/memo/pages/:id` | 로그인 |
 | `GET /api/memo/pages/:id/backlinks` | 로그인 |
 | `GET /api/memo/pages/:id/blocks` | 로그인 |
@@ -656,6 +659,8 @@
 | `POST /api/memo/webhook-deliveries/:id/redeliver` | 로그인 |
 | `POST /api/memo/automations` | 로그인 |
 | `POST /api/memo/automations/:id/run` | 로그인 |
+| `POST /api/memo/pages/:id/connections` | 로그인 |
+| `POST /api/memo/connections/query` | 로그인 |
 | `POST /api/memo/webhooks` | 로그인 |
 | `POST /api/memo/webhooks/:id/secret` | 로그인 |
 | `POST /api/memo/webhooks/:id/test` | 로그인 |

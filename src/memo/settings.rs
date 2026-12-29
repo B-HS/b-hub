@@ -45,6 +45,8 @@ pub struct Settings {
     pub hides_titles: bool,
     /// Whether nobody can call the user to a page by their name.
     pub mutes_mentions: bool,
+    /// Whether the calendar shows up among the memos. Clients ask those who have never had an event.
+    pub shows_calendar: Option<bool>,
     /// Whatever else clients want to have on all devices, by names of their own.
     client: Map<String, Value>,
     /// The names of those that the user has chosen, also if that is what they would be anyway. Clients have values of their own for the
@@ -108,6 +110,7 @@ pub struct SettingsChanges {
     continues_quick_note: Option<bool>,
     hides_titles: Option<bool>,
     mutes_mentions: Option<bool>,
+    shows_calendar: Option<bool>,
     #[garde(custom(is_short))]
     #[serde(default)]
     client: Map<String, Value>,
@@ -174,6 +177,10 @@ impl Settings {
         set!(continues_quick_note, "continuesQuickNote");
         set!(hides_titles, "hidesTitles");
         set!(mutes_mentions, "mutesMentions");
+        if let Some(wanted) = changes.shows_calendar {
+            self.shows_calendar = Some(wanted);
+            choose("showsCalendar");
+        }
         for (name, value) in changes.client {
             if value.is_null() {
                 self.client.shift_remove(&name);

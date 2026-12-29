@@ -425,6 +425,9 @@ INSERT INTO `memo_webhook_delivery` (`id`, `webhook_id`, `event`, `payload`, `st
 INSERT INTO `memo_automation` (`id`, `page_id`, `name`, `kind`, `cause`, `actions`, `created_by`) VALUES
     ('6f1d2c3b-0000-4000-8000-00000000002f', '6f1d2c3b-0000-4000-8000-000000000003', '관리자의 버튼', 'button', '{"type":"button"}', '[{"type":"add_page","title":"관리자의 글"}]', 'compare-user-admin');
 
+INSERT INTO `memo_connection` (`id`, `space_id`, `page_id`, `kind`, `target`, `title`) VALUES
+    ('6f1d2c3b-0000-4000-8000-000000000030', 'compare-memo-space-admin', '6f1d2c3b-0000-4000-8000-000000000003', 'event', 'admin-5', '관리자의 일정');
+
 INSERT INTO `memo_chunk` (`id`, `page_id`, `position`, `block_id`, `content`, `content_hash`) VALUES
     (1, '6f1d2c3b-0000-4000-8000-000000000003', 0, NULL, 'memo 관리자의 글', UNHEX(SHA2('관리자 메모\nmemo 관리자의 글', 256)));
 

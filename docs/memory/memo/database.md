@@ -805,7 +805,28 @@ CREATE TABLE `memo_automation` (
 - `next_at` 은 정한 때에 도는 것에만 있다. 서버 두 대가 함께 떠 있어도 먼저 다음 시각으로 바꾼 쪽만 한다. 새 정기 작업은 없다. 예약(9절)을 기다리는 것이 함께 기다린다.
 - 웹훅 동작은 `memo_webhook` 을 고른다. 보내기, 서명, 다시 하기를 두 번 만들지 않는다.
 
-## 18. 조각과 색인 (H22)
+## 18. 연결
+
+```sql
+CREATE TABLE memo_connection (
+  id varchar(36) PRIMARY KEY,
+  space_id varchar(36) NOT NULL,         -- 이은 사람의 공간
+  page_id varchar(36) NOT NULL,          -- 남의 공간의 페이지일 수도 있다
+  kind enum('event','mail','article','file','post') NOT NULL,
+  target varchar(255) COLLATE utf8mb4_bin NOT NULL,
+  occurrence_date date NULL,             -- 반복하는 일정의 한 회차
+  reference varchar(500) NULL,           -- 원본의 번호가 바뀌어도 다시 찾을 이름. 메일의 Message-ID 다
+  title varchar(1000) NOT NULL,          -- 이을 때의 이름
+  created_at timestamp(3) NOT NULL
+);
+```
+
+- 이은 사람의 공간에 둔다. 읽을 때 늘 `space_id` 로 거르므로 함께 보는 사람에게 새지 않는다. 사람이나 페이지를 지우면 함께 지워진다.
+- `target` 에는 외래 키가 없다. 다른 도메인의 표를 고치지 않고, 원본이 지워져도 무엇이었는지 보이기 위해서다.
+- 캘린더가 일정을 나누거나 날짜를 옮기면 그 일이 끝난 뒤에 연결을 옮긴다. 연결을 옮기지 못해도 일정은 그대로 고쳐진다.
+- `kind` 의 나머지 값은 메일, trend, 저장소, 블로그의 연결이 쓴다.
+
+## 19. 조각과 색인 (H22)
 
 ```sql
 CREATE TABLE `memo_chunk` (
@@ -857,7 +878,7 @@ CREATE TABLE `memo_index_model` (
 - 어느 서버가 어떤 조각을 맡았는지와 기다리는 질문은 메모리에만 둔다. hub 를 다시 켜면 조각을 다시 줄 뿐이다.
 - MySQL 의 `VECTOR` 형을 쓰지 않는다. 거리를 재는 `DISTANCE()` 가 Community 판에 없다. hub 가 읽어서 직접 견준다.
 
-## 19. 질문 (H23)
+## 20. 질문 (H23)
 
 ```sql
 CREATE TABLE `memo_ask` (
@@ -894,7 +915,7 @@ CREATE TABLE `memo_ask_message` (
 - hub 의 `ai_sessions` 를 쓰지 않는다. 그 표의 제목은 관리 화면에 보이고 메일의 대화 목록에도 섞인다. 메모에 관한 질문은 메모의 내용과 같게 다룬다.
 - `sources` 는 `[{ "number", "pageId", "blockId", "quote" }]` 다. 답이 번호를 단 것만 남긴다. 읽을 때 지금 볼 수 있는 페이지인지 다시 확인하고, 아니면 인용한 글을 뺀다.
 
-## 20. 있는 표를 고치는 것 (H4)
+## 21. 있는 표를 고치는 것 (H4)
 
 | 표 | 바꾸는 것 | 이유 |
 | --- | --- | --- |
@@ -904,7 +925,7 @@ CREATE TABLE `memo_ask_message` (
 - 바로 앞의 이미지로 되돌려도 동작한다. 열은 기본값이 있어 옛 코드가 그대로 쓸 수 있다. 옛 코드는 같은 해시를 찾을 때 메모의 파일을 고를 수 있지만, 메모의 첨부를 쓰는 화면이 아직 없어서 그런 파일이 없다. 화면이 나온 뒤에는 이 앞으로 되돌리지 않는다.
 - 드라이브의 목록과 폴더, 종류마다의 크기에는 메모의 파일이 나오지 않는다. 용량의 합에는 넣는다. 관리 화면은 모두 보여 준다.
 
-## 21. 확인한 결과
+## 22. 확인한 결과
 
 | 확인한 것 | 결과 |
 | --- | --- |

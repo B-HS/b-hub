@@ -1,28 +1,56 @@
 //! Everything that changes the events of a user.
 
+use chrono::{NaiveDate, NaiveTime};
 use chrono_tz::Tz;
 use sqlx::{MySql, MySqlConnection, Transaction, types::Json};
 use uuid::Uuid;
 
 use super::{
-    Calendar, CalendarEvent, EventContent, Selection, change_tag,
+    Calendar, CalendarEvent, EventContent, Scope, Selection, change_tag,
     event::{UID_SUFFIX, find_event},
     group::find_group,
     mark_changed,
 };
 use crate::{
     error::{AppError, Result},
+    memo::follow_events,
     time::Timestamp,
 };
 
 /// Changes to the calendar of one user that take effect together. Others that change the same calendar wait for them to be done,
 /// so nothing that was read here is outdated when it is stored.
 pub(super) struct Change<'a> {
+    calendar: Calendar,
     transaction: Transaction<'static, MySql>,
     user_id: &'a str,
     zone: Tz,
     now: Timestamp,
     concerns_clients: bool,
+    moves: Vec<Move>,
+}
+
+/// Where repetitions of an event are now, for whatever is connected to them.
+#[derive(Clone, Debug)]
+pub struct Move {
+    pub from: String,
+    pub to: String,
+    pub moved: Moved,
+    /// How many days later they are than before.
+    pub days: i64,
+    /// Whether nothing is left where they were.
+    pub is_rest_gone: bool,
+}
+
+/// Which of the repetitions, by the days on which they began.
+#[derive(Clone, Copy, Debug)]
+pub enum Moved {
+    All,
+    One(NaiveDate),
+    Following(NaiveDate),
+}
+
+fn days_between(from: Timestamp, to: Timestamp) -> i64 {
+    (to.utc().date_naive() - from.utc().date_naive()).num_days()
 }
 
 fn new_uid() -> String {
@@ -44,7 +72,14 @@ impl Change<'_> {
         if self.concerns_clients {
             mark_changed(&mut self.transaction, self.user_id, &change_tag(self.now)).await?;
         }
-        self.transaction.commit().await
+        self.transaction.commit().await?;
+        // The change is done, and whatever is connected to the event cannot undo it.
+        if let Err(error) = follow_events(&self.calendar.database, self.user_id, &self.moves).await {
+            tracing::error!(%error, "connections did not follow an event");
+        }
+        // Nobody may be listening.
+        let _ = self.calendar.changes.send(self.user_id.into());
+        Ok(())
     }
 
     pub async fn find_group(&mut self, id: &str) -> Result<String> {
@@ -150,6 +185,28 @@ impl Change<'_> {
         })
     }
 
+    /// Changes an event as a whole, whatever its rule was. Its repetitions may take place on the same days afterwards.
+    async fn replace(&mut self, current: CalendarEvent, content: EventContent) -> sqlx::Result<CalendarEvent> {
+        if !content.keeps_days_of(&current.content, self.zone) {
+            self.note_shift(&current, &content);
+        }
+        self.update(current, content).await
+    }
+
+    /// Notes that all repetitions are as many days later as the first one.
+    fn note_shift(&mut self, current: &CalendarEvent, content: &EventContent) {
+        let days = days_between(current.content.dtstart, content.dtstart);
+        if days != 0 {
+            self.moves.push(Move {
+                from: current.uid.clone(),
+                to: current.uid.clone(),
+                moved: Moved::All,
+                days,
+                is_rest_gone: false,
+            });
+        }
+    }
+
     /// Removes an event and remembers that it existed, so that subscribed clients remove it as well.
     async fn remove(&mut self, uid: &str) -> sqlx::Result<()> {
         sqlx::query!(
@@ -201,11 +258,13 @@ impl Calendar {
             .fetch_one(&mut *transaction)
             .await?;
         Ok(Change {
+            calendar: self.clone(),
             transaction,
             user_id,
             zone: timezone.parse().unwrap_or(Tz::UTC),
             now: Timestamp::now(),
             concerns_clients: false,
+            moves: Vec::new(),
         })
     }
 
@@ -227,7 +286,7 @@ impl Calendar {
         let current = calendar.event(uid).await?;
         let content = change(current.content.clone())?;
         calendar.check_group(Some(&current.content), &content).await?;
-        let event = calendar.update(current, content).await?;
+        let event = calendar.replace(current, content).await?;
         calendar.finish().await?;
         Ok(event)
     }
@@ -246,11 +305,25 @@ impl Calendar {
         let content = selected.change(change)?;
         calendar.check_group(Some(&current.content), &content).await?;
         let event = if selected.is_whole_event() {
+            calendar.note_shift(&current, &content);
             calendar.update(current, content).await?
         } else {
             let rest = selected.rest();
+            let (from, is_rest_gone) = (current.uid.clone(), rest.is_none());
             calendar.keep(current, rest).await?;
-            calendar.insert(new_uid(), content).await?
+            let days = days_between(selection.date.and_time(NaiveTime::MIN).and_utc().into(), content.dtstart);
+            let event = calendar.insert(new_uid(), content).await?;
+            calendar.moves.push(Move {
+                from,
+                to: event.uid.clone(),
+                moved: match selection.scope {
+                    Scope::Following => Moved::Following(selection.date),
+                    Scope::One | Scope::All => Moved::One(selection.date),
+                },
+                days,
+                is_rest_gone,
+            });
+            event
         };
         calendar.finish().await?;
         Ok(event)
@@ -269,7 +342,7 @@ impl Calendar {
                     group_id: current.content.group_id.clone(),
                     ..content
                 };
-                calendar.update(current, content).await?
+                calendar.replace(current, content).await?
             }
             None => calendar.insert(uid.to_owned(), content).await?,
         };
