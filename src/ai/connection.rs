@@ -16,6 +16,8 @@ use crate::{
 };
 
 const MAX_DETAIL_CHARS: usize = 255;
+/// How a connection was made that only has a key.
+const API_KEY: &str = "apikey";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, strum::IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -74,7 +76,7 @@ pub struct NewConnection {
     provider: ProviderName,
     #[garde(inner(length(chars, max = 100)))]
     display_name: Option<String>,
-    /// [`NewCodexCredentials`] or an [`ApiKey`], depending on the provider.
+    /// An [`ApiKey`], or for Codex also [`NewCodexCredentials`].
     credentials: Value,
 }
 
@@ -115,6 +117,7 @@ pub struct UsableConnection {
     pub id: i32,
     pub provider: ProviderName,
     pub models_fetched_at: Option<Timestamp>,
+    auth_type: String,
     credentials: String,
 }
 
@@ -147,8 +150,10 @@ impl Ai {
     /// Stores credentials that the provider accepts together with the models it offers, replacing those of an earlier connection.
     pub async fn connect(&self, user_id: &str, new: NewConnection) -> Result<Connection> {
         let checked = match new.provider {
-            ProviderName::Codex => self.check_codex(read_part("credentials", new.credentials)?).await?,
-            ProviderName::Anthropic | ProviderName::Ollama => {
+            ProviderName::Codex if new.credentials.get("apiKey").is_none() => {
+                self.check_codex(read_part("credentials", new.credentials)?).await?
+            }
+            ProviderName::Codex | ProviderName::Anthropic | ProviderName::Ollama => {
                 self.check_key(new.provider, read_part("credentials", new.credentials)?).await?
             }
         };
@@ -199,7 +204,7 @@ impl Ai {
     async fn check_key(&self, provider: ProviderName, key: ApiKey) -> Result<Checked> {
         Ok(Checked {
             encrypted: self.encrypt(&key).await?,
-            auth_type: "apikey",
+            auth_type: API_KEY,
             models: check(&self.key_client(provider, key)).await?,
         })
     }
@@ -273,7 +278,7 @@ impl Ai {
     pub(super) async fn usable_connection(&self, user_id: &str, provider: ProviderName) -> Result<UsableConnection> {
         let row = sqlx::query!(
             r#"
-            SELECT id, credentials, status, status_detail, models_fetched_at AS "models_fetched_at: Timestamp"
+            SELECT id, auth_type, credentials, status, status_detail, models_fetched_at AS "models_fetched_at: Timestamp"
             FROM ai_providers
             WHERE user_id = ? AND provider = ?
             "#,
@@ -291,13 +296,14 @@ impl Ai {
             id: row.id,
             provider,
             models_fetched_at: row.models_fetched_at,
+            auth_type: row.auth_type,
             credentials: row.credentials,
         })
     }
 
     /// Prepares the credentials of a connection for use.
     pub(super) async fn open(&self, connection: &UsableConnection) -> Result<Client> {
-        if connection.provider != ProviderName::Codex {
+        if connection.provider != ProviderName::Codex || connection.auth_type == API_KEY {
             let key = self.decrypt(&connection.credentials).await?;
             return Ok(self.key_client(connection.provider, key));
         }
@@ -308,10 +314,10 @@ impl Ai {
 
     fn key_client(&self, provider: ProviderName, ApiKey { api_key: key }: ApiKey) -> Client {
         let outbound = self.outbound.clone();
-        if provider == ProviderName::Anthropic {
-            Client::Anthropic { outbound, key }
-        } else {
-            Client::Ollama { outbound, key }
+        match provider {
+            ProviderName::Anthropic => Client::Anthropic { outbound, key },
+            ProviderName::Ollama => Client::Ollama { outbound, key },
+            ProviderName::Codex => Client::Codex(CodexClient::with_key(outbound, key)),
         }
     }
 

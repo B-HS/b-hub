@@ -19,6 +19,8 @@ use crate::{
 };
 
 const CODEX_URL: &str = "https://chatgpt.com/backend-api/codex";
+/// Where the same models answer with a key that is paid for by use.
+const API_URL: &str = "https://api.openai.com/v1";
 const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const WHOAMI_URL: &str = "https://auth.openai.com/api/accounts/v1/user-auth-credential/whoami";
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -127,12 +129,19 @@ impl CodexCredentials {
     }
 }
 
-/// Access to the models of a `ChatGPT` account.
+/// Access to the models of `OpenAI`, either with a `ChatGPT` account or with a key.
 pub struct CodexClient {
     outbound: Outbound,
-    access_token: String,
-    account_id: String,
-    is_renewable: bool,
+    access: Access,
+}
+
+enum Access {
+    Account {
+        token: String,
+        account_id: String,
+        is_renewable: bool,
+    },
+    Key(String),
 }
 
 #[derive(Deserialize)]
@@ -149,6 +158,19 @@ struct CodexModel {
     context_window: Option<u64>,
 }
 
+#[derive(Deserialize)]
+struct ApiModels {
+    #[serde(default)]
+    data: Vec<ApiModel>,
+}
+
+#[derive(Deserialize)]
+struct ApiModel {
+    id: String,
+    #[serde(default)]
+    created: i64,
+}
+
 impl CodexClient {
     pub fn new(outbound: Outbound, credentials: CodexCredentials) -> Result<Self> {
         let account_id = credentials
@@ -156,19 +178,35 @@ impl CodexClient {
             .ok_or_else(|| AppError::AiCredentialsInvalid("the credentials do not name an account".to_owned()))?;
         Ok(Self {
             outbound,
-            account_id,
-            is_renewable: credentials.refresh_token.is_some(),
-            access_token: credentials.access_token,
+            access: Access::Account {
+                account_id,
+                is_renewable: credentials.refresh_token.is_some(),
+                token: credentials.access_token,
+            },
         })
     }
 
+    pub fn with_key(outbound: Outbound, key: String) -> Self {
+        Self {
+            outbound,
+            access: Access::Key(key),
+        }
+    }
+
     async fn send(&self, request: RequestBuilder, to_error: fn(String) -> AppError) -> Result<Response> {
-        let request = request
-            .bearer_auth(&self.access_token)
-            .header("chatgpt-account-id", &self.account_id)
-            .header("originator", ORIGINATOR);
+        let (request, is_renewable) = match &self.access {
+            Access::Account {
+                token,
+                account_id,
+                is_renewable,
+            } => {
+                let request = request.bearer_auth(token).header("chatgpt-account-id", account_id);
+                (request.header("originator", ORIGINATOR), *is_renewable)
+            }
+            Access::Key(key) => (request.bearer_auth(key), false),
+        };
         let response = request.send().await.map_err(|error| to_error(error.to_string()))?;
-        if response.status() == StatusCode::UNAUTHORIZED && !self.is_renewable {
+        if response.status() == StatusCode::UNAUTHORIZED && !is_renewable {
             return Err(AppError::AiReauthRequired(
                 "provider rejected access token with 401, re-register required".to_owned(),
             ));
@@ -177,6 +215,31 @@ impl CodexClient {
     }
 
     pub async fn models(&self) -> Result<Vec<ModelInfo>> {
+        match self.access {
+            Access::Account { .. } => self.account_models().await,
+            Access::Key(_) => self.key_models().await,
+        }
+    }
+
+    /// Lists the models that write texts, the latest first. The provider names all of its models without telling what they do.
+    async fn key_models(&self) -> Result<Vec<ModelInfo>> {
+        let request = self.outbound.get(format!("{API_URL}/models"));
+        let response = self.send(request, AppError::AiModelFetchFailed).await?;
+        let list: ApiModels = response
+            .json()
+            .await
+            .map_err(|error| AppError::AiModelFetchFailed(error.to_string()))?;
+        let mut models: Vec<_> = list.data.into_iter().filter(|model| writes_text(&model.id)).collect();
+        models.sort_by(|one, other| other.created.cmp(&one.created).then_with(|| one.id.cmp(&other.id)));
+        let models = models.into_iter().map(|model| ModelInfo {
+            id: model.id,
+            name: None,
+            metadata: None,
+        });
+        Ok(models.collect())
+    }
+
+    async fn account_models(&self) -> Result<Vec<ModelInfo>> {
         let request = self.outbound.get(format!("{CODEX_URL}/models?client_version={CLIENT_VERSION}"));
         let response = self.send(request, AppError::AiModelFetchFailed).await?;
         let list: CodexModels = response
@@ -216,7 +279,7 @@ impl CodexClient {
 
     pub async fn stream(&self, question: Question) -> Result<EventStream> {
         let model_id = question.model_id.clone();
-        let body = json!({
+        let mut body = json!({
             "model": question.model_id,
             "instructions": question.system.as_deref().unwrap_or_default(),
             "input": question.messages.iter().map(input).collect::<Vec<_>>(),
@@ -225,13 +288,42 @@ impl CodexClient {
             "tool_choice": "auto",
             "include": [],
         });
-        let request = self
-            .outbound
-            .request_patiently(Method::POST, format!("{CODEX_URL}/responses"))
-            .header("session_id", Uuid::new_v4().to_string());
+        let request = match self.access {
+            Access::Account { .. } => self
+                .outbound
+                .request_patiently(Method::POST, format!("{CODEX_URL}/responses"))
+                .header("session_id", Uuid::new_v4().to_string()),
+            Access::Key(_) => {
+                // Accounts have limits of their own instead, and refuse this.
+                if let Some(max_tokens) = question.max_tokens {
+                    body["max_output_tokens"] = json!(max_tokens);
+                }
+                self.outbound.request_patiently(Method::POST, format!("{API_URL}/responses"))
+            }
+        };
         let response = self.send(with_body(request, &body, question), AppError::AiCompletionFailed).await?;
         Ok(stream::from_codex(response, model_id))
     }
+}
+
+/// Tells by its name whether a model writes texts. Those for pictures, voices and searches have the same beginnings.
+fn writes_text(id: &str) -> bool {
+    const OTHERS: [&str; 10] = [
+        "audio",
+        "realtime",
+        "image",
+        "tts",
+        "transcribe",
+        "search",
+        "instruct",
+        "embedding",
+        "moderation",
+        "diarize",
+    ];
+    let is_reasoning = id
+        .strip_prefix('o')
+        .is_some_and(|rest| rest.starts_with(|letter: char| letter.is_ascii_digit()));
+    (id.starts_with("gpt-") || is_reasoning) && !OTHERS.iter().any(|other| id.contains(other))
 }
 
 fn input(message: &ChatMessage) -> Value {
@@ -416,6 +508,25 @@ mod tests {
             assert_eq!(credentials(token(&claims)).is_expiring(now), expected, "{expires_in_seconds}");
         }
         assert!(credentials("opaque".to_owned()).is_expiring(now));
+    }
+
+    #[test]
+    fn knows_the_models_that_write() {
+        for id in ["gpt-5.6-sol", "gpt-5.3-codex", "gpt-4.1-mini", "o3", "o4-mini"] {
+            assert!(writes_text(id), "{id}");
+        }
+        for id in [
+            "gpt-image-1",
+            "gpt-4o-realtime-preview",
+            "gpt-4o-mini-tts",
+            "gpt-4o-search-preview",
+            "text-embedding-3-large",
+            "omni-moderation-latest",
+            "whisper-1",
+            "sora-2",
+        ] {
+            assert!(!writes_text(id), "{id}");
+        }
     }
 
     #[test]
