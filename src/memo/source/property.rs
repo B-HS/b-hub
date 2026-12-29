@@ -274,12 +274,25 @@ pub struct OptionChanges {
     position: Option<String>,
 }
 
+impl PropertyChanges {
+    pub(super) fn named(name: String) -> Self {
+        Self {
+            name: Some(name),
+            ..Self::default()
+        }
+    }
+}
+
 impl NewProperty {
-    fn title() -> Self {
+    pub(super) fn title() -> Self {
+        Self::plain(TITLE.to_owned(), PropertyType::Title)
+    }
+
+    pub(super) fn plain(name: String, kind: PropertyType) -> Self {
         Self {
             id: Uuid::new_v4(),
-            name: TITLE.to_owned(),
-            kind: PropertyType::Title,
+            name,
+            kind,
             config: PropertyConfig::default(),
             description: None,
             position: None,

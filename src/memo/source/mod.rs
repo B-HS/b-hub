@@ -2,8 +2,10 @@
 
 mod convert;
 mod property;
+mod public;
 mod query;
 mod row;
+mod table;
 mod value;
 mod view;
 
@@ -31,8 +33,10 @@ use crate::{
 
 pub use convert::{Conversion, NewType};
 pub use property::{NewOption, NewProperty, OptionChanges, PropertyChanges, PropertyType, StatusGroup};
-pub use query::{RowQuery, RowsFound};
+pub use public::{Exhibition, PublicRow, PublicSource, PublicView, exhibit, exhibit_row, public_properties};
+pub use query::{RowQuery, RowsFound, VisitorQuery};
 pub use row::{Row, RowChanges};
+pub use table::NewTable;
 pub use value::{ValueChanges, Values, files_of, values_of};
 pub use view::{NewView, View, ViewChange, ViewChanges, ViewPreference, changed_views};
 
@@ -101,8 +105,12 @@ pub struct NewSource {
 impl NewSource {
     /// The one that every database begins with.
     pub fn first() -> Self {
+        Self::named(Uuid::new_v4())
+    }
+
+    pub fn named(id: Uuid) -> Self {
         Self {
-            id: Uuid::new_v4(),
+            id,
             title: String::new(),
             icon: None,
             description: None,

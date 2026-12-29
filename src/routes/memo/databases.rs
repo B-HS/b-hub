@@ -592,9 +592,6 @@ pub mod tests {
             refused(409, "MEMO_NO_ROW")
         );
         assert_eq!(read(&server, &format!("/pages/{}", rows[0])).await["values"], checked);
-
-        let published = refusal(&server, Method::PUT, &format!("/pages/{database}/publication"), json!({})).await;
-        assert_eq!(published, refused(409, "MEMO_CANNOT_PUBLISH"));
         server.stop().await;
     }
 

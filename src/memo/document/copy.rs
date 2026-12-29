@@ -103,6 +103,21 @@ impl WrittenPage {
         text.write(connection, space, user_id, Uuid::new_v4()).await?;
         Page::find(connection, &space.id, &page.id).await
     }
+
+    async fn copy_views(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str) -> Result<()> {
+        let Some(original) = self.original.as_ref().filter(|_| self.page.kind != PageKind::Database) else {
+            return Ok(());
+        };
+        let mut editor = Editor {
+            connection,
+            space,
+            user_id,
+        };
+        let name = |id: &str| copy_of(id, original.first, original.first_copy);
+        editor
+            .copy_embedded_views(&original.page_id, &self.page.id.to_string(), &name)
+            .await
+    }
 }
 
 impl Memo {
@@ -302,6 +317,12 @@ impl Memo {
                 Err(refusal) => return Ok(Err(refusal)),
             }
         }
+        // The sources that the views show may be among the copies, so all of them have to be there.
+        for page in pages {
+            if let Err(refusal) = split(page.copy_views(&mut transaction, &mut space, user_id).await)? {
+                return Ok(Err(refusal));
+            }
+        }
         space.save(&mut transaction).await?;
         transaction.commit().await?;
         self.live.changed(user_id, space.seq);
@@ -310,7 +331,7 @@ impl Memo {
 }
 
 /// Makes a new document. A text without anything in it needs none.
-async fn compose(page_id: Uuid, nodes: Vec<Node>) -> Result<Option<PageUpdate>> {
+pub(super) async fn compose(page_id: Uuid, nodes: Vec<Node>) -> Result<Option<PageUpdate>> {
     if nodes.is_empty() {
         return Ok(None);
     }

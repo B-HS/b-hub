@@ -9,7 +9,7 @@ use chrono::{Datelike, NaiveDate};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{MySqlConnection, QueryBuilder};
+use sqlx::{MySqlConnection, QueryBuilder, types::Json};
 use uuid::Uuid;
 
 use super::{
@@ -72,6 +72,26 @@ pub struct RowQuery {
     cursor: Option<Offset>,
 }
 
+/// What visitors of a published database may ask for.
+#[derive(Clone, Debug, Default, Deserialize, Validate)]
+#[serde(rename_all = "camelCase", default)]
+#[garde(allow_unvalidated)]
+pub struct VisitorQuery {
+    /// Has to be true besides what the view says.
+    #[garde(dive)]
+    filter: Option<RowFilter>,
+    #[garde(inner(length(max = MAX_SORTS)))]
+    sorts: Option<Vec<RowSort>>,
+    #[garde(inner(length(chars, max = MAX_TEXT_CHARS)))]
+    text: Option<String>,
+    #[garde(inner(length(min = 1, max = 2)))]
+    group_keys: Option<Vec<serde_json::Value>>,
+    pub(super) time_zone: Option<TimeZone>,
+    #[garde(inner(range(min = 1, max = MAX_LIMIT)))]
+    limit: Option<u32>,
+    cursor: Option<Offset>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RowSort {
@@ -89,7 +109,7 @@ pub enum RowSort {
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
 pub struct Grouping {
-    property_id: Uuid,
+    pub(super) property_id: Uuid,
     #[serde(default)]
     by: GroupBy,
     /// How many numbers go into one group.
@@ -124,7 +144,7 @@ enum GroupBy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Calculation {
-    property_id: Uuid,
+    pub(super) property_id: Uuid,
     function: Function,
 }
 
@@ -166,7 +186,7 @@ struct Calculated {
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RowsFound {
+pub struct RowsFound<R = Row> {
     /// How many rows there are in all. Only known when something had to look at every row.
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<usize>,
@@ -174,23 +194,23 @@ pub struct RowsFound {
     calculations: Vec<Calculated>,
     /// The rows are in these if somebody has asked for groups.
     #[serde(skip_serializing_if = "Option::is_none")]
-    groups: Option<Vec<Group>>,
-    items: Vec<Row>,
+    groups: Option<Vec<Group<R>>>,
+    items: Vec<R>,
     next_cursor: Option<Offset>,
 }
 
 /// Groups without a row are not among the answers.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Group {
+struct Group<R> {
     /// The option, the person, the first day, the number, the text, or `null` for rows without anything.
     key: Key,
     count: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     calculations: Vec<Calculated>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    groups: Option<Vec<Group>>,
-    items: Vec<Row>,
+    groups: Option<Vec<Group<R>>>,
+    items: Vec<R>,
     next_cursor: Option<Offset>,
 }
 
@@ -243,10 +263,12 @@ impl Ord for Key {
 }
 
 /// Everything that decides which rows an answer has.
-struct Plan {
+pub(super) struct Plan {
     filter: RowFilter,
     sorts: Vec<RowSort>,
     text: String,
+    /// The text only counts where visitors can read it. Without this, that is everywhere.
+    readable: Option<HashSet<Uuid>>,
     groupings: Vec<Grouping>,
     group_keys: Option<Vec<serde_json::Value>>,
     calculations: Vec<Calculation>,
@@ -284,6 +306,7 @@ impl Plan {
             filter,
             sorts: sorts.unwrap_or(&config.sorts).clone(),
             text: query.text.clone().unwrap_or_default(),
+            readable: None,
             // There is nothing to split any further without a first group.
             groupings: group
                 .into_iter()
@@ -301,6 +324,46 @@ impl Plan {
             place: query.cursor.map_or(0, |Offset(place)| place),
             calendar,
         })
+    }
+
+    /// The same for somebody who only sees what a view shows. They may look for less than that, but not for what is hidden.
+    pub(super) fn for_visitors(
+        query: VisitorQuery,
+        view: &View,
+        source: &Source,
+        visible: &HashSet<Uuid>,
+        calendar: Calendar,
+    ) -> Result<Self> {
+        let own = RowQuery {
+            group_keys: query.group_keys,
+            text: query.text,
+            limit: query.limit,
+            cursor: query.cursor,
+            ..RowQuery::default()
+        };
+        // What the owner has chosen for themselves is nobody else's business.
+        let view = View {
+            preference: None,
+            ..view.clone()
+        };
+        let mut plan = Self::new(&own, Some(&view), source, calendar)?;
+        if let Some(mut filter) = query.filter {
+            let kind_of = |id| source.kind_of(id).filter(|_| visible.contains(&id));
+            if !filter.fit(&kind_of) || !filter.is_only_about_properties() {
+                return Err(AppError::MemoFilterInvalid);
+            }
+            plan.filter = plan.filter.and(filter);
+        }
+        if let Some(sorts) = query.sorts {
+            let is_visible = |sort: &RowSort| matches!(sort, RowSort::Property { property_id, .. } if visible.contains(property_id));
+            if !sorts.iter().all(is_visible) {
+                return Err(AppError::MemoFilterInvalid);
+            }
+            plan.sorts = sorts;
+        }
+        plan.calculations.retain(|calculation| visible.contains(&calculation.property_id));
+        plan.readable = Some(visible.clone());
+        Ok(plan)
     }
 
     /// Whether every row has to be looked at, and not only those of the answer.
@@ -330,6 +393,11 @@ impl Plan {
             .push_bind(source.id.clone())
             .push(" AND page.trashed_at IS NULL AND page.archived_at IS NULL AND page.is_template = FALSE AND ");
         self.filter.0.push_to(&mut query, user_id, self.calendar);
+        let readable = self.readable.as_ref().map(|ids| {
+            let ids = ids.iter().map(|id| format!("'{id}'")).collect::<Vec<_>>().join(", ");
+            format!("value.property_id IN ({}) AND ", if ids.is_empty() { "''" } else { &ids })
+        });
+        let readable = readable.unwrap_or_default();
         for word in self.text.split_whitespace() {
             let pattern = like::containing(word);
             query
@@ -339,8 +407,10 @@ impl Plan {
                     " OR EXISTS (SELECT 1 FROM memo_value AS value JOIN memo_property AS property \
                      ON property.id = value.property_id AND property.deleted_at IS NULL AND property.source_id = page.source_id \
                      LEFT JOIN memo_option AS chosen ON chosen.id = value.option_id \
-                     WHERE value.page_id = page.id AND (value.text LIKE ",
+                     WHERE value.page_id = page.id AND ",
                 )
+                .push(&readable)
+                .push("(value.text LIKE ")
                 .push_bind(pattern.clone())
                 .push(" OR chosen.name LIKE ")
                 .push_bind(pattern)
@@ -683,7 +753,7 @@ impl GroupOfIds {
         self.ids.iter().chain(inner).collect()
     }
 
-    fn into_group(self, rows: &HashMap<String, Row>) -> Group {
+    fn into_group<R: Clone>(self, rows: &HashMap<String, R>) -> Group<R> {
         let has_more = self.groups.is_none() && self.ids.len() < self.count;
         Group {
             next_cursor: has_more.then(|| Offset(u32::try_from(self.ids.len()).unwrap_or(MAX_OFFSET))),
@@ -696,6 +766,112 @@ impl GroupOfIds {
             calculations: self.calculations,
         }
     }
+}
+
+/// The names of the rows that an answer has, before they are read.
+pub(super) struct IdsFound {
+    count: Option<usize>,
+    calculations: Vec<Calculated>,
+    groups: Option<Vec<GroupOfIds>>,
+    ids: Vec<String>,
+    next_cursor: Option<Offset>,
+}
+
+impl IdsFound {
+    pub(super) fn all(&self) -> Vec<String> {
+        let grouped = self.groups.iter().flatten().flat_map(GroupOfIds::ids);
+        let mut known = HashSet::new();
+        self.ids.iter().chain(grouped).filter(|id| known.insert(*id)).cloned().collect()
+    }
+
+    pub(super) fn with_rows<R: Clone>(self, rows: &HashMap<String, R>) -> RowsFound<R> {
+        RowsFound {
+            count: self.count,
+            calculations: self.calculations,
+            groups: self
+                .groups
+                .map(|groups| groups.into_iter().map(|group| group.into_group(rows)).collect()),
+            items: self.ids.iter().filter_map(|id| rows.get(id).cloned()).collect(),
+            next_cursor: self.next_cursor,
+        }
+    }
+}
+
+/// Finds rows as a plan says. `names` are what people are called, if somebody may only know that of them.
+pub(super) async fn find_rows(
+    connection: &mut MySqlConnection,
+    (user_id, space_id): (&str, &str),
+    source: &Source,
+    plan: &Plan,
+    has_names: bool,
+) -> Result<IdsFound> {
+    let ids = plan.ids(connection, user_id, space_id, source).await?;
+    if !plan.needs_all() {
+        let limit = plan.limit.unwrap_or(DEFAULT_LIMIT);
+        let has_more = ids.len() > limit as usize && plan.place + limit <= MAX_OFFSET;
+        return Ok(IdsFound {
+            count: None,
+            calculations: Vec::new(),
+            groups: None,
+            ids: ids.into_iter().take(limit as usize).collect(),
+            next_cursor: has_more.then_some(Offset(plan.place + limit)),
+        });
+    }
+    let grouped = plan.groupings.iter().map(|grouping| grouping.property_id);
+    let calculated = plan.calculations.iter().map(|calculation| calculation.property_id);
+    let mut facts = facts(connection, source, &grouped.chain(calculated).collect()).await?;
+    if has_names {
+        name_people(connection, facts.values_mut()).await?;
+    }
+    let mut splitter = Splitter {
+        plan,
+        source,
+        facts: &facts,
+        room: MAX_GROUPED,
+    };
+    let mut rows: Vec<_> = ids.iter().collect();
+    if let Some(keys) = &plan.group_keys {
+        rows = splitter.only(rows, keys);
+    }
+    let mut found = IdsFound {
+        count: Some(rows.len()),
+        calculations: splitter.calculate(&rows),
+        groups: None,
+        ids: Vec::new(),
+        next_cursor: None,
+    };
+    if plan.groupings.is_empty() || plan.group_keys.is_some() {
+        let limit = plan.limit.unwrap_or(DEFAULT_LIMIT);
+        let end = plan.place + limit;
+        let shown = rows.iter().skip(plan.place as usize).take(limit as usize);
+        found.ids = shown.copied().cloned().collect();
+        found.next_cursor = (rows.len() > end as usize && end <= MAX_OFFSET).then_some(Offset(end));
+    } else {
+        found.groups = Some(splitter.split(&rows, &plan.groupings));
+    }
+    Ok(found)
+}
+
+/// Puts the names of people where their ids are, which are only for those who have an account.
+pub(super) async fn name_people(connection: &mut MySqlConnection, rows: impl Iterator<Item = &mut Values>) -> sqlx::Result<()> {
+    let mut people: Vec<_> = rows
+        .flat_map(BTreeMap::values_mut)
+        .filter_map(|value| if let Value::Person(ids) = value { Some(ids) } else { None })
+        .collect();
+    let ids: HashSet<_> = people.iter().flat_map(|ids| ids.iter().cloned()).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let names = sqlx::query!(
+        "SELECT id, name FROM user WHERE id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)",
+        Json(ids)
+    );
+    let names = names.fetch_all(connection).await?;
+    let names: HashMap<_, _> = names.into_iter().map(|user| (user.id, user.name)).collect();
+    for ids in &mut people {
+        **ids = ids.iter().filter_map(|id| names.get(id).cloned()).collect();
+    }
+    Ok(())
 }
 
 impl Memo {
@@ -714,50 +890,12 @@ impl Memo {
             return Err(AppError::MemoViewNotFound);
         }
         let plan = Plan::new(&query, view.as_ref(), &source, calendar)?;
-        let ids = plan.ids(&mut connection, user_id, &space.id, &source).await?;
-        let mut found = RowsFound::default();
-        if !plan.needs_all() {
-            drop(connection);
-            let limit = plan.limit.unwrap_or(DEFAULT_LIMIT);
-            let has_more = ids.len() > limit as usize && plan.place + limit <= MAX_OFFSET;
-            let ids: Vec<_> = ids.into_iter().take(limit as usize).collect();
-            found.items = self.rows_in_order(&space.id, &ids, &source, query.properties.as_deref()).await?;
-            found.next_cursor = has_more.then_some(Offset(plan.place + limit));
-            return Ok(found);
-        }
-
-        let grouped = plan.groupings.iter().map(|grouping| grouping.property_id);
-        let calculated = plan.calculations.iter().map(|calculation| calculation.property_id);
-        let facts = facts(&mut connection, &source, &grouped.chain(calculated).collect()).await?;
+        let found = find_rows(&mut connection, (user_id, &space.id), &source, &plan, false).await?;
         drop(connection);
-        let mut splitter = Splitter {
-            plan: &plan,
-            source: &source,
-            facts: &facts,
-            room: MAX_GROUPED,
-        };
-        let mut rows: Vec<_> = ids.iter().collect();
-        if let Some(keys) = &plan.group_keys {
-            rows = splitter.only(rows, keys);
-        }
-        found.count = Some(rows.len());
-        found.calculations = splitter.calculate(&rows);
-        if plan.groupings.is_empty() || plan.group_keys.is_some() {
-            let limit = plan.limit.unwrap_or(DEFAULT_LIMIT);
-            let shown = rows.iter().skip(plan.place as usize).take(limit as usize);
-            let shown: Vec<_> = shown.copied().cloned().collect();
-            let end = plan.place + limit;
-            found.next_cursor = (rows.len() > end as usize && end <= MAX_OFFSET).then_some(Offset(end));
-            found.items = self.rows_in_order(&space.id, &shown, &source, query.properties.as_deref()).await?;
-            return Ok(found);
-        }
-        let groups = splitter.split(&rows, &plan.groupings);
-        let shown: HashSet<_> = groups.iter().flat_map(GroupOfIds::ids).cloned().collect();
-        let shown: Vec<_> = shown.into_iter().collect();
-        let shown = self.rows_in_order(&space.id, &shown, &source, query.properties.as_deref()).await?;
-        let shown = shown.into_iter().map(|row| (row.page.id.clone(), row)).collect();
-        found.groups = Some(groups.into_iter().map(|group| group.into_group(&shown)).collect());
-        Ok(found)
+        let rows = self
+            .rows_in_order(&space.id, &found.all(), &source, query.properties.as_deref())
+            .await?;
+        Ok(found.with_rows(&rows.into_iter().map(|row| (row.page.id.clone(), row)).collect()))
     }
 
     async fn rows_in_order(&self, space_id: &str, ids: &[String], source: &Source, properties: Option<&[Uuid]>) -> Result<Vec<Row>> {

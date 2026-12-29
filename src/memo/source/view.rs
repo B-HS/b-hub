@@ -1,6 +1,6 @@
 //! Views show the rows of a source: which of them, in which order, and as what. They stand on a database, or in the text of any page.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -312,7 +312,7 @@ pub async fn changed_views(
 }
 
 /// The views that a page has, with those in its text.
-pub(super) async fn views_of(connection: &mut MySqlConnection, user_id: &str, space_id: &str, page_id: &str) -> sqlx::Result<Vec<View>> {
+pub async fn views_of(connection: &mut MySqlConnection, user_id: &str, space_id: &str, page_id: &str) -> sqlx::Result<Vec<View>> {
     select_views!("view.page_id = ?", user_id, space_id, page_id)
         .fetch_all(connection)
         .await
@@ -344,6 +344,47 @@ impl ViewConfig {
             fits
         });
         is_fine
+    }
+
+    /// The properties that somebody sees with this view, also those that the rows are put together by.
+    pub(super) fn visible(&self) -> Vec<Uuid> {
+        let shown = self
+            .properties
+            .iter()
+            .filter(|shown| shown.is_visible)
+            .map(|shown| shown.property_id);
+        let groups = [&self.group, &self.subgroup]
+            .into_iter()
+            .flatten()
+            .map(|grouping| grouping.property_id);
+        let picture = self.card.and_then(|card| card.property_id);
+        let others = [self.date_property_id, self.end_property_id, picture].into_iter().flatten();
+        shown.chain(groups).chain(others).collect()
+    }
+
+    /// Leaves out what says something about properties that are hidden, and what only the hub needs.
+    pub(super) fn for_visitors(self, visible: &HashSet<Uuid>) -> Self {
+        let is_open = |rule: &ColorRule| {
+            rule.filter.is_only_about_properties()
+                && rule
+                    .filter
+                    .property_ids()
+                    .iter()
+                    .chain(&rule.property_id)
+                    .all(|id| visible.contains(id))
+        };
+        Self {
+            filter: None,
+            sorts: Vec::new(),
+            colors: self.colors.into_iter().filter(is_open).collect(),
+            calculations: self
+                .calculations
+                .into_iter()
+                .filter(|calculation| visible.contains(&calculation.property_id))
+                .collect(),
+            properties: self.properties.into_iter().filter(|shown| shown.is_visible).collect(),
+            ..self
+        }
     }
 
     /// The same for a copy of the source, where the properties and options have other names.
@@ -454,6 +495,22 @@ impl Editor<'_> {
         .await
     }
 
+    /// Lets a block in a text show a source as a table.
+    pub(in crate::memo) async fn embed_view(&mut self, page_id: &str, block_id: &str, source_id: &str) -> Result<()> {
+        self.insert_view(&ViewToInsert {
+            id: &Uuid::new_v4().to_string(),
+            page_id,
+            source_id: Some(source_id),
+            block_id: Some(block_id),
+            name: "",
+            icon: None,
+            kind: ViewKind::Table,
+            config: &ViewConfig::default(),
+            position: &position::after(None),
+        })
+        .await
+    }
+
     /// Lets a database show a source as a table, unless it does so already.
     pub(super) async fn ensure_view(&mut self, database_id: &str, source_id: &str) -> Result<()> {
         let views = views_of(self.connection, self.user_id, &self.space.id, database_id).await?;
@@ -537,6 +594,38 @@ impl Editor<'_> {
                 id: &name(&view.id).to_string(),
                 page_id: copy_id,
                 source_id: source_id.as_deref(),
+                block_id: view.block_id.as_deref(),
+                name: &view.name,
+                icon: view.icon.as_ref().map(|Json(icon)| icon),
+                kind: view.kind,
+                config: &config,
+                position: &view.position,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Lets the copy of a page have the same views in its text. Those of a source that was copied as well show the copy of it.
+    pub(in crate::memo) async fn copy_embedded_views(&mut self, page_id: &str, copy_id: &str, name: &impl Fn(&str) -> Uuid) -> Result<()> {
+        if !views_of(self.connection, self.user_id, &self.space.id, copy_id).await?.is_empty() {
+            return Ok(());
+        }
+        for view in views_of(self.connection, self.user_id, &self.space.id, page_id).await? {
+            let Some(source_id) = &view.source_id else { continue };
+            let copied = match self.source(&name(source_id).to_string()).await {
+                Ok(copy) => Some(copy.id),
+                Err(AppError::MemoSourceNotFound) => None,
+                Err(error) => return Err(error),
+            };
+            let config = match &copied {
+                Some(_) => view.config.renamed(&self.source(source_id).await?, name)?,
+                None => view.config.0,
+            };
+            self.insert_view(&ViewToInsert {
+                id: &name(&view.id).to_string(),
+                page_id: copy_id,
+                source_id: Some(copied.as_ref().unwrap_or(source_id)),
                 block_id: view.block_id.as_deref(),
                 name: &view.name,
                 icon: view.icon.as_ref().map(|Json(icon)| icon),

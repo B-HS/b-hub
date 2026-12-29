@@ -128,6 +128,13 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: `${MEMO}/public/:slug`, access: 'public' },
     { method: 'GET', path: `${MEMO}/public/:slug/pages/:id`, access: 'public' },
     { method: 'GET', path: `${MEMO}/public/:slug/files/:fileId`, access: 'public' },
+    { method: 'POST', path: `${MEMO}/public/:slug/query/:viewId`, access: 'public' },
+    {
+        method: 'POST',
+        path: `${MEMO}/pages/:id/blocks/:blockId/convert`,
+        access: 'login',
+        foreign: { path: `${FOREIGN_PAGE}/blocks/block-1/convert`, json: { kind: 'database' } },
+    },
     { method: 'POST', path: `${MEMO}/public/:slug/duplicate`, access: 'login', foreign: 'none' },
     { method: 'GET', path: `${MEMO}/publications`, access: 'login', foreign: { path: `${MEMO}/publications`, status: 200 } },
     { method: 'GET', path: `${MEMO}/publications/slug-check`, access: 'login', foreign: 'none' },
