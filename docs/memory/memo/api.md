@@ -55,6 +55,7 @@
 | `GET /pages/{id}/blocks` | 블록 읽기. 순서대로 `id`, `parentId`, `type`, `text`, `isChecked`, `props` | read | H2 |
 | `POST /pages/{id}/blocks` | 끼워 넣기(`start`, `end`, `after`, `heading`) | write | H2-2 |
 | `PATCH /pages/{id}/blocks/{blockId}`, `DELETE` | 글, 체크, 통째로 바꾸기, 지우기 | write | H2-2 |
+| `POST /pages/{id}/blocks/{blockId}/convert` | 표나 목록을 데이터베이스로. `{ "kind": "database", "id", "title" }` | write | H8-2 |
 | `POST /pages/{id}/blocks/move` | 다른 페이지로 옮기기. 두 문서를 한 트랜잭션에서 고친다 | write | H2-2 |
 | `GET /pages/{id}/markdown` | 마크다운으로 읽기. 제목은 넣지 않는다 | read | H2 |
 | `PUT /pages/{id}/markdown`, `PATCH` | 마크다운으로 바꾸기, 덧붙이기나 찾아 바꾸기 | write | H2-2 |
@@ -236,6 +237,13 @@
 
 `title`, `unique_id`, `created_time`, `created_by`, `edited_time`, `edited_by` 는 페이지에서 읽는다. 값으로 쓰면 400 이다. `relation`, `rollup`, `formula` 는 H9 에서 더한다.
 
+표나 목록의 블록은 데이터베이스로 바꿀 수 있다. 답은 `{ "page", "revision", "seq", "blockIds" }` 이고 `page` 가 새 데이터베이스다.
+
+- 표는 첫 줄이 제목 줄이면 속성의 이름이 되고, 첫 열은 행의 제목, 나머지 열은 글자 속성이 된다. 숫자나 날짜로 바꾸는 것은 속성의 종류 바꾸기로 한다.
+- 목록은 `blockId` 의 항목이 있는 목록 전체를 바꾼다. 항목마다 한 행이고, 할 일이면 `완료` 속성이 생긴다. 항목 안의 내용은 행의 본문으로 간다. 표의 칸에 있던 그림도 같다.
+- 바꾼 자리에는 데이터베이스를 보이는 블록이 남는다. 본문의 편집 이력으로 되돌리면 표가 돌아오고 데이터베이스는 그대로 남는다.
+- 한 번에 200줄까지다(422 `MEMO_LIMIT_REACHED`).
+
 보기는 소스를 보이는 방법이다.
 
 ```json
@@ -265,7 +273,7 @@
 - `config` 는 통째로 바꾼다. 나머지 칸: `subgroup`, `colors`(조건에 맞는 행의 색, 20개까지), `pageSize`(10~100), `opensIn`(`side`, `center`, `full`), `frozenColumns`, `datePropertyId`, `endPropertyId`, `scale`(`hours`, `day`, `week`, `two_weeks`, `month`, `quarter`, `year`), `hasTable`.
 - 속성을 지우거나 종류를 바꾸면 그 속성의 조건을 보기에서 뺀다. 정렬, 묶기, 계산에 남은 것은 없는 것으로 본다.
 - `preference` 는 요청한 사람의 것이다. 조건과 정렬만 있고, 있으면 보기의 것 대신 쓴다. 읽기 전용인 데이터베이스에서도 고칠 수 있다.
-- 본문에 끼운 보기는 페이지의 `pageId` 와 블록의 `blockId` 를 가진다. 소스는 다른 데이터베이스의 것이어도 된다. 한 페이지에 100개까지다.
+- 본문에 끼운 보기는 데이터베이스를 가리키는 `childPage` 나 `pageLink` 블록에 붙인다. 보기의 `pageId` 는 그 본문의 페이지, `blockId` 는 그 블록이다. 소스는 다른 데이터베이스의 것이어도 된다. 보기가 없는 블록은 그냥 링크로 보인다. 새 블록을 만들지 않아서 옛 화면과 마크다운에서도 링크로 읽힌다. 한 페이지에 100개까지고, 페이지를 복제하면 보기도 복제한다.
 
 ### 앱, 잠금, 알림
 
@@ -300,9 +308,18 @@
 | `GET /publications`, `GET /publications/slug-check?slug=` | 내가 배포한 것 모두, 쓸 수 있는 주소인지 | read | H17 |
 | `GET /public` | 검색 엔진에 보이기로 한 것의 `slug` 와 `updatedAt`. `sitemap.xml` 을 만들 때 쓴다 | 없음 | H17 |
 | `GET /public/{slug}`, `GET /public/{slug}/pages/{id}` | 배포한 페이지. **로그인 없이** 부른다. `ETag` 가 있다 | 없음 | H17 |
-| `POST /public/{slug}/query/{viewId}` | 배포한 데이터베이스의 보기. 조건을 더할 수만 있다 | 없음 | H17 |
+| `POST /public/{slug}/query/{viewId}` | 배포한 데이터베이스의 보기. 조건을 더할 수만 있다 | 없음 | H8-2 |
 | `GET /public/{slug}/files/{fileId}` | 첨부. 5분짜리 주소로 보낸다 | 없음 | H17 |
 | `POST /public/{slug}/duplicate` | 내 메모로 복제. 로그인이 필요하고 배포한 사람이 허용했을 때만 | write | H17 |
+
+배포한 데이터베이스는 이렇게 보인다.
+
+- `GET /public/{slug}/pages/{id}` 에 데이터베이스면 `views` 와 `sources`, 행이면 `row`(값)와 그 소스가 있다. 본문에 끼운 보기는 그 데이터베이스도 함께 배포한 때만 나온다. 행은 `children` 에 없고 조회로 받는다.
+- 보기마다 보이게 한 속성(`isVisible`)과 제목, 묶기와 달력에 쓰는 속성만 나온다. 나머지는 이름도 값도 보내지 않는다. 보기의 조건과 정렬은 hub 가 적용하고 `config` 에서 뺀다.
+- 사람은 id 대신 이름으로 준다.
+- 조회에는 `filter`, `sorts`, `text`, `groupKeys`, `timeZone`, `limit`, `cursor` 를 보낼 수 있다. `filter` 는 보기의 조건에 더해지고, 보이는 속성으로만 거르고 정렬할 수 있다. 아니면 400 `MEMO_FILTER_INVALID` 다. 숨긴 값을 조건으로 알아내지 못하게 하기 위해서다.
+- 파일 속성의 첨부는 그 속성이 보일 때만 열린다.
+- 복제를 허락해도 데이터베이스는 복제하지 않는다. 데이터베이스만 배포했으면 409 `MEMO_CANNOT_COPY` 다.
 
 배포의 설정이다. 모두 없어도 된다.
 
@@ -601,7 +618,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 404 | `MEMO_ASK_NOT_FOUND` | 없는 대화다 |
 | 409 | `MEMO_OTHER_MODEL` | hub 의 모델이 아닌 모델로 일을 받거나 벡터를 올린다 |
 | 409 | `MEMO_INDEXED_ELSEWHERE` | 이 사용자는 기기가 색인하도록 정하지 않았다 |
-| 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더, 스마트 폴더, 데이터베이스를 배포하려 한다. 데이터베이스는 보기가 생기는 H8 부터 된다 |
+| 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더나 스마트 폴더를 배포하려 한다 |
 | 404 | `MEMO_SOURCE_NOT_FOUND`, `MEMO_PROPERTY_NOT_FOUND`, `MEMO_OPTION_NOT_FOUND`, `MEMO_VIEW_NOT_FOUND` | 없는 소스, 속성, 선택지, 보기 |
 | 400 | `MEMO_FILTER_INVALID` | 속성의 종류에 없는 연산자나 맞지 않는 값, 소스에 없는 속성의 조건 |
 | 409 | `MEMO_LAST_VIEW` | 데이터베이스의 마지막 보기를 지우려 한다 |
