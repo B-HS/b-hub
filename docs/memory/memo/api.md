@@ -237,6 +237,8 @@
 | `date` | `{ "date": { "from": "2027-02-03", "to": null, "timeZone": null } }`. 시각이면 `2027-02-03T04:00:00.000Z` 와 `Asia/Seoul`. `from` 과 `to` 는 둘 다 날짜거나 둘 다 시각이다 |
 | `person` | `{ "person": ["<사용자 id>"] }`. 공유(H15) 전에는 나만 넣을 수 있다 |
 | `files` | `{ "files": ["<첨부 id>"] }`. 먼저 `/files/prepare` 로 올린다 |
+| `place` | `{ "place": { "name": "빵집", "address": "서울 마포구", "latitude": 37.56, "longitude": 126.92 } }`. `address` 는 없어도 된다. 이름으로 찾고 정렬한다 |
+| `verification` | `{ "verification": { "until": "2027-06-01" } }`. 기한이 없으면 `null` 이다. 누가(`by`) 언제(`at`) 확인했는지는 hub 가 적는다. 지난 기한은 화면이 견준다 |
 | `relation` | `{ "relation": ["<행의 페이지 id>"] }`. 1,000개까지. 행에는 처음 100개만 온다 |
 | `rollup`, `formula` | 읽기만 된다. `{ "formula": { "number": 3 } }` 처럼 안에 결과가 있다. 결과는 `text`, `number`, `checkbox`, `date`, `person`, `page`, `list` 다 |
 
@@ -324,12 +326,43 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 }
 ```
 
-- `type` 은 `table`, `board`, `list`, `gallery`, `calendar`, `timeline` 이다. `feed`, `chart`, `map`, `form`, `dashboard` 는 5단계에서 더한다. 묶기와 계산은 지금도 되므로 차트의 숫자는 조회로 얻을 수 있다.
+- `type` 은 `table`, `board`, `list`, `gallery`, `calendar`, `timeline`, `feed`, `chart`, `map`, `dashboard` 다. `form` 은 H20-2 에서 더한다. 뒤의 네 가지는 아래의 "차트, 지도, 대시보드" 에 있다.
 - 소스를 만들면 그 소스의 표 보기가 함께 생긴다. 소스를 지우거나 옮겨서 보일 것이 없어지면 남은 소스의 표 보기를 만든다.
 - `config` 는 통째로 바꾼다. 나머지 칸: `subgroup`, `colors`(조건에 맞는 행의 색, 20개까지), `pageSize`(10~100), `opensIn`(`side`, `center`, `full`), `frozenColumns`, `datePropertyId`, `endPropertyId`, `scale`(`hours`, `day`, `week`, `two_weeks`, `month`, `quarter`, `year`), `hasTable`.
 - 속성을 지우거나 종류를 바꾸면 그 속성의 조건을 보기에서 뺀다. 정렬, 묶기, 계산에 남은 것은 없는 것으로 본다.
 - `preference` 는 요청한 사람의 것이다. 조건과 정렬만 있고, 있으면 보기의 것 대신 쓴다. 읽기 전용인 데이터베이스에서도 고칠 수 있다.
 - 본문에 끼운 보기는 데이터베이스를 가리키는 `childPage` 나 `pageLink` 블록에 붙인다. 보기의 `pageId` 는 그 본문의 페이지, `blockId` 는 그 블록이다. 소스는 다른 데이터베이스의 것이어도 된다. 보기가 없는 블록은 그냥 링크로 보인다. 새 블록을 만들지 않아서 옛 화면과 마크다운에서도 링크로 읽힌다. 한 페이지에 100개까지고, 페이지를 복제하면 보기도 복제한다.
+
+#### 차트, 지도, 대시보드
+
+숫자는 hub 가 세고 그림은 화면이 그린다. 보기의 `config` 에 그리는 방법을 둔다.
+
+```json
+{
+  "type": "chart",
+  "config": {
+    "group": { "propertyId": "77aa..." },
+    "subgroup": { "propertyId": "aa01...", "by": "month" },
+    "chart": {
+      "type": "column",
+      "value": { "propertyId": "bb02...", "function": "sum" },
+      "stack": "normal", "sort": "group", "height": "medium",
+      "isCumulative": false, "isSmooth": false, "isFilled": false, "hidesZero": false,
+      "hasLegend": true, "hasLabels": false, "hasGrid": true,
+      "color": "blue", "groupLabel": "상태", "valueLabel": "금액", "min": 0, "max": null,
+      "lines": [{ "value": 50000, "label": "목표", "color": "red" }], "caption": ""
+    }
+  }
+}
+```
+
+- **차트.** `type` 은 `column`, `bar`, `line`, `donut`, `number` 다. `group` 이 막대나 점이나 조각이고 `subgroup` 이 그 안의 색이다. `value` 가 없으면 행의 수다. `stack` 은 `normal`, `percent`, `side_by_side`, `sort` 는 `group`, `ascending`, `descending`, `height` 는 `small`, `medium`, `large`, 기준선은 10개까지다.
+- **차트의 숫자.** `POST /sources/{id}/query` 에 `{ "viewId", "limit": 0 }` 을 보낸다. `limit` 이 0 이면 행 없이 `count` 와 `calculations`, `groups` 만 온다. `calculations` 를 보내지 않으면 `value` 의 계산이 들어 있다. 조각을 눌러 행을 볼 때는 `groupKeys` 를 준다.
+- **지도.** `config.map` 은 `{ "propertyId": "<place 속성>", "height": "medium" }` 이다. 지도 그림은 화면이 바깥 서비스에서 받는다. hub 는 좌표만 준다.
+- **피드.** 행의 본문을 이어 보인다. 행은 조회로, 본문은 `GET /pages/{id}/markdown` 이나 본문 주소로 보이는 만큼만 받는다.
+- **대시보드.** 보기 여럿을 한 화면에 둔다. `sourceId` 없이 만들고, 그 위의 보기는 `blockId` 에 대시보드의 `id` 를 주어 만든다. `config.dashboard` 는 `{ "rows": [{ "height": "small", "widgets": [{ "viewId", "width" }] }], "filters": [{ "sourceId", "filter" }] }` 다. 폭은 12칸이고 한 줄에 4개, 모두 12개까지다. 대시보드 안의 대시보드는 안 된다.
+- **함께 쓰는 조건.** `filters` 는 화면이 그 소스를 조회할 때 `also` 로 보낸다. `also` 는 보기의 조건과 내 조건에 더해지고 덮어쓰지 않는다. 배포한 대시보드에서는 조건을 내보내지 않고 hub 가 붙인다.
+- 대시보드를 지우면 그 위의 보기도 지우고, 복제하면 함께 복제한다. 다른 종류의 보기를 대시보드로 바꾸거나 대시보드를 다른 종류로 바꿀 수는 없다.
 
 ### 앱, 잠금, 알림
 

@@ -518,6 +518,119 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn adds_up_what_charts_show() {
+        let server = start("memo_view_chart").await;
+        let books = books(&server).await;
+        let Books {
+            source,
+            database,
+            status,
+            price,
+            ..
+        } = &books;
+        let chart = json!({ "type": "bar", "value": { "propertyId": price["id"], "function": "sum" }, "groupLabel": "상태" });
+        let config = json!({ "group": { "propertyId": status["id"] }, "chart": chart });
+        let new = json!({ "pageId": database, "sourceId": source, "type": "chart", "config": config });
+        let view = post(&server, "/views", new).await;
+        assert_eq!(view["config"]["chart"]["value"], chart["value"]);
+        let found = query(&server, source, json!({ "viewId": view["id"], "limit": 0 })).await;
+        assert_eq!((&found["count"], &found["items"]), (&json!(4), &json!([])));
+        let bars = found["groups"].as_array().unwrap().iter();
+        let bars: Vec<_> = bars
+            .map(|bar| {
+                assert_eq!(bar["items"], json!([]), "charts need no rows");
+                (bar["count"].as_u64().unwrap(), bar["calculations"][0]["value"].clone())
+            })
+            .collect();
+        assert_eq!(bars, [(1, json!(12000.0)), (2, json!(28000.0)), (1, Value::Null)]);
+
+        // A single number needs no groups.
+        let number = query(&server, source, json!({ "limit": 0 })).await;
+        assert_eq!((&number["count"], &number["nextCursor"]), (&json!(4), &Value::Null));
+        let lines = json!({ "chart": { "lines": vec![json!({ "value": 1.0 }); 11] } });
+        let many = refusal(
+            &server,
+            Method::PATCH,
+            &format!("/views/{}", name(&view)),
+            json!({ "config": lines }),
+        )
+        .await;
+        assert_eq!(many.0, 400);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn puts_views_together_on_a_dashboard() {
+        let server = start("memo_view_dashboard").await;
+        let books = books(&server).await;
+        let Books {
+            source, database, done, ..
+        } = &books;
+        let views = async |database: &str| {
+            let views = read(&server, &format!("/databases/{database}")).await["views"].clone();
+            views.as_array().unwrap().clone()
+        };
+        let dashboard = post(
+            &server,
+            "/views",
+            json!({ "pageId": database, "type": "dashboard", "name": "한눈에" }),
+        )
+        .await;
+        assert_eq!((&dashboard["sourceId"], &dashboard["type"]), (&Value::Null, &json!("dashboard")));
+        for body in [
+            json!({ "pageId": database, "type": "dashboard", "sourceId": source }),
+            json!({ "pageId": database, "type": "table" }),
+            json!({ "pageId": database, "type": "dashboard", "blockId": dashboard["id"] }),
+        ] {
+            assert_eq!(refusal(&server, Method::POST, "/views", body).await.0, 400);
+        }
+        let widget = json!({ "pageId": database, "sourceId": source, "type": "list", "blockId": dashboard["id"] });
+        let widget = post(&server, "/views", widget).await;
+        let read_ones = json!({ "conditions": [{ "propertyId": done["id"], "operator": "is", "value": true }] });
+        let config = json!({ "dashboard": {
+            "rows": [{ "height": "small", "widgets": [{ "viewId": widget["id"], "width": 6 }] }],
+            "filters": [{ "sourceId": source, "filter": read_ones }],
+        } });
+        let path = format!("/views/{}", name(&dashboard));
+        let dashboard = change(&server, Method::PATCH, &path, json!({ "config": config })).await;
+        assert_eq!(dashboard["config"]["dashboard"]["rows"], config["dashboard"]["rows"]);
+        assert_eq!(refusal(&server, Method::PATCH, &path, json!({ "type": "table" })).await.0, 400);
+        let shared = json!({ "viewId": widget["id"], "also": read_ones });
+        assert_eq!(titles(&query(&server, source, shared).await["items"]), ["나"]);
+
+        // Copies have views of their own on them.
+        let own = |views: &[Value], of: &Value| -> Vec<Value> {
+            let widgets = views.iter().filter(|view| view["blockId"] == of["id"]);
+            widgets.map(|view| view["id"].clone()).collect()
+        };
+        let named = |dashboard: &Value| vec![dashboard["config"]["dashboard"]["rows"][0]["widgets"][0]["viewId"].clone()];
+        let copy = post(&server, &format!("{path}/duplicate"), json!({})).await;
+        let all = views(database).await;
+        assert_eq!(own(&all, &copy), named(&copy));
+        assert_ne!(named(&copy), named(&dashboard));
+        let twin = post(&server, &format!("/pages/{database}/duplicate"), json!({})).await;
+        let twin = read(&server, &format!("/databases/{}", name(&twin))).await;
+        let copied = twin["views"].as_array().unwrap();
+        let of_twin = copied.iter().find(|view| view["type"] == "dashboard").unwrap();
+        assert_eq!(own(copied, of_twin), named(of_twin));
+        let condition = &of_twin["config"]["dashboard"]["filters"][0];
+        assert_eq!(condition["sourceId"], twin["sources"][0]["id"]);
+        assert_ne!(
+            condition["filter"]["conditions"][0]["propertyId"], done["id"],
+            "it has properties of its own"
+        );
+
+        // What is on it goes with it.
+        change(&server, Method::DELETE, &path, json!({})).await;
+        assert_eq!(own(&views(database).await, &dashboard), [Value::Null; 0]);
+        change(&server, Method::DELETE, &format!("/views/{}", name(&copy)), json!({})).await;
+        let table = all.iter().find(|view| view["type"] == "table").unwrap();
+        let last = refusal(&server, Method::DELETE, &format!("/views/{}", name(table)), json!({})).await;
+        assert_eq!(last, refused(409, "MEMO_LAST_VIEW"));
+        server.stop().await;
+    }
+
+    #[tokio::test]
     async fn always_shows_a_source_that_is_left() {
         let server = start("memo_view_source").await;
         let (first, inbox) = create_database(&server, "받은 것").await;

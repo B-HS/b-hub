@@ -93,9 +93,10 @@ fn stored_kind(property: &Property) -> Kind {
         | PropertyType::Phone
         | PropertyType::Select
         | PropertyType::Status
-        | PropertyType::UniqueId => Kind::Text,
+        | PropertyType::UniqueId
+        | PropertyType::Place => Kind::Text,
         PropertyType::Number => Kind::Number,
-        PropertyType::Checkbox => Kind::Checkbox,
+        PropertyType::Checkbox | PropertyType::Verification => Kind::Checkbox,
         PropertyType::Date | PropertyType::CreatedTime | PropertyType::EditedTime => Kind::Date,
         PropertyType::CreatedBy | PropertyType::EditedBy => Kind::Person,
         PropertyType::MultiSelect | PropertyType::Files => list(Kind::Text),
@@ -798,6 +799,8 @@ async fn read_facts(connection: &mut MySqlConnection, property: &Property, page_
             let read = values.into_iter().map(|(page_id, value)| {
                 let fact = match value {
                     Value::Text(text) | Value::Url(text) | Value::Email(text) | Value::Phone(text) => Fact::Text(text),
+                    Value::Place(place) => Fact::Text(place.name),
+                    Value::Verification(_) => Fact::Flag(true),
                     Value::Number(number) => Fact::Number(number),
                     Value::Checkbox(is_checked) => Fact::Flag(is_checked),
                     Value::Date(date) => Fact::Date(date),

@@ -260,7 +260,7 @@ impl Origin {
 }
 
 /// The name of something that is always the same for the same reason.
-fn id_of(reason: &str) -> String {
+pub(super) fn id_of(reason: &str) -> String {
     let digest = Sha256::digest(reason);
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&digest[..16]);

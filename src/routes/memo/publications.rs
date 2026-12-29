@@ -417,6 +417,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shows_dashboards_with_what_they_filter_by() {
+        let server = start("memo_public_dashboard").await;
+        let Packing { database, kind, .. } = pack(&server).await;
+        let source = read(&server, &format!("/databases/{database}")).await["sources"][0]["id"].clone();
+        let dashboard = post(&server, "/views", json!({ "pageId": database, "type": "dashboard" })).await;
+        let grouped = json!({ "group": { "propertyId": kind["id"] } });
+        let widget = json!({
+            "pageId": database, "sourceId": source, "type": "chart", "blockId": dashboard["id"], "config": grouped,
+        });
+        let widget = post(&server, "/views", widget).await;
+        let clothes = json!({ "propertyId": kind["id"], "operator": "any_of", "value": [kind["options"][0]["id"]] });
+        let config = json!({ "dashboard": {
+            "rows": [{ "widgets": [{ "viewId": widget["id"], "width": 12 }] }],
+            "filters": [{ "sourceId": source, "filter": { "conditions": [clothes] } }],
+        } });
+        change(
+            &server,
+            Method::PATCH,
+            &format!("/views/{}", name(&dashboard)),
+            json!({ "config": config }),
+        )
+        .await;
+
+        let (_, page) = visit(&server, Actor::Nobody, &format!("trip/pages/{database}")).await;
+        let views = page["views"].as_array().unwrap();
+        let shown = views.iter().find(|view| view["type"] == "dashboard").unwrap();
+        assert_eq!(
+            shown["config"]["dashboard"]["rows"],
+            json!([
+                { "height": "medium", "widgets": [{ "viewId": widget["id"], "width": 12 }] },
+            ])
+        );
+        assert_eq!(shown["config"]["dashboard"].get("filters"), None);
+        // Visitors cannot send the condition, so the hub keeps to it.
+        let found = find(&server, name(&widget), json!({ "limit": 0 })).await["data"].clone();
+        assert_eq!(
+            (&found["count"], found["groups"].as_array().unwrap().len()),
+            (&json!(2), 1),
+            "{found}"
+        );
+        server.stop().await;
+    }
+
+    #[tokio::test]
     async fn publishes_rows_with_their_database() {
         let server = start("memo_public_rows").await;
         let Packing {

@@ -460,7 +460,9 @@ CREATE TABLE `memo_view_preference` (
 ```
 
 - `page_id` 는 보기가 놓인 페이지, `block_id` 는 본문 안에 끼운 보기일 때의 블록이다. 데이터베이스 페이지의 보기는 `block_id` 가 없다.
-- `source_id` 가 없는 것은 여러 소스를 담는 대시보드뿐이다.
+- `source_id` 가 없는 것은 여러 소스를 담는 대시보드뿐이다. 대시보드 위의 보기는 `block_id` 에 대시보드의 `id` 를 가진다. 같은 페이지의 보기라서 따로 표를 두지 않는다.
+- 차트, 지도, 대시보드는 `config` 의 `chart`, `map`, `dashboard` 에 있다. 표와 열을 새로 만들지 않는다.
+- `place` 값은 `text` 에 이름을 두고 나머지를 `content` 에 둔다. `verification` 은 `target_user_id` 가 확인한 사람, `date_from` 이 확인한 때, `date_to` 가 기한이다.
 
 ## 9. 예약 (H12)
 

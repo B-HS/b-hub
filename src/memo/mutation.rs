@@ -69,7 +69,7 @@ pub enum Operation {
     ChangeView {
         view_id: Uuid,
         #[garde(dive)]
-        changes: ViewChanges,
+        changes: Box<ViewChanges>,
     },
     /// What the user has chosen for themselves in a view. `null` goes back to what the view says.
     #[serde(rename = "preference.set")]
@@ -165,7 +165,7 @@ impl Operation {
                 property_id,
                 change,
             } => editor.change_relation(page_id, property_id, change).await,
-            Self::ChangeView { view_id, changes } => editor.change_view(view_id, changes).await,
+            Self::ChangeView { view_id, changes } => editor.change_view(view_id, *changes).await,
             Self::Prefer { view_id, preference } => editor.prefer(view_id, preference).await,
             Self::Favorite { page_id, position } => editor.set_favorite(page_id, position).await,
             Self::Archive { page_id } => editor.archive(page_id, true).await,

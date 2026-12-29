@@ -60,6 +60,9 @@ pub struct RowQuery {
     view_id: Option<Uuid>,
     #[garde(dive)]
     filter: Option<RowFilter>,
+    /// Has to be true besides everything else, as what a dashboard says for all of its views.
+    #[garde(dive)]
+    also: Option<RowFilter>,
     #[garde(inner(length(max = MAX_SORTS)))]
     sorts: Option<Vec<RowSort>>,
     /// All of these words have to be in the title or in the values.
@@ -78,7 +81,8 @@ pub struct RowQuery {
     #[garde(inner(length(max = MAX_PROPERTIES)))]
     properties: Option<Vec<Uuid>>,
     time_zone: Option<TimeZone>,
-    #[garde(inner(range(min = 1, max = MAX_LIMIT)))]
+    /// Charts need no rows, and ask for none with a zero.
+    #[garde(inner(range(max = MAX_LIMIT)))]
     limit: Option<u32>,
     cursor: Option<Offset>,
 }
@@ -98,7 +102,7 @@ pub struct VisitorQuery {
     #[garde(inner(length(min = 1, max = 2)))]
     group_keys: Option<Vec<serde_json::Value>>,
     pub(super) time_zone: Option<TimeZone>,
-    #[garde(inner(range(min = 1, max = MAX_LIMIT)))]
+    #[garde(inner(range(max = MAX_LIMIT)))]
     limit: Option<u32>,
     cursor: Option<Offset>,
 }
@@ -324,7 +328,7 @@ impl Plan {
         let config = view.map_or(&empty, |view| &*view.config);
         let own = view.and_then(|view| view.preference.as_deref());
         let held = |id| source.held(id);
-        let filter = if let Some(filter) = &query.filter {
+        let mut filter = if let Some(filter) = &query.filter {
             let mut filter = filter.clone();
             if !filter.fit(&held) {
                 return Err(AppError::MemoFilterInvalid);
@@ -337,11 +341,21 @@ impl Plan {
             filter.fit(&held);
             filter
         };
+        if let Some(mut also) = query.also.clone() {
+            if !also.fit(&held) {
+                return Err(AppError::MemoFilterInvalid);
+            }
+            filter = filter.and(also);
+        }
         let sorts = query.sorts.as_ref().or_else(|| own.and_then(|own| own.sorts.as_ref()));
         let has_property = |grouping: &&Grouping| source.kind_of(grouping.property_id).is_some_and(PropertyType::makes_groups);
         let group = query.group.as_ref().or(config.group.as_ref()).filter(has_property);
         let subgroup = query.subgroup.as_ref().or(config.subgroup.as_ref()).filter(has_property);
-        let calculations = query.calculations.as_ref().unwrap_or(&config.calculations);
+        let calculations = query.calculations.clone().unwrap_or_else(|| {
+            let height = config.chart.as_ref().and_then(|chart| chart.value);
+            let known = config.calculations.iter().copied();
+            known.chain(height.filter(|height| !config.calculations.contains(height))).collect()
+        });
         Ok(Self {
             filter,
             sorts: sorts.unwrap_or(&config.sorts).clone(),
@@ -356,12 +370,12 @@ impl Plan {
                 .collect(),
             group_keys: query.group_keys.clone(),
             calculations: calculations
-                .iter()
+                .into_iter()
                 .filter(|calculation| source.kind_of(calculation.property_id).is_some())
-                .copied()
                 .collect(),
             limit: query.limit,
-            is_whole: false,
+            // Whoever wants no rows wants to know how many there are.
+            is_whole: query.limit == Some(0),
             place: query.cursor.map_or(0, |Offset(place)| place),
             calendar,
             hidden: HashSet::new(),
@@ -521,7 +535,7 @@ impl Plan {
 
 impl PropertyType {
     fn makes_groups(self) -> bool {
-        self != Self::Files
+        !matches!(self, Self::Files | Self::Verification)
     }
 }
 
@@ -554,10 +568,10 @@ impl RowSort {
             PropertyType::EditedTime => own("page.updated_at"),
             PropertyType::CreatedBy => own("page.created_by"),
             PropertyType::EditedBy => own("page.updated_by"),
-            PropertyType::Text | PropertyType::Url | PropertyType::Email | PropertyType::Phone => of_value("text"),
+            PropertyType::Text | PropertyType::Url | PropertyType::Email | PropertyType::Phone | PropertyType::Place => of_value("text"),
             PropertyType::Number => of_value("number"),
             PropertyType::Checkbox => (joined.clone(), Some(format!("COALESCE(sort_{index}.number, 0)"))),
-            PropertyType::Date => of_value("date_from"),
+            PropertyType::Date | PropertyType::Verification => of_value("date_from"),
             PropertyType::Select | PropertyType::MultiSelect | PropertyType::Status => named("memo_option", "position", "option_id"),
             PropertyType::Person => named("user", "name", "target_user_id"),
             PropertyType::Files => named("memo_file", "name", "file_id"),
@@ -607,7 +621,8 @@ impl Grouping {
             Value::Checkbox(is_checked) => vec![Key::Flag(*is_checked)],
             Value::Relation(ids) => ids.iter().map(|id| Key::Text(id.to_string())).collect(),
             Value::Rollup(made) | Value::Formula(made) => vec![Key::Text(made.write())],
-            Value::Files(_) => Vec::new(),
+            Value::Place(place) => vec![Key::Text(place.name.clone())],
+            Value::Files(_) | Value::Verification(_) => Vec::new(),
         };
         if keys.is_empty() { nothing() } else { keys }
     }
@@ -948,7 +963,7 @@ pub(super) async fn find_rows(
         let end = plan.place + limit;
         let shown = rows.iter().skip(plan.place as usize).take(limit as usize);
         found.ids = shown.copied().cloned().collect();
-        found.next_cursor = (rows.len() > end as usize && end <= MAX_OFFSET).then_some(Offset(end));
+        found.next_cursor = (limit > 0 && rows.len() > end as usize && end <= MAX_OFFSET).then_some(Offset(end));
     } else {
         found.groups = Some(splitter.split(&rows, &plan.groupings));
     }
@@ -962,6 +977,7 @@ pub(super) async fn name_people(connection: &mut MySqlConnection, rows: impl Ite
     for value in rows.flat_map(BTreeMap::values_mut) {
         match value {
             Value::Person(ids) => people.push(ids),
+            Value::Verification(verification) => verification.by = None,
             Value::Rollup(value) | Value::Formula(value) => made.extend(value.people()),
             _ => {}
         }
