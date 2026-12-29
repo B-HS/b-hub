@@ -303,6 +303,13 @@ pub(super) async fn write_tags(
         sqlx::query!("DELETE FROM memo_page_tag WHERE page_id = ? AND tag_id = ?", page_id, id)
             .execute(&mut *connection)
             .await?;
+        // While somebody types a tag, its beginnings are tags as well.
+        sqlx::query!(
+            "DELETE FROM memo_tag WHERE id = ? AND color IS NULL AND NOT EXISTS (SELECT 1 FROM memo_page_tag WHERE tag_id = memo_tag.id)",
+            id
+        )
+        .execute(&mut *connection)
+        .await?;
     }
     for id in wanted.difference(&known) {
         sqlx::query!("INSERT INTO memo_page_tag (page_id, tag_id) VALUES (?, ?)", page_id, id)

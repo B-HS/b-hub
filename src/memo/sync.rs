@@ -17,8 +17,6 @@ use crate::error::{AppError, Result};
 pub struct SyncCursor {
     /// The last change that the client has.
     seq: u64,
-    /// The client knows of everything that was deleted up to here, or never had it.
-    base: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,26 +43,18 @@ pub struct Deleted {
 
 impl SyncCursor {
     fn encode(self) -> String {
-        BASE64_URL_SAFE_NO_PAD.encode(format!("{}.{}", self.seq, self.base))
+        BASE64_URL_SAFE_NO_PAD.encode(self.seq.to_string())
     }
 }
 
-/// A cursor that nobody can read is as good as one that is too old. The client begins again either way.
+/// The client begins again when nobody can read its cursor.
 impl FromStr for SyncCursor {
     type Err = AppError;
 
     fn from_str(cursor: &str) -> Result<Self> {
         let decoded = BASE64_URL_SAFE_NO_PAD.decode(cursor).ok();
-        let text = decoded.and_then(|bytes| String::from_utf8(bytes).ok());
-        text.as_deref()
-            .and_then(|text| text.split_once('.'))
-            .and_then(|(seq, base)| {
-                Some(Self {
-                    seq: seq.parse().ok()?,
-                    base: base.parse().ok()?,
-                })
-            })
-            .ok_or(AppError::MemoCursorExpired)
+        let seq = decoded.and_then(|bytes| String::from_utf8(bytes).ok()?.parse().ok());
+        seq.map(|seq| Self { seq }).ok_or(AppError::MemoCursorExpired)
     }
 }
 
@@ -72,10 +62,9 @@ impl Memo {
     /// Lists what has changed since a client last asked. Without a cursor it begins with the oldest, and ends up with everything.
     pub async fn changes(&self, user_id: &str, cursor: Option<SyncCursor>, limit: u32) -> Result<Changes> {
         let space = self.space(user_id).await?;
-        // Whatever is deleted from now on has a higher number.
-        let mut cursor = cursor.unwrap_or(SyncCursor { seq: 0, base: space.seq });
+        let mut cursor = cursor.unwrap_or(SyncCursor { seq: 0 });
         // Numbers from the future come from a database that was put back to an earlier state.
-        if cursor.base < space.forgotten_seq || cursor.seq > space.seq {
+        if cursor.seq > space.seq {
             return Err(AppError::MemoCursorExpired);
         }
         let mut changes = sqlx::query!(
@@ -101,9 +90,6 @@ impl Memo {
         )
         .fetch_all(&self.database)
         .await?;
-        if !has_more {
-            cursor.base = cursor.base.max(cursor.seq);
-        }
         let has = |choice: Choice| changes.iter().any(|change| change.entity == choice.name());
         let tags = if has(Choice::Tags) { Some(self.tags(user_id).await?) } else { None };
         let settings = if has(Choice::Settings) {

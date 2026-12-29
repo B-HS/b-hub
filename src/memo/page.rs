@@ -164,8 +164,8 @@ pub struct Page {
     /// Pages in the archive are only missing in lists and in the search.
     pub archived_at: Option<Timestamp>,
     pub trashed_at: Option<Timestamp>,
-    /// When it is deleted for good.
-    pub purges_at: Option<Timestamp>,
+    /// From then on the trash does not show it anymore. Only the user deletes it for good.
+    pub expires_at: Option<Timestamp>,
     /// What was deleted together with this. Restoring that brings this back as well.
     pub trash_root_id: Option<String>,
     pub revision: u32,
@@ -196,7 +196,7 @@ macro_rules! select_pages {
                           AS "tags!: sqlx::types::Json<Vec<String>>",
                       memo_page_state.favorite_position AS "favorite_position?",
                       memo_page_state.visited_at AS "visited_at?", page.is_pinned AS "is_pinned!: bool", page.is_read_only AS "is_read_only!: bool",
-                      page.archived_at, page.trashed_at, page.trashed_at + INTERVAL 30 DAY AS "purges_at: crate::time::Timestamp", page.trash_root_id, page.revision AS "revision!",
+                      page.archived_at, page.trashed_at, page.trashed_at + INTERVAL 30 DAY AS "expires_at: crate::time::Timestamp", page.trash_root_id, page.revision AS "revision!",
                       memo_document.revision AS "document_revision?", memo_document.snippet AS "snippet?", memo_change.seq AS "seq!",
                       page.created_at AS "created_at!", page.updated_at AS "updated_at!"
                FROM memo_page AS page

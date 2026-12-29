@@ -1,67 +1,30 @@
-//! Deletes what nobody can bring back anymore, and catches up with what was left behind.
+//! Deletes what nobody can bring back anymore. No job does that: it happens along with what a user does anyway.
+
+use std::collections::HashSet;
 
 use chrono::TimeDelta;
 use serde::Serialize;
-use sqlx::MySqlConnection;
+use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
 
-use super::{Memo, document::PROJECTION_VERSION, history::VERSION_INTERVAL, space::Space};
+use super::{Memo, space::Space};
 use crate::{
     error::{AppError, Result, retry_locked},
     time::Timestamp,
 };
 
-/// How long something can be taken back: pages in the trash, files that are in no text anymore, and requests that are sent again.
+/// How long something can be taken back: files that are in no text anymore, and requests that are sent again.
 const KEPT: TimeDelta = TimeDelta::days(30);
-/// Clients that were away for longer read everything again.
-const CHANGES_KEPT: TimeDelta = TimeDelta::days(90);
 const HISTORY_KEPT: TimeDelta = TimeDelta::days(180);
-/// How long nobody writes before a version is made.
-const QUIET: TimeDelta = TimeDelta::minutes(2);
-/// How much one run does at most. The next one goes on with it.
-const AT_ONCE: u32 = 200;
-const ROWS_AT_ONCE: u32 = 10_000;
-
-/// Which versions stay. Those with a name always do. Of the others, one is left for each hour after a day, and one for each day after 30.
-const OLD_VERSIONS: &str = "SELECT id FROM (
-    SELECT id, created_at, ROW_NUMBER() OVER (
-        PARTITION BY page_id, IF(created_at < NOW(3) - INTERVAL 30 DAY, DATE(created_at), DATE_FORMAT(created_at, '%Y-%m-%d %H'))
-        ORDER BY created_at DESC, id DESC
-    ) AS place
-    FROM memo_version WHERE name IS NULL AND created_at < NOW(3) - INTERVAL 1 DAY
-) AS version WHERE place > 1 OR created_at < NOW(3) - INTERVAL 180 DAY";
+/// How much is deleted at a time. The next time goes on with it.
+const FILES_AT_ONCE: u32 = 50;
+const ROWS_AT_ONCE: u32 = 1000;
 
 /// How much was deleted by a user.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Purged {
     page_count: u64,
-}
-
-#[derive(Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Settled {
-    /// Texts whose tables were behind.
-    projected: usize,
-    versions: usize,
-}
-
-#[derive(Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PurgeReport {
-    pages: u64,
-    files: u64,
-    versions: u64,
-    activities: u64,
-    mutations: u64,
-    changes: u64,
-    tags: u64,
-}
-
-struct Lost {
-    id: String,
-    space_id: String,
-    user_id: String,
 }
 
 impl Memo {
@@ -83,22 +46,31 @@ impl Memo {
             }
         };
         let mut page_count = 0;
+        let mut files = HashSet::new();
         for root_id in roots {
-            page_count += self.delete_root(&root_id).await?;
+            let (count, used) = retry_locked(|| self.try_delete_root(&root_id)).await?;
+            page_count += count;
+            files.extend(used);
         }
+        // The user wants the space back now, and not when somebody could not undo it anymore.
+        self.delete_lost_files(&space, files);
         Ok(Purged { page_count })
     }
 
-    /// Deletes everything that went into the trash together.
-    async fn delete_root(&self, root_id: &str) -> Result<u64> {
-        Ok(retry_locked(|| self.try_delete_root(root_id)).await?)
-    }
-
-    async fn try_delete_root(&self, root_id: &str) -> sqlx::Result<u64> {
+    /// Deletes everything that went into the trash together. Returns how many pages that were, and the files that they had.
+    async fn try_delete_root(&self, root_id: &str) -> sqlx::Result<(u64, Vec<String>)> {
         let mut transaction = self.database.begin().await?;
         let Some(mut space) = Space::lock_of_page(&mut transaction, root_id).await? else {
-            return Ok(0);
+            return Ok((0, Vec::new()));
         };
+        let files = sqlx::query_scalar!(
+            r#"SELECT used.file_id AS "id!" FROM memo_file_page AS used JOIN memo_page AS page ON page.id = used.page_id WHERE page.trash_root_id = ?
+               UNION SELECT cover->>'$.fileId' FROM memo_page WHERE trash_root_id = ? AND cover->>'$.fileId' IS NOT NULL"#,
+            root_id,
+            root_id
+        )
+        .fetch_all(&mut *transaction)
+        .await?;
         // The user may have taken it out of the trash meanwhile.
         sqlx::query!(
             "UPDATE memo_change JOIN (
@@ -122,184 +94,75 @@ impl Memo {
         space.save(&mut transaction).await?;
         transaction.commit().await?;
         self.live.changed(&space.user_id, space.seq);
-        Ok(deleted)
+        Ok((deleted, files))
     }
 
-    /// Catches up with texts whose tables stayed behind when a server ended, and keeps a version of those that somebody has just written.
-    pub async fn settle(&self) -> Result<Settled> {
-        let mut settled = Settled::default();
-        for id in self.behind(AT_ONCE).await? {
-            // One that cannot be read must not keep the others waiting.
-            match self.project(id).await {
-                Ok(()) => settled.projected += 1,
-                Err(error) => tracing::error!(%error, page_id = %id, "the tables of a memo stay behind"),
+    /// Deletes files of a user that nothing needs anymore, while nobody waits for it: those that were in no text for a while, and some that
+    /// have just lost their page.
+    pub(super) fn delete_lost_files(&self, space: &Space, just_lost: HashSet<String>) {
+        let (memo, space) = (self.clone(), space.clone());
+        self.background.spawn("memo-files", async move {
+            if let Err(error) = memo.try_delete_lost_files(&space, just_lost).await {
+                tracing::error!(%error, space_id = space.id, "files that no memo needs are left");
             }
-        }
-        for id in self.without_version(AT_ONCE).await? {
-            match self.keep_version_now(id).await {
-                Ok(()) => settled.versions += 1,
-                Err(error) => tracing::error!(%error, page_id = %id, "a memo gets no version"),
-            }
-        }
-        Ok(settled)
+        });
     }
 
-    pub async fn preview_settling(&self) -> Result<Settled> {
-        Ok(Settled {
-            projected: self.behind(u32::MAX).await?.len(),
-            versions: self.without_version(u32::MAX).await?.len(),
-        })
-    }
-
-    /// Texts that nobody is about to read, but whose tables are older.
-    async fn behind(&self, limit: u32) -> sqlx::Result<Vec<Uuid>> {
-        let ids = sqlx::query_scalar!(
-            "SELECT document.page_id FROM memo_document AS document JOIN memo_page AS page ON page.id = document.page_id
-             WHERE page.updated_at < ? AND (document.projection_version < ? OR EXISTS (
-                 SELECT 1 FROM memo_document_update AS content
-                 WHERE content.page_id = document.page_id AND content.id > document.projected_update_id
-             )) LIMIT ?",
-            Timestamp::now() - QUIET,
-            PROJECTION_VERSION,
-            limit
-        );
-        Ok(to_uuids(&ids.fetch_all(&self.database).await?))
-    }
-
-    async fn without_version(&self, limit: u32) -> sqlx::Result<Vec<Uuid>> {
-        let now = Timestamp::now();
-        let ids = sqlx::query_scalar!(
-            "SELECT document.page_id FROM memo_document AS document JOIN memo_page AS page ON page.id = document.page_id
-             WHERE page.trashed_at IS NULL AND page.updated_at < ? AND NOT EXISTS (
-                 SELECT 1 FROM memo_version AS version
-                 WHERE version.page_id = page.id AND (version.revision = document.revision OR version.created_at > ?)
-             ) LIMIT ?",
-            now - QUIET,
-            now - VERSION_INTERVAL,
-            limit
-        );
-        Ok(to_uuids(&ids.fetch_all(&self.database).await?))
-    }
-
-    pub async fn purge(&self) -> Result<PurgeReport> {
-        let now = Timestamp::now();
-        let mut report = PurgeReport::default();
-        let roots = sqlx::query_scalar!(
-            "SELECT id FROM memo_page WHERE trash_root_id = id AND trashed_at < ? ORDER BY trashed_at LIMIT ?",
-            now - KEPT,
-            AT_ONCE
-        );
-        for root_id in roots.fetch_all(&self.database).await? {
-            report.pages += self.delete_root(&root_id).await?;
-        }
-        for file in self.lost_files(AT_ONCE).await? {
-            self.delete_lost_file(&file).await?;
-            report.files += 1;
-        }
-        let versions = format!("DELETE FROM memo_version WHERE id IN (SELECT id FROM ({OLD_VERSIONS} LIMIT {ROWS_AT_ONCE}) AS old)");
-        report.versions = sqlx::query(sqlx::AssertSqlSafe(versions))
-            .execute(&self.database)
-            .await?
-            .rows_affected();
-        report.activities = sqlx::query!(
-            "DELETE FROM memo_activity WHERE ended_at < ? LIMIT ?",
-            now - HISTORY_KEPT,
-            ROWS_AT_ONCE
-        )
-        .execute(&self.database)
-        .await?
-        .rows_affected();
-        report.mutations = sqlx::query!("DELETE FROM memo_mutation WHERE created_at < ? LIMIT ?", now - KEPT, ROWS_AT_ONCE)
-            .execute(&self.database)
-            .await?
-            .rows_affected();
-        report.changes = self.forget_changes(now - CHANGES_KEPT).await?;
-        report.tags = sqlx::query!(
-            "DELETE FROM memo_tag WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM memo_page_tag WHERE tag_id = memo_tag.id)",
-            now - KEPT
-        )
-        .execute(&self.database)
-        .await?
-        .rows_affected();
-        Ok(report)
-    }
-
-    pub async fn preview_purge(&self) -> Result<PurgeReport> {
-        let now = Timestamp::now();
-        let count = async |query: sqlx::query::QueryScalar<'_, sqlx::MySql, i64, _>| -> sqlx::Result<u64> {
-            Ok(u64::try_from(query.fetch_one(&self.database).await?).unwrap_or_default())
-        };
-        let versions = format!("SELECT COUNT(*) FROM ({OLD_VERSIONS}) AS old");
-        Ok(PurgeReport {
-            pages: count(
-                sqlx::query_scalar(
-                    "SELECT COUNT(*) FROM memo_page AS page JOIN memo_page AS root ON root.id = page.trash_root_id WHERE root.trashed_at < ?",
-                )
-                .bind(now - KEPT),
-            )
-            .await?,
-            files: self.lost_files(u32::MAX).await?.len() as u64,
-            versions: count(sqlx::query_scalar(sqlx::AssertSqlSafe(versions))).await?,
-            activities: count(sqlx::query_scalar("SELECT COUNT(*) FROM memo_activity WHERE ended_at < ?").bind(now - HISTORY_KEPT)).await?,
-            mutations: count(sqlx::query_scalar("SELECT COUNT(*) FROM memo_mutation WHERE created_at < ?").bind(now - KEPT)).await?,
-            changes: count(
-                sqlx::query_scalar("SELECT COUNT(*) FROM memo_change WHERE is_deleted AND changed_at < ?").bind(now - CHANGES_KEPT),
-            )
-            .await?,
-            tags: count(
-                sqlx::query_scalar(
-                    "SELECT COUNT(*) FROM memo_tag WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM memo_page_tag WHERE tag_id = memo_tag.id)",
-                )
-                .bind(now - KEPT),
-            )
-            .await?,
-        })
-    }
-
-    /// Files that were in no text for a while, and that no version and no cover needs.
-    async fn lost_files(&self, limit: u32) -> sqlx::Result<Vec<Lost>> {
-        sqlx::query_as!(
-            Lost,
-            "SELECT file.id, file.space_id, space.user_id FROM memo_file AS file JOIN memo_space AS space ON space.id = file.space_id
-             WHERE file.detached_at < ? AND NOT EXISTS (SELECT 1 FROM memo_file_page WHERE memo_file_page.file_id = file.id)
+    async fn try_delete_lost_files(&self, space: &Space, just_lost: HashSet<String>) -> Result<()> {
+        let limit = FILES_AT_ONCE.max(u32::try_from(just_lost.len()).unwrap_or(u32::MAX));
+        let lost = sqlx::query_scalar!(
+            "SELECT file.id FROM memo_file AS file
+             WHERE file.space_id = ? AND (file.detached_at < ? OR file.id IN (
+                       SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS just_lost
+                   ))
+                   AND NOT EXISTS (SELECT 1 FROM memo_file_page WHERE memo_file_page.file_id = file.id)
                    AND NOT EXISTS (
                        SELECT 1 FROM memo_page AS page LEFT JOIN memo_version AS version ON version.page_id = page.id
                        WHERE page.space_id = file.space_id AND (page.cover->>'$.fileId' = file.id OR JSON_CONTAINS(version.file_ids, JSON_QUOTE(file.id)))
                    )
              LIMIT ?",
+            space.id,
             Timestamp::now() - KEPT,
+            Json(just_lost),
             limit
-        )
-        .fetch_all(&self.database)
-        .await
-    }
-
-    async fn delete_lost_file(&self, file: &Lost) -> Result<()> {
-        let left = retry_locked(|| self.forget_file(&file.space_id, &file.id)).await?;
-        if let Some(asset_id) = left.flatten() {
-            self.delete_content(&file.user_id, asset_id).await?;
+        );
+        for id in lost.fetch_all(&self.database).await? {
+            let asset_id = retry_locked(|| self.forget_file(&space.id, &id)).await?;
+            if let Some(asset_id) = asset_id.flatten() {
+                self.delete_content(&space.user_id, asset_id).await?;
+            }
         }
         Ok(())
     }
 
-    /// Forgets what was deleted long ago. Clients that have not heard of it begin again.
-    async fn forget_changes(&self, before: Timestamp) -> sqlx::Result<u64> {
-        let mut transaction = self.database.begin().await?;
+    /// Deletes versions of a page that have become too many, and records that are too old. This goes along with every new version, so
+    /// nothing piles up where somebody writes.
+    pub(super) async fn delete_old_history(&self, page_id: &str) -> sqlx::Result<()> {
+        // Those with a name always stay. Of the others, one is left for each hour after a day, and one for each day after 30.
         sqlx::query!(
-            "UPDATE memo_space AS space JOIN (
-                 SELECT space_id, MAX(seq) AS seq FROM memo_change WHERE is_deleted AND changed_at < ? GROUP BY space_id
-             ) AS old ON old.space_id = space.id
-             SET space.forgotten_seq = GREATEST(space.forgotten_seq, old.seq)",
-            before
+            "DELETE FROM memo_version WHERE id IN (SELECT id FROM (
+                 SELECT id, created_at, ROW_NUMBER() OVER (
+                     PARTITION BY IF(created_at < NOW(3) - INTERVAL 30 DAY, DATE(created_at), DATE_FORMAT(created_at, '%Y-%m-%d %H'))
+                     ORDER BY created_at DESC, id DESC
+                 ) AS place
+                 FROM memo_version WHERE page_id = ? AND name IS NULL AND created_at < NOW(3) - INTERVAL 1 DAY
+             ) AS version WHERE place > 1 OR created_at < NOW(3) - INTERVAL 180 DAY)",
+            page_id
         )
-        .execute(&mut *transaction)
+        .execute(&self.database)
         .await?;
-        let deleted = sqlx::query!("DELETE FROM memo_change WHERE is_deleted AND changed_at < ?", before)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected();
-        transaction.commit().await?;
-        Ok(deleted)
+        let now = Timestamp::now();
+        sqlx::query!(
+            "DELETE FROM memo_activity WHERE ended_at < ? LIMIT ?",
+            now - HISTORY_KEPT,
+            ROWS_AT_ONCE
+        )
+        .execute(&self.database)
+        .await?;
+        sqlx::query!("DELETE FROM memo_mutation WHERE created_at < ? LIMIT ?", now - KEPT, ROWS_AT_ONCE)
+            .execute(&self.database)
+            .await?;
+        Ok(())
     }
 }
 
@@ -313,8 +176,4 @@ async fn detach_files(connection: &mut MySqlConnection, space_id: &str) -> sqlx:
     .execute(connection)
     .await?;
     Ok(())
-}
-
-fn to_uuids(ids: &[String]) -> Vec<Uuid> {
-    ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect()
 }

@@ -90,7 +90,7 @@ async fn begins_with_a_folder_that_stays() {
     let folders = first["folders"].as_array().unwrap();
     assert_eq!(folders.len(), 1);
     assert_eq!(folders[0]["systemName"], "notes");
-    assert_eq!(first["counts"], json!({ "pages": 0, "trash": 0 }));
+    assert_eq!(first["counts"], json!({ "pages": 0, "trash": 0, "expired": 0 }));
 
     let folder = format!("/pages/{}", folders[0]["id"].as_str().unwrap());
     let system = refused(409, "MEMO_SYSTEM_FOLDER");
@@ -209,9 +209,15 @@ async fn does_not_let_the_tree_grow_too_deep() {
 
     // Everything goes to the trash and comes back at once.
     post(&server, &format!("/pages/{}/trash", ids[0]), json!({})).await;
-    assert_eq!(read(&server, "/bootstrap").await["counts"], json!({ "pages": 0, "trash": 1 }));
+    assert_eq!(
+        read(&server, "/bootstrap").await["counts"],
+        json!({ "pages": 0, "trash": 1, "expired": 0 })
+    );
     post(&server, &format!("/pages/{}/restore", ids[0]), json!({})).await;
-    assert_eq!(read(&server, "/bootstrap").await["counts"], json!({ "pages": 52, "trash": 0 }));
+    assert_eq!(
+        read(&server, "/bootstrap").await["counts"],
+        json!({ "pages": 52, "trash": 0, "expired": 0 })
+    );
     server.stop().await;
 }
 
@@ -452,7 +458,7 @@ async fn tells_every_device_what_has_changed() {
         .collect();
     assert!(numbers.is_sorted_by(|one, next| one < next), "{numbers:?}");
 
-    // What was deleted for good is remembered for some time only.
+    // What was deleted for good is remembered, however long a client was away.
     sqlx::query("UPDATE memo_change SET is_deleted = TRUE WHERE entity_id = ?")
         .bind(&page)
         .execute(&server.state.database)
@@ -462,13 +468,8 @@ async fn tells_every_device_what_has_changed() {
         read(&server, "/changes").await["deleted"],
         json!([{ "entity": "page", "id": page }])
     );
-    let old = cursor.unwrap();
-    create(&server, json!({ "title": "마" })).await;
-    sqlx::query("UPDATE memo_space SET forgotten_seq = seq")
-        .execute(&server.state.database)
-        .await
-        .unwrap();
-    for cursor in [old.as_str(), "unreadable", "MTAwMC4xMDAw"] {
+    // The last one is from the future, as after the database was put back to an earlier state.
+    for cursor in ["unreadable", "MTAwMA"] {
         assert_eq!(
             refusal(&server, Method::GET, &format!("/changes?cursor={cursor}"), json!({})).await,
             refused(410, "MEMO_CURSOR_EXPIRED"),

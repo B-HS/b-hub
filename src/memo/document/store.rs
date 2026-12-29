@@ -16,6 +16,7 @@ use super::{
     content::{Document, check_update, decode_state_vector},
     markdown,
     node::Node,
+    projection::VERSION as PROJECTION_VERSION,
 };
 use crate::{
     domain::Domain,
@@ -130,6 +131,12 @@ impl Stored {
             projection_version: 0,
             updates: Vec::new(),
         }
+    }
+
+    /// Whether the tables have less than the document, because a server ended before they followed.
+    fn is_behind(&self) -> bool {
+        let last = self.updates.last().map_or(0, |update| update.id);
+        last > self.projected_update_id || (self.revision > 0 && self.projection_version < PROJECTION_VERSION)
     }
 
     /// The document of a version, which is always in one piece.
@@ -338,17 +345,21 @@ impl Memo {
     }
 
     /// Finds the document of a page. Those that nobody has written to are empty.
-    pub(in crate::memo) async fn stored(&self, user_id: &str, page_id: Uuid) -> Result<Stored> {
+    pub(in crate::memo) async fn stored(&self, user_id: &str, id: Uuid) -> Result<Stored> {
         let space = self.space(user_id).await?;
         // Both parts of a document have to be from the same moment, because the one is written into the other from time to time.
         let mut transaction = self.database.begin().await?;
-        let page_id = page_id.to_string();
+        let page_id = id.to_string();
         if Page::find(&mut transaction, &space.id, &page_id).await?.kind != PageKind::Page {
             return Err(AppError::MemoPageHasNoText);
         }
         let stored = Stored::read(&mut transaction, &page_id).await?;
         transaction.commit().await?;
-        Ok(stored.unwrap_or_else(Stored::empty))
+        let stored = stored.unwrap_or_else(Stored::empty);
+        if stored.is_behind() {
+            self.projector.schedule(self.clone(), id);
+        }
+        Ok(stored)
     }
 
     pub(in crate::memo) async fn titles(&self, user_id: &str, page_ids: &HashSet<Uuid>) -> Result<Titles> {

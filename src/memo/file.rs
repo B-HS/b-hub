@@ -272,6 +272,7 @@ impl Memo {
         )
         .execute(&self.database)
         .await?;
+        self.delete_lost_files(&space, HashSet::new());
         Ok(PreparedFile {
             file: self.find_file(&space, &id).await?,
             upload,
@@ -408,7 +409,7 @@ impl Memo {
 
 /// Notes which files a page has now. A text can also name files that were deleted, or that a device has not prepared yet.
 ///
-/// Files that no page has anymore are deleted after some time, because somebody may undo it.
+/// Files that no page has anymore stay for some time, because somebody may undo it.
 pub(super) async fn write_uses(connection: &mut MySqlConnection, page_id: &str, file_ids: &HashSet<Uuid>) -> sqlx::Result<()> {
     let wanted: HashSet<_> = file_ids.iter().map(Uuid::to_string).collect();
     let known: HashSet<_> = sqlx::query_scalar!("SELECT file_id FROM memo_file_page WHERE page_id = ?", page_id)

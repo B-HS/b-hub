@@ -18,35 +18,12 @@ use axum::{
     routing::{delete, get, patch, post, put},
 };
 
-use chrono::TimeDelta;
-use futures_util::FutureExt;
-
 use crate::{
     AppState,
-    domain::Domain,
     extract::Requester,
-    jobs::{DAILY, Job, to_result},
     memo::as_program,
     rate_limit::{RateLimiter, RateLimits},
 };
-
-/// Work that is started at certain times.
-pub const JOBS: [Job; 2] = [
-    Job {
-        domain: Domain::Memo,
-        name: "settle",
-        overdue_after: Some(TimeDelta::hours(1)),
-        run: |state| async move { to_result(state.memo.settle().await?) }.boxed(),
-        preview: |state| async move { to_result(state.memo.preview_settling().await?) }.boxed(),
-    },
-    Job {
-        domain: Domain::Memo,
-        name: "purge",
-        overdue_after: DAILY,
-        run: |state| async move { to_result(state.memo.purge().await?) }.boxed(),
-        preview: |state| async move { to_result(state.memo.preview_purge().await?) }.boxed(),
-    },
-];
 
 pub fn router(state: &AppState) -> Router<AppState> {
     let writing = Router::new()

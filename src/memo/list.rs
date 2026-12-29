@@ -1,3 +1,4 @@
+use chrono::TimeDelta;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, types::Json};
@@ -15,6 +16,8 @@ use crate::{error::Result, time::Timestamp};
 const RECENT_PAGES: u32 = 200;
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 100;
+/// How long the trash shows something. Clients are told when that ends.
+const TRASH_SHOWN: TimeDelta = TimeDelta::days(30);
 
 /// What a client shows before it has read all changes.
 #[derive(Debug, Serialize)]
@@ -35,6 +38,8 @@ struct Counts {
     /// Without folders and what is in the trash.
     pages: i64,
     trash: i64,
+    /// What the trash does not show anymore. Its files take space until the user empties the trash.
+    expired: i64,
 }
 
 /// Which pages a list is about. Those below a page are asked for with `parentId` instead.
@@ -165,10 +170,14 @@ impl Memo {
             space.id,
             RECENT_PAGES
         );
+        let expired = Timestamp::now() - TRASH_SHOWN;
         let counts = sqlx::query_as!(
             Counts,
-            r#"SELECT COUNT(IF(trashed_at IS NULL AND archived_at IS NULL AND kind = 'page', 1, NULL)) AS "pages!", COUNT(IF(trash_root_id = id, 1, NULL)) AS "trash!"
+            r#"SELECT COUNT(IF(trashed_at IS NULL AND archived_at IS NULL AND kind = 'page', 1, NULL)) AS "pages!",
+                      COUNT(IF(trash_root_id = id AND trashed_at > ?, 1, NULL)) AS "trash!", COUNT(IF(trash_root_id = id AND trashed_at <= ?, 1, NULL)) AS "expired!"
                FROM memo_page WHERE space_id = ?"#,
+            expired,
+            expired,
             space.id
         );
         let (folders, recent_pages, counts) = tokio::try_join!(
@@ -263,9 +272,10 @@ impl Memo {
             ),
             View::Trash => (
                 select_pages!(
-                    "page.trash_root_id = page.id AND (? IS NULL OR (page.trashed_at, page.id) < (?, ?))
+                    "page.trash_root_id = page.id AND page.trashed_at > ? AND (? IS NULL OR (page.trashed_at, page.id) < (?, ?))
                      ORDER BY page.trashed_at DESC, page.id DESC LIMIT ?",
                     space.id,
+                    Timestamp::now() - TRASH_SHOWN,
                     time,
                     time,
                     id,
