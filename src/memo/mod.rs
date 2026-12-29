@@ -5,6 +5,7 @@ mod automation;
 mod backlink;
 mod chunk;
 mod comment;
+mod connection;
 mod courier;
 mod device;
 mod document;
@@ -44,6 +45,7 @@ use tokio::sync::Notify;
 
 use crate::{
     background::Background,
+    calendar::Calendar,
     cipher::Cipher,
     drive::Drive,
     error::{AppError, Result},
@@ -57,6 +59,7 @@ use automation::Watch;
 pub use automation::{Automation, AutomationChanges, NewAutomation, Press, Ran};
 pub use backlink::Backlink;
 pub use comment::{CommentText, NewComment, NewThread, Thread, ThreadChange, ThreadList, ThreadQuery};
+pub use connection::{CalendarUse, ConnectedPage, Connection, ConnectionQuery, NewConnection, follow_events};
 use courier::Courier;
 pub use device::{DeviceList, DeviceState, Trial};
 use document::Projector;
@@ -122,6 +125,7 @@ pub struct Parts {
     watch: Watch,
     desk: Desk,
     background: Background,
+    calendar: Calendar,
     drive: Drive,
     outbound: Outbound,
     /// Wakes whoever looks after the time, because something may come earlier now.
@@ -131,7 +135,14 @@ pub struct Parts {
 }
 
 impl Memo {
-    pub fn new(database: MySqlPool, background: Background, drive: Drive, outbound: Outbound, secret: Option<&str>) -> Self {
+    pub fn new(
+        database: MySqlPool,
+        background: Background,
+        calendar: Calendar,
+        drive: Drive,
+        outbound: Outbound,
+        secret: Option<&str>,
+    ) -> Self {
         let courier = Courier::new(database.clone(), background.clone(), outbound.clone(), secret.map(Cipher::new));
         Self(Arc::new(Parts {
             database,
@@ -141,6 +152,7 @@ impl Memo {
             watch: Watch::new(background.clone()),
             desk: Desk::default(),
             background,
+            calendar,
             drive,
             outbound,
             bell: Notify::new(),

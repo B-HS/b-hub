@@ -58,7 +58,7 @@ impl EventContent {
     }
 
     /// The repetition that would begin on a day. All of them begin at the same time.
-    fn start_on(&self, date: NaiveDate) -> Timestamp {
+    pub(super) fn start_on(&self, date: NaiveDate) -> Timestamp {
         date.and_time(self.dtstart.utc().time()).and_utc().into()
     }
 
@@ -107,10 +107,15 @@ impl EventContent {
         earlier.into_iter().chain(starts)
     }
 
+    /// Whether one of the repetitions begins at a time.
+    pub(super) fn has_start(&self, start: Timestamp, zone: Tz) -> bool {
+        self.starts(zone).take_while(|other| *other <= start).any(|other| other == start)
+    }
+
     /// Finds the repetitions that a user chose. Only days on which the event begins can be chosen.
     pub(super) fn select(&self, Selection { scope, date }: Selection, zone: Tz) -> Result<Selected<'_>> {
         let start = self.start_on(date);
-        if !self.starts(zone).take_while(|other| *other <= start).any(|other| other == start) {
+        if !self.has_start(start, zone) {
             return Err(AppError::invalid_field("occurrenceDate", Reason::InvalidValue));
         }
         Ok(Selected {

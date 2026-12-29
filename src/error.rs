@@ -455,6 +455,9 @@ pub enum AppError {
     #[error("버튼이나 자동화를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     MemoAutomationNotFound,
+    #[error("연결을 찾을 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoConnectionNotFound,
     #[error("지금은 답을 받지 않는 양식입니다")]
     #[strum(props(status = 409))]
     MemoFormClosed,

@@ -68,7 +68,7 @@ pub struct CalendarEvent {
 }
 
 /// The dates and times of an event apart, as forms show them. What lasts all day has no times.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Schedule {
     start_date: NaiveDate,
@@ -171,6 +171,21 @@ impl CalendarEvent {
     pub fn etag(&self) -> String {
         let prefix: String = self.uid.chars().take(8).collect();
         format!("{}-{prefix}", change_tag(self.updated_at))
+    }
+
+    /// The repetition that begins on a day, unless there is none. Without a day it is the event itself, as it is for one that takes
+    /// place only once.
+    pub fn occurrence(mut self, date: Option<NaiveDate>, zone: Tz) -> Option<Self> {
+        let Some(date) = date.filter(|_| self.content.rrule.is_some()) else {
+            return Some(self);
+        };
+        let start = self.content.start_on(date);
+        if !self.content.has_start(start, zone) {
+            return None;
+        }
+        self.content.dtend = start + self.content.duration();
+        self.content.dtstart = start;
+        Some(self)
     }
 
     /// The part of the identifier that is used in addresses.
@@ -283,11 +298,37 @@ impl Calendar {
     }
 
     /// The timezone whose clocks a user reads.
-    pub(super) async fn zone(&self, user_id: &str) -> sqlx::Result<Tz> {
+    pub async fn zone(&self, user_id: &str) -> sqlx::Result<Tz> {
         let timezone = sqlx::query_scalar!("SELECT timezone FROM user WHERE id = ?", user_id)
             .fetch_one(&self.database)
             .await?;
         Ok(timezone.parse().unwrap_or(Tz::UTC))
+    }
+
+    /// Whether a user has ever had an event, or shows the calendar in another application.
+    pub async fn is_used(&self, user_id: &str) -> sqlx::Result<bool> {
+        let is_used = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM calendar_event WHERE user_id = ?) OR EXISTS (SELECT 1 FROM deleted_calendar_event WHERE user_id = ?)
+                      OR EXISTS (SELECT 1 FROM calendar_subscription WHERE user_id = ?) AS "is_used!: bool""#,
+            user_id,
+            user_id,
+            user_id
+        );
+        is_used.fetch_one(&self.database).await
+    }
+
+    /// Finds those of some events that the user has, and the timezone of their times.
+    pub async fn events_named(&self, user_id: &str, uids: &[&str]) -> sqlx::Result<(Vec<CalendarEvent>, Tz)> {
+        if uids.is_empty() {
+            return Ok((Vec::new(), Tz::UTC));
+        }
+        let events = select_events!(
+            "user_id = ? AND uid IN (SELECT uid FROM JSON_TABLE(?, '$[*]' COLUMNS (uid varchar(255) PATH '$')) AS wanted)",
+            user_id,
+            Json(uids)
+        );
+        let (events, zone) = tokio::try_join!(events.fetch_all(&self.database), self.zone(user_id))?;
+        Ok((into_events(events), zone))
     }
 
     pub async fn events(&self, user_id: &str) -> sqlx::Result<Vec<CalendarEvent>> {

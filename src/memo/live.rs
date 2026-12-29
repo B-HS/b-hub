@@ -88,6 +88,10 @@ pub enum LiveEvent {
     },
     /// Somebody has said something about a page, or answered there.
     Thread { page_id: Uuid, thread_id: String },
+    /// The user has connected a page to something, or taken that back.
+    Connected { page_id: String },
+    /// Something is different in the calendar of the user.
+    Calendar {},
     /// The hub ends the connection.
     Bye {},
 }
@@ -121,13 +125,15 @@ impl LiveEvent {
             Self::Presence { .. } => "presence",
             Self::Notified { .. } => "notification",
             Self::Thread { .. } => "thread",
+            Self::Connected { .. } => "connected",
+            Self::Calendar {} => "calendar",
             Self::Bye {} => "bye",
         }
     }
 
     fn is_for(&self, listener: &Listener) -> bool {
         match self {
-            Self::Changed { .. } | Self::Notified { .. } | Self::Bye {} => true,
+            Self::Changed { .. } | Self::Notified { .. } | Self::Connected { .. } | Self::Calendar {} | Self::Bye {} => true,
             Self::Shared { owner_id, .. } => listener.hosts.contains(owner_id),
             Self::Document { page_id, .. } | Self::Thread { page_id, .. } => listener.pages.contains(page_id),
             Self::Presence { presence, .. } => listener.pages.contains(&presence.page_id) && listener.client_id != Some(presence.client_id),
@@ -171,7 +177,7 @@ impl Live {
     }
 
     /// Tells the devices of a user whom something concerns.
-    fn send(&self, user_id: &str, event: &LiveEvent) {
+    pub fn send(&self, user_id: &str, event: &LiveEvent) {
         if let Some(of_user) = self.listeners().get_mut(user_id) {
             tell(of_user, event);
         }
@@ -279,6 +285,8 @@ impl Memo {
         let mut listening = self.live.listen(user_id, pages, hosts, client_id);
         let seq = self.space(user_id).await?.seq;
         let background = self.background.clone();
+        let mut calendar = self.calendar.changes();
+        let user_id = user_id.to_owned();
         Ok(stream! {
             yield LiveEvent::Changed { seq };
             let mut recheck = interval(RECHECK);
@@ -288,6 +296,12 @@ impl Memo {
                     event = listening.receiver.recv() => match event {
                         Some(event) => yield event,
                         None => break,
+                    },
+                    changed = calendar.recv() => {
+                        // Whoever has missed something does not know whose calendar it was.
+                        if changed.is_err() || changed.is_ok_and(|changed| *changed == *user_id) {
+                            yield LiveEvent::Calendar {};
+                        }
                     },
                     _ = recheck.tick() => if !is_signed_in().await { break },
                     _ = background.closed_at() => break,
