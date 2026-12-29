@@ -44,6 +44,7 @@
 | `DELETE /api/memo/files/:id` | 로그인 |
 | `DELETE /api/memo/pages/:id` | 로그인 |
 | `DELETE /api/memo/pages/:id/blocks/:blockId` | 로그인 |
+| `DELETE /api/memo/pages/:id/publication` | 로그인 |
 | `DELETE /api/memo/pages/:id/versions/:versionId` | 로그인 |
 | `DELETE /api/memo/trash` | 로그인 |
 | `DELETE /api/metrics/tokens/:id` | admin, operator |
@@ -232,6 +233,12 @@
 | `GET /api/memo/pages/:id/versions` | 로그인 |
 | `GET /api/memo/pages/:id/versions/:versionId` | 로그인 |
 | `GET /api/memo/pages/:id/versions/:versionId/markdown` | 로그인 |
+| `GET /api/memo/public` | 공개 |
+| `GET /api/memo/public/:slug` | 공개 |
+| `GET /api/memo/public/:slug/files/:fileId` | 공개 |
+| `GET /api/memo/public/:slug/pages/:id` | 공개 |
+| `GET /api/memo/publications` | 로그인 |
+| `GET /api/memo/publications/slug-check` | 로그인 |
 | `GET /api/memo/quick-notes/lookup` | 로그인 |
 | `GET /api/memo/search` | 로그인 |
 | `GET /api/memo/settings` | 로그인 |
@@ -544,6 +551,7 @@
 | `POST /api/memo/pages/:id/versions` | 로그인 |
 | `POST /api/memo/pages/:id/versions/:versionId/restore` | 로그인 |
 | `POST /api/memo/presence` | 로그인 |
+| `POST /api/memo/public/:slug/duplicate` | 로그인 |
 | `POST /api/memo/quick-notes` | 로그인 |
 | `POST /api/memo/tags/delete` | 로그인 |
 | `POST /api/metrics/ingest` | 키·토큰 |
@@ -640,6 +648,7 @@
 | `PUT /api/mail/accounts/order` | 로그인 |
 | `PUT /api/mail/drafts/:id` | 로그인 |
 | `PUT /api/memo/pages/:id/markdown` | 로그인 |
+| `PUT /api/memo/pages/:id/publication` | 로그인 |
 | `PUT /api/memo/pages/:id/state` | 로그인 |
 | `PUT /api/rbms/admin/ai/limits` | admin |
 | `PUT /api/rbms/admin/chart-blocklist` | admin |
