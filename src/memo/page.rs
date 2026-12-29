@@ -83,6 +83,10 @@ pub struct Page {
     /// What was deleted together with this. Restoring that brings this back as well.
     pub trash_root_id: Option<String>,
     pub revision: u32,
+    /// How often the text has changed. A client that has another number reads the text again when it needs it.
+    pub document_revision: Option<u32>,
+    /// The beginning of the text, for lists.
+    pub snippet: Option<String>,
     /// The number of the last change. Clients that have a newer one ignore an answer that was late.
     pub seq: u64,
     pub created_at: Timestamp,
@@ -98,9 +102,12 @@ macro_rules! select_pages {
             r#"SELECT page.id, page.kind AS "kind: crate::memo::page::PageKind",
                       page.system_name AS "system_name: crate::memo::page::SystemName", page.parent_id, page.position, page.title,
                       page.icon AS "icon: sqlx::types::Json<crate::memo::page::Icon>", page.is_pinned AS "is_pinned: bool", page.is_read_only AS "is_read_only: bool",
-                      page.trashed_at, page.trash_root_id, page.revision, memo_change.seq, page.created_at, page.updated_at
+                      page.trashed_at, page.trash_root_id, page.revision,
+                      memo_document.revision AS "document_revision?", memo_document.snippet AS "snippet?", memo_change.seq,
+                      page.created_at, page.updated_at
                FROM memo_page AS page
                JOIN memo_change ON memo_change.space_id = page.space_id AND memo_change.entity = 'page' AND memo_change.entity_id = page.id
+               LEFT JOIN memo_document ON memo_document.page_id = page.id
                WHERE page.space_id = ? AND "# + $condition,
             $space_id
             $(, $argument)*

@@ -49,6 +49,17 @@ impl Space {
         Ok(())
     }
 
+    /// Like [`Self::lock`], for work that nobody has asked for. Finds nothing when the page is gone.
+    pub async fn lock_of_page(connection: &mut MySqlConnection, page_id: &str) -> sqlx::Result<Option<Self>> {
+        sqlx::query_as!(
+            Self,
+            "SELECT id, seq, forgotten_seq FROM memo_space WHERE id = (SELECT space_id FROM memo_page WHERE id = ?) FOR UPDATE",
+            page_id
+        )
+        .fetch_optional(connection)
+        .await
+    }
+
     /// Finds the space of a user for a change, and lets no other change begin before this one is over.
     pub async fn lock(connection: &mut MySqlConnection, user_id: &str) -> sqlx::Result<Self> {
         sqlx::query_as!(

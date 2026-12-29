@@ -215,6 +215,10 @@
 | `GET /api/memo/changes` | 로그인 |
 | `GET /api/memo/pages` | 로그인 |
 | `GET /api/memo/pages/:id` | 로그인 |
+| `GET /api/memo/pages/:id/backlinks` | 로그인 |
+| `GET /api/memo/pages/:id/blocks` | 로그인 |
+| `GET /api/memo/pages/:id/document` | 로그인 |
+| `GET /api/memo/pages/:id/markdown` | 로그인 |
 | `GET /api/metrics/devices` | admin, operator |
 | `GET /api/metrics/logs` | admin, operator |
 | `GET /api/metrics/series` | admin, operator |
@@ -502,6 +506,7 @@
 | `POST /api/mail/uploads` | 로그인 |
 | `POST /api/memo/mutations` | 로그인 |
 | `POST /api/memo/pages` | 로그인 |
+| `POST /api/memo/pages/:id/document/updates` | 로그인 |
 | `POST /api/memo/pages/:id/move` | 로그인 |
 | `POST /api/memo/pages/:id/restore` | 로그인 |
 | `POST /api/memo/pages/:id/trash` | 로그인 |

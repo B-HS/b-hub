@@ -1,3 +1,5 @@
+mod backlink;
+mod document;
 mod list;
 mod mutation;
 mod page;
@@ -8,6 +10,11 @@ mod tree;
 
 use sqlx::MySqlPool;
 
+use crate::background::Background;
+
+pub use backlink::Backlink;
+use document::Projector;
+pub use document::{Block, NewUpdate, Receipt, StoredDocument};
 pub use list::{Overview, PageDetail, PageList, PageQuery};
 pub use mutation::{Mutation, Operation, Outcomes};
 pub use page::{NewPage, Page, PageChanges};
@@ -23,10 +30,14 @@ const MAX_PAGES: i64 = 50_000;
 #[derive(Clone)]
 pub struct Memo {
     database: MySqlPool,
+    projector: Projector,
 }
 
 impl Memo {
-    pub fn new(database: MySqlPool) -> Self {
-        Self { database }
+    pub fn new(database: MySqlPool, background: Background) -> Self {
+        Self {
+            database,
+            projector: Projector::new(background),
+        }
     }
 }

@@ -101,7 +101,7 @@ impl Operation {
 }
 
 /// Tells what the database failed at, which may be worth another try, from what the hub refuses.
-fn split<T>(outcome: Result<T>) -> sqlx::Result<Result<T>> {
+pub(super) fn split<T>(outcome: Result<T>) -> sqlx::Result<Result<T>> {
     match outcome {
         Err(AppError::InternalError(source)) => match source.downcast::<sqlx::Error>() {
             // Two users have made up the same name at the same time.

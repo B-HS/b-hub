@@ -274,6 +274,23 @@ pub enum AppError {
     #[error("페이지를 더 깊이 넣을 수 없습니다")]
     #[strum(props(status = 400))]
     MemoTreeTooDeep,
+    #[error("폴더에는 본문이 없습니다")]
+    #[strum(props(status = 409))]
+    MemoPageHasNoText,
+    #[error("본문의 변경 내용을 읽을 수 없습니다")]
+    #[strum(props(status = 400))]
+    MemoInvalidUpdate,
+    /// The client has to send everything that the hub does not have.
+    #[error("앞서 쓴 내용이 도착하지 않았습니다")]
+    #[strum(props(status = 409))]
+    MemoDocumentBehind,
+    #[error("본문이 너무 큽니다")]
+    #[strum(props(status = 413))]
+    MemoDocumentTooLarge,
+    /// Somebody has used something in the text that this client would delete, because it does not know it.
+    #[error("새 버전의 앱이 필요합니다")]
+    #[strum(props(status = 409))]
+    MemoClientOutdated,
     #[error("이미 쓰고 있는 id입니다")]
     #[strum(props(status = 409))]
     MemoIdTaken,
