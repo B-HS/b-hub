@@ -857,9 +857,13 @@ impl Blog {
         }
 
         let mut query = QueryBuilder::new(
-            "SELECT r2_key, width, height FROM image_assets WHERE width IS NOT NULL AND height IS NOT NULL AND r2_key IN ",
+            "SELECT r2_key, width, height FROM image_assets WHERE width IS NOT NULL AND height IS NOT NULL AND r2_key IN (",
         );
-        push_list(&mut query, images.iter().map(|(key, _)| key));
+        let mut keys = query.separated(", ");
+        for (key, _) in &images {
+            keys.push_bind(key);
+        }
+        query.push(")");
         let sizes: Vec<(String, i32, i32)> = query.build_query_as().fetch_all(&self.database).await?;
         let sizes: HashMap<_, _> = sizes.into_iter().map(|(key, width, height)| (key, (width, height))).collect();
 
