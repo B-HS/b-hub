@@ -921,6 +921,7 @@ CREATE TABLE `memo_ask_message` (
 	`input_tokens` int unsigned DEFAULT NULL,
 	`output_tokens` int unsigned DEFAULT NULL,
 	`used_vectors` boolean DEFAULT NULL,
+	`coverage` enum('found','whole','cut') DEFAULT NULL,
 	`created_at` timestamp(3) NOT NULL DEFAULT (now(3)),
 	PRIMARY KEY (`id`),
 	UNIQUE KEY `memo_ask_message_position_unique` (`ask_id`,`position`),

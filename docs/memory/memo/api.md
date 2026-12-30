@@ -826,11 +826,13 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 - 조각의 답은 `pageId`, `pageTitle`, `blockId`(시작하는 블록), `content` 다. 맞는 순서대로 12개, 많으면 50개까지 준다.
 - `vector` 는 hub 의 모델을 직접 돌리는 기기가 질문의 벡터를 넣는 자리다. 모양은 RAG 서버가 올리는 것과 같다.
 
-- `sources` 사건은 `{ "usedVectors", "sources" }` 다. 출처 하나는 `number`, `pageId`, `pageTitle`, `blockId`, `quote`(앞 300자)다. `delta` 는 `{ "text" }`, `done` 은 저장된 답이다. 도중에 실패하면 `error` 가 오고 아무것도 저장하지 않는다.
+- `sources` 사건은 `{ "usedVectors", "coverage", "sources" }` 다. 출처 하나는 `number`, `pageId`, `pageTitle`, `blockId`, `quote`(앞 300자)다. `delta` 는 `{ "text" }`, `done` 은 저장된 답이다. 도중에 실패하면 `error` 가 오고 아무것도 저장하지 않는다.
 - `delta` 를 이어 붙인 글에는 없는 번호가 있을 수 있다. `done` 의 `content` 로 바꿔 보인다. `done` 의 `sources` 에는 답이 실제로 단 번호만 있다.
+- `scope` 가 `pageIds` 하나뿐이면 질문의 말로 고르지 않고 그 메모를 앞에서부터 읽는다. "이 메모 요약해 줘" 처럼 본문에 없는 말로 물어도 된다. 합해서 24,000자까지다. 더 긴 메모는 18,000자까지를 앞에서 읽고, 나머지는 질문에 맞는 뒤쪽의 조각으로 채운다.
+- `coverage` 는 AI 가 읽은 정도다. `found` 는 여러 메모에서 찾은 조각, `whole` 은 메모 하나의 전부, `cut` 은 너무 길어 앞부분과 질문에 맞는 조각만이다. `cut` 이면 화면이 일부만 읽었다고 알린다. AI 도 요약처럼 전부가 필요한 질문에는 일부만 읽었다고 먼저 말한다. `whole` 이면 찾은 것이 아니므로 `usedVectors` 가 거짓이어도 글자로만 찾았다고 알리지 않는다.
 - 찾은 것이 없으면 AI 를 부르지 않고 "메모에서 찾지 못했습니다." 로 답한다. `prompt` 의 `messages` 는 이때 비어 있다.
-- `prompt` 의 답은 `system`, `messages`(`role`, `content`), `usedVectors`, `sources` 다. 기기는 받은 `sources` 와 `usedVectors` 를 `answers` 에 그대로 돌려준다.
-- 저장된 답에도 `usedVectors` 가 있다. 2026-12-30 앞의 답에는 없다.
+- `prompt` 의 답은 `system`, `messages`(`role`, `content`), `usedVectors`, `coverage`, `sources` 다. 기기는 받은 `sources`, `usedVectors`, `coverage` 를 `answers` 에 그대로 돌려준다.
+- 저장된 답에도 `usedVectors` 와 `coverage` 가 있다. 2026-12-30 앞의 답에는 없다.
 - 앞의 질문과 답 10개까지를 함께 보내므로 "그럼 언제?" 처럼 이어 물을 수 있다. 한 대화에 질문과 답이 400개까지다.
 - 출처의 페이지를 지우거나 휴지통에 넣으면 `pageTitle` 과 `quote` 가 `null` 이다.
 - 질문과 `prompt` 는 합해서 1분에 20회까지다.

@@ -2,7 +2,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap},
+    collections::{BinaryHeap, HashMap, HashSet},
 };
 
 use futures_util::TryStreamExt;
@@ -30,6 +30,8 @@ const TITLES: u32 = 10;
 const RANK_OFFSET: f64 = 60.0;
 /// How many words of a question are looked for in titles.
 const MAX_WORDS: usize = 10;
+/// Which part of what is read of a long page is kept for what is like the question.
+const KEPT_BACK: usize = 4;
 
 #[derive(Debug, Deserialize, Validate)]
 #[garde(allow_unvalidated)]
@@ -44,6 +46,19 @@ pub struct PassageQuery {
     vector: Option<Vector>,
 }
 
+/// How much of the memos in question somebody gets to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase")]
+pub enum Coverage {
+    /// What was found in many of them.
+    Found,
+    /// All of the only one.
+    Whole,
+    /// The beginning of the only one, and what was found further down. It is too long for more.
+    Cut,
+}
+
 /// Where somebody looks for an answer. Without anything, that is everywhere.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", default)]
@@ -54,6 +69,12 @@ pub struct Scope {
     #[garde(dive)]
     #[serde(skip_serializing_if = "Option::is_none")]
     filter: Option<Filter>,
+}
+
+impl Scope {
+    pub(super) fn is_one_page(&self) -> bool {
+        self.filter.is_none() && self.page_ids.as_ref().is_some_and(|ids| ids.len() == 1)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -78,7 +99,7 @@ pub struct Passage {
 
 /// What everything that looks for parts has in common.
 struct Place<'a> {
-    space_id: &'a str,
+    space_id: String,
     user_id: &'a str,
     scope: Option<&'a Scope>,
     calendar: Calendar,
@@ -89,7 +110,7 @@ impl Place<'_> {
     fn push_to(&self, query: &mut QueryBuilder<MySql>) {
         query
             .push(" WHERE page.space_id = ")
-            .push_bind(self.space_id.to_owned())
+            .push_bind(self.space_id.clone())
             .push(" AND page.kind = 'page' AND page.trashed_at IS NULL AND page.archived_at IS NULL AND page.is_template = FALSE");
         let Some(scope) = self.scope else { return };
         if let Some(ids) = &scope.page_ids {
@@ -123,17 +144,10 @@ impl Memo {
         limit: u32,
         vector: Option<Vec<u8>>,
     ) -> Result<Passages> {
-        let space = self.space(user_id).await?;
-        let settings = self.settings(user_id).await?;
-        let place = Place {
-            space_id: &space.id,
-            user_id,
-            scope,
-            calendar: Calendar::new(settings.time_zone, settings.week_starts_on),
-        };
+        let place = self.place(user_id, scope).await?;
         let vector = match vector {
             Some(vector) => Some(vector),
-            None => self.vector_of(&space.id, question).await?,
+            None => self.vector_of(&place.space_id, question).await?,
         };
         let mut lists = vec![self.with_words(&place, question).await?, self.with_title(&place, question).await?];
         let nearest = match &vector {
@@ -146,6 +160,50 @@ impl Memo {
         Ok(Passages {
             used_vectors,
             items: self.passages_in_order(&ids).await?,
+        })
+    }
+
+    /// Reads the only page of a scope from its beginning. If it is too long, what is like the question further down comes as well.
+    pub(super) async fn passages_of_page(
+        &self,
+        user_id: &str,
+        question: &str,
+        scope: &Scope,
+        max_chars: usize,
+    ) -> Result<(Coverage, Passages)> {
+        let place = self.place(user_id, Some(scope)).await?;
+        let mut query = QueryBuilder::new("SELECT chunk.id, CAST(CHAR_LENGTH(chunk.content) AS UNSIGNED)");
+        query.push(FROM_CHUNKS);
+        place.push_to(&mut query);
+        query.push(" ORDER BY chunk.position");
+        let parts: Vec<(u64, u32)> = query.build_query_as().fetch_all(&self.database).await?;
+        let parts: Vec<_> = parts.into_iter().map(|(id, length)| (id, length as usize)).collect();
+        if parts.iter().map(|(_, length)| length).sum::<usize>() <= max_chars {
+            let ids: Vec<_> = parts.into_iter().map(|(id, _)| id).collect();
+            let passages = Passages {
+                used_vectors: false,
+                items: self.passages_in_order(&ids).await?,
+            };
+            return Ok((Coverage::Whole, passages));
+        }
+        let found = self.find_passages(user_id, question, Some(scope), DEFAULT_LIMIT, None).await?;
+        let like_question: Vec<_> = found.items.iter().map(|passage| passage.chunk_id).collect();
+        let ids = pick(&parts, &like_question, max_chars);
+        let passages = Passages {
+            used_vectors: found.used_vectors,
+            items: self.passages_in_order(&ids).await?,
+        };
+        Ok((Coverage::Cut, passages))
+    }
+
+    async fn place<'a>(&self, user_id: &'a str, scope: Option<&'a Scope>) -> Result<Place<'a>> {
+        let space = self.space(user_id).await?;
+        let settings = self.settings(user_id).await?;
+        Ok(Place {
+            space_id: space.id,
+            user_id,
+            scope,
+            calendar: Calendar::new(settings.time_zone, settings.week_starts_on),
         })
     }
 
@@ -247,6 +305,27 @@ fn merge(lists: &[Vec<u64>], limit: usize) -> Vec<u64> {
     ids.into_iter().take(limit).map(|(id, _)| id).collect()
 }
 
+/// Chooses parts of a page that is too long, in the order of reading. Most are its beginning, and the rest is like the question.
+fn pick(parts: &[(u64, usize)], like_question: &[u64], max_chars: usize) -> Vec<u64> {
+    let lengths: HashMap<_, _> = parts.iter().copied().collect();
+    let mut picked = HashSet::new();
+    let mut left = max_chars;
+    let mut pick = |id: u64, kept_back: usize| {
+        let length = lengths.get(&id).copied().unwrap_or(usize::MAX);
+        let fits = picked.contains(&id) || length.saturating_add(kept_back) <= left;
+        if fits && picked.insert(id) {
+            left -= length;
+        }
+        fits
+    };
+    let _ = parts.iter().all(|(id, _)| pick(*id, max_chars / KEPT_BACK));
+    for id in like_question {
+        pick(*id, 0);
+    }
+    let _ = parts.iter().all(|(id, _)| pick(*id, 0));
+    parts.iter().map(|(id, _)| *id).filter(|id| picked.contains(id)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +334,14 @@ mod tests {
     fn prefers_what_was_found_twice() {
         assert_eq!(merge(&[vec![1, 2, 3], vec![9, 3]], 3), [3, 1, 9]);
         assert_eq!(merge(&[vec![], vec![]], 3), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn reads_the_beginning_and_what_is_like_the_question() {
+        let parts: Vec<_> = (1..=10).map(|id| (id, 10)).collect();
+        assert_eq!(pick(&parts, &[9, 2, 7], 50), [1, 2, 3, 7, 9]);
+        assert_eq!(pick(&parts, &[], 50), [1, 2, 3, 4, 5]);
+        assert_eq!(pick(&parts, &[10, 9, 8], 45), [1, 2, 3, 10]);
     }
 
     #[test]
