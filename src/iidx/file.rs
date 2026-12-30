@@ -272,6 +272,7 @@ mod tests {
     use crate::{
         golden,
         iidx::testing::{FakeStorage, IidxServer, OWNER, Request},
+        testing::assert_agreed,
     };
 
     #[test]
@@ -311,5 +312,11 @@ mod tests {
         let (answer, ()) = tokio::join!(server.send(&upload), watch);
         assert_eq!((answer.status, uploads.available_permits()), (200, MAX_CONCURRENT_UPLOADS));
         server.stop().await;
+    }
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("iidx.avatarBytes", MAX_AVATAR_BYTES);
+        assert_agreed("iidx.boardImageBytes", MAX_BOARD_BYTES);
     }
 }

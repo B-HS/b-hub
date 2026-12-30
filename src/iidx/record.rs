@@ -216,3 +216,14 @@ pub async fn note_change(connection: &mut MySqlConnection, account_id: &str, now
     .await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_agreed;
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("iidx.memoLength", MAX_MEMO_LENGTH);
+    }
+}

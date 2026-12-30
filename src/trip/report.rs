@@ -498,3 +498,15 @@ fn expect_profile(count: u64) -> Result<()> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_agreed;
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("trip.reportReasons", REASONS);
+        assert_agreed("trip.reportMemoLength", MAX_MEMO_LENGTH);
+    }
+}

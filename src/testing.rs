@@ -4,7 +4,7 @@ use std::{
     env, io,
     net::{Ipv4Addr, SocketAddr},
     sync::{
-        Mutex,
+        LazyLock, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -15,7 +15,8 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header::COOKIE},
     response::Response,
 };
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Connection, MySqlConnection, MySqlPool, Row, raw_sql};
 use tokio::{net::TcpListener, time::sleep};
 use url::Url;
@@ -381,6 +382,14 @@ pub fn config(database_url: String) -> Config {
         domains_off: Vec::new(),
         apps: AppConfigs::default(),
     }
+}
+
+/// Checks a limit against the one that the sites know, which `contract/limits.json` has. The sites keep a copy of the file.
+pub fn assert_agreed(name: &str, limit: impl Serialize) {
+    static LIMITS: LazyLock<Value> =
+        LazyLock::new(|| serde_json::from_str(include_str!("../contract/limits.json")).expect("the file is valid"));
+    let agreed = LIMITS.pointer(&format!("/{}", name.replace('.', "/")));
+    assert_eq!(agreed, Some(&json!(limit)), "{name}");
 }
 
 #[cfg(test)]

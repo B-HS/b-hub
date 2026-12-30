@@ -138,3 +138,15 @@ async fn record_consent(connection: &mut MySqlConnection, user_id: &str, now: Ti
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_agreed;
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("trip.termsVersion", TERMS_VERSION);
+        assert_agreed("trip.privacyVersion", PRIVACY_VERSION);
+    }
+}

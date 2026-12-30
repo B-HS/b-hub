@@ -8,6 +8,7 @@ use crate::{
         extract::parse,
         testing::{Answer, GameServer, OWNER_TOKEN, Request, read},
     },
+    testing::assert_agreed,
 };
 
 const KEY: &str = "made-up-key-0123456789";
@@ -344,4 +345,10 @@ async fn accepts_the_same_bodies_as_the_original() {
         };
         assert_eq!(output.as_str(), field.as_deref(), "{input}");
     }
+}
+
+#[test]
+fn keeps_to_the_limits_that_the_sites_know() {
+    assert_agreed("rbms.aiKeyLength", [MIN_KEY_LENGTH, MAX_KEY_LENGTH]);
+    assert_agreed("rbms.aiModelLength", MAX_MODEL_LENGTH);
 }
