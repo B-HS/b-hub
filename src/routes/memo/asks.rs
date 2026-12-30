@@ -1,13 +1,11 @@
 //! Questions about one's own memos. Programs with a token cannot ask them, because each costs the user something.
 
-use std::convert::Infallible;
-
 use axum::{
     extract::State,
-    http::{HeaderName, StatusCode},
+    http::StatusCode,
     response::{
         IntoResponse,
-        sse::{Event, KeepAlive, Sse},
+        sse::{Event, KeepAlive},
     },
 };
 use futures_util::StreamExt;
@@ -19,11 +17,8 @@ use crate::{
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
     memo::{Ask, AskChanges, AskEvent, AskList, AskMessage, AskQuery, Memo, NewAnswer, NewAsk, NewQuestion, Prompt, PromptRequest},
-    response::Success,
+    response::{Success, live},
 };
-
-/// Keeps the reverse proxy from holding back parts of an answer.
-const UNBUFFERED: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffering"), "no");
 
 pub async fn list(
     CurrentUser(user): CurrentUser,
@@ -80,9 +75,9 @@ pub async fn ask(
                 Event::default().event("error").json_data(failure)
             }
         };
-        Ok::<_, Infallible>(event.expect("the events can be written as JSON"))
+        event.expect("the events can be written as JSON")
     });
-    Ok(([UNBUFFERED], Sse::new(events).keep_alive(KeepAlive::default())))
+    Ok(live(events, KeepAlive::default()))
 }
 
 /// What a device needs to ask a model of its own.

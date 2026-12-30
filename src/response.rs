@@ -1,14 +1,21 @@
+use std::convert::Infallible;
+
 use axum::{
     Json,
-    http::HeaderValue,
-    response::{IntoResponse, Response},
+    http::{HeaderName, HeaderValue},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
 };
+use futures_util::{Stream, StreamExt};
 use serde::Serialize;
 
 /// For answers that only whoever asked may see.
 pub const PRIVATE: HeaderValue = HeaderValue::from_static("private, no-store");
 /// For addresses that always show the same.
 pub const FOREVER: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
+const UNBUFFERED: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffering"), "no");
 
 /// The `{ "success": true, "data": ... }` envelope.
 pub struct Success<T>(pub T);
@@ -66,6 +73,12 @@ struct Pagination {
     limit: u32,
     total: i64,
     total_pages: i64,
+}
+
+/// Sends events while they happen. The reverse proxy holds none of them back, and takes no silence for a broken connection.
+pub fn live(events: impl Stream<Item = Event> + Send + 'static, keep_alive: KeepAlive) -> impl IntoResponse {
+    let events = events.map(Ok::<_, Infallible>);
+    ([UNBUFFERED], Sse::new(events).keep_alive(keep_alive))
 }
 
 impl<T> Page<T> {

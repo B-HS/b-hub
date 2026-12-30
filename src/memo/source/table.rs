@@ -7,7 +7,7 @@ use super::{
     property::{NewProperty, PropertyChanges, PropertyType},
     value::{MAX_TEXT_CHARS, Value, ValueChanges},
 };
-use crate::{error::Result, memo::tree::Editor};
+use crate::{error::Result, memo::tree::Editor, text::truncated};
 
 /// What the property is called that tells whether a task is done.
 const DONE: &str = "완료";
@@ -55,7 +55,7 @@ impl NewTable {
     /// What a line of the table has in the properties.
     pub fn values(&self, cells: Vec<String>, is_checked: bool) -> ValueChanges {
         let cells = self.columns.iter().zip(cells).filter(|(_, cell)| !cell.is_empty());
-        let texts = cells.map(|(column, cell)| (column.id, Some(Value::Text(cell.chars().take(MAX_TEXT_CHARS).collect()))));
+        let texts = cells.map(|(column, cell)| (column.id, Some(Value::Text(truncated(&cell, MAX_TEXT_CHARS)))));
         let done = self.done.as_ref().filter(|_| is_checked);
         texts.chain(done.map(|done| (done.id, Some(Value::Checkbox(true))))).collect()
     }

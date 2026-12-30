@@ -2,7 +2,7 @@ use std::{io::Cursor, time::Duration};
 
 use axum::body::Bytes;
 use image::ImageFormat;
-use reqwest::header::{LOCATION, USER_AGENT};
+use reqwest::{RequestBuilder, header::USER_AGENT};
 use takumi::prelude::{Error, Fonts, ImageData, ImageSource, ImageSourceInput, Node};
 use tokio::time::timeout;
 use url::Url;
@@ -166,16 +166,12 @@ impl Badges {
 
     /// Downloads an icon, checking every address on the way.
     async fn download_icon(&self, address: &str) -> Option<Bytes> {
-        let mut address = Url::parse(address).ok()?;
-        for _ in 0..=MAX_REDIRECTS {
-            address = allowed(address)?;
-            let response = self.outbound.get_guarded(&address).header(USER_AGENT, CLIENT).send().await.ok()?;
-            if !response.status().is_redirection() {
-                return outbound::read(response, MAX_BYTES).await;
-            }
-            address = address.join(response.headers().get(LOCATION)?.to_str().ok()?).ok()?;
-        }
-        None
+        let prepare = |request: RequestBuilder| request.header(USER_AGENT, CLIENT);
+        let answer = self
+            .outbound
+            .follow(Url::parse(address).ok()?, MAX_REDIRECTS, allowed, prepare)
+            .await;
+        outbound::read(answer.ok()?.1, MAX_BYTES).await
     }
 }
 

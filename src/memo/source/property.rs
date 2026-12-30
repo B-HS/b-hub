@@ -18,6 +18,7 @@ use crate::{
         position,
         tree::Editor,
     },
+    text::truncated,
     time::Timestamp,
 };
 
@@ -486,7 +487,7 @@ pub(super) fn free_name(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
     let numbers = 1..;
     let names = numbers.map(|number| {
         let end = format!(" ({number})");
-        let beginning: String = name.chars().take(MAX_NAME_CHARS - end.len()).collect();
+        let beginning = truncated(name, MAX_NAME_CHARS - end.len());
         beginning + &end
     });
     names.into_iter().find(|name| !is_taken(name)).unwrap_or_default()

@@ -65,8 +65,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
 }
 
 /// Models cost money and their providers refuse whoever asks too often, so users may only do it every now and then.
-async fn limit(kind: &'static str, user: Requester, State(limits): State<Arc<RateLimits>>, mut request: Request, next: Next) -> Response {
+async fn limit(kind: &'static str, user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
     let usage = limits.ai.count(&format!("{}:{kind}", user.user.id));
-    request.extensions_mut().insert(user);
-    usage.enforce(request, next).await
+    usage.enforce_for(user, request, next).await
 }

@@ -1,6 +1,7 @@
 //! Cuts a text into parts that are short enough to be compared with a question.
 
 use super::block::Block;
+use crate::text::truncated;
 
 /// About how long a part is. That is a few paragraphs, which mostly are about one thing.
 const WANTED_CHARS: usize = 1200;
@@ -30,7 +31,7 @@ struct Cutter<'a> {
 impl Cutter<'_> {
     fn path(&self) -> String {
         let path = self.headings.iter().map(|(_, text)| *text).collect::<Vec<_>>().join(" / ");
-        path.chars().take(MAX_PATH_CHARS).collect()
+        truncated(&path, MAX_PATH_CHARS)
     }
 
     fn finish(&mut self) {

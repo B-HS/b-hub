@@ -101,7 +101,9 @@ impl Editor<'_> {
             (None, Patch::Keep, PageKind::Page) => Some(self.default_folder().await?),
             (None, Patch::Keep, PageKind::Folder | PageKind::SmartFolder | PageKind::Database) | (None, Patch::Clear, _) => None,
         };
-        if self.way_up(parent_id.as_deref()).await?.len() >= MAX_DEPTH {
+        if let Some(parent_id) = &parent_id
+            && way_up(self.connection, parent_id).await?.len() >= MAX_DEPTH
+        {
             return Err(AppError::MemoTreeTooDeep);
         }
         let position = match new.position {
@@ -497,7 +499,7 @@ impl Editor<'_> {
         activity::note(self.connection, self.user_id, id, kind, details).await
     }
 
-    async fn find(&mut self, id: &str) -> Result<Page> {
+    pub(super) async fn find(&mut self, id: &str) -> Result<Page> {
         Page::find(self.connection, &self.space.id, id).await
     }
 
@@ -573,7 +575,7 @@ impl Editor<'_> {
         if parent.kind == PageKind::SmartFolder {
             return Err(AppError::MemoSmartFolderIsNoPlace);
         }
-        let way = self.way_up(Some(&parent.id)).await?;
+        let way = way_up(self.connection, &parent.id).await?;
         if way.contains(&page.id) {
             return Err(AppError::MemoTreeCycle);
         }
@@ -581,28 +583,6 @@ impl Editor<'_> {
             return Err(AppError::MemoTreeTooDeep);
         }
         Ok(parent.id)
-    }
-
-    /// The pages from one of them to the top, beginning with itself.
-    pub(super) async fn way_up(&mut self, id: Option<&str>) -> sqlx::Result<Vec<String>> {
-        let Some(id) = id else {
-            return Ok(Vec::new());
-        };
-        sqlx::query_scalar!(
-            r#"
-            WITH RECURSIVE way (id, parent_id, depth) AS (
-                SELECT id, parent_id, 1 FROM memo_page WHERE id = ?
-                UNION ALL
-                SELECT parent.id, parent.parent_id, way.depth + 1 FROM memo_page AS parent JOIN way ON parent.id = way.parent_id
-                WHERE way.depth <= ?
-            )
-            SELECT id AS "id!" FROM way ORDER BY depth
-            "#,
-            id,
-            MAX_DEPTH as u64
-        )
-        .fetch_all(&mut *self.connection)
-        .await
     }
 
     /// How many levels a page takes up with everything below it, also what is in the trash.
@@ -636,4 +616,23 @@ impl Editor<'_> {
         .await?;
         Ok(position::after(last.as_deref()))
     }
+}
+
+/// The pages from one of them to the top, beginning with itself.
+pub(super) async fn way_up(connection: &mut MySqlConnection, id: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar!(
+        r#"
+        WITH RECURSIVE way (id, parent_id, depth) AS (
+            SELECT id, parent_id, 1 FROM memo_page WHERE id = ?
+            UNION ALL
+            SELECT parent.id, parent.parent_id, way.depth + 1 FROM memo_page AS parent JOIN way ON parent.id = way.parent_id
+            WHERE way.depth <= ?
+        )
+        SELECT id AS "id!" FROM way ORDER BY depth
+        "#,
+        id,
+        MAX_DEPTH as u64
+    )
+    .fetch_all(connection)
+    .await
 }

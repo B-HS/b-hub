@@ -2,7 +2,7 @@
 
 mod property;
 
-use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveTime, TimeDelta, TimeZone as _, Utc, Weekday};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveTime, TimeDelta, Utc, Weekday};
 use chrono_tz::Tz;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,12 @@ use super::{
     settings::{TimeZone, WeekStart},
     source::Held,
 };
-use crate::{extract::Reason, like, time::Timestamp};
+use crate::{
+    extract::Reason,
+    like,
+    sql::push_list,
+    time::{Timestamp, moment_at},
+};
 
 use property::PropertyRule;
 
@@ -193,15 +198,13 @@ impl Calendar {
         self.now.with_timezone(&self.zone).date_naive()
     }
 
-    /// When a day begins. Where the clocks skip midnight, that is an hour later.
+    /// When a day begins.
     fn start_of(self, day: NaiveDate) -> Option<DateTime<Utc>> {
         let midnight = day.and_time(NaiveTime::MIN);
         if self.has_only_days {
             return Some(midnight.and_utc());
         }
-        let start = self.zone.from_local_datetime(&midnight).earliest();
-        let start = start.or_else(|| self.zone.from_local_datetime(&(midnight + TimeDelta::hours(1))).earliest());
-        start.map(|start| start.with_timezone(&Utc))
+        moment_at(midnight, self.zone)
     }
 
     fn period_of(self, moment: Moment) -> Period {
@@ -552,12 +555,9 @@ impl<T> SetTest<T> {
         V: for<'q> sqlx::Encode<'q, MySql> + sqlx::Type<MySql> + Send + 'static,
     {
         let any_of = |query: &mut QueryBuilder<MySql>, values: &[T]| {
-            query.push("EXISTS (SELECT 1 ").push(rows).push(" AND ").push(column).push(" IN (");
-            let mut values_in = query.separated(", ");
-            for value in values {
-                values_in.push_bind(bind(value));
-            }
-            query.push("))");
+            query.push("EXISTS (SELECT 1 ").push(rows).push(" AND ").push(column).push(" IN ");
+            push_list(query, values.iter().map(&bind));
+            query.push(")");
         };
         match self {
             Self::AnyOf(values) => any_of(query, values),
@@ -658,6 +658,33 @@ mod tests {
                 serde_json::from_value::<Filter>(json!({ "conditions": [invalid] })).is_err(),
                 "{invalid}"
             );
+        }
+    }
+
+    /// The application works out the same without the hub, and its tests read the same file.
+    #[test]
+    fn finds_the_days_that_the_application_finds() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Example {
+            today: NaiveDate,
+            week_starts_on: WeekStart,
+            #[serde(flatten)]
+            test: DateTest,
+            from: Option<NaiveDate>,
+            to: Option<NaiveDate>,
+        }
+
+        let examples: Vec<Example> = serde_json::from_str(include_str!("../../../contract/memo/periods.json")).unwrap();
+        for example in examples {
+            let calendar = Calendar {
+                zone: Tz::UTC,
+                now: example.today.and_time(NaiveTime::MIN).and_utc(),
+                ..calendar(example.week_starts_on)
+            };
+            let (from, to) = example.test.period(calendar.of_days());
+            let days = (from.map(|from| from.date_naive()), to.map(|to| to.date_naive()));
+            assert_eq!(days, (example.from, example.to), "{} {:?}", example.today, example.test);
         }
     }
 

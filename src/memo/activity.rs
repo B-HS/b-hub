@@ -9,7 +9,7 @@ use sqlx::{MySqlConnection, types::Json};
 use tokio::task_local;
 
 use super::webhook;
-use crate::time::Timestamp;
+use crate::{text::truncated, time::Timestamp};
 
 /// Doing the same again within this time only makes the entry longer.
 const SAME_WORK: TimeDelta = TimeDelta::minutes(10);
@@ -72,7 +72,7 @@ pub struct Activity {
 
 /// Does something for a program with a token, so that everything that comes of it carries the name of the token.
 pub async fn as_program<T>(name: Option<&str>, work: impl Future<Output = T>) -> T {
-    let name = name.map(|name| name.chars().take(MAX_NAME_CHARS).collect::<String>().into());
+    let name = name.map(|name| truncated(name, MAX_NAME_CHARS).into());
     PROGRAM.scope(name, work).await
 }
 

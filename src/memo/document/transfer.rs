@@ -24,6 +24,7 @@ use crate::{
         page::{Page, select_pages},
         source::{Values, values_of},
         space::Space,
+        tree::Editor,
     },
     time::Timestamp,
 };
@@ -230,7 +231,12 @@ impl Prepared {
     ) -> sqlx::Result<ImportOutcome> {
         let mut savepoint = connection.begin().await?;
         let mut changed = space.clone();
-        match split(page.create(&mut savepoint, &mut changed, user_id).await)? {
+        let mut editor = Editor {
+            connection: &mut savepoint,
+            space: &mut changed,
+            user_id,
+        };
+        match split(page.create(&mut editor).await)? {
             Ok(page) => {
                 sqlx::query!(
                     "UPDATE memo_page SET created_at = COALESCE(?, created_at), updated_at = COALESCE(?, ?, updated_at) WHERE id = ?",

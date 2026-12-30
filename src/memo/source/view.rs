@@ -20,11 +20,9 @@ use crate::{
         Memo,
         access::Role,
         filter::RowFilter,
-        mutation::split,
         page::{Color, Icon, Page, PageKind, is_place},
         position,
         schedule::id_of,
-        space::Space,
         tree::Editor,
     },
     time::Timestamp,
@@ -127,17 +125,13 @@ pub struct ViewConfig {
 #[garde(allow_unvalidated)]
 pub struct ShownProperty {
     pub(super) property_id: Uuid,
-    #[serde(default = "yes")]
+    #[serde(default = "crate::memo::yes")]
     pub(super) is_visible: bool,
     #[garde(inner(range(min = 40, max = 2000)))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     width: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     is_wrapped: Option<bool>,
-}
-
-fn yes() -> bool {
-    true
 }
 
 /// Colors the rows for which something is true, or only one property of them.
@@ -919,25 +913,11 @@ impl Memo {
             }
             ViewChange::Prefer(id, _) => self.home(user_id, *id, Role::Viewer).await?,
         };
-        retry_locked(|| self.try_change_view(user_id, &space.user_id, change.clone())).await?
-    }
-
-    async fn try_change_view(&self, user_id: &str, owner_id: &str, change: ViewChange) -> sqlx::Result<Result<Option<View>>> {
-        let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, owner_id).await?;
-        let mut editor = Editor {
-            connection: &mut transaction,
-            space: &mut space,
-            user_id,
-        };
-        match split(editor.carry_out(change).await)? {
-            Ok(view) => {
-                space.save(&mut transaction).await?;
-                transaction.commit().await?;
-                self.tell(&space);
-                Ok(Ok(view))
-            }
-            Err(refusal) => Ok(Err(refusal)),
-        }
+        retry_locked(async || {
+            let mut edit = self.begin_edit(user_id, &space.user_id).await?;
+            let view = edit.editor().carry_out(change.clone()).await;
+            edit.finish(view).await
+        })
+        .await?
     }
 }
