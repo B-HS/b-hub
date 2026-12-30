@@ -18,10 +18,12 @@ use crate::javascript::{
     text::trim,
 };
 
-const MAX_SINGLE: f64 = 3.402_823_466e38;
+/// The largest number that a column for short fractions holds.
+pub const MAX_SINGLE: f64 = 3.402_823_466e38;
 /// The deepest document that a column takes, where a number or an empty list is one level.
-const MAX_JSON_DEPTH: usize = 100;
-const MAX_JSON_KEY_LENGTH: usize = 65_535;
+pub const MAX_JSON_DEPTH: usize = 100;
+/// How long a name in such a document may be, in bytes.
+pub const MAX_JSON_KEY_LENGTH: usize = 65_535;
 const NOT_IN_RANGE: &str = "expected an integer in range";
 
 /// How many there are of something. Below zero and beyond what a column holds, there is no such number.

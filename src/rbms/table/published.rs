@@ -6,10 +6,12 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use super::{TableEntry, refresh::Reason};
-use crate::{extract::BYTE_ORDER_MARK, javascript::json};
+use crate::{
+    extract::BYTE_ORDER_MARK,
+    javascript::json,
+    rbms::check::{MD5_LENGTH, SHA256_LENGTH},
+};
 
-const MD5_LENGTH: usize = 32;
-const SHA256_LENGTH: usize = 64;
 const MAX_LEVEL_LENGTH: usize = 32;
 
 /// A table of another site that the server copies once a day.

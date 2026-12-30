@@ -4,13 +4,14 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use super::{PERCENT, PERCENT_DECIMALS, compare_numbers, compare_texts, round_to};
+use super::{PERCENT, PERCENT_DECIMALS, compare_texts};
 use crate::rbms::{
     Rbms,
     ai::table_progress::{LevelProgress, LevelSummary},
     analysis::{
         chart_features::{ChartFeatureExtras, read_chart_feature_extras},
         constants::RATIO_DECIMALS,
+        number::{ascending, float, round_to_decimals},
         record::Record,
         weakness_key::{DensityPart, WeaknessKey},
     },
@@ -154,8 +155,8 @@ impl ChallengeKind {
 
 /// The share of the points that a chart has, in percent.
 fn ex_rate_of(ex_score: i32, notes: i32) -> Option<f64> {
-    let max = super::float(EX_PER_NOTE * i64::from(notes));
-    (notes > 0).then(|| round_to(f64::from(ex_score) / max * PERCENT, PERCENT_DECIMALS))
+    let max = float(EX_PER_NOTE * i64::from(notes));
+    (notes > 0).then(|| round_to_decimals(f64::from(ex_score) / max * PERCENT, PERCENT_DECIMALS))
 }
 
 impl<'a> TableProgress<'a> {
@@ -234,7 +235,7 @@ impl<'a> TableProgress<'a> {
             Some(Challenge {
                 chart,
                 kind,
-                score: round_to(score, SCORE_DECIMALS),
+                score: round_to_decimals(score, SCORE_DECIMALS),
             })
         });
         let mut challenges: Vec<_> = challenges.collect();
@@ -246,7 +247,7 @@ impl<'a> TableProgress<'a> {
                     .then_with(|| compare_texts(&left.entry.title, &right.entry.title))
                     .then_with(|| compare_texts(&left.entry.md5, &right.entry.md5))
             };
-            compare_numbers(right.score, left.score).then_with(by_table)
+            ascending(&right.score, &left.score).then_with(by_table)
         });
         challenges.truncate(limit);
         challenges
@@ -285,7 +286,7 @@ fn top_tags(shares: &Record<String, f64>) -> Vec<TagShare> {
             ratio: *ratio,
         })
         .collect();
-    tags.sort_by(|left, right| compare_numbers(right.ratio, left.ratio).then_with(|| compare_texts(&left.tag, &right.tag)));
+    tags.sort_by(|left, right| ascending(&right.ratio, &left.ratio).then_with(|| compare_texts(&left.tag, &right.tag)));
     tags.truncate(MAX_TAGS);
     tags
 }
@@ -327,7 +328,7 @@ impl Features {
         let is_trained = match key {
             WeaknessKey::Combo(combo) => return extras.chart.combos.get(combo.to_string().as_str()).copied().unwrap_or_default(),
             WeaknessKey::Density(DensityPart::Sustained) if extras.length_ms > 0.0 => {
-                return round_to((nps.sustained_s * MILLIS_PER_SECOND / extras.length_ms).min(1.0), RATIO_DECIMALS);
+                return round_to_decimals((nps.sustained_s * MILLIS_PER_SECOND / extras.length_ms).min(1.0), RATIO_DECIMALS);
             }
             WeaknessKey::Bpm(band) => extras.chart.bpm_main_band == band,
             WeaknessKey::Soflan(_) => extras.soflan_events > 0.0,
@@ -366,7 +367,7 @@ pub fn charts_for_weakness<'a>(
         .map(|chart| (chart, weakness_share(features.get(&chart.entry.md5), key, limit_nps)));
     let mut shares: Vec<_> = shares.filter(|(_, share)| *share >= MIN_WEAKNESS_SHARE).collect();
     shares.sort_by(|(left, left_share), (right, right_share)| {
-        compare_numbers(*right_share, *left_share)
+        ascending(right_share, left_share)
             .then_with(|| left.level_index.cmp(&right.level_index))
             .then_with(|| compare_texts(&left.entry.md5, &right.entry.md5))
     });

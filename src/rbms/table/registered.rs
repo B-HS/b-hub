@@ -11,7 +11,12 @@ use crate::{
     error::retry_locked,
     extract::Reason,
     javascript::{json, number::deserialize_integer},
-    rbms::{Rbms, error::Result},
+    rbms::{
+        Rbms,
+        check::{MD5_LENGTH, SHA256_LENGTH, check_length, first_version, is_hexadecimal},
+        error::Result,
+        score::value::{MAX_JSON_DEPTH, MAX_JSON_KEY_LENGTH},
+    },
 };
 
 const MAX_ID_LENGTH: usize = 64;
@@ -19,11 +24,6 @@ const MAX_NAME_LENGTH: usize = 255;
 const MAX_URL_LENGTH: usize = 512;
 const MAX_FOLDER_ID_LENGTH: usize = 64;
 const MAX_COURSE_HASH_LENGTH: usize = 128;
-const MD5_LENGTH: usize = 32;
-const SHA256_LENGTH: usize = 64;
-/// What the database takes for JSON: how deep it may be, and how long a name in it.
-const MAX_JSON_DEPTH: usize = 100;
-const MAX_JSON_NAME_BYTES: usize = 65_535;
 /// A statement can only have so many values.
 const ROWS_IN_STATEMENT: usize = 1000;
 
@@ -173,28 +173,15 @@ struct CourseRow {
     extra: Option<Json<Value>>,
 }
 
-const fn first_version() -> i64 {
-    1
-}
-
 fn length(min: usize, max: usize) -> impl FnOnce(&str, &()) -> garde::Result {
-    move |text, ()| {
-        let length = text.chars().count();
-        if length < min {
-            Err(Reason::TooShort.with_limit(min))
-        } else if length > max {
-            Err(Reason::TooLong.with_limit(max))
-        } else {
-            Ok(())
-        }
-    }
+    move |text, ()| check_length(text, min, max)
 }
 
 /// Accepts a hash and the beginning of one, as the game leaves out what it does not know.
 fn hash(max: usize) -> impl FnOnce(&str, &()) -> garde::Result {
     move |hash, ()| {
-        length(0, max)(hash, &())?;
-        if hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+        check_length(hash, 0, max)?;
+        if is_hexadecimal(hash) {
             Ok(())
         } else {
             Err(Reason::InvalidFormat.into())
@@ -226,7 +213,7 @@ fn can_be_stored(fields: &Map<String, Value>, (): &()) -> garde::Result {
 fn fits(fields: &Map<String, Value>, depth: usize) -> bool {
     fields
         .iter()
-        .all(|(name, value)| name.len() <= MAX_JSON_NAME_BYTES && value_fits(value, depth))
+        .all(|(name, value)| name.len() <= MAX_JSON_KEY_LENGTH && value_fits(value, depth))
 }
 
 fn value_fits(value: &Value, depth: usize) -> bool {

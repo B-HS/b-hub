@@ -6,14 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    ANALYSIS_VERSION, GAUGES, MAX_SUMMARY_LENGTH, MIN_ANALYZED_PLAYS, Notice, OPTIONS, RECENT_PLAYS, Shown, from_plays, gauge_name,
-    is_blank, is_shown, keep_sentence, measured, option_name, tag_play, with_key,
+    ANALYSIS_VERSION, GAUGES, MAX_SUMMARY_LENGTH, MIN_ANALYZED_PLAYS, OPTIONS, RECENT_PLAYS, from_plays, gauge_name, is_blank, is_shown,
+    keep_sentence, measured, option_name, tag_play, with_key,
 };
 use crate::rbms::{
-    Rbms,
-    ai::{
-        DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Output, Shape, Subject, cut_text, not_enough_data,
-    },
+    Rbms, Shown,
+    ai::{DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Notice, Output, Shape, Subject, cut_text},
     analysis::{
         gauge::{GaugeOutcome, RunEnd},
         pattern_tags::{LAYOUT_DEPENDENT_TAGS, PatternTag},
@@ -37,7 +35,7 @@ const MAX_OPTION_TAGS: usize = 3;
 const MAX_DROP_TAGS: usize = 3;
 /// The level of a chart that is not in the table.
 const UNKNOWN_LEVEL: &str = "?";
-const NOT_ENOUGH_PLAYS: Notice = Notice { need: "traced_plays" };
+const NOT_ENOUGH_PLAYS: Notice = Notice::of("traced_plays");
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Advice {
@@ -449,9 +447,7 @@ impl Rbms {
     /// Lets the AI of the player give advice.
     pub async fn interpret_gauge_advice(&self, account_id: &str, language: Language) -> Result<Shown<Interpretation<Advice>>> {
         let Built { view, digest } = self.build_gauge_advice(account_id).await?;
-        if let Some(Notice { need }) = view.notice {
-            return Err(not_enough_data(need));
-        }
+        Notice::refuse(view.notice)?;
         let subject = Subject { account_id, key: SUBJECT };
         let known = Known::from(&view.usage);
         let refine = move |advice| refine(advice, &known);

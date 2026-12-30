@@ -15,11 +15,12 @@ use crate::{
     AppState,
     extract::ForwardedFor,
     rbms::{
-        Result, address,
+        Result, Shown,
         ai::Language,
         extract::{RbmsPath, SiteAccount, read_json},
         limits::{Limit, body},
-        training::{ChartDetail, ChartList, CompletedRemoval, Removal, Shown, is_chart_id, missing},
+        page_origin,
+        training::{ChartDetail, ChartList, CompletedRemoval, Removal, is_chart_id, missing},
     },
 };
 
@@ -42,15 +43,10 @@ fn read_id(id: Id) -> Result<String> {
     }
 }
 
-/// The address of the pages, which the game keeps as a part of that of a download.
-fn origin(state: &AppState) -> Result<String> {
-    Ok(address(state)?.page(None).origin().ascii_serialization())
-}
-
 async fn list(State(state): State<AppState>, SiteAccount(account): SiteAccount) -> Result<Shown<ChartList>> {
     let rbms = &state.apps.rbms;
     rbms.limits.count(Limit::AiTraining, &account.id)?;
-    Ok(Shown(rbms.training_charts(&account.id, &origin(&state)?).await?))
+    Ok(Shown(rbms.training_charts(&account.id, &page_origin(&state)?).await?))
 }
 
 async fn create(
@@ -62,7 +58,7 @@ async fn create(
     let rbms = &state.apps.rbms;
     rbms.limits.count(Limit::AiTraining, &account.id)?;
     let request = read_json(request).await?;
-    let origin = origin(&state)?;
+    let origin = page_origin(&state)?;
     let created = rbms.create_training_chart(&account.id, request, language, &origin).await?;
     Ok((StatusCode::CREATED, Shown(created)))
 }
@@ -71,7 +67,7 @@ async fn show(State(state): State<AppState>, SiteAccount(account): SiteAccount, 
     let rbms = &state.apps.rbms;
     rbms.limits.count(Limit::AiTraining, &account.id)?;
     let id = read_id(id)?;
-    Ok(Shown(rbms.training_chart(&account.id, &id, &origin(&state)?).await?))
+    Ok(Shown(rbms.training_chart(&account.id, &id, &page_origin(&state)?).await?))
 }
 
 async fn show_removal(State(state): State<AppState>, SiteAccount(account): SiteAccount, id: Id) -> Result<Shown<Removal>> {

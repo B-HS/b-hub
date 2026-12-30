@@ -8,10 +8,11 @@ use sqlx::{FromRow, MySqlExecutor};
 use super::{
     API_VERSION, Account, Rbms,
     chart::ChartHashes,
+    check::first_version,
     error::{Code, RbmsError, Result},
     new_id,
     score::{
-        input::{ChartId, check_length, check_replay_id, first_version},
+        input::{ChartId, check_length, check_replay_id},
         play::{Arrangement, Gauge},
         record::PlayerRef,
         value::{Count, Cut, Object, Seed, Unstored, deserialize_objects, deserialize_text_integer},

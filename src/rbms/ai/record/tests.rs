@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use strum::IntoEnumIterator;
 
 use super::{
-    Notice, compare_texts,
+    compare_texts,
     goal::{self, BuiltPlan, Goal, GoalContext, GoalParams, GoalState, GoalView, Plan},
     practice_folder::{self, NewPracticeFolder, PracticeSource, Resolved, SourceKind, Suggestion, describe_weakness, pick_charts},
     progress::{Candidate, FeaturesOfCharts, TableProgress},
@@ -19,7 +19,7 @@ use crate::{
     golden,
     javascript::json,
     rbms::{
-        ai::{Language, testing::assert_original},
+        ai::{Language, Notice, testing::assert_original},
         analysis::{
             pattern_tags::PatternTag,
             weakness_key::WeaknessKey,

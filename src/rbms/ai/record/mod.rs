@@ -14,14 +14,14 @@ use std::{
 };
 
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences, options::CollatorOptions};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 
 use crate::{
     extract::Reason,
-    javascript::number::round,
     rbms::{
         Rbms,
         chart::ChartHashes,
+        check::is_table_id,
         error::{Code, Result},
         folder::input::plain_hash,
         table::Table,
@@ -34,27 +34,9 @@ const MAX_OUTPUT_TOKENS: u32 = 8000;
 /// Longer sentences of a model are cut, and longer reasons are left out.
 const MAX_SUMMARY_LENGTH: usize = 500;
 const MAX_REASON_LENGTH: usize = 300;
-const MAX_TABLE_ID_LENGTH: usize = 64;
 const DAY_MS: i64 = 86_400_000;
 const PERCENT: f64 = 100.0;
 const PERCENT_DECIMALS: i32 = 2;
-
-/// Why no model is asked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct Notice {
-    pub need: &'static str,
-}
-
-impl Notice {
-    const fn of(need: &'static str) -> Self {
-        Self { need }
-    }
-}
-
-/// Reads a value that may be missing, but not `null`.
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
-}
 
 fn hash<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     String::deserialize(deserializer).map(|hash| plain_hash(&hash))
@@ -71,9 +53,7 @@ fn require(is_valid: bool) -> garde::Result {
 
 /// Accepts what can be the id of a table, whether there is one or not.
 fn check_table_id(id: &str, (): &()) -> garde::Result {
-    let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-    let is_valid = id.bytes().all(|byte| is_plain(byte) || byte == b'-') && id.bytes().next().is_some_and(is_plain);
-    require(is_valid && id.len() <= MAX_TABLE_ID_LENGTH)
+    require(is_table_id(id))
 }
 
 fn check_md5(md5: &str, (): &()) -> garde::Result {
@@ -86,20 +66,6 @@ fn compare_texts(left: &str, right: &str) -> Ordering {
         Collator::try_new(CollatorPreferences::default(), CollatorOptions::default()).expect("the order comes with the program")
     });
     COLLATOR.compare(left, right)
-}
-
-fn compare_numbers(left: f64, right: f64) -> Ordering {
-    left.partial_cmp(&right).unwrap_or(Ordering::Equal)
-}
-
-fn round_to(value: f64, decimals: i32) -> f64 {
-    let scale = 10_f64.powi(decimals);
-    round(value * scale) / scale
-}
-
-#[expect(clippy::cast_precision_loss, reason = "the original has no other numbers than these")]
-fn float(value: i64) -> f64 {
-    value as f64
 }
 
 impl Rbms {

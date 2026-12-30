@@ -16,7 +16,7 @@ use crate::{
     domain::Domain,
     heavy::{self, Lane},
     rbms::{
-        Code, Rbms, RbmsError, Result, address,
+        Code, Rbms, RbmsError, Result,
         chart::ChartHashes,
         extract::{Player, RbmsPath, SiteAccount, parse},
         folder::{
@@ -24,6 +24,7 @@ use crate::{
             input::{AddedItems, FolderContent, FolderOrder, FolderText, NewFolder, RemovedItems, is_folder_id, plain_hash},
         },
         limits::{Limit, body},
+        page_origin,
         room::{Kind, Place},
     },
     response::Success,
@@ -90,7 +91,7 @@ async fn answer(
     folder_id: &str,
     write: fn(&Folder) -> serde_json::Result<Vec<u8>>,
 ) -> Result<Response> {
-    let origin = address(state)?.page(None).origin().ascii_serialization();
+    let origin = page_origin(state)?;
     let folder = state.apps.rbms.folder_with_place(account_id, folder_id, Some(&origin)).await?;
     let (folder, place) = folder.ok_or(Code::IrFolderNotFound)?;
     let json = write(&folder).map_err(|error| RbmsError::internal(error.to_string()))?;

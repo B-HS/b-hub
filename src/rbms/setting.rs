@@ -5,11 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Account, Rbms,
+    check::first_version,
     error::{Code, RbmsError, Result},
-    score::{
-        input::{check_length, first_version},
-        value::Unstored,
-    },
+    score::{input::check_length, value::Unstored},
 };
 use crate::{
     error::retry_locked,

@@ -6,13 +6,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    ANALYSIS_VERSION, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, Notice, Shown, ex_ratio, gauge_name, is_blank, is_shown, keep_sentence,
-    score::PlayScore, segment_key,
+    ANALYSIS_VERSION, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, ex_ratio, gauge_name, is_blank, is_shown, keep_sentence, score::PlayScore,
+    segment_key,
 };
 use crate::rbms::{
-    Rbms,
+    Rbms, Shown,
     ai::{
-        DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Output, Shape, Subject, cut_text, not_enough_data,
+        DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Notice, Output, Shape, Subject, cut_text,
+        not_enough_data,
     },
     analysis::{
         bp_runs::BpRun,
@@ -34,9 +35,9 @@ const MAX_PROBLEMS: usize = 5;
 const MAX_RUNS: usize = 2;
 const MAX_DROPS: usize = 2;
 const MAX_PROFILE_KEYS: usize = 3;
-const NO_TRACE: Notice = Notice { need: "play_trace" };
+const NO_TRACE: Notice = Notice::of("play_trace");
 /// The play is not one with seven keys.
-const NO_METRICS: Notice = Notice { need: "play_metrics" };
+const NO_METRICS: Notice = Notice::of("play_metrics");
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Coaching {

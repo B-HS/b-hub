@@ -9,12 +9,15 @@ use crate::{
     javascript::number::deserialize_integer,
     rbms::{
         Account, Rbms,
+        check::{MD5_LENGTH, SHA256_LENGTH, first_version, is_hexadecimal},
         error::{Code, RbmsError, Result},
         score::{
             check_time,
             play::{Arrangement, Gauge, Judge, Lamp},
             policy::find_overflow,
-            value::{Count, Cut, Extra, Hex, deserialize_few, deserialize_few_objects, deserialize_object, deserialize_optional_name},
+            value::{
+                Count, Cut, Extra, Hex, MAX_SINGLE, deserialize_few, deserialize_few_objects, deserialize_object, deserialize_optional_name,
+            },
         },
     },
 };
@@ -22,13 +25,9 @@ use crate::{
 const API_VERSION: i64 = 1;
 const MAX_COURSE_HASH_LENGTH: usize = 128;
 const MAX_CHARTS: usize = 64;
-const MD5_LENGTH: usize = 32;
-const SHA256_LENGTH: usize = 64;
 const MAX_TROPHY_LENGTH: usize = 32;
 const MAX_ASSIST_TAGS: usize = 16;
 const MAX_ASSIST_TAG_LENGTH: usize = 32;
-/// The largest number that a column for short fractions holds.
-const MAX_FLOAT: f64 = 3.402_823_466e38;
 const EX_PER_NOTE: i64 = 2;
 
 /// How the gauge of a course is worked out. Every one of them earns dans.
@@ -85,7 +84,7 @@ pub struct CourseSubmission {
     #[serde(default)]
     pub max_combo: Count,
     #[serde(default)]
-    #[garde(range(min = -MAX_FLOAT, max = MAX_FLOAT))]
+    #[garde(range(min = -MAX_SINGLE, max = MAX_SINGLE))]
     pub gauge_value: f64,
     #[serde(default)]
     pub minbp: Count,
@@ -116,12 +115,8 @@ pub struct CourseSubmission {
     pub extra: Extra,
 }
 
-const fn first_version() -> i64 {
-    API_VERSION
-}
-
 fn hexadecimal(text: &str, (): &()) -> garde::Result {
-    if text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+    if is_hexadecimal(text) {
         Ok(())
     } else {
         Err(Reason::InvalidFormat.into())
