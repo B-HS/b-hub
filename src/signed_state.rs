@@ -4,11 +4,9 @@ use hmac::Mac;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 
-use crate::{site::is_page_path, time::Timestamp, token::mac};
+use crate::{public_url::is_own, site::is_page_path, time::Timestamp, token::mac};
 
 const LIFETIME: TimeDelta = TimeDelta::minutes(10);
-/// Sites that users may be sent back to after they connected an account.
-const REDIRECT_DOMAINS: [&str; 2] = ["gumyo.net", "hyns.dev"];
 
 /// Data that a provider hands back unchanged when it sends the user back.
 #[derive(Serialize, Deserialize)]
@@ -57,15 +55,7 @@ pub fn is_allowed_redirect(address: &str) -> bool {
     if address.starts_with('/') {
         return is_page_path(address);
     }
-    let Ok(url) = Url::parse(address) else {
-        return false;
-    };
-    let is_own = |host: &str| {
-        REDIRECT_DOMAINS
-            .iter()
-            .any(|domain| host == *domain || host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.')))
-    };
-    matches!(url.scheme(), "https" | "http") && url.host_str().is_some_and(is_own)
+    Url::parse(address).is_ok_and(|url| matches!(url.scheme(), "https" | "http") && is_own(&url))
 }
 
 /// Adds a parameter to an address.
