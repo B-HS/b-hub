@@ -148,7 +148,7 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'POST', path: `${MEMO}/public/:slug/query/:viewId`, access: 'public' },
     { method: 'POST', path: `${MEMO}/public/:slug/views`, access: 'public' },
     { method: 'GET', path: `${MEMO}/pages/:id/views`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/views` } },
-    { method: 'GET', path: `${MEMO}/mcp`, access: 'login', foreign: 'none' },
+    { method: 'GET', path: `${MEMO}/mcp`, access: 'login', foreign: 'none', isMethodRefused: true },
     {
         method: 'POST',
         path: `${MEMO}/mcp`,

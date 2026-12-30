@@ -48,10 +48,10 @@ const FIRST_SERVER_ERROR = 500
 const METHOD_NOT_ALLOWED = 405
 
 /** Endpoints that nobody can use must not pass for open ones. */
-const describeOutcome = ({ status }: ApiResponse, { isUnavailable = false }: HubEndpoint): Outcome | `broken ${number}` => {
+const describeOutcome = ({ status }: ApiResponse, { isUnavailable = false, isMethodRefused = false }: HubEndpoint): Outcome | `broken ${number}` => {
     if (status === 401) return 'login'
     if (status === 403) return 'denied'
-    return status === METHOD_NOT_ALLOWED || (status >= FIRST_SERVER_ERROR && !isUnavailable) ? `broken ${status}` : 'open'
+    return (status === METHOD_NOT_ALLOWED && !isMethodRefused) || (status >= FIRST_SERVER_ERROR && !isUnavailable) ? `broken ${status}` : 'open'
 }
 
 const getHub = useHub()
