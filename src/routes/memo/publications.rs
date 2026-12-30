@@ -20,7 +20,8 @@ use crate::{
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
     fingerprint::{etag, fingerprint, is_unchanged},
     memo::{
-        ListedSite, Memo, NewPublication, PublicRow, Publication, PublishedPage, RowsFound, SlugCheck, SlugQuery, TakenPages, VisitorQuery,
+        ListedSite, Memo, NewPublication, Opening, PublicRow, Publication, PublishedPage, RowsFound, SlugCheck, SlugQuery, TakenPages,
+        ViewCounts, ViewQuery, VisitorQuery,
     },
     response::Success,
     routes::memo::pages::NewCopy,
@@ -39,6 +40,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/public/{slug}/pages/{id}", get(show_page))
         .route("/public/{slug}/files/{fileId}", get(show_file))
         .route("/public/{slug}/query/{viewId}", post(find_rows))
+        .route("/public/{slug}/views", post(count_view))
         .route_layer(from_fn_with_state(state.clone(), limit_visitors))
 }
 
@@ -62,6 +64,16 @@ pub async fn publish(
 pub async fn unpublish(CurrentUser(user): CurrentUser, State(memo): State<Memo>, Id(page_id): Id<Uuid>) -> Result<StatusCode> {
     memo.unpublish(&user.id, page_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// How often a page was opened, for its owner.
+pub async fn view_counts(
+    CurrentUser(user): CurrentUser,
+    State(memo): State<Memo>,
+    Id(page_id): Id<Uuid>,
+    ValidQuery(query): ValidQuery<ViewQuery>,
+) -> Result<Success<ViewCounts>> {
+    memo.view_counts(&user.id, page_id, &query).await.map(Success)
 }
 
 async fn sites(State(memo): State<Memo>) -> Result<Success<Vec<ListedSite>>> {
@@ -97,6 +109,18 @@ async fn show(memo: &Memo, slug: &str, page_id: Option<Uuid>, is_signed_in: bool
         return Ok((StatusCode::NOT_MODIFIED, always, robots, ()).into_response());
     }
     Ok((always, robots, Success(page)).into_response())
+}
+
+/// Browsers say that somebody has opened a page, because servers and search engines read it as well. Nobody learns here whether there is
+/// such a page.
+async fn count_view(
+    user: Option<CurrentUser>,
+    State(memo): State<Memo>,
+    Path(slug): Path<String>,
+    ValidJson(view): ValidJson<Opening>,
+) -> StatusCode {
+    memo.count_view(slug, &view, user.map(|CurrentUser(user)| user.id));
+    StatusCode::ACCEPTED
 }
 
 /// Finds rows as a view of a published database has them.
@@ -226,6 +250,45 @@ mod tests {
         assert_eq!(visit(&server, Actor::Nobody, slug).await.0, 404);
         assert_eq!(read(&server, &format!("/pages/{trip}")).await["publication"], Value::Null);
         server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn counts_how_often_a_page_is_opened() {
+        let server = start("memo_views").await;
+        let trip = create(&server, json!({ "title": "여행" })).await;
+        let hotel = create(&server, json!({ "parentId": trip, "title": "숙소" })).await;
+        let secret = create(&server, json!({ "title": "비밀" })).await;
+        publish(&server, &trip, json!({ "slug": "trip" })).await;
+        let open = async |actor: Actor, slug: &str, page: Value| {
+            let answer = send(&server, Method::POST, actor, &format!("/public/{slug}/views"), &page).await;
+            assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+        };
+        open(Actor::Nobody, "trip", json!({})).await;
+        open(Actor::Nobody, "trip", json!({ "pageId": trip })).await;
+        open(Actor::Admin, "trip", json!({ "pageId": hotel })).await;
+        for (actor, slug, page) in [
+            (Actor::User, "trip", json!({})),
+            (Actor::Nobody, "trip", json!({ "pageId": secret })),
+            (Actor::Nobody, "nothing-here", json!({})),
+        ] {
+            open(actor, slug, page).await;
+        }
+        server.state.memo.write_views().await;
+        open(Actor::Nobody, "trip", json!({})).await;
+        server.state.memo.write_views().await;
+        let views = async |page: &str| read(&server, &format!("/pages/{page}/views?days=7")).await;
+        let counted = views(&trip).await;
+        assert_eq!(
+            (&counted["total"], &counted["days"][0]["count"]),
+            (&json!(3), &json!(3)),
+            "{counted}"
+        );
+        assert!(counted["days"][0]["date"].is_string());
+        assert_eq!(views(&hotel).await["total"], 1);
+        assert_eq!(views(&secret).await, json!({ "total": 0, "days": [] }));
+        let path = format!("/pages/{trip}/views");
+        let other = send(&server, Method::GET, Actor::Admin, &path, &json!({})).await;
+        assert_eq!(other.status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

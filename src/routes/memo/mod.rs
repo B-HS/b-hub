@@ -9,6 +9,7 @@ mod forms;
 mod history;
 mod index;
 mod live;
+mod mcp;
 mod notifications;
 mod pages;
 mod publications;
@@ -60,6 +61,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/webhook-deliveries/{id}/redeliver", post(webhooks::send_again))
         .route("/link-preview", get(files::preview_link))
         .route("/passages", post(index::passages))
+        .route("/mcp", get(mcp::listen).post(mcp::answer))
         .route_layer(from_fn_with_state(state.clone(), limit));
     let asking = Router::new()
         .route("/asks/{id}/messages", get(asks::messages).post(asks::ask))
@@ -98,6 +100,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
             "/pages/{id}/publication",
             put(publications::publish).delete(publications::unpublish),
         )
+        .route("/pages/{id}/views", get(publications::view_counts))
         .route("/publications", get(publications::list))
         .route("/publications/slug-check", get(publications::check_slug))
         .route("/asks", get(asks::list).post(asks::add))

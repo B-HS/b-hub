@@ -482,6 +482,23 @@ impl Memo {
         .await
     }
 
+    /// Finds a page of a publication, and whose it is. Without the name of one, that is the published page itself.
+    pub(super) async fn shown_page(&self, slug: &str, page_id: Option<Uuid>, is_signed_in: bool) -> Result<Option<(String, String)>> {
+        let found = match self.visible(slug, is_signed_in).await {
+            Ok(found) => found,
+            Err(AppError::MemoPageNotFound | AppError::Unauthorized) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let root_id = found.publication.page_id.clone();
+        let Some(page_id) = page_id.map(|id| id.to_string()).filter(|id| *id != root_id) else {
+            return Ok(Some((root_id, found.user_id)));
+        };
+        let mut shown = self.shown_pages(&found).await?;
+        self.add_shown(&found, &mut shown, std::iter::once(page_id.clone())).await?;
+        let is_shown = shown.iter().any(|page| page.id == page_id);
+        Ok(is_shown.then_some((page_id, found.user_id)))
+    }
+
     /// Adds those of some pages that are below a row of the publication, with everything between.
     async fn add_shown(&self, found: &Found, shown: &mut Vec<Shown>, ids: impl Iterator<Item = String>) -> sqlx::Result<()> {
         let mut known: HashSet<String> = shown.iter().map(|page| page.id.clone()).collect();

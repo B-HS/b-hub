@@ -146,6 +146,19 @@ export const MEMO_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: `${MEMO}/public/:slug/pages/:id`, access: 'public' },
     { method: 'GET', path: `${MEMO}/public/:slug/files/:fileId`, access: 'public' },
     { method: 'POST', path: `${MEMO}/public/:slug/query/:viewId`, access: 'public' },
+    { method: 'POST', path: `${MEMO}/public/:slug/views`, access: 'public' },
+    { method: 'GET', path: `${MEMO}/pages/:id/views`, access: 'login', foreign: { path: `${FOREIGN_PAGE}/views` } },
+    { method: 'GET', path: `${MEMO}/mcp`, access: 'login', foreign: 'none' },
+    {
+        method: 'POST',
+        path: `${MEMO}/mcp`,
+        access: 'login',
+        foreign: {
+            path: `${MEMO}/mcp`,
+            json: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'trash_memo', arguments: { id: ADMIN_PAGE } } },
+            status: 200,
+        },
+    },
     { method: 'GET', path: `${MEMO}/forms/:id`, access: 'public' },
     { method: 'POST', path: `${MEMO}/forms/:id/answers`, access: 'public' },
     {

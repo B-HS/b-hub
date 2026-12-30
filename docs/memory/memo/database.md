@@ -717,6 +717,17 @@ CREATE TABLE `memo_publication` (
 
 - 배포는 페이지에 한 행이다. 하위 페이지는 따로 적지 않고 읽을 때 나무를 따라간다. 하위를 옮기거나 지우면 바로 빠진다.
 - `slug` 는 모든 사용자를 통틀어 하나다. 그만둔 주소는 행이 없어져 다른 사람이 쓸 수 있다.
+```sql
+CREATE TABLE `memo_page_view` (
+	`page_id` varchar(36) NOT NULL,
+	`day` date NOT NULL,
+	`count` int unsigned NOT NULL,
+	PRIMARY KEY (`page_id`,`day`),
+	CONSTRAINT `memo_page_view_page_fk` FOREIGN KEY (`page_id`) REFERENCES `memo_page` (`id`) ON DELETE CASCADE
+);
+```
+
+- `memo_page_view` 는 배포한 페이지가 날마다 열린 수다. 열린 날에만 한 행이고, 누가 열었는지는 없다. 배포를 그만두어도 남아서 다시 배포하면 이어 센다.
 - `options` 는 `{ "includesChildren", "isIndexed", "allowsDuplicate", "showsPath", "theme", "title", "description", "imageFileId" }` 다.
 
 ## 16. 웹훅 (H18)
