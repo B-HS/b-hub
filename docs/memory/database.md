@@ -99,6 +99,9 @@
 | `20261230120004_rbms_ai_credential_moved` | `rbms_ai_credential` 을 옮긴 시각 `moved_at` | 없음 |
 | `20261230120005_rbms_ai_model` | 게임 계정이 고른 모델 `rbms_ai_model` | 없음 |
 | `20261230120006_rbms_ai_model_chosen` | 지금까지 고른 모델을 `rbms_ai_model` 에 넣는다 | 없음 |
+| `20261230230000_hub_drop_spotify` | 쓰지 않는 `spotify_accounts`, `spotify_api_keys`, `spotify_widget_tokens` 를 지운다 | 백업이 있는지. 되돌릴 수 없다 |
+| `20261230230001_hub_forget_spotify_accounts` | `account` 에서 Spotify 의 토큰을 담은 행을 지운다 | 위와 같다 |
+| `20261230230002_hub_drop_weather` | 쓰지 않는 `weather_api_key`, `weather_api_log`, `weather_current`, `weather_short`, `weather_ultra` 를 지운다 | 위와 같다 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 
