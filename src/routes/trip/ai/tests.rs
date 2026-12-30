@@ -472,9 +472,9 @@ async fn answers_a_question_and_the_next_one() {
         "{prompt}"
     );
     let usage = site
-        .find("SELECT GROUP_CONCAT(input_tokens, '/', output_tokens) FROM trip_ai_usage")
+        .find("SELECT CONCAT(calls, ' ', input_tokens, '/', output_tokens) FROM ai_usage WHERE consumer = 'trip'")
         .await;
-    assert_eq!(usage.unwrap(), "3/4,3/4");
+    assert_eq!(usage.unwrap(), "2 6/8");
     let current = site
         .find("SELECT CONCAT(model, IFNULL(reasoning_effort, '-')) FROM trip_ai_conversation")
         .await;
@@ -654,7 +654,7 @@ async fn asks_once_even_with_two_servers() {
     }
     let answers = "SELECT CONCAT(COUNT(*), '/', COUNT(DISTINCT job_id)) FROM trip_ai_message WHERE role = 'assistant'";
     assert_eq!(site.find(answers).await.unwrap(), "9/9");
-    assert_eq!(site.find("SELECT SUM(input_tokens) FROM trip_ai_usage").await.unwrap(), "27");
+    assert_eq!(site.find("SELECT SUM(input_tokens) FROM ai_usage").await.unwrap(), "27");
     site.stop().await;
 }
 
@@ -730,7 +730,7 @@ async fn stores_nothing_after_it_lost_the_lease() {
             site.find("SELECT CONCAT(status, lease_id) FROM trip_ai_job").await.unwrap(),
             "runningother"
         );
-        assert_eq!(site.find("SELECT COUNT(*) FROM trip_ai_usage").await.unwrap(), "0");
+        assert_eq!(site.find("SELECT COUNT(*) FROM ai_usage").await.unwrap(), "0");
         assert_eq!(
             site.find("SELECT COUNT(*) FROM trip_ai_message WHERE role = 'assistant'")
                 .await
@@ -781,7 +781,7 @@ async fn tries_again_only_where_that_can_help() {
         site.run(now).await;
     }
     assert_eq!(
-        site.find("SELECT CONCAT(input_tokens, '/', output_tokens) FROM trip_ai_usage")
+        site.find("SELECT CONCAT(input_tokens, '/', output_tokens) FROM ai_usage")
             .await
             .unwrap(),
         "6/8"

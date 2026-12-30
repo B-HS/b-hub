@@ -9,6 +9,7 @@ mod prompt;
 mod provider;
 mod session;
 mod stream;
+pub mod usage;
 
 use std::sync::Arc;
 

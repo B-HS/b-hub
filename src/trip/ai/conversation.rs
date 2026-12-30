@@ -11,6 +11,7 @@ use super::{
     word,
 };
 use crate::{
+    ai::usage::{self, Consumer, Tokens, day_of},
     time::Timestamp,
     trip::{
         Level, Result, Trip, TripError,
@@ -379,23 +380,13 @@ pub async fn insert_answer(connection: &mut MySqlConnection, job_id: &str, assig
     Ok(())
 }
 
-/// Adds the tokens of one run to those of its job. The user has paid for them even if the answer is of no use.
-pub async fn add_usage(connection: &mut MySqlConnection, job_id: &str, assignment: &Assignment, usage: Usage) -> sqlx::Result<()> {
-    query!(
-        "INSERT INTO trip_ai_usage (id, user_id, conversation_id, job_id, provider, model, input_tokens, output_tokens, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE input_tokens = input_tokens + VALUES(input_tokens), output_tokens = output_tokens + VALUES(output_tokens)",
-        Uuid::new_v4().to_string(),
-        assignment.user_id,
-        assignment.conversation_id,
-        job_id,
-        assignment.provider,
-        assignment.model,
-        usage.input_tokens,
-        usage.output_tokens,
-        Timestamp::now()
-    )
-    .execute(connection)
-    .await?;
-    Ok(())
+/// Adds what one run has used. The user has paid for it even if the answer is of no use.
+pub async fn add_usage(connection: &mut MySqlConnection, assignment: &Assignment, usage: Usage) -> sqlx::Result<()> {
+    let tokens = Tokens {
+        input: usage.input_tokens.try_into().unwrap_or_default(),
+        output: usage.output_tokens.try_into().unwrap_or_default(),
+        cached_input: 0,
+    };
+    let day = day_of(Timestamp::now());
+    usage::add(connection, &assignment.user_id, Consumer::Trip, &day, 1, tokens).await
 }

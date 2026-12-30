@@ -99,6 +99,9 @@
 | `20261230120004_rbms_ai_credential_moved` | `rbms_ai_credential` 을 옮긴 시각 `moved_at` | 없음 |
 | `20261230120005_rbms_ai_model` | 게임 계정이 고른 모델 `rbms_ai_model` | 없음 |
 | `20261230120006_rbms_ai_model_chosen` | 지금까지 고른 모델을 `rbms_ai_model` 에 넣는다 | 없음 |
+| `20261230220000_hub_ai_usage` | AI 를 쓴 횟수와 토큰을 사용자, 날, 쓴 곳마다 적는 `ai_usage` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261230220001_rbms_ai_usage_moved` | `rbms_ai_usage` 의 것을 `ai_usage` 에 넣는다. 이은 사용자가 없는 게임 계정의 것은 넣지 않는다 | 없음 |
+| `20261230220002_trip_ai_usage_moved` | `trip_ai_usage` 의 것을 날마다 더해 `ai_usage` 에 넣는다 | 없음 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 

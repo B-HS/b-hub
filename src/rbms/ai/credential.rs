@@ -91,7 +91,7 @@ pub async fn forget_all(connection: &mut MySqlConnection, account_id: &str) -> s
 /// What is asked about a key is noted even if the player leaves before the service has answered.
 impl Ai {
     /// The user of the hub whose keys an account uses.
-    async fn owner(&self, account_id: &str) -> Result<Option<String>> {
+    pub(super) async fn owner(&self, account_id: &str) -> Result<Option<String>> {
         let owner = sqlx::query_scalar!("SELECT user_id FROM rbms_account WHERE id = ?", account_id);
         Ok(owner.fetch_optional(&self.database).await?.flatten())
     }
