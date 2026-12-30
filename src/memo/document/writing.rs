@@ -9,14 +9,14 @@ use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
 
 use super::{
-    MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES, SCHEMA_VERSION,
+    BASIC_VERSION, MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES,
     block::{Titles, exchange_tags, mentioned_pages},
     content::{Document, check_update},
     markdown,
-    node::Node,
+    node::{Node, version_for},
     parse::{TooDeep, find_mentions, names, parse},
     place::{Missing, Place},
-    store::{CheckedUpdate, Stored},
+    store::{CheckedUpdate, Receipt, Stored},
 };
 use crate::{
     error::{AppError, Result, retry_locked},
@@ -219,6 +219,14 @@ impl Change {
         }
     }
 
+    /// What an editor has to know for what this brings.
+    fn version(&self) -> u16 {
+        match self {
+            Self::Bring { nodes, .. } => version_for(nodes),
+            _ => version_for(self.nodes()),
+        }
+    }
+
     /// Changes a document, and returns the names of what is new with the update.
     fn carry_out(mut self, document: &Document, titles: &Titles) -> Result<(Vec<String>, Vec<u8>), Refusal> {
         if let Self::Replace(replacement) = self {
@@ -314,6 +322,8 @@ fn find_block<'a>(nodes: &'a [Node], id: &str, around: &'a str) -> Option<(&'a N
 /// An update for one of the pages that a request changes.
 pub(in crate::memo) struct PageUpdate {
     pub page_id: Uuid,
+    /// What an editor has to know for what is new in it.
+    pub schema_version: u16,
     pub content: Vec<u8>,
 }
 
@@ -423,6 +433,7 @@ impl Memo {
         }
         let target = self.stored(user_id, target_id).await?;
         let place = moved.position;
+        let schema_version = version_for(&nodes);
         let added = target.with(move |state, updates| {
             let (result, content) =
                 Document::load(state, updates)?.change(&Titles::new(), |editor, body| editor.insert_at(body, &place, nodes));
@@ -431,9 +442,14 @@ impl Memo {
             Ok(content)
         });
         let updates = [
-            PageUpdate { page_id, content: taken },
+            PageUpdate {
+                page_id,
+                schema_version: BASIC_VERSION,
+                content: taken,
+            },
             PageUpdate {
                 page_id: target_id,
+                schema_version,
                 content: added.await?,
             },
         ];
@@ -453,6 +469,7 @@ impl Memo {
         pages.extend(self.pages_in(&stored).await?);
         let titles = self.titles(user_id, &pages).await?;
         let room = MAX_DOCUMENT_BYTES.saturating_sub(stored.size as usize);
+        let schema_version = change.version();
         let written = stored.clone().with(move |state, updates| {
             let (names, content) = change.carry_out(&Document::load(state, updates)?, &titles)?;
             if content.len() > room {
@@ -468,8 +485,12 @@ impl Memo {
                 block_ids: Vec::new(),
             });
         }
-        self.store(user_id, &space.user_id, id, &[PageUpdate { page_id, content }], block_ids)
-            .await
+        let update = PageUpdate {
+            page_id,
+            schema_version,
+            content,
+        };
+        self.store(user_id, &space.user_id, id, &[update], block_ids).await
     }
 
     pub(in crate::memo) async fn pages_in(&self, stored: &Stored) -> Result<HashSet<Uuid>> {
@@ -507,15 +528,15 @@ impl Memo {
     ) -> sqlx::Result<Result<Written>> {
         let mut transaction = self.database.begin().await?;
         let mut space = Space::lock(&mut transaction, owner_id).await?;
-        let mut revisions = Vec::with_capacity(updates.len());
+        let mut receipts = Vec::with_capacity(updates.len());
         for update in updates {
             match split(update.write(&mut transaction, &mut space, user_id, id).await)? {
-                Ok(revision) => revisions.push(revision),
+                Ok(receipt) => receipts.push(receipt),
                 Err(refusal) => return Ok(Err(refusal)),
             }
         }
         let written = Written {
-            revision: revisions.last().copied().unwrap_or_default(),
+            revision: receipts.last().map_or(0, |receipt| receipt.revision),
             seq: space.seq,
             block_ids: block_ids.to_vec(),
         };
@@ -530,8 +551,9 @@ impl Memo {
         .await?;
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        for (update, revision) in updates.iter().zip(revisions) {
-            self.live.written(update.page_id, (revision, SCHEMA_VERSION), &update.content);
+        for (update, receipt) in updates.iter().zip(receipts) {
+            self.live
+                .written(update.page_id, (receipt.revision, receipt.schema_version), &update.content);
         }
         self.tell(&space);
         Ok(Ok(written))
@@ -546,14 +568,14 @@ pub(super) fn with_status(written: &Written) -> Value {
 }
 
 impl PageUpdate {
-    /// Adds this to its page, and returns the number that the text has then.
-    pub async fn write(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str, id: Uuid) -> Result<u32> {
+    /// Adds this to its page.
+    pub async fn write(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str, id: Uuid) -> Result<Receipt> {
         let update = CheckedUpdate {
             id: id.to_string(),
-            schema_version: SCHEMA_VERSION,
+            schema_version: self.schema_version,
+            is_from_editor: false,
             content: self.content.clone(),
         };
-        let receipt = update.write(connection, space, user_id, &self.page_id.to_string()).await?;
-        Ok(receipt.revision)
+        update.write(connection, space, user_id, &self.page_id.to_string()).await
     }
 }

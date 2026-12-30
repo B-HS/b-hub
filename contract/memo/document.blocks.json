@@ -382,6 +382,28 @@
         }
     },
     {
+        "id": "00000000-0000-4000-8000-000000000066",
+        "parentId": null,
+        "type": "map",
+        "text": "오사카성",
+        "props": {
+            "height": 320,
+            "latitude": 34.6873,
+            "longitude": 135.5262,
+            "name": "오사카성",
+            "zoom": 15
+        }
+    },
+    {
+        "id": "00000000-0000-4000-8000-000000000067",
+        "parentId": null,
+        "type": "paragraph",
+        "text": "שלום",
+        "props": {
+            "dir": "rtl"
+        }
+    },
+    {
         "id": "00000000-0000-4000-8000-000000000055",
         "parentId": null,
         "type": "unsupported",

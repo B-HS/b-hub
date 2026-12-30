@@ -76,7 +76,7 @@ impl Writer<'_> {
             }
             "table" => self.table(node),
             "childPage" | "pageLink" => self.page_link(node),
-            "image" | "video" | "audio" | "file" | "drawing" | "bookmark" | "embed" => media(node),
+            "image" | "video" | "audio" | "file" | "drawing" | "bookmark" | "embed" | "map" => media(node),
             "syncedBlock" if node.children.is_empty() => self.page_link(node),
             "columnList" | "column" | "tabList" | "tab" | "syncedBlock" => self.tagged(node),
             // Clients make these from the rest of the page.
@@ -230,13 +230,20 @@ impl Writer<'_> {
 /// Something that is not text. Only pictures have a sign of their own, and the others are links.
 fn media(node: &Node) -> String {
     let file = node.string("fileId").map(|id| format!("{FILE_ADDRESS}{id}"));
-    let Some(place) = file.as_deref().or_else(|| node.string("url")) else {
+    let place = file.or_else(|| node.string("url").map(str::to_owned)).or_else(|| point(node));
+    let Some(place) = place.as_deref() else {
         return String::new();
     };
     let sign = if matches!(&*node.kind, "image" | "drawing") { "!" } else { "" };
     let text = caption(node).split_whitespace().collect::<Vec<_>>().join(" ");
     let text = if text.is_empty() && sign.is_empty() { place } else { &text };
     format!("{sign}[{}]({})", escape(text), address(place))
+}
+
+/// Where a map shows something, as an address that applications for maps open.
+fn point(node: &Node) -> Option<String> {
+    let [latitude, longitude] = ["latitude", "longitude"].map(|name| node.attributes.get(name)?.as_f64());
+    Some(format!("geo:{},{}", latitude?, longitude?))
 }
 
 fn opening(mark: &Mark) -> String {

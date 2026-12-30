@@ -3,6 +3,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use serde_json::{Map, Value};
 use yrs::{Any, Out, ReadTxn, Text, Xml, XmlElementRef, XmlFragment, XmlOut, XmlTextRef, types::Attrs, types::text::YChange};
 
+use super::{BASIC_VERSION, SCHEMA_VERSION};
+
 /// The name of letters among the names of nodes.
 pub const TEXT: &str = "text";
 
@@ -26,8 +28,12 @@ pub struct Mark {
     pub attributes: Map<String, Value>,
 }
 
+/// What only editors from the third version on know. A map is a block, and any text may have a direction.
+const MAP: &str = "map";
+const DIRECTION: &str = "dir";
+
 /// The blocks that have a name of their own. The others only hold them together.
-const NAMED: [&str; 26] = [
+const NAMED: [&str; 27] = [
     "paragraph",
     "heading",
     "blockquote",
@@ -53,6 +59,7 @@ const NAMED: [&str; 26] = [
     "drawing",
     "bookmark",
     "embed",
+    "map",
     "unsupported",
 ];
 
@@ -124,6 +131,17 @@ impl Node {
 
     pub fn is(&self, name: &str) -> bool {
         self.attributes.get(name).and_then(Value::as_bool).unwrap_or_default()
+    }
+}
+
+/// Which version of the contract an editor has to know for some nodes. The hub itself asks for no more than that, so that editors of
+/// the version before go on working with whatever they can read.
+pub fn version_for(nodes: &[Node]) -> u16 {
+    let is_new = |node: &Node| &*node.kind == MAP || node.attributes.contains_key(DIRECTION);
+    if nodes.iter().any(|node| is_new(node) || version_for(&node.children) > BASIC_VERSION) {
+        SCHEMA_VERSION
+    } else {
+        BASIC_VERSION
     }
 }
 

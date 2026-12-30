@@ -13,7 +13,7 @@ use super::{
     MAX_UPDATE_BYTES, PAGE_ADDRESS,
     block::{Titles, mentioned_pages},
     content::{Document, check_update},
-    node::Node,
+    node::{Node, version_for},
     parse::{TooDeep, find_mentions, parse},
     public::drop_files,
     store::EMPTY,
@@ -450,11 +450,16 @@ pub(super) async fn compose(page_id: Uuid, nodes: Vec<Node>) -> Result<Option<Pa
     if nodes.is_empty() {
         return Ok(None);
     }
+    let schema_version = version_for(&nodes);
     let work = move || {
         let document = Document::load(&EMPTY, &[])?;
         let ((), content) = document.change(&Titles::new(), |editor, body| editor.insert(body, 0, &nodes));
         check_update(&EMPTY, &[], &content)?;
-        Ok(PageUpdate { page_id, content })
+        Ok(PageUpdate {
+            page_id,
+            schema_version,
+            content,
+        })
     };
     heavy::run(Domain::Memo, Lane::Shared, work).await?.map(Some)
 }

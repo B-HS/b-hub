@@ -179,6 +179,7 @@ impl Memo {
                         Receipt {
                             revision: new.revision + 1,
                             seq: space.seq,
+                            schema_version: new.schema_version,
                         },
                         (space, lost),
                     )))

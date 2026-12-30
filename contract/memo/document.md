@@ -116,3 +116,7 @@ $$
 [오사카 호텔](https://example.com/hotel)
 
 [https://example.com/map](https://example.com/map)
+
+[오사카성](geo:34.6873,135.5262)
+
+שלום
