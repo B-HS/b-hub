@@ -17,7 +17,7 @@ use axum::{
 };
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, MySqlConnection, MySqlPool, Row, raw_sql};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, time::sleep};
 use url::Url;
 
 use crate::{AppState, Config, MigrationCommand, config::AppConfigs, migrate, router, switch_app};
@@ -52,6 +52,7 @@ const SHAPE: &str = "
 
 /// Databases are dropped and created here, which must never happen on a real server.
 const LOCAL_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
+const CONNECT_ATTEMPTS: u32 = 4;
 /// Nothing listens here, so requests to other services fail right away.
 const UNREACHABLE: &str = "http://127.0.0.1:1";
 /// What the collector signs its requests with.
@@ -102,6 +103,17 @@ async fn rows(connection: &mut MySqlConnection, sql: String) -> Vec<String> {
     rows.iter().map(|row| row.try_get_unchecked(0).unwrap()).collect()
 }
 
+/// Connects to a database. The server drops some of the many connections that the tests open at once, before anything was asked.
+async fn connect(url: &Url) -> MySqlConnection {
+    for _ in 1..CONNECT_ATTEMPTS {
+        if let Ok(connection) = MySqlConnection::connect(url.as_str()).await {
+            return connection;
+        }
+        sleep(Duration::from_millis(200)).await;
+    }
+    MySqlConnection::connect(url.as_str()).await.unwrap()
+}
+
 async fn run(connection: &mut MySqlConnection, sql: String) {
     raw_sql(AssertSqlSafe(sql)).execute(connection).await.unwrap();
 }
@@ -125,7 +137,7 @@ impl TestDatabase {
     async fn create() -> Self {
         let url = create_empty_database(&format!("pool_{}", CREATED.fetch_add(1, Ordering::Relaxed))).await;
         migrate(url.as_str(), MigrationCommand::Apply, io::sink()).await.unwrap();
-        let mut connection = MySqlConnection::connect(url.as_str()).await.unwrap();
+        let mut connection = connect(&url).await;
         let tables = "SELECT CAST(table_name AS CHAR) FROM information_schema.tables WHERE table_schema = DATABASE()";
         let tables = rows(&mut connection, tables.to_owned()).await;
         let kept = filled(&mut connection, &tables).await;
@@ -140,7 +152,7 @@ impl TestDatabase {
 
     /// Takes everything out that a test has stored, for the next one. A test that has changed a table costs the database.
     async fn give_back(self) {
-        let mut connection = MySqlConnection::connect(self.url.as_str()).await.unwrap();
+        let mut connection = connect(&self.url).await;
         // The server of the test could still write otherwise.
         let others = "SELECT CAST(processlist_id AS CHAR) FROM performance_schema.threads
                       WHERE processlist_db = DATABASE() AND processlist_id <> CONNECTION_ID()";
@@ -199,7 +211,7 @@ impl TestServer {
         let database_url = lease.url.clone();
         // Only shown when the test fails, which leaves the database behind.
         println!("{name} uses the database {}", database_url.path());
-        let mut connection = MySqlConnection::connect(database_url.as_str()).await.unwrap();
+        let mut connection = connect(&database_url).await;
         for script in [SEED, STAFF] {
             raw_sql(script).execute(&mut connection).await.unwrap();
         }
@@ -324,7 +336,7 @@ pub fn local_database_url() -> Url {
 /// Creates a database without tables. An older one of that name is lost.
 pub async fn create_empty_database(name: &str) -> Url {
     let mut url = local_database_url();
-    let mut connection = MySqlConnection::connect(url.as_str()).await.unwrap();
+    let mut connection = connect(&url).await;
     let name = format!("cargo_test_{name}");
     let create = format!("DROP DATABASE IF EXISTS {name}; CREATE DATABASE {name};");
     raw_sql(AssertSqlSafe(create)).execute(&mut connection).await.unwrap();
@@ -334,7 +346,7 @@ pub async fn create_empty_database(name: &str) -> Url {
 }
 
 pub async fn drop_database(url: &Url) {
-    let mut connection = MySqlConnection::connect(url.as_str()).await.unwrap();
+    let mut connection = connect(url).await;
     let drop = format!("DROP DATABASE {}", url.path().trim_start_matches('/'));
     raw_sql(AssertSqlSafe(drop)).execute(&mut connection).await.unwrap();
 }

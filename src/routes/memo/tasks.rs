@@ -253,6 +253,80 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn knows_which_sprint_a_task_is_in() {
+        let server = start("memo_sprints").await;
+        let folder = create(&server, json!({ "kind": "folder", "title": "제품" })).await;
+        let make = async |title: &str| {
+            let database = create(&server, json!({ "kind": "database", "parentId": folder, "title": title })).await;
+            let source = read(&server, &format!("/databases/{database}")).await["sources"][0]["id"].clone();
+            source.as_str().unwrap().to_owned()
+        };
+        let (sprints, tasks) = (make("스프린트").await, make("할 일").await);
+        let day = add(&server, &sprints, json!({ "name": "기간", "type": "date" })).await;
+        let state = add(&server, &sprints, json!({ "name": "상태", "type": "status" })).await;
+        let config = json!({ "relation": { "sourceId": sprints }, "isSingle": true });
+        let sprint = add(&server, &tasks, json!({ "name": "스프린트", "type": "relation", "config": config })).await;
+        let many = json!({ "relation": { "sourceId": sprints } });
+        let many = add(&server, &tasks, json!({ "name": "관련", "type": "relation", "config": many })).await;
+        let wanted =
+            |relation: &Value, date: &Value| json!({ "relationId": relation["id"], "dateId": date["id"], "statusId": state["id"] });
+        let path = format!("/sources/{tasks}");
+        for wrong in [wanted(&many, &day), wanted(&sprint, &state), wanted(&day, &day)] {
+            let change = json!({ "settings": { "sprints": wrong } });
+            assert_eq!(
+                refusal(&server, Method::PATCH, &path, change).await,
+                refused(400, "MEMO_PROPERTY_CONFIG")
+            );
+        }
+        let five = vec![&sprint["id"]; 5];
+        let change = json!({ "settings": { "page": { "pinned": five } } });
+        assert_eq!(
+            refusal(&server, Method::PATCH, &path, change).await,
+            refused(400, "VALIDATION_ERROR")
+        );
+        let settings = json!({ "sprints": wanted(&sprint, &day), "page": { "pinned": [sprint["id"]], "place": "side" } });
+        settle(&server, &tasks, settings.clone()).await;
+
+        // Copied together, the tasks look at the copies.
+        let copy = post(&server, &format!("/pages/{folder}/duplicate"), json!({})).await;
+        let copies = read(&server, &format!("/pages?parentId={}", copy["id"].as_str().unwrap())).await;
+        let find = async |title: &str| {
+            let page = copies["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|page| page["title"] == title)
+                .unwrap();
+            let database = read(&server, &format!("/databases/{}", page["id"].as_str().unwrap())).await;
+            database["sources"][0].clone()
+        };
+        let (sprints, tasks) = (find("스프린트").await, find("할 일").await);
+        let id_of = |source: &Value, name: &str| {
+            let properties = source["properties"].as_array().unwrap().iter();
+            properties.clone().find(|property| property["name"] == name).unwrap()["id"].clone()
+        };
+        let copied = &tasks["settings"];
+        assert_eq!(copied["sprints"]["relationId"], id_of(&tasks, "스프린트"));
+        assert_eq!(copied["sprints"]["dateId"], id_of(&sprints, "기간"));
+        assert_eq!(copied["sprints"]["statusId"], id_of(&sprints, "상태"));
+        assert_eq!(copied["page"], json!({ "pinned": [id_of(&tasks, "스프린트")], "place": "side" }));
+        assert_ne!(copied, &settings);
+
+        // A copy of the tasks alone keeps the sprints that there are.
+        let alone = read(&server, &format!("/pages?parentId={folder}")).await;
+        let alone = alone["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|page| page["title"] == "할 일")
+            .unwrap()["id"]
+            .clone();
+        let alone = post(&server, &format!("/pages/{}/duplicate", alone.as_str().unwrap()), json!({})).await;
+        let alone = read(&server, &format!("/databases/{}", alone["id"].as_str().unwrap())).await;
+        assert_eq!(alone["sources"][0]["settings"]["sprints"]["dateId"], day["id"]);
+    }
+
     /// A source whose rows have parts, wait for each other, and are tasks.
     async fn plan(server: &TestServer) -> (String, [Value; 5]) {
         let (_, source) = create_database(server, "계획").await;

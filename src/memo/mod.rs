@@ -36,6 +36,7 @@ mod sync;
 mod tag;
 mod tree;
 mod vault;
+mod view_count;
 mod webhook;
 
 use std::{ops::Deref, sync::Arc};
@@ -107,6 +108,8 @@ pub use sync::Changes;
 pub use tag::{DeletedTags, Tag, TagChanges, TagDeletion};
 pub use tree::Destination;
 pub use vault::{NewPassword, NewVault, Vault};
+use view_count::Tally;
+pub use view_count::{Opening, ViewCounts, ViewQuery};
 pub use webhook::{Delivery, DeliveryList, DeliveryQuery, NewWebhook, Webhook, WebhookChanges, WebhookWithSecret};
 
 /// Whom push services can ask.
@@ -138,6 +141,7 @@ pub struct Parts {
     courier: Courier,
     watch: Watch,
     desk: Desk,
+    tally: Tally,
     background: Background,
     drive: Drive,
     neighbors: Neighbors,
@@ -165,6 +169,7 @@ impl Memo {
             courier,
             watch: Watch::new(background.clone()),
             desk: Desk::default(),
+            tally: Tally::new(background.clone()),
             background,
             drive,
             neighbors,

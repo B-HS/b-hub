@@ -12,6 +12,7 @@ use super::{
     calculate::Schema,
     property::{FormulaText, NewMirror, NewProperty, Property, PropertyConfig, PropertyType, RelationTarget, Rollup, free_name},
     row::Row,
+    settings::Sprints,
     value::{self, Value, ValueChanges, Values, all_values_of},
 };
 use crate::{
@@ -411,6 +412,33 @@ impl Editor<'_> {
             .execute(&mut *self.connection)
             .await?;
         }
+        for copy in &sources {
+            self.copy_sprints(copy, name).await?;
+        }
+        Ok(())
+    }
+
+    /// Lets the copy of a source look for its sprints in their copy, if they were copied together.
+    async fn copy_sprints(&mut self, copy: &Source, name: &impl Fn(&str) -> Uuid) -> Result<()> {
+        let Some(sprints) = copy.settings.sprints else { return Ok(()) };
+        let [date_id, status_id] = [sprints.date_id, sprints.status_id].map(|id| name(&id.to_string()));
+        let copied = sqlx::query_scalar!(
+            "SELECT COUNT(*) FROM memo_property WHERE id IN (?, ?)",
+            date_id.to_string(),
+            status_id.to_string()
+        );
+        if copied.fetch_one(&mut *self.connection).await? < 2 {
+            return Ok(());
+        }
+        let mut settings = copy.settings.clone();
+        settings.sprints = Some(Sprints {
+            date_id,
+            status_id,
+            ..sprints
+        });
+        sqlx::query!("UPDATE memo_source SET settings = ? WHERE id = ?", settings, copy.id)
+            .execute(&mut *self.connection)
+            .await?;
         Ok(())
     }
 

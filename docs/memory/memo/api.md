@@ -404,6 +404,8 @@ hub 가 쓰는 글은 지도나 방향이 들어 있을 때만 문서를 3으로
 | `defaultTemplateId`, `templates` | 위의 템플릿 |
 | `parentId` | 하위 항목. 같은 소스를 가리키는 `isSingle` 관계의 id 다. 스스로의 아래로 넣으면 400 `MEMO_TREE_CYCLE` 다 |
 | `dependencies` | 의존 관계. `{ "relationId", "dateId", "shift", "skipsWeekends" }`. `relationId` 는 먼저 끝나야 하는 행을 가리키는, 같은 소스의 관계다 |
+| `page` | 행을 페이지로 열 때의 배치. `{ "pinned", "place" }`. `pinned` 는 제목 아래에 크게 보일 속성의 id 4개까지, `place` 는 나머지 속성의 자리로 `top`(기본, 본문 위)이나 `side`(본문 옆)다 |
+| `sprints` | 스프린트. `{ "relationId", "dateId", "statusId" }`. `relationId` 는 이 소스의 행에서 스프린트로 가는 `isSingle` 관계, `dateId` 와 `statusId` 는 그 스프린트 소스의 날짜와 상태다. 시작과 끝은 화면이 `/mutations` 로 한다 |
 | `tasks` | 할 일. `{ "statusId", "dateId", "personId" }`. `statusId` 는 상태나 체크박스다. `personId` 가 있으면 내가 들어 있는 행만 내 일이다 |
 
 `dependencies.shift` 는 행의 날짜가 바뀌었을 때 기다리는 행을 어떻게 할지다. `never` 는 그대로 두고, `keep_gaps` 는 같은 만큼 옮기고, `when_overlapping` 은 겹칠 때만 겹치지 않을 만큼 뒤로 옮긴다. 기다리는 행을 기다리는 행도 이어서 옮기고, 옮긴 행은 모두 `/changes` 에 온다. `skipsWeekends` 면 토요일과 일요일에 시작하지 않는다. 한 번에 500행까지다.
@@ -617,6 +619,8 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 | `GET /public/{slug}`, `GET /public/{slug}/pages/{id}` | 배포한 페이지. **로그인 없이** 부른다. `ETag` 가 있다 | 없음 | H17 |
 | `POST /public/{slug}/query/{viewId}` | 배포한 데이터베이스의 보기. 조건을 더할 수만 있다 | 없음 | H8-2 |
 | `GET /public/{slug}/files/{fileId}` | 첨부. 5분짜리 주소로 보낸다 | 없음 | H17 |
+| `POST /public/{slug}/views` | 배포한 페이지를 열었다고 알리기. `{ "pageId" }`, 뿌리면 비운다. 언제나 202 다 | 없음 | H17 |
+| `GET /pages/{id}/views?days=` | 날마다 열린 수. 주인만 본다 | read | H17 |
 | `POST /public/{slug}/duplicate` | 내 메모로 복제. 로그인이 필요하고 배포한 사람이 허용했을 때만 | write | H17 |
 
 함께 보는 메모는 이렇게 다룬다.
@@ -710,6 +714,12 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 - 첨부는 302 로 5분짜리 주소에 보낸다. 배포한 페이지의 본문이나 커버에 있는 것만 된다.
 - 복제는 `{ "id": "..." }` 를 받는다. 배포에서 보이는 것만 기본 폴더로 복제한다. 첨부는 배포한 사람의 것이라 따라오지 않는다. 답은 `{ "page", "pageCount", "missingFileCount" }` 다. 200장까지다.
 - 휴지통에 넣으면 배포도 끝난다. 되돌려도 다시 배포하지 않는다.
+
+배포한 페이지가 날마다 몇 번 열렸는지 센다. 누가 열었는지는 남기지 않는다.
+
+- 방문자의 브라우저가 페이지를 연 뒤 `POST /public/{slug}/views` 를 한 번 보낸다. 페이지를 주는 주소에서는 세지 않는다. 화면의 서버, 검색 엔진, 메신저의 미리 보기도 그 주소를 읽기 때문이다. 주인이 로그인한 채 연 것은 세지 않는다.
+- hub 는 1분 동안 메모리에 모았다가 페이지마다 한 번 쓴다. 정기 작업이 아니라 처음 열렸을 때 한 번 기다린다. 서버가 정상으로 끝날 때는 남은 것을 쓰고, 갑자기 끊기면 마지막 1분을 잃는다.
+- `GET /pages/{id}/views?days=30` 의 답은 `{ "total": 128, "days": [{ "date": "2026-12-30", "count": 7 }] }` 다. `days` 는 366 까지이고 열린 날만 있다. 날은 주인의 시간대로 나눈다. 하위 페이지는 따로 센다. 남의 페이지면 404, 함께 보는 페이지면 403 이다.
 
 ### 웹훅과 자동화
 
@@ -1091,7 +1101,35 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 
 용량을 넘은 올리기는 드라이브의 오류를 그대로 쓴다.
 
-## 7. 다른 프로그램이 쓰는 예
+## 7. AI 앱이 쓰는 MCP 서버
+
+셸을 쓰지 못하는 AI 앱은 [Model Context Protocol](https://modelcontextprotocol.io) 로 메모를 찾고 쓴다. 주소는 하나다.
+
+| 주소 | 하는 일 | 토큰 | 단계 |
+| --- | --- | --- | --- |
+| `POST /mcp` | JSON-RPC 메시지 하나. 답은 언제나 JSON 하나다 | read | C1 |
+| `GET /mcp` | 405. 따로 여는 스트림은 없다 | read | C1 |
+
+앱에 넣는 것은 주소 `https://api.gumyo.net/api/memo/mcp` 와 머리글 `Authorization: Bearer <API 토큰>` 이다. 토큰은 지금의 API 토큰이고 `own:memo:read`, 고치려면 `own:memo:write`, 휴지통에 넣으려면 `own:memo:delete` 를 준다. `tools/list` 에는 토큰의 권한으로 쓸 수 있는 도구만 나온다.
+
+```bash
+claude mcp add --transport http memo https://api.gumyo.net/api/memo/mcp --header "Authorization: Bearer $TOKEN"
+```
+
+| 권한 | 도구 |
+| --- | --- |
+| read | `search_memos`, `find_passages`, `list_memos`, `list_tags`, `read_memo`, `read_database`, `query_rows` |
+| write | `create_memo`, `write_quick_note`, `append_to_memo`, `replace_in_memo`, `rewrite_memo`, `update_memo`, `move_memo`, `set_values`, `restore_memo` |
+| delete | `trash_memo` |
+
+- 규격 2026-07-28 과, `initialize` 로 시작하는 2025-03-26, 2025-06-18, 2025-11-25 를 받는다. 세션은 없다. 요청마다 토큰을 본다.
+- 도구의 답은 빈 칸과 화면에만 쓰는 칸을 뺀 JSON 이다. `read_memo` 는 정보와 본문의 마크다운을 나눠 주고, 긴 글은 40,000자씩 준다.
+- 도구가 거절되면 `isError` 와 함께 6절의 코드와 문장을 준다. AI 가 읽고 고쳐 다시 부른다.
+- 완전히 지우기, 공유, 배포, 설정은 도구에 없다. 한도는 `/mutations` 와 함께 1분에 120번이고, 토큰의 한도도 따로 센다.
+- 편집 이력에는 토큰의 이름이 남는다.
+- 주소와 토큰만 넣는 앱에서 된다. OAuth 로그인만 받는 앱에서는 아직 쓸 수 없다.
+
+## 8. 다른 프로그램이 쓰는 예
 
 토큰 `own:memo:read`, `own:memo:write` 로 메모를 만들고 체크 항목을 덧붙인다.
 

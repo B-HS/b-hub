@@ -1,0 +1,588 @@
+[
+  {
+    "name": "search_memos",
+    "title": "메모 찾기",
+    "description": "낱말로 메모를 찾습니다. 여러 낱말이면 모두 있는 메모만 나옵니다. 제목에 맞는 것이 먼저 나옵니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "찾을 낱말",
+          "maxLength": 200
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "몇 개까지. 100 까지"
+        },
+        "cursor": {
+          "type": "string",
+          "description": "앞의 답의 nextCursor"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find_passages",
+    "title": "대목 찾기",
+    "description": "질문에 맞는 메모의 대목과 출처를 찾습니다. 낱말이 정확히 같지 않아도 됩니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "질문이나 찾는 내용"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "몇 개까지. 50 까지"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_memos",
+    "title": "목록 보기",
+    "description": "폴더 바로 아래의 것이나 한 가지 모음을 봅니다. parentId 를 주면 view 는 쓰지 않습니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "parentId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "폴더나 메모의 id"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "all",
+            "favorite",
+            "recent",
+            "archived",
+            "templates",
+            "shared",
+            "trash"
+          ],
+          "description": "all 은 고친 순서로 모든 메모, recent 는 최근에 연 것"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "몇 개까지. 100 까지"
+        },
+        "cursor": {
+          "type": "string",
+          "description": "앞의 답의 nextCursor"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_tags",
+    "title": "태그 보기",
+    "description": "쓰고 있는 태그와 메모의 수를 봅니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_memo",
+    "title": "메모 읽기",
+    "description": "메모의 정보와 본문을 마크다운으로 읽습니다. 데이터베이스의 행이면 값도 있습니다. 긴 글은 40,000자씩 나눠 줍니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "메모의 id"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "앞에서 건너뛸 글자의 수"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_database",
+    "title": "데이터베이스 읽기",
+    "description": "데이터베이스의 소스와 속성, 선택지, 보기를 읽습니다. 행은 query_rows 로 찾습니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "데이터베이스의 id"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "query_rows",
+    "title": "행 찾기",
+    "description": "소스의 행을 값과 함께 찾습니다. viewId 를 주면 그 보기의 조건과 정렬을 씁니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "소스의 id. read_database 의 sources 에 있습니다"
+        },
+        "viewId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "보기의 id"
+        },
+        "text": {
+          "type": "string",
+          "description": "제목이나 값에 있는 낱말"
+        },
+        "filter": {
+          "type": "object",
+          "description": "조건. {\"match\":\"all\",\"conditions\":[{\"propertyId\":\"...\",\"operator\":\"is\",\"value\":\"...\"}]}. operator 는 종류마다 다릅니다: 글은 is, contains, 숫자는 =, >, <, 선택과 사람은 any_of, none_of, 날짜는 is, before, after, within, 비었는지는 empty, not_empty"
+        },
+        "sorts": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "정렬. [{\"propertyId\":\"...\",\"direction\":\"asc\"}]"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "몇 개까지. 100 까지"
+        },
+        "cursor": {
+          "type": "string",
+          "description": "앞의 답의 nextCursor"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_memo",
+    "title": "메모 만들기",
+    "description": "메모, 폴더, 데이터베이스나 데이터베이스의 행을 만듭니다. 자리를 정하지 않으면 기본 폴더에 둡니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "제목",
+          "maxLength": 1000
+        },
+        "markdown": {
+          "type": "string",
+          "description": "본문. 마크다운. 할 일은 `- [ ]`, 다른 메모로 가는 링크는 `[제목](/app/p/메모의-id)`, 태그는 `#태그` 입니다"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "page",
+            "folder",
+            "database"
+          ]
+        },
+        "parentId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "넣을 폴더나 메모의 id"
+        },
+        "sourceId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "행을 만들 소스의 id"
+        },
+        "values": {
+          "type": "object",
+          "description": "속성의 id 마다 값 하나. null 이면 비웁니다. 값은 종류를 이름으로 가집니다: {\"text\":\"글\"}(text, url, email, phone), {\"number\":1}, {\"checkbox\":true}, {\"select\":\"선택지 id\"}(select, status), {\"multi_select\":[\"선택지 id\"]}, {\"date\":{\"from\":\"2027-02-03\",\"to\":null}}, {\"person\":[\"사용자 id\"]}, {\"relation\":[\"행의 id\"]}",
+          "additionalProperties": true
+        },
+        "templateId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "베낄 템플릿의 id. markdown 과 함께 쓰지 않습니다"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "새 메모의 이름. 끊긴 뒤 같은 id 로 다시 보내면 두 번 만들지 않습니다"
+        }
+      },
+      "required": [
+        "title"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "permission": "write"
+  },
+  {
+    "name": "write_quick_note",
+    "title": "빠른 메모",
+    "description": "빠른 메모의 폴더에 적어 둡니다. 사용자의 설정에 따라 마지막 빠른 메모에 이어 쓸 수 있습니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "적을 글. 마크다운. 할 일은 `- [ ]`, 다른 메모로 가는 링크는 `[제목](/app/p/메모의-id)`, 태그는 `#태그` 입니다"
+        },
+        "url": {
+          "type": "string",
+          "description": "함께 남길 웹 페이지의 주소"
+        },
+        "title": {
+          "type": "string",
+          "description": "그 웹 페이지의 제목"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "permission": "write"
+  },
+  {
+    "name": "append_to_memo",
+    "title": "메모에 덧붙이기",
+    "description": "본문의 끝에 덧붙입니다. 있던 글은 그대로입니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "메모의 id"
+        },
+        "markdown": {
+          "type": "string",
+          "description": "덧붙일 글. 마크다운. 할 일은 `- [ ]`, 다른 메모로 가는 링크는 `[제목](/app/p/메모의-id)`, 태그는 `#태그` 입니다"
+        }
+      },
+      "required": [
+        "id",
+        "markdown"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "permission": "write"
+  },
+  {
+    "name": "replace_in_memo",
+    "title": "글 찾아 바꾸기",
+    "description": "본문의 일부를 바꿉니다. find 는 read_memo 가 준 마크다운에 정확히 한 번 있어야 합니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "메모의 id"
+        },
+        "find": {
+          "type": "string",
+          "description": "바꿀 글"
+        },
+        "with": {
+          "type": "string",
+          "description": "새 글. 비우면 지웁니다"
+        },
+        "all": {
+          "type": "boolean",
+          "description": "여러 곳이면 모두 바꿉니다"
+        }
+      },
+      "required": [
+        "id",
+        "find",
+        "with"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "permission": "write"
+  },
+  {
+    "name": "rewrite_memo",
+    "title": "본문 바꾸기",
+    "description": "본문 전체를 바꿉니다. 새 글에 없는 내용은 지워집니다. 같은 부분은 그대로 두므로 다른 기기에서 쓰는 글과 부딪치지 않습니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "메모의 id"
+        },
+        "markdown": {
+          "type": "string",
+          "description": "본문 전체. 마크다운. 할 일은 `- [ ]`, 다른 메모로 가는 링크는 `[제목](/app/p/메모의-id)`, 태그는 `#태그` 입니다"
+        }
+      },
+      "required": [
+        "id",
+        "markdown"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "permission": "write"
+  },
+  {
+    "name": "update_memo",
+    "title": "메모의 정보 고치기",
+    "description": "제목, 고정, 읽기 전용, 담당, 확인을 고칩니다. 주지 않은 것은 그대로입니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "메모의 id"
+        },
+        "title": {
+          "type": "string",
+          "description": "제목",
+          "maxLength": 1000
+        },
+        "isPinned": {
+          "type": "boolean"
+        },
+        "isReadOnly": {
+          "type": "boolean"
+        },
+        "isTemplate": {
+          "type": "boolean",
+          "description": "새 메모를 만들 때 베끼는 템플릿인지"
+        },
+        "ownerId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "담당하는 사용자의 id"
+        },
+        "verification": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "until": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "2027-06-01 같은 날"
+            }
+          },
+          "description": "내용이 맞다고 확인합니다"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "permission": "write"
+  },
+  {
+    "name": "move_memo",
+    "title": "메모 옮기기",
+    "description": "다른 폴더나 메모의 아래로 옮깁니다. sourceId 를 주면 그 소스의 행이 됩니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "메모의 id"
+        },
+        "parentId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "새 자리의 id. null 이면 맨 위"
+        },
+        "sourceId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "소스의 id"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "permission": "write"
+  },
+  {
+    "name": "set_values",
+    "title": "행의 값 고치기",
+    "description": "행의 값을 고칩니다. 주지 않은 속성은 그대로입니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "행의 id"
+        },
+        "values": {
+          "type": "object",
+          "description": "속성의 id 마다 값 하나. null 이면 비웁니다. 값은 종류를 이름으로 가집니다: {\"text\":\"글\"}(text, url, email, phone), {\"number\":1}, {\"checkbox\":true}, {\"select\":\"선택지 id\"}(select, status), {\"multi_select\":[\"선택지 id\"]}, {\"date\":{\"from\":\"2027-02-03\",\"to\":null}}, {\"person\":[\"사용자 id\"]}, {\"relation\":[\"행의 id\"]}",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "values"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "permission": "write"
+  },
+  {
+    "name": "restore_memo",
+    "title": "휴지통에서 되돌리기",
+    "description": "휴지통에 있는 메모를 함께 지운 것과 같이 되돌립니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "메모의 id"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "permission": "write"
+  },
+  {
+    "name": "trash_memo",
+    "title": "휴지통에 넣기",
+    "description": "메모를 그 아래의 것과 함께 휴지통에 넣습니다. restore_memo 로 되돌릴 수 있습니다.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "메모의 id"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "permission": "delete"
+  }
+]

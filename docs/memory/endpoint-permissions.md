@@ -244,6 +244,7 @@
 | `GET /api/memo/pages/:id/versions` | 로그인 |
 | `GET /api/memo/pages/:id/versions/:versionId` | 로그인 |
 | `GET /api/memo/pages/:id/versions/:versionId/markdown` | 로그인 |
+| `GET /api/memo/pages/:id/views` | 로그인 |
 | `GET /api/memo/public` | 공개 |
 | `GET /api/memo/public/:slug` | 공개 |
 | `GET /api/memo/public/:slug/files/:fileId` | 공개 |
@@ -559,6 +560,7 @@
 | `POST /api/memo/asks/:id/prompt` | 로그인 |
 | `POST /api/memo/asks` | 로그인 |
 | `POST /api/memo/files/prepare` | 로그인 |
+| `POST /api/memo/mcp` | 로그인 |
 | `POST /api/memo/mutations` | 로그인 |
 | `POST /api/memo/pages/:id/convert` | 로그인 |
 | `GET /api/memo/databases/:id` | 로그인 |
@@ -585,6 +587,7 @@
 | `GET /api/memo/sources/:id/templates` | 로그인 |
 | `GET /api/memo/sources/:id/csv` | 로그인 |
 | `POST /api/memo/sources/:id/csv` | 로그인 |
+| `GET /api/memo/mcp` | 로그인 |
 | `GET /api/memo/my-tasks` | 로그인 |
 | `GET /api/memo/schedules` | 로그인 |
 | `POST /api/memo/schedules/:id/complete` | 로그인 |
@@ -651,6 +654,7 @@
 | `POST /api/memo/presence` | 로그인 |
 | `POST /api/memo/public/:slug/duplicate` | 로그인 |
 | `POST /api/memo/public/:slug/query/:viewId` | 공개 |
+| `POST /api/memo/public/:slug/views` | 공개 |
 | `POST /api/memo/forms/:id/answers` | 공개 |
 | `POST /api/memo/pages/:id/blocks/:blockId/convert` | 로그인 |
 | `POST /api/memo/quick-notes` | 로그인 |

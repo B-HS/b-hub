@@ -35,6 +35,8 @@ export type HubEndpoint = Endpoint & {
     visitors?: AppVisitors
     /** Needs something that the tests do not have, such as a storage of its own. Whoever may use it hears of a failure of the server instead. */
     isUnavailable?: boolean
+    /** Only there to say 405 to whoever is let in, because a protocol asks for that. */
+    isMethodRefused?: boolean
     /** Answers everybody alike and may stay in shared caches, whoever asks. */
     isCacheable?: boolean
 }
