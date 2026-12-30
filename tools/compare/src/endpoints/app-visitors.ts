@@ -90,7 +90,8 @@ const RBMS_BELONGINGS = [
     `INSERT IGNORE INTO rbms_ai_credential (account_id, provider, ciphertext, iv, auth_tag, wrapped_dek, dek_iv, dek_tag, kek_version, key_hint)
      VALUES ('rbms-admin', 'openai', '', '', '', '', '', '', 'v1', '6789')`,
     "INSERT IGNORE INTO rbms_ai_user_setting (account_id, monthly_token_limit) VALUES ('rbms-admin', 1000)",
-    "INSERT IGNORE INTO rbms_ai_usage (account_id, day, calls, input_tokens) VALUES ('rbms-admin', DATE_FORMAT(UTC_DATE(), '%Y-%m-%d'), 3, 100)",
+    `INSERT IGNORE INTO ai_usage (user_id, day, consumer, calls, input_tokens)
+     SELECT user_id, DATE_FORMAT(UTC_DATE(), '%Y-%m-%d'), 'rbms', 3, 100 FROM rbms_account WHERE id = 'rbms-admin' AND user_id IS NOT NULL`,
     `INSERT IGNORE INTO rbms_chart (sha256, md5, title, notes) VALUES (REPEAT('ab', 32), '${RATED_CHART}', '곡', 900)`,
     `INSERT IGNORE INTO rbms_score (id, account_id, chart_sha256, chart_md5, clear, ex_score, notes, played_at, ranked)
      VALUES ('sc_admin', 'rbms-admin', REPEAT('ab', 32), '${RATED_CHART}', 5, 1500, 900, 1, TRUE)`,

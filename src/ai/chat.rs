@@ -13,6 +13,7 @@ use super::{
     prompt::Preamble,
     provider::{ChatMessage, Completion, Question, Role, failed},
     stream::StreamEvent,
+    usage::Tokens,
 };
 use crate::{
     error::{AppError, Result},
@@ -390,7 +391,12 @@ impl Ai {
     }
 
     fn record_success(&self, prepared: &Prepared, answer: &Answer) {
-        self.record_usage(prepared.connection.id);
+        let tokens = Tokens {
+            input: answer.input_tokens.unwrap_or_default().into(),
+            output: answer.output_tokens.unwrap_or_default().into(),
+            cached_input: 0,
+        };
+        self.record_usage(&prepared.connection, tokens);
         let mut details = prepared.usage.details.clone();
         details.extend(self::details(json!({
             "model": answer.model_id,

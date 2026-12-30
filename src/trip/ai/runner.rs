@@ -290,7 +290,7 @@ impl Trip {
                 return Ok(JobOutcome::Busy);
             }
             insert_answer(&mut transaction, &claim.job_id, assignment, answer).await?;
-            add_usage(&mut transaction, &claim.job_id, assignment, answer.usage).await?;
+            add_usage(&mut transaction, assignment, answer.usage).await?;
             if let Some(changes) = &changes {
                 insert_proposal(&mut transaction, &claim.job_id, &assignment.trip_id, changes, base).await?;
             }
@@ -323,7 +323,7 @@ impl Trip {
                 return Ok(JobOutcome::Busy);
             }
             if let Some((assignment, answer)) = paid {
-                add_usage(&mut transaction, &claim.job_id, assignment, answer.usage).await?;
+                add_usage(&mut transaction, assignment, answer.usage).await?;
             }
             let now = Timestamp::now();
             query!(
