@@ -162,6 +162,10 @@ async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
     });
     let memo = state.memo.clone();
     state.background.spawn("memo-clock", async move { memo.keep_time().await });
+    let apps = state.clone();
+    state
+        .background
+        .spawn("trip-ai-clock", async move { apps.keep_trip_ai_queue().await });
     // Given the router itself, axum would prepare every route again for each connection.
     let service = hub::router(state.clone()).into_make_service();
     let background = state.background.clone();

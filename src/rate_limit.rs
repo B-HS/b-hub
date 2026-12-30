@@ -147,6 +147,11 @@ impl RateLimiter {
 }
 
 impl RateLimiter {
+    #[cfg(test)]
+    pub fn forget(&self) {
+        self.windows.invalidate_all();
+    }
+
     /// Takes back what a request was counted for, as for a password that turned out to be right.
     pub fn give_back(&self, client: &str, usage: Usage) {
         // By now another window may have begun, which never counted the request.
@@ -230,6 +235,19 @@ impl Usage {
         self.requests > self.limit
     }
 
+    pub fn limit(&self) -> u32 {
+        self.limit
+    }
+
+    pub fn remaining(&self) -> u32 {
+        self.limit.saturating_sub(self.requests)
+    }
+
+    /// When counting begins anew.
+    pub fn resets_at(&self) -> Timestamp {
+        self.resets_at
+    }
+
     /// Picks the quota that a client has to wait for the longest. If it has to wait for neither, that is the second one.
     pub fn stricter(self, other: Self) -> Self {
         if self.is_exceeded() && !(other.is_exceeded() && other.resets_at > self.resets_at) {
@@ -281,7 +299,7 @@ impl IntoResponseParts for Usage {
     fn into_response_parts(self, mut parts: ResponseParts) -> Result<ResponseParts, Infallible> {
         let headers = [
             (LIMIT_HEADER, i64::from(self.limit)),
-            ("x-ratelimit-remaining", i64::from(self.limit.saturating_sub(self.requests))),
+            ("x-ratelimit-remaining", i64::from(self.remaining())),
             ("x-ratelimit-reset", self.resets_at.millis()),
         ];
         for (name, value) in headers {

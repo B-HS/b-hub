@@ -57,8 +57,8 @@ pub use content::EditedDay;
 pub use day::SavedDay;
 pub use detail::TripDetail;
 pub use developer_api::{
-    Action, ApiToken, Authorized, Conditions, DOCUMENT, IssuedToken, Mutation, NewToken, Rate, Scope, count_expired_keys, etag,
-    fingerprint, remove_expired_keys,
+    Action, ApiToken, Authorized, Conditions, DOCUMENT, IssuedToken, Mutation, NewToken, Scope, count_expired_keys, etag, fingerprint,
+    remove_expired_keys,
 };
 pub use error::{Result, TripError, answer};
 pub use explore::{Among, CardPage, Sort};
@@ -82,6 +82,7 @@ pub use user_state::UserState;
 pub use welcome::{Consent, PRIVACY_VERSION, TERMS_VERSION, Welcomed};
 
 use ai::Assistant;
+use developer_api::ProgramLimits;
 use picture::PictureStorage;
 
 #[derive(Clone)]
@@ -95,6 +96,7 @@ pub struct Trip {
     /// Held while a picture is deleted, which keeps a connection until the storage answers. So that is one connection at most.
     deleting: Arc<Mutex<()>>,
     assistant: Arc<Assistant>,
+    programs: Arc<ProgramLimits>,
     visits: Visits,
 }
 
@@ -110,6 +112,7 @@ impl Trip {
             jobs,
             deleting: Arc::default(),
             assistant: Assistant::new(config.encryption_key.as_deref()),
+            programs: Arc::default(),
             visits: Visits::default(),
         }
     }

@@ -20,7 +20,6 @@ use axum::{
     routing::{delete, get, patch, post, put},
 };
 
-use chrono::TimeDelta;
 use futures_util::FutureExt;
 
 use super::site_auth;
@@ -40,7 +39,8 @@ pub const JOBS: [Job; 3] = [
     Job {
         domain: Domain::Trip,
         name: "run-ai-jobs",
-        overdue_after: Some(TimeDelta::hours(1)),
+        // The server does this itself. The job stays until no crontab asks for it anymore, which would fill the log with failures.
+        overdue_after: None,
         run: |state| async move { to_result(state.apps.trip.run_waiting_ai_jobs().await?) }.boxed(),
         preview: |state| async move { to_result(state.apps.trip.count_waiting_ai_jobs().await?) }.boxed(),
     },
