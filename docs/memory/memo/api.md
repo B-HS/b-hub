@@ -45,6 +45,20 @@
 | `POST /quick-notes` | 빠른 메모. 설정이나 `isContinued` 에 따라 마지막 것을 이어 쓰거나 새로 만든다. `text`(마크다운), `url`, `title`. 답은 `{ "page", "isNew" }` | write | H5 |
 | `GET /quick-notes/lookup?url=` | 이 주소를 담은 빠른 메모 | read | H5 |
 
+#### 아이콘
+
+메모, 폴더, 데이터베이스, 소스, 보기의 `icon` 은 셋 가운데 하나다. 없으면 `null` 이다.
+
+```json
+{ "type": "emoji", "value": "🛒" }
+{ "type": "symbol", "name": "star", "color": "blue" }
+{ "type": "picture", "data": "data:image/webp;base64,..." }
+```
+
+- `picture` 는 내가 고른 그림이다. 첨부로 올리지 않고 **그림의 내용을 아이콘에 그대로 담는다.** `data` 를 `img` 의 주소로 쓰면 된다. 페이지를 볼 수 있는 사람이면 아이콘도 보이고, 목록이 페이지마다 그림을 따로 받지 않는다. 오프라인, 공유, 배포, 복제에서도 그대로 된다. 저장소의 용량에 넣지 않는다.
+- PNG, JPEG, WebP 이고 8 KiB 까지, 가로와 세로가 128px 까지다. 화면이 줄여서 보낸다. 넘거나 적힌 종류와 내용이 다르면 400 이다. SVG 와 GIF 는 받지 않는다.
+- 전에 쓴 그림을 다시 고르게 하려면 화면이 받아 둔 페이지의 아이콘에서 모은다. hub 에 따로 목록이 없다.
+
 #### 만든 사람, 담당, 확인
 
 페이지마다 `createdBy` 와 `updatedBy` 가 있다. 만든 사람과 마지막으로 고친 사람의 id 이고, 계정이 없어졌으면 `null` 이다. `ownerId` 는 이 페이지를 맡은 사람, `verification` 은 `{ "until", "by", "at" }` 이다. 처음에는 둘 다 `null` 이다. 이름과 사진은 `GET /pages/{id}` 의 `people`(`[{ "id", "name", "image" }]`)에 있다.

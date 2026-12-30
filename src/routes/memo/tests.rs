@@ -1,4 +1,8 @@
+use std::io::Cursor;
+
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use base64::{Engine, prelude::BASE64_STANDARD};
+use image::{ImageFormat, Rgb, RgbImage};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -276,6 +280,82 @@ async fn changes_only_what_a_request_names() {
             "{position:?}"
         );
     }
+    server.stop().await;
+}
+
+/// A picture that hardly gets smaller when it is written, as an address with the content in it.
+pub fn icon_of(side: u32, format: ImageFormat) -> String {
+    let picture = RgbImage::from_fn(side, side, |x, y| {
+        Rgb([0, 1, 2].map(|color| (x * 7919 + y * 104_729 + color * 31 + x * y).to_le_bytes()[1]))
+    });
+    let mut content = Cursor::new(Vec::new());
+    picture.write_to(&mut content, format).unwrap();
+    format!(
+        "data:{};base64,{}",
+        format.to_mime_type(),
+        BASE64_STANDARD.encode(content.into_inner())
+    )
+}
+
+#[tokio::test]
+async fn takes_small_pictures_as_icons() {
+    let server = start("memo_picture_icon").await;
+    let icon = json!({ "type": "picture", "data": icon_of(48, ImageFormat::Png) });
+    let folder = create(&server, json!({ "kind": "folder", "title": "여행", "icon": icon })).await;
+    let database = create(&server, json!({ "kind": "database", "title": "할 일", "icon": icon })).await;
+    assert_eq!(read(&server, &format!("/pages/{database}")).await["icon"], icon);
+    let source = post(
+        &server,
+        &format!("/databases/{database}/sources"),
+        json!({ "title": "둘째", "icon": icon }),
+    )
+    .await;
+    assert_eq!(source["icon"], icon);
+
+    // A list in which every page has one, sorted by something else.
+    for number in 0..50 {
+        create(
+            &server,
+            json!({ "parentId": folder, "title": format!("메모 {number}"), "icon": icon }),
+        )
+        .await;
+    }
+    let list = read(&server, "/pages?view=all&limit=100").await;
+    let items = list["items"].as_array().unwrap();
+    assert!(items.len() >= 50 && items.iter().filter(|page| page["icon"] == icon).count() >= 50);
+    let copy = post(&server, &format!("/pages/{folder}/duplicate"), json!({})).await;
+    assert_eq!(copy["icon"], icon);
+
+    let path = format!("/pages/{folder}");
+    for (data, is_taken) in [
+        (icon_of(64, ImageFormat::Jpeg), true),
+        (icon_of(40, ImageFormat::WebP), true),
+        (icon_of(128, ImageFormat::Png), false),
+        (icon_of(48, ImageFormat::Gif), false),
+        (icon_of(40, ImageFormat::Png).replace("image/png", "image/webp"), false),
+        ("data:image/svg+xml;base64,PHN2Zy8+".to_owned(), false),
+        ("data:image/png;base64,?".to_owned(), false),
+        ("https://example.com/icon.png".to_owned(), false),
+    ] {
+        let changes = json!({ "icon": { "type": "picture", "data": data } });
+        let answer = send(&server, Method::PATCH, Actor::User, &path, &changes).await;
+        assert_eq!(answer.status == StatusCode::OK, is_taken, "{} {data}", answer.body);
+    }
+    let flat = RgbImage::new(200, 200);
+    let mut content = Cursor::new(Vec::new());
+    flat.write_to(&mut content, ImageFormat::Png).unwrap();
+    let data = format!("data:image/png;base64,{}", BASE64_STANDARD.encode(content.into_inner()));
+    assert_eq!(
+        refusal(
+            &server,
+            Method::PATCH,
+            &path,
+            json!({ "icon": { "type": "picture", "data": data } })
+        )
+        .await,
+        refused(400, "VALIDATION_ERROR"),
+        "it is small, but has too many pixels"
+    );
     server.stop().await;
 }
 

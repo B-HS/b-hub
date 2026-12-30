@@ -1,4 +1,6 @@
+use base64::{Engine, prelude::BASE64_STANDARD};
 use garde::Validate;
+use image::ImageFormat;
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, types::Json};
 use uuid::Uuid;
@@ -14,6 +16,7 @@ use super::{
 use crate::{
     error::{AppError, Result},
     extract::{Patch, Reason},
+    picture,
     time::Timestamp,
 };
 
@@ -21,6 +24,9 @@ pub(super) const MAX_TITLE_CHARS: usize = 1000;
 /// Families and flags are made of many characters that show as one.
 const MAX_EMOJI_BYTES: usize = 64;
 const MAX_ICON_NAME_BYTES: usize = 50;
+/// Pictures of icons come along with every page of a list, so they have to be small.
+const MAX_ICON_BYTES: usize = 8 * 1024;
+const MAX_ICON_SIDE: u32 = 128;
 const MAX_ADDRESS_BYTES: usize = 2048;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -63,6 +69,33 @@ pub enum Icon {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         color: Option<Color>,
     },
+    /// One of the user's own. It is in the icon itself, so everybody who sees the page sees it too, and no list has to fetch any.
+    Picture {
+        /// As an address that has the content in it.
+        #[garde(custom(is_small_picture))]
+        data: String,
+    },
+}
+
+fn is_small_picture(data: &str, (): &()) -> garde::Result {
+    let (mime_type, content) = data
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(";base64,"))
+        .ok_or(Reason::InvalidFormat)?;
+    if content.len() > MAX_ICON_BYTES.div_ceil(3) * 4 {
+        return Err(Reason::TooLong.into());
+    }
+    let content = BASE64_STANDARD.decode(content).map_err(|_| Reason::InvalidFormat)?;
+    let format = image::guess_format(&content).map_err(|_| Reason::InvalidFormat)?;
+    let is_allowed = matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP);
+    if !is_allowed || format.to_mime_type() != mime_type {
+        return Err(Reason::InvalidFormat.into());
+    }
+    let (width, height) = picture::size(&content).ok_or(Reason::InvalidFormat)?;
+    if width.max(height) > MAX_ICON_SIDE {
+        return Err(Reason::OutOfRange.into());
+    }
+    Ok(())
 }
 
 /// What a page has at its top.
