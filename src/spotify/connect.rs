@@ -170,7 +170,11 @@ impl Spotify {
                 return Ok(false);
             }
             sqlx::query!(
-                "UPDATE account SET access_token = ?, refresh_token = ?, access_token_expires_at = ?, scope = ?, updated_at = ? WHERE id = ?",
+                "
+                UPDATE account
+                SET access_token = ?, refresh_token = COALESCE(?, refresh_token), access_token_expires_at = ?, scope = ?, updated_at = ?
+                WHERE id = ?
+                ",
                 tokens.access_token,
                 tokens.refresh_token,
                 expires_at,
@@ -239,19 +243,22 @@ mod tests {
 
     const USERS: [&str; 2] = ["compare-user-admin", "compare-user-normal"];
 
-    #[tokio::test]
-    async fn an_account_belongs_to_one_user() {
-        let server = TestServer::start("spotify_owner").await;
-        let public_url = PublicUrl::new(&"https://api.example.test".parse().unwrap());
-        let spotify = Spotify::new(
+    fn spotify(server: &TestServer) -> Spotify {
+        Spotify::new(
             server.database.clone(),
             Background::default(),
             Outbound::new(None),
             None,
             "test-secret",
-            public_url,
+            PublicUrl::new(&"https://api.example.test".parse().unwrap()),
             Console::default(),
-        );
+        )
+    }
+
+    #[tokio::test]
+    async fn an_account_belongs_to_one_user() {
+        let server = TestServer::start("spotify_owner").await;
+        let spotify = spotify(&server);
         for change in [None, Some("ALTER TABLE account DROP INDEX uq_account_provider_account")] {
             if let Some(change) = change {
                 raw_sql(change).execute(&server.database).await.unwrap();
@@ -279,6 +286,32 @@ mod tests {
                 .execute(&server.database)
                 .await
                 .unwrap();
+        }
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn keeps_the_refresh_token_that_a_new_connection_does_not_bring() {
+        let server = TestServer::start("spotify_reconnect").await;
+        let spotify = spotify(&server);
+        let profile = Profile {
+            id: "listener".to_owned(),
+            display_name: None,
+            email: None,
+        };
+        for (refresh_token, stored) in [(Some("first"), "first"), (None, "first"), (Some("second"), "second")] {
+            let tokens = Tokens {
+                access_token: "access".to_owned(),
+                refresh_token: refresh_token.map(str::to_owned),
+                expires_in: 3600,
+                scope: None,
+            };
+            assert!(spotify.store_connection(USERS[0], &tokens, &profile).await.unwrap());
+            let kept = sqlx::query_scalar!("SELECT refresh_token FROM account WHERE account_id = 'listener'")
+                .fetch_one(&server.database)
+                .await
+                .unwrap();
+            assert_eq!(kept.as_deref(), Some(stored));
         }
         server.stop().await;
     }
