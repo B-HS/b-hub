@@ -19,12 +19,13 @@ use strum::IntoEnumIterator;
 use tokio::{net::TcpListener, time::sleep};
 use url::Url;
 
-pub use super::secret_box::tests::keys;
 use super::{Ai, Effort, Feature, Language, Output, Provider, Shape};
 use crate::{background::lock, golden, javascript::json as javascript_json, outbound::Outbound, rbms::testing::GameServer};
 
 /// The headers that the services look at.
 const SENT_HEADERS: [&str; 4] = ["authorization", "x-api-key", "anthropic-version", "content-type"];
+/// What wraps the keys that were stored here before the hub did that.
+const FORMER_KEYS: &str = r#"{"v1":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}"#;
 /// The original was given this and a made-up model for the hashes in the golden file.
 const DIGEST: &str = r#"{"b":1,"a":[{"z":2.5,"y":null},"é\"\\\n"],"10":true,"9":1e21,"ａ":0.1,"😀":1e-7}"#;
 
@@ -276,12 +277,21 @@ pub struct AiServer {
 impl AiServer {
     pub async fn start(name: &str) -> Self {
         let stand_in = StandIn::start().await;
-        let game = GameServer::start_with_services(name, stand_in.address(), Some(keys(&[("v1", 1)]))).await;
+        let game = GameServer::start_with_services(name, stand_in.address(), Some(FORMER_KEYS.to_owned())).await;
         Self { game, stand_in }
     }
 
     pub fn ai(&self) -> &Ai {
         &self.game.rbms().ai
+    }
+
+    /// Stores the key of the owner for Anthropic the way it was done before the hub kept it.
+    pub async fn store_former_key(&self) {
+        let insert = "INSERT INTO rbms_ai_credential
+            (account_id, provider, ciphertext, iv, auth_tag, wrapped_dek, dek_iv, dek_tag, kek_version, key_hint, created_at)
+            VALUES ('rbms-user-owner', 'anthropic', 'A12OaesxqzGe7r8KbrKImMOp3xHmcQ==', 'JE2QHrEQVx8c0Akw', 'uP3feVPFGxvDwrhHa4qv8g==',
+                    'eG80+0LYR/pONQNG5p+iMUAbIDV1omnlyoBYghP2jck=', 'UBS1kpYMDOTGbukD', 'hqLUqTNEtXq6K/IvnEh2nA==', 'v1', '6789', '2026-01-05')";
+        sqlx::raw_sql(insert).execute(self.game.database()).await.unwrap();
     }
 
     /// Stores a key for a player, and the model that answers.

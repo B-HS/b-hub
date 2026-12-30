@@ -24,7 +24,7 @@ use std::sync::Arc;
 use sqlx::MySqlPool;
 
 use super::RbmsConfig;
-use crate::{background::Background, outbound::Outbound, services::Services};
+use crate::{ai::Keys, background::Background, outbound::Outbound, services::Services};
 
 pub use credential::{Credential, forget_all, not_found as no_credential};
 pub use feature::{Effort, Feature, Interpretation, Notice, Output, Subject, hash_input, not_enough_data};
@@ -45,21 +45,23 @@ pub struct Ai {
     database: MySqlPool,
     outbound: Outbound,
     background: Background,
-    /// Or why nobody can store a key.
-    secrets: Arc<Result<SecretBox, NoKeys>>,
+    keys: Keys,
+    /// Reads the keys that were stored here before, or why that is impossible.
+    former: Arc<Result<SecretBox, NoKeys>>,
 }
 
 impl Ai {
     pub fn new(services: &Services, config: &RbmsConfig) -> Self {
-        let secrets = SecretBox::new(config.ai_credential_keks.as_deref(), config.ai_credential_kek_current.as_deref());
-        if let Err(NoKeys::Invalid) = secrets {
-            tracing::warn!("the keys that wrap those for the AI services cannot be used");
+        let former = SecretBox::new(config.ai_credential_keks.as_deref(), config.ai_credential_kek_current.as_deref());
+        if let Err(NoKeys::Invalid) = former {
+            tracing::warn!("the keys that rbms has stored itself stay unread, because those that wrap them cannot be used");
         }
         Self {
             database: services.database.clone(),
             outbound: services.outbound.clone(),
             background: services.background.clone(),
-            secrets: Arc::new(secrets),
+            keys: services.ai_keys.clone(),
+            former: Arc::new(former),
         }
     }
 }

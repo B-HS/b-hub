@@ -5,7 +5,7 @@ use sqlx::MySqlPool;
 
 use crate::{
     Config, ConfigError, PublicUrl,
-    ai::Ai,
+    ai::{Ai, Keys},
     api_limit::ApiLimits,
     api_token::ApiTokens,
     auth::{Auth, AuthConfig},
@@ -18,6 +18,7 @@ use crate::{
     database::{self, AppDatabases},
     domain::Domain,
     drive::{Drive, GoogleDrive},
+    error::AppError,
     iidx::Iidx,
     jobs::Jobs,
     lazy::Lazy,
@@ -139,13 +140,14 @@ impl AppState {
         let caldav_url = CaldavUrl::new(config.caldav_public_url.as_ref().unwrap_or(&config.base_url));
         let console = Console::new(config.console_url);
         let logs = Logs::new(database.clone(), background.clone(), outbound.clone(), config.discord_webhook_url);
+        let ai_keys = Keys::new(database.clone(), config.ai_encryption_key.as_deref());
         let ai = Ai::new(
             database.clone(),
             background.clone(),
             outbound.clone(),
             storage.clone(),
             logs.clone(),
-            config.ai_encryption_key.as_deref(),
+            ai_keys.clone(),
         );
         let mail = Mail::new(
             database.clone(),
@@ -165,6 +167,7 @@ impl AppState {
             background: background.clone(),
             outbound: outbound.clone(),
             logs: logs.clone(),
+            ai_keys: ai_keys.with_database(database.clone()),
         };
         let sites = Sites::new(&config.apps);
         let (apps, misconfigured) = Apps::new(config.apps, &app_databases, services);
@@ -258,6 +261,17 @@ impl AppState {
             apps,
             background,
         })
+    }
+
+    /// Brings the keys for AI services that applications have stored themselves to the others. Nothing is left to do the next time.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be reached. What is left then waits until the next start.
+    pub async fn gather_ai_keys(&self) -> Result<(), AppError> {
+        self.ai.add_key_hints().await?;
+        self.apps.trip.hand_over_ai_keys().await?;
+        self.apps.rbms.ai.hand_over_keys(None).await
     }
 }
 

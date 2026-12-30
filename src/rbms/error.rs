@@ -162,6 +162,9 @@ pub enum Code {
     #[error("게임 비밀번호를 먼저 정해 주세요.")]
     #[strum(props(status = 409))]
     GamePasswordRequired,
+    #[error("게임 계정에 gumyo.net 계정을 먼저 연결해 주세요.")]
+    #[strum(props(status = 409))]
+    HubAccountRequired,
     #[error("다른 계정으로 로그인되어 있어 저장하지 않았습니다.")]
     #[strum(props(status = 409))]
     ViewerChanged,
@@ -402,13 +405,14 @@ mod tests {
     use crate::{extract::Reason, golden, rbms::testing::read, testing::local_database_url};
 
     /// What only this server answers with.
-    const ADDED: [Code; 7] = [
+    const ADDED: [Code; 8] = [
         Code::MethodNotAllowed,
         Code::ServiceUnavailable,
         Code::SessionNotFresh,
         Code::GameAccountRequired,
         Code::GameAccountLinked,
         Code::GamePasswordRequired,
+        Code::HubAccountRequired,
         Code::ViewerChanged,
     ];
 

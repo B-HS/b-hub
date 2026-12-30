@@ -19,6 +19,7 @@ use tokio::net::TcpListener;
 use url::Url;
 
 use crate::{
+    ai::Keys,
     outbound::Outbound,
     rbms::{Rbms, RbmsConfig, testing::GameServer},
     services::Services,
@@ -97,6 +98,7 @@ impl Publisher {
             background: state.background.clone(),
             outbound: Outbound::new(Some(self.address())),
             logs: state.logs.clone(),
+            ai_keys: Keys::new(server.database().clone(), None),
         };
         Rbms::new(services, RbmsConfig::default())
     }

@@ -95,6 +95,7 @@ mod tests {
     /// What applications may use. Everything else in `lib.rs` belongs to one part of the hub, or to another application.
     const SHARED: &[&str] = &[
         "access",
+        "ai",
         "api_grant",
         "api_token",
         "auth",
@@ -138,6 +139,8 @@ mod tests {
     ];
     /// The only table of the hub that applications may read and refer to, but not change. Those who sign in there are users of the applications too.
     const USERS: &str = "user";
+    /// The keys of users for language models. Applications get them from the module `ai`, and only tests touch the table.
+    const AI_KEYS: &str = "ai_providers";
     /// Handlers that several applications add to their routes.
     const SHARED_ROUTES: &str = "crate::routes::site_auth";
     /// Where the applications are put together.
@@ -264,10 +267,12 @@ mod tests {
         .unwrap();
         // Tests make the users that they need.
         let served = code.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let is_test = path.ends_with("tests.rs") || path.ends_with("testing.rs");
         let changes_users = !path.ends_with("tests.rs") && change.is_match(served);
+        let uses_ai_keys = !is_test && served.contains(AI_KEYS);
         let foreign_tables = tables
             .iter()
-            .filter(|table| !table.starts_with(&prefix) && (**table != USERS || changes_users))
+            .filter(|table| !table.starts_with(&prefix) && (**table != USERS || changes_users) && (**table != AI_KEYS || uses_ai_keys))
             .filter(|table| {
                 in_statements.contains(**table) || words.contains(**table) && other_prefixes.iter().any(|other| table.starts_with(other))
             })

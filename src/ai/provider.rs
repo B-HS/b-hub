@@ -34,7 +34,10 @@ const BASE64_GROUP: usize = 3;
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub enum ProviderName {
+    /// `OpenAI` with a `ChatGPT` login.
     Codex,
+    /// `OpenAI` with a key.
+    OpenAi,
     Anthropic,
     Ollama,
 }

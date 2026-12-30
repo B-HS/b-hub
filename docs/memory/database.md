@@ -92,6 +92,13 @@
 | `20261230090000_memo_page_owner` | 페이지의 담당과 확인 `memo_page.owner_id`, `memo_page.verification` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 | `20261230100000_memo_page_view` | 배포한 페이지가 날마다 열린 수 `memo_page_view` | 없음 |
 | `20261230105000_memo_ask_message_coverage` | 답이 메모를 얼마나 읽고 나왔는지 `memo_ask_message.coverage` | 없음 |
+| `20261230120000_hub_ai_key_hint` | `ai_providers` 에 키의 끝 네 글자 `key_hint` 와 마지막으로 확인한 시각 `checked_at` | 없음 |
+| `20261230120001_hub_ai_openai_session` | OpenAI 키로 한 대화의 제공자를 `codex` 에서 `openai` 로 바꾼다 | 없음 |
+| `20261230120002_hub_ai_openai_key` | OpenAI 키의 제공자를 `codex` 에서 `openai` 로 바꾼다. ChatGPT 로그인은 `codex` 로 남는다 | 없음 |
+| `20261230120003_trip_ai_key_moved` | `trip_ai_key` 를 `ai_providers` 로 옮긴 시각 `moved_at` | 없음 |
+| `20261230120004_rbms_ai_credential_moved` | `rbms_ai_credential` 을 옮긴 시각 `moved_at` | 없음 |
+| `20261230120005_rbms_ai_model` | 게임 계정이 고른 모델 `rbms_ai_model` | 없음 |
+| `20261230120006_rbms_ai_model_chosen` | 지금까지 고른 모델을 `rbms_ai_model` 에 넣는다 | 없음 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 

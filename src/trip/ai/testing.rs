@@ -123,7 +123,7 @@ impl Shared {
         let answers = if method == Method::POST { &self.answers } else { &self.lists };
         let next = lock(answers).pop_front();
         let (status, body) = next.unwrap_or_else(|| {
-            let models = json!({ "data": [{ "id": "gpt-5" }, { "id": "gpt-4o" }] });
+            let models = json!({ "data": [{ "id": "gpt-5" }, { "id": "gpt-4o" }], "has_more": false, "models": [{ "name": "gpt-oss" }] });
             (
                 200,
                 if method == Method::POST {

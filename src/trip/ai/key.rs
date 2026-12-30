@@ -1,4 +1,5 @@
-//! The keys of users for the services that answer questions. They are stored as the original did, so that nobody has to enter theirs again.
+//! The keys of users for the services that answer questions, which the hub stores for all applications. Those that this one has stored
+//! itself before are handed over.
 
 use std::sync::Arc;
 
@@ -10,17 +11,17 @@ use base64::{
 };
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{query, query_as};
+use sqlx::query;
 
 use super::{
-    Provider,
+    Assistant, Provider,
     failure::Failure,
     provider::{self, Model},
 };
 use crate::{
+    ai::{FormerKey, StoredKey},
     cipher::{self, Key, TAG_LENGTH},
     error::AppError,
-    javascript::text,
     time::Timestamp,
     trip::{
         Result, Trip, TripError,
@@ -28,7 +29,6 @@ use crate::{
     },
 };
 
-const HINT_LENGTH: usize = 4;
 /// The original does not mind whether a key ends with `=`, nor what the bits after its last byte are.
 const KEY_ENCODING: GeneralPurpose = GeneralPurpose::new(
     &STANDARD,
@@ -54,13 +54,14 @@ pub struct Sealed {
     pub tag: String,
 }
 
-/// The models that a key can use. A key that was saved again has another `iv`.
+/// The models that a key can use. A key that was saved again is encrypted differently.
 #[derive(Clone)]
 pub struct KnownModels {
-    iv: String,
+    encrypted: String,
     models: Arc<[Model]>,
 }
 
+/// Reads the keys that were stored here.
 pub struct KeyCipher(Key);
 
 impl KeyCipher {
@@ -79,15 +80,6 @@ impl KeyCipher {
         Some(Self(key))
     }
 
-    pub fn seal(&self, secret: &str) -> Sealed {
-        let cipher::Sealed { nonce, tag, encrypted } = cipher::seal(&self.0, secret.as_bytes(), &[]);
-        Sealed {
-            ciphertext: BASE64_STANDARD.encode(encrypted),
-            iv: BASE64_STANDARD.encode(nonce),
-            tag: BASE64_STANDARD.encode(tag),
-        }
-    }
-
     /// Returns nothing for a key that was changed or stored by a server with another key.
     pub fn open(&self, sealed: &Sealed) -> Option<String> {
         let nonce = BASE64_STANDARD.decode(&sealed.iv).ok()?.try_into().ok()?;
@@ -103,107 +95,133 @@ impl Input for NewKey {
     }
 }
 
-/// The end of a key, by which its owner recognizes it.
-fn hint(secret: &str) -> String {
-    let start = secret
-        .char_indices()
-        .find(|(start, _)| text::length(&secret[*start..]) <= HINT_LENGTH);
-    start.map_or_else(String::new, |(start, _)| secret[start..].to_owned())
-}
-
 impl Trip {
-    fn cipher(&self) -> Result<&KeyCipher> {
-        let cipher = self.assistant.cipher.as_ref();
-        cipher.ok_or_else(|| TripError::worded(AppError::ServiceNotConfigured, "AI_NOT_CONFIGURED", "error.aiNotConfigured"))
+    fn require_assistant(&self) -> Result<()> {
+        if self.has_assistant() {
+            Ok(())
+        } else {
+            Err(TripError::worded(
+                AppError::ServiceNotConfigured,
+                "AI_NOT_CONFIGURED",
+                "error.aiNotConfigured",
+            ))
+        }
     }
 
     /// Whether users can ask anything.
     pub fn has_assistant(&self) -> bool {
-        self.assistant.cipher.is_some()
+        self.services.ai_keys.is_configured()
     }
 
     pub async fn ai_keys(&self, user_id: &str) -> Result<Vec<KeyStatus>> {
-        let keys = query_as!(
-            KeyStatus,
-            r#"SELECT provider AS "provider: Provider", hint FROM trip_ai_key WHERE user_id = ? ORDER BY provider"#,
-            user_id
-        );
-        Ok(keys.fetch_all(self.database()).await?)
+        let keys = self.services.ai_keys.list(user_id).await?;
+        let keys = keys.into_iter().filter_map(|key| {
+            Some(KeyStatus {
+                provider: Provider::of(key.provider)?,
+                hint: key.hint,
+            })
+        });
+        Ok(keys.collect())
     }
 
-    /// Stores a key without asking the service whether it is right.
+    /// Stores a key for all applications, unless the service refuses it. Otherwise a wrong one would take the place of one that works.
     pub async fn save_ai_key(&self, user_id: &str, provider: Provider, NewKey(secret): &NewKey) -> Result<KeyStatus> {
-        let Sealed { ciphertext, iv, tag } = self.cipher()?.seal(secret);
-        let (hint, now) = (hint(secret), Timestamp::now());
-        query!(
-            "INSERT INTO trip_ai_key (user_id, provider, ciphertext, iv, tag, hint, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE ciphertext = VALUES(ciphertext), iv = VALUES(iv), tag = VALUES(tag), hint = VALUES(hint),
-                                     updated_at = VALUES(updated_at)",
-            user_id,
-            provider,
-            ciphertext,
-            iv,
-            tag,
-            hint,
-            now,
-            now
-        )
-        .execute(self.database())
-        .await?;
-        Ok(KeyStatus { provider, hint })
+        self.require_assistant()?;
+        provider::models(&self.services.outbound, provider, secret).await?;
+        self.services.ai_keys.store(user_id, provider.into(), secret, None).await?;
+        let key = self.stored_key(user_id, provider).await?;
+        Ok(KeyStatus { provider, hint: key.hint })
     }
 
-    /// Removes a key. One that is not there is as good as removed.
+    /// Removes a key from all applications. One that is not there is as good as removed.
     pub async fn remove_ai_key(&self, user_id: &str, provider: Provider) -> Result<()> {
-        query!("DELETE FROM trip_ai_key WHERE user_id = ? AND provider = ?", user_id, provider)
-            .execute(self.database())
-            .await?;
+        self.services.ai_keys.forget(user_id, provider.into()).await?;
         self.assistant.models.invalidate(&(user_id.to_owned(), provider));
         Ok(())
     }
 
-    async fn sealed_key(&self, user_id: &str, provider: Provider) -> Result<Sealed> {
-        let key = query_as!(
-            Sealed,
-            "SELECT ciphertext, iv, tag FROM trip_ai_key WHERE user_id = ? AND provider = ?",
-            user_id,
-            provider
-        );
-        let key = key.fetch_optional(self.database()).await?;
+    async fn stored_key(&self, user_id: &str, provider: Provider) -> Result<StoredKey> {
+        self.require_assistant()?;
+        let key = self.services.ai_keys.find(user_id, provider.into()).await?;
         key.ok_or_else(|| Failure::KeyRequired.into())
     }
 
-    fn open_key(&self, sealed: &Sealed) -> Result<String> {
-        let secret = self.cipher()?.open(sealed);
-        secret.ok_or_else(|| AppError::InternalError("a stored key for an AI service cannot be read".into()).into())
+    async fn open_key(&self, key: &StoredKey) -> Result<String> {
+        let secret = self.services.ai_keys.open(key).await;
+        secret.map_err(|_| AppError::InternalError("a stored key for an AI service cannot be read".into()).into())
     }
 
     /// The key itself, which is only for the service that it belongs to.
     pub(super) async fn ai_key(&self, user_id: &str, provider: Provider) -> Result<String> {
-        self.open_key(&self.sealed_key(user_id, provider).await?)
+        self.open_key(&self.stored_key(user_id, provider).await?).await
     }
 
     /// The models that the stored key can use. They are remembered for a while.
     pub async fn ai_models(&self, user_id: &str, provider: Provider, is_refresh: bool) -> Result<Arc<[Model]>> {
-        let sealed = self.sealed_key(user_id, provider).await?;
+        let key = self.stored_key(user_id, provider).await?;
         let place = (user_id.to_owned(), provider);
         let known = self
             .assistant
             .models
             .get(&place)
-            .filter(|known| !is_refresh && known.iv == sealed.iv);
+            .filter(|known| !is_refresh && known.encrypted == key.encrypted);
         if let Some(known) = known {
             return Ok(known.models);
         }
-        let models: Arc<[Model]> = provider::models(&self.services.outbound, provider, &self.open_key(&sealed)?)
+        let models: Arc<[Model]> = provider::models(&self.services.outbound, provider, &self.open_key(&key).await?)
             .await?
             .into();
         let known = KnownModels {
-            iv: sealed.iv,
+            encrypted: key.encrypted,
             models: models.clone(),
         };
         self.assistant.models.insert(place, known);
         Ok(models)
+    }
+
+    /// Hands the keys that were stored here over to the hub. Their rows stay, but none is handed over twice, so that one that its owner
+    /// removes afterwards does not come back.
+    pub async fn hand_over_ai_keys(&self) -> Result<(), AppError> {
+        let Assistant { former: Some(cipher), .. } = &*self.assistant else {
+            return Ok(());
+        };
+        if !self.has_assistant() {
+            return Ok(());
+        }
+        let rows = query!(
+            r#"SELECT user_id, provider AS "provider: Provider", ciphertext, iv, tag, created_at AS "created_at: Timestamp"
+               FROM trip_ai_key WHERE moved_at IS NULL"#
+        );
+        for row in rows.fetch_all(self.database()).await? {
+            let sealed = Sealed {
+                ciphertext: row.ciphertext,
+                iv: row.iv,
+                tag: row.tag,
+            };
+            let Some(key) = cipher.open(&sealed) else {
+                tracing::warn!(
+                    provider = <&str>::from(row.provider),
+                    "a key of trip for an AI service cannot be read"
+                );
+                continue;
+            };
+            let former = FormerKey {
+                user_id: row.user_id,
+                provider: row.provider.into(),
+                key,
+                created_at: row.created_at,
+            };
+            self.services.ai_keys.adopt(&former).await?;
+            query!(
+                "UPDATE trip_ai_key SET moved_at = ? WHERE user_id = ? AND provider = ?",
+                Timestamp::now(),
+                former.user_id,
+                row.provider
+            )
+            .execute(self.database())
+            .await?;
+        }
+        Ok(())
     }
 }
 
@@ -232,12 +250,12 @@ mod tests {
     }
 
     #[test]
-    fn opens_what_it_stored_unless_that_was_changed() {
-        let sealed = cipher().seal(SECRET);
-        assert_ne!(sealed.iv, cipher().seal(SECRET).iv);
-        assert_eq!(cipher().open(&sealed).unwrap(), SECRET);
-        let other_tag = BASE64_STANDARD.encode([0; TAG_LENGTH]);
-        assert_eq!(cipher().open(&Sealed { tag: other_tag, ..sealed }), None);
+    fn opens_nothing_that_was_changed_or_stored_by_another_server() {
+        let changed = Sealed {
+            tag: BASE64_STANDARD.encode([0; TAG_LENGTH]),
+            ..sealed_by_the_original()
+        };
+        assert_eq!(cipher().open(&changed), None);
         let other = KeyCipher::new(&BASE64_STANDARD.encode([8; KEY_LENGTH])).unwrap();
         assert_eq!(other.open(&sealed_by_the_original()), None);
     }
@@ -246,18 +264,6 @@ mod tests {
     fn takes_the_same_settings_as_the_original() {
         for (input, output) in golden::cases(include_str!("../../../tools/compare/golden/trip/ai-encryption-key.json")) {
             assert_eq!(KeyCipher::new(input.as_str().unwrap()).is_some(), output, "{input}");
-        }
-    }
-
-    #[test]
-    fn shows_the_end_of_a_key() {
-        for (secret, expected) in [
-            ("sk-test-1234", "1234"),
-            ("123", "123"),
-            ("키가나다라", "가나다라"),
-            ("ab\u{1F600}cde", "cde"),
-        ] {
-            assert_eq!(hint(secret), expected);
         }
     }
 }
