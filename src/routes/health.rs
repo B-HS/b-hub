@@ -6,7 +6,7 @@ use std::{
 use axum::{
     Json,
     extract::State,
-    http::{HeaderValue, StatusCode, header::CACHE_CONTROL},
+    http::{StatusCode, header::CACHE_CONTROL},
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
@@ -19,6 +19,7 @@ use crate::{
     domain::Domain,
     error::Result,
     extract::Requester,
+    response::PRIVATE,
     time::Timestamp,
     unapplied_migrations,
 };
@@ -117,7 +118,7 @@ pub async fn readiness(user: Result<Option<Requester>>, State(state): State<AppS
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
-    let headers = [(CACHE_CONTROL, HeaderValue::from_static("private, no-store"))];
+    let headers = [(CACHE_CONTROL, PRIVATE)];
     (status, headers, Json(readiness)).into_response()
 }
 

@@ -10,7 +10,7 @@
 use axum::{
     Json,
     extract::{Query, State},
-    http::{HeaderMap, HeaderValue, header::CACHE_CONTROL},
+    http::{HeaderMap, header::CACHE_CONTROL},
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
@@ -19,12 +19,12 @@ use crate::{
     AppState,
     auth::{Departure, Return, STATE_MISMATCH, SsoFailure, redirect, set_cookies, with_error},
     error::{AppError, Result},
+    response::PRIVATE,
     site::{Refusal, SiteAddress, SiteApp},
     site_session::{SignedIn, Visitor},
     time::Timestamp,
 };
 
-const PRIVATE: [(axum::http::HeaderName, HeaderValue); 1] = [(CACHE_CONTROL, HeaderValue::from_static("private, no-store"))];
 const SESSION_ENDED: &str = "session_ended";
 
 #[derive(Deserialize)]
@@ -116,7 +116,7 @@ async fn show<A: SiteApp>(state: &AppState, may_extend: bool, headers: &HeaderMa
         Some(signed_in) => show_user::<A>(state, signed_in).await?,
         None => None,
     };
-    Ok((PRIVATE, set_cookies(found.cookies), Json(shown)).into_response())
+    Ok(([(CACHE_CONTROL, PRIVATE)], set_cookies(found.cookies), Json(shown)).into_response())
 }
 
 async fn show_user<A: SiteApp>(state: &AppState, signed_in: &SignedIn) -> Result<Option<ShownSession<A::Shown>>> {
@@ -139,7 +139,7 @@ async fn end<A: SiteApp>(state: &AppState, headers: &HeaderMap) -> Result<Respon
         return Ok(A::refuse(Refusal::ForeignOrigin));
     }
     let cookies = state.site_sessions.sign_out(address, headers).await?;
-    Ok((PRIVATE, set_cookies(cookies), Json(SignedOut { success: true })).into_response())
+    Ok(([(CACHE_CONTROL, PRIVATE)], set_cookies(cookies), Json(SignedOut { success: true })).into_response())
 }
 
 #[cfg(test)]

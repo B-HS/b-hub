@@ -10,24 +10,19 @@ use axum::{
     routing::post,
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::{
     Auth, AuthError,
     error::Refusal,
+    one_time::{CHALLENGE_LENGTH, CodeKind, challenge},
     random,
     router::{DONE, parse, set_cookies},
     session::SessionWithUser,
 };
 use crate::time::Timestamp;
 
-/// Just enough for the browser to open the application.
-const LIFETIME: TimeDelta = TimeDelta::seconds(60);
 const CODE_LENGTH: usize = 43;
-/// How long a SHA-256 digest is in the alphabet of addresses.
-const CHALLENGE_LENGTH: usize = 43;
 const INVALID_CODE: Refusal = Refusal::new(StatusCode::BAD_REQUEST, "INVALID_CODE", "The code is wrong, used or too old");
 const IMPERSONATING: Refusal = Refusal::new(
     StatusCode::FORBIDDEN,
@@ -69,15 +64,6 @@ struct Grant {
     challenge: String,
 }
 
-fn digest(text: &str) -> String {
-    BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(text))
-}
-
-/// The database only knows the digest of a code, like a password.
-fn identifier(code: &str) -> String {
-    format!("app:{}", digest(code))
-}
-
 impl Auth {
     async fn create_code(&self, current: SessionWithUser, challenge: String) -> Result<Code, AuthError> {
         // It would last much longer than what administrators get to look at the site as somebody else.
@@ -90,36 +76,19 @@ impl Auth {
             ));
         }
         let code = random::url_safe(CODE_LENGTH);
-        let expires_at = Timestamp::now() + LIFETIME;
         let grant = Grant {
             user_id: current.user.id,
             session_id: current.session.id,
             challenge,
         };
-        sqlx::query!(
-            "INSERT INTO verification (id, identifier, value, expires_at) VALUES (?, ?, ?, ?)",
-            random::id(),
-            identifier(&code),
-            serde_json::to_string(&grant).expect("a grant consists of plain values"),
-            expires_at
-        )
-        .execute(&self.pool)
-        .await?;
+        let expires_at = self.store_code(CodeKind::App, &code, &grant).await?;
         Ok(Code { code, expires_at })
     }
 
     /// Returns the token of a new session. A code counts once, even if the application does not know the secret.
     async fn exchange_app_code(&self, headers: &HeaderMap, exchange: &Exchange) -> Result<String, AuthError> {
-        let identifier = identifier(&exchange.code);
-        let found = sqlx::query!("SELECT id, value, expires_at FROM verification WHERE identifier = ?", identifier)
-            .fetch_optional(&self.pool)
-            .await?;
-        let found = found.ok_or(INVALID_CODE)?;
-        let deleted = sqlx::query!("DELETE FROM verification WHERE id = ?", found.id)
-            .execute(&self.pool)
-            .await?;
-        let grant: Grant = serde_json::from_str(&found.value).map_err(|_| INVALID_CODE)?;
-        if deleted.rows_affected() == 0 || found.expires_at < Timestamp::now() || grant.challenge != digest(&exchange.verifier) {
+        let grant: Grant = self.use_up_code(CodeKind::App, &exchange.code).await?.ok_or(INVALID_CODE)?;
+        if grant.challenge != challenge(&exchange.verifier) {
             return Err(INVALID_CODE.into());
         }
         // Whoever was banned or has signed out everywhere in the meantime does not come back this way.

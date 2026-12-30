@@ -1,14 +1,13 @@
 //! How often somebody may ask for something that costs much or that others could be harmed with.
 
-use std::{collections::HashMap, time::Duration};
+use std::time::Duration;
 
-use strum::{EnumIter, IntoEnumIterator};
+use strum::EnumIter;
 
 use super::error::{IidxError, Result};
 use crate::{
     extract::ForwardedFor,
-    rate_limit::{RateLimiter, Usage, client_key},
-    time::Timestamp,
+    rate_limit::{PasswordAttempt, Quota, Quotas, client_key},
 };
 
 const TEN_SECONDS: Duration = Duration::from_secs(10);
@@ -37,8 +36,11 @@ pub enum Limit {
     WrongPasswordOfClient,
 }
 
-impl Limit {
-    const fn quota(self) -> (u32, Duration) {
+impl Quota for Limit {
+    const WRONG_PASSWORD: Self = Self::WrongPassword;
+    const WRONG_PASSWORD_OF_CLIENT: Self = Self::WrongPasswordOfClient;
+
+    fn quota(self) -> (u32, Duration) {
         match self {
             Self::SignIn | Self::SignUp => (3, TEN_SECONDS),
             Self::NewAccount => (10, DAY),
@@ -50,45 +52,13 @@ impl Limit {
     }
 }
 
-pub struct Limits(HashMap<Limit, RateLimiter>);
-
-/// A password that counts as a wrong one until it turns out not to be. Requests that arrive together could not be told apart otherwise.
-pub struct PasswordAttempt<'a> {
-    limits: &'a Limits,
-    counted: Vec<(Limit, String, Usage)>,
-}
-
-impl PasswordAttempt<'_> {
-    pub fn forget(self) {
-        for (limit, key, usage) in self.counted {
-            self.limits.0[&limit].give_back(&key, usage);
-        }
-    }
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        let limiters = Limit::iter().map(|limit| {
-            let (requests, window) = limit.quota();
-            (limit, RateLimiter::new(requests, window))
-        });
-        Self(limiters.collect())
-    }
-}
+#[derive(Default)]
+pub struct Limits(Quotas<Limit>);
 
 impl Limits {
-    /// Counts something of whatever the key stands for. If it was too much, it returns how many seconds are left.
-    fn use_up(&self, limit: Limit, key: &str) -> Result<Usage, u64> {
-        let usage = self.0[&limit].count(key);
-        if usage.is_exceeded() {
-            Err(usage.seconds_left(Timestamp::now()).unsigned_abs())
-        } else {
-            Ok(usage)
-        }
-    }
-
+    /// Counts something of whatever the key stands for, and refuses it if it was too much.
     pub fn count(&self, limit: Limit, key: &str) -> Result<()> {
-        self.use_up(limit, key).map(drop).map_err(IidxError::RateLimited)
+        self.0.use_up(limit, key).map(drop).map_err(IidxError::RateLimited)
     }
 
     /// Counts a request by the address that it came from.
@@ -105,25 +75,8 @@ impl Limits {
     }
 
     /// Counts a password for an account before it is checked, and refuses it if there were too many wrong ones.
-    pub fn count_password(&self, account: &str, client: &ForwardedFor) -> Result<PasswordAttempt<'_>> {
-        let mut attempt = PasswordAttempt {
-            limits: self,
-            counted: Vec::new(),
-        };
-        let of_client = format!("{account} {}", client_key(client.address()));
-        for (limit, key) in [
-            (Limit::WrongPasswordOfClient, of_client),
-            (Limit::WrongPassword, account.to_owned()),
-        ] {
-            match self.use_up(limit, &key) {
-                Ok(usage) => attempt.counted.push((limit, key, usage)),
-                Err(seconds) => {
-                    attempt.forget();
-                    return Err(IidxError::TooManyAttempts(seconds));
-                }
-            }
-        }
-        Ok(attempt)
+    pub fn count_password(&self, account: &str, client: &ForwardedFor) -> Result<PasswordAttempt<'_, Limit>> {
+        self.0.use_up_password(account, client).map_err(IidxError::TooManyAttempts)
     }
 }
 
