@@ -42,15 +42,8 @@
 - 예전 키는 `image_assets.former_key` 에 남고 파일도 그대로 있어 예전 주소가 계속 열린다. 그림을 지우면 둘 다 지운다.
 - 이미 보낸 메일이 예전 주소를 쓰므로 예전 파일과 `blogimg.gumyo.net` 은 지우지 않는다.
 
-## 4. 겹치는 칸
+## 4. 파일의 이름, 종류, 크기
 
-파일의 이름, 종류, 크기는 목록에만 적는다. `mail_uploads` 와 `ai_attachments` 는 키로 목록을 찾는다.
+목록에만 적는다. `mail_uploads` 와 `ai_attachments` 는 키로 목록을 찾는다. 같은 것을 적던 칸(두 표의 `filename`, `mime_type`, `size_bytes` 와 `image_assets` 의 `bucket`)은 2026-12-30에 지웠다.
 
-| 표 | 이제 읽지도 쓰지도 않는 칸 |
-| --- | --- |
-| `mail_uploads` | `filename`, `mime_type`, `size_bytes` |
-| `ai_attachments` | `filename`, `mime_type`, `size_bytes` |
-| `image_assets` | `bucket` |
-
-- 이 칸들은 기본값만 두고 남겨 두었다. 앞 버전의 서버로 되돌려도 쓸 수 있게 하기 위해서다. 없애는 변경은 따로 한다.
-- `image_assets` 의 `mime_type` 과 `size_bytes` 는 남긴다. 올린 사람의 계정을 지우면 목록의 줄은 함께 지워지지만 글에 있는 그림은 남기 때문이다.
+`image_assets` 의 `mime_type` 과 `size_bytes` 는 남긴다. 올린 사람의 계정을 지우면 목록의 줄은 함께 지워지지만 글에 있는 그림은 남기 때문이다.
