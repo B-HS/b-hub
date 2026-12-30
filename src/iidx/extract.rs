@@ -7,7 +7,6 @@ use axum::{
     http::{HeaderMap, StatusCode, header::ORIGIN, request::Parts},
     response::{IntoResponse, Response},
 };
-use chrono::TimeDelta;
 use garde::Validate;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
@@ -24,7 +23,6 @@ use crate::{
     heavy::{self, Lane},
     site::Site,
     site_session::{SignedIn, Visitor},
-    time::Timestamp,
 };
 
 /// Whose page a request comes from. Another tab may have signed in as somebody else meanwhile.
@@ -32,8 +30,6 @@ const VIEWER_HEADER: &str = "x-viewer-id";
 /// Set by a page that got the records from the extension and not from a file.
 const CHANNEL_HEADER: &str = "x-import-channel";
 const EXTENSION_CHANNEL: &str = "extension";
-/// How long after signing in somebody may change what keeps others out.
-const FRESH_FOR: TimeDelta = TimeDelta::days(1);
 
 /// Somebody who is signed in and has an account. Use `Option` where signing in is optional.
 ///
@@ -185,7 +181,7 @@ impl HubSession {
 
     /// Only somebody who has just proved who they are may change who else gets into an account.
     pub fn require_fresh(&self) -> Result<()> {
-        if Timestamp::now() - self.0.signed_in_at < FRESH_FOR {
+        if self.0.is_fresh() {
             Ok(())
         } else {
             Err(IidxError::SessionNotFresh)

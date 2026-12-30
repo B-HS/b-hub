@@ -67,6 +67,11 @@ pub enum Lookup {
     },
 }
 
+/// Whether somebody has signed in so recently that they may change what keeps others out.
+pub fn is_fresh(signed_in_at: Timestamp) -> bool {
+    Timestamp::now() - signed_in_at < FRESH_SESSION_AGE
+}
+
 impl Auth {
     /// Resolves the session of a request. It is not extended here, because the browser would not hear about it:
     /// only looking up the session itself also renews the cookie.
@@ -84,7 +89,7 @@ impl Auth {
     /// Resolves the session of a request that is only allowed shortly after signing in.
     pub async fn require_fresh_session(&self, headers: &HeaderMap) -> Result<SessionWithUser, AuthError> {
         let current = self.require_session(headers).await?;
-        if Timestamp::now() - current.session.created_at >= FRESH_SESSION_AGE {
+        if !is_fresh(current.session.created_at) {
             return Err(AuthError::SessionNotFresh);
         }
         Ok(current)

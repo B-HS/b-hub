@@ -1,9 +1,9 @@
 use serde::Serialize;
 use sqlx::MySqlConnection;
 
-use super::{Accounts, ONE_PER_USER, Verified, delete::delete_rows, hash, is_taken};
+use super::{Accounts, ONE_PER_USER, Verified, delete::delete_rows, hash};
 use crate::{
-    error::retry_locked,
+    error::{is_duplicate_of, retry_locked},
     iidx::{
         error::{IidxError, Result},
         profile::identify,
@@ -103,7 +103,7 @@ impl Accounts {
         let attached = retry_locked(|| self.try_attach(account_id, owner, user_id, proof)).await;
         match attached {
             // Another request has just given the user an account.
-            Err(error) if is_taken(&error, ONE_PER_USER) => Ok(Linking::HasAccount),
+            Err(error) if is_duplicate_of(&error, ONE_PER_USER) => Ok(Linking::HasAccount),
             outcome => outcome,
         }
     }

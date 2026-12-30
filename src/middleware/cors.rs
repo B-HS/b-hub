@@ -4,9 +4,8 @@ use axum::http::{HeaderName, HeaderValue, Method, header::RETRY_AFTER, request::
 use tower_http::cors::{AllowHeaders, AllowOrigin, CorsLayer};
 use url::Url;
 
-use crate::{auth::is_separate_site, console::Console};
+use crate::{auth::is_separate_site, console::Console, public_url::is_own};
 
-const ALLOWED_DOMAINS: [&str; 2] = ["gumyo.net", "hyns.dev"];
 /// What scripts may read in addition to the headers that browsers always show them.
 const EXPOSED_HEADERS: [HeaderName; 4] = [
     RETRY_AFTER,
@@ -34,14 +33,7 @@ fn is_allowed(origin: &HeaderValue, console: &Console) -> bool {
     let Some(origin) = origin.to_str().ok().and_then(|origin| Url::parse(origin).ok()) else {
         return false;
     };
-    let Some(host) = origin.host_str() else {
-        return false;
-    };
-    let is_owned = ALLOWED_DOMAINS.iter().any(|domain| {
-        host.strip_suffix(domain)
-            .is_some_and(|subdomain| subdomain.is_empty() || subdomain.ends_with('.'))
-    });
-    (is_owned && !is_separate_site(&origin)) || console.contains(&origin)
+    (is_own(&origin) && !is_separate_site(&origin)) || console.contains(&origin)
 }
 
 #[cfg(test)]

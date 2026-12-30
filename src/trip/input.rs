@@ -1,15 +1,14 @@
 //! Reads JSON by the rules of the schemas that the site checks its forms with. What is wrong first is what the visitor hears about, so
 //! values are read in the order of those schemas.
 
-use std::{ops::RangeInclusive, sync::LazyLock};
+use std::ops::RangeInclusive;
 
 use chrono::NaiveDate;
-use regex::Regex;
 use serde_json::{Map, Value};
 use url::Url;
 
 use super::TripError;
-use crate::javascript::{is_uuid, number, text};
+use crate::javascript::{is_email, is_uuid, number, text};
 
 /// Refuses a value for which the site has no sentence of its own.
 pub const INVALID: Issue = Issue("error.invalidInput");
@@ -19,11 +18,6 @@ const ATTACHMENT_INVALID: Issue = Issue("validation.attachmentUrlInvalid");
 const MAX_URL_LENGTH: usize = 500;
 const LINK_SCHEMES: [&str; 4] = ["http", "https", "mailto", "tel"];
 const DATE_FORMAT: &str = "YYYY-MM-DD";
-
-static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$")
-        .expect("the pattern is valid")
-});
 
 pub type Checked<T> = Result<T, Issue>;
 
@@ -226,7 +220,7 @@ impl<'a> Fields<'a> {
 
     pub fn email(&self, name: &str, max_length: usize) -> Checked<String> {
         let email = self.raw_text(name, 0..=max_length)?;
-        if EMAIL.is_match(&email) { Ok(email) } else { Err(INVALID) }
+        if is_email(&email) { Ok(email) } else { Err(INVALID) }
     }
 
     pub fn uuid(&self, name: &str) -> Checked<String> {

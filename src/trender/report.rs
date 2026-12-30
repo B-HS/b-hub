@@ -1,15 +1,15 @@
 use chrono::NaiveDate;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, MySql, QueryBuilder};
+use sqlx::FromRow;
 
 use super::{Lang, Trender, Vendor};
 use crate::{
     error::{AppError, Result},
     extract::optional,
+    listing::{DEFAULT_LIMIT, Listing, Paging, first_page},
+    response::Page,
 };
-
-const DEFAULT_LIMIT: u32 = 20;
 
 /// How much time a report covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Encode, sqlx::Decode, strum::EnumString)]
@@ -76,46 +76,25 @@ struct Citation {
     article_id: i64,
 }
 
-impl ReportFilter {
-    pub fn page(&self) -> u32 {
-        self.page.unwrap_or(1)
-    }
-
-    pub fn limit(&self) -> u32 {
-        self.limit.unwrap_or(DEFAULT_LIMIT)
-    }
-
-    fn push_to(&self, query: &mut QueryBuilder<MySql>) {
-        query.push(match self.scope.unwrap_or_default() {
-            Scope::General => " WHERE vendor IS NULL",
-            Scope::Vendor => " WHERE vendor IS NOT NULL",
-        });
-        if let Some(kind) = self.kind {
-            query.push(" AND kind = ").push_bind(kind);
-        }
-        if let Some(lang) = self.lang {
-            query.push(" AND lang = ").push_bind(lang);
-        }
-    }
-}
-
 impl Trender {
     /// Lists reports, starting with the latest.
-    pub async fn reports(&self, filter: &ReportFilter) -> sqlx::Result<(Vec<ReportItem>, i64)> {
-        let mut rows = QueryBuilder::new("SELECT id, kind, vendor, title, period_start, period_end FROM trender_reports");
-        filter.push_to(&mut rows);
-        rows.push(" ORDER BY created_at DESC, id DESC LIMIT ")
-            .push_bind(filter.limit())
-            .push(" OFFSET ")
-            .push_bind(u64::from(filter.page() - 1) * u64::from(filter.limit()));
-
-        let mut total = QueryBuilder::new("SELECT COUNT(*) FROM trender_reports");
-        filter.push_to(&mut total);
-
-        tokio::try_join!(
-            rows.build_query_as().fetch_all(&self.database),
-            total.build_query_scalar().fetch_one(&self.database)
-        )
+    pub async fn reports(&self, filter: &ReportFilter) -> sqlx::Result<Page<ReportItem>> {
+        let paging = Paging::new(filter.page.unwrap_or(first_page()), filter.limit.unwrap_or(DEFAULT_LIMIT));
+        let list = Listing {
+            columns: "id, kind, vendor, title, period_start, period_end",
+            from: "trender_reports",
+            order: "created_at DESC, id DESC",
+        };
+        let page = list.page(&self.database, paging, |rows| {
+            let scope = match filter.scope.unwrap_or_default() {
+                Scope::General => "vendor IS NULL",
+                Scope::Vendor => "vendor IS NOT NULL",
+            };
+            rows.when(true, scope);
+            rows.equals("kind", filter.kind);
+            rows.equals("lang", filter.lang);
+        });
+        page.await
     }
 
     pub async fn report(&self, id: i64) -> Result<ReportDetail> {
