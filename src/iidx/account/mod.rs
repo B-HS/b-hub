@@ -7,7 +7,7 @@ mod link;
 
 use std::sync::Arc;
 
-use sqlx::{MySql, MySqlConnection, MySqlPool, Transaction, error::DatabaseError};
+use sqlx::{MySql, MySqlConnection, MySqlPool, Transaction};
 use uuid::Uuid;
 
 use super::{
@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     domain::Domain,
-    error::is_duplicate,
+    error::{is_duplicate, is_duplicate_of},
     extract::ForwardedFor,
     heavy::{self, Lane},
     password,
@@ -110,8 +110,8 @@ impl Accounts {
         loop {
             match self.try_insert(new).await {
                 Ok(account) => return Ok(account),
-                Err(error) if is_taken(&error, ONE_PER_ADDRESS) => return Err(IidxError::UserAlreadyExistsUseAnotherEmail),
-                Err(error) if is_taken(&error, ONE_PER_USER) => return Err(IidxError::AccountLinked),
+                Err(error) if is_duplicate_of(&error, ONE_PER_ADDRESS) => return Err(IidxError::UserAlreadyExistsUseAnotherEmail),
+                Err(error) if is_duplicate_of(&error, ONE_PER_USER) => return Err(IidxError::AccountLinked),
                 // The handle is made from the id. Another one leads to another handle.
                 Err(error) if is_duplicate(&error) => {}
                 Err(error) => return Err(error.into()),
@@ -250,15 +250,6 @@ pub async fn lock_account(connection: &mut MySqlConnection, account_id: &str) ->
 /// Prepares a password for storage, which takes long and much memory on purpose. No connection to the database may be held meanwhile.
 async fn hash(password: String) -> Result<String> {
     Ok(heavy::run(Domain::Iidx, Lane::Page, move || password::hash(&password)).await?)
-}
-
-/// Whether something was not stored because of what one of the indexes keeps apart.
-fn is_taken(error: &sqlx::Error, index: &str) -> bool {
-    is_duplicate(error)
-        && error
-            .as_database_error()
-            .map(DatabaseError::message)
-            .is_some_and(|message| message.contains(index))
 }
 
 #[cfg(test)]

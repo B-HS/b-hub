@@ -226,7 +226,7 @@ mod tests {
     #[tokio::test]
     async fn a_moved_account_starts_without_keys_for_ai_services() {
         let server = AiServer::start("rbms_command_move_keys").await;
-        let (owner, other) = ("rbms-user-owner", "rbms-user-free");
+        let (owner, other) = ("rbms-user-owner", "rbms-user-admin");
         for account_id in [owner, other] {
             server.register(account_id, Provider::Openai, Some("gpt-a")).await;
         }
@@ -259,25 +259,13 @@ mod tests {
     #[tokio::test]
     async fn a_linked_account_starts_without_keys_for_ai_services() {
         let server = AiServer::start("rbms_command_link_keys").await;
-        let (linked, other) = ("rbms-user-free", "rbms-user-owner");
-        for account_id in [linked, other] {
-            server.register(account_id, Provider::Openai, Some("gpt-a")).await;
-        }
-        server.stand_in.reply(Reply {
-            body: "{}".to_owned(),
-            delay: Duration::from_millis(500),
-            ..Reply::default()
-        });
-        let late = server.ai().register(linked, Provider::Anthropic, "made-up-key-of-before");
-        let link = async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            run(&server.game, ["link", "kuro_neko", "compare-user-other"], "y\n").await.0
-        };
-        let (late, done) = tokio::join!(late, link);
+        let unlink = "UPDATE rbms_account SET user_id = NULL, linked_at = NULL WHERE id = 'rbms-user-owner'";
+        raw_sql(unlink).execute(server.game.database()).await.unwrap();
+        server.store_former_key().await;
+        let (done, _) = run(&server.game, ["link", "owner", "compare-user-other"], "y\n").await;
         assert_eq!(done, Ok(()));
-        assert_eq!(late.unwrap_err().code(), Code::Unauthorized);
-        assert_eq!(server.ai().credentials(linked).await.unwrap(), []);
-        assert_eq!(server.ai().credentials(other).await.unwrap().len(), 1);
+        server.ai().hand_over_keys(None).await.unwrap();
+        assert_eq!(server.ai().credentials("rbms-user-owner").await.unwrap(), []);
         server.stop().await;
     }
 

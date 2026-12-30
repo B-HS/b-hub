@@ -8,7 +8,7 @@ mod token;
 
 use std::sync::Arc;
 
-use sqlx::{MySql, MySqlConnection, MySqlPool, Transaction, error::DatabaseError};
+use sqlx::{MySql, MySqlConnection, MySqlPool, Transaction};
 
 use super::{
     error::{Code, Result},
@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     domain::Domain,
-    error::is_duplicate,
+    error::{is_duplicate, is_duplicate_of},
     extract::ForwardedFor,
     heavy::{self, Lane},
     password,
@@ -232,9 +232,5 @@ pub async fn end_sessions(connection: &mut MySqlConnection, account_id: &str) ->
 
 /// Whether a user of the hub was about to get a second account.
 fn has_account_already(error: &sqlx::Error) -> bool {
-    is_duplicate(error)
-        && error
-            .as_database_error()
-            .map(DatabaseError::message)
-            .is_some_and(|message| message.contains(ONE_PER_USER))
+    is_duplicate_of(error, ONE_PER_USER)
 }

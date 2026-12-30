@@ -7,7 +7,6 @@ use axum::{
     http::{StatusCode, Uri, request::Parts},
     response::{IntoResponse, Response},
 };
-use chrono::TimeDelta;
 use garde::Validate;
 use serde::de::DeserializeOwned;
 use url::form_urlencoded;
@@ -24,11 +23,7 @@ use crate::{
     extract::{Actor, BYTE_ORDER_MARK, Requester, SiteAccount as SignedInAccount, ValidQuery, parse_json},
     site::Site,
     site_session::Visitor,
-    time::Timestamp,
 };
-
-/// How long after signing in somebody may change what keeps others out.
-const FRESH_FOR: TimeDelta = TimeDelta::days(1);
 
 /// A player whose game sent a token.
 pub struct GameToken(pub Account);
@@ -78,7 +73,7 @@ impl Rbms {
 impl HubSession {
     /// Only somebody who has just proved who they are may take an account away from the user it is linked to.
     pub fn require_fresh(&self) -> Result<()> {
-        if Timestamp::now() - self.0.signed_in_at < FRESH_FOR {
+        if self.0.is_fresh() {
             Ok(())
         } else {
             Err(Code::SessionNotFresh.into())

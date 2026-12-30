@@ -1,27 +1,31 @@
-//! The keys that players store for the AI services. Nobody ever sees one again, not even its owner.
+//! The keys of players for the AI services, which the hub stores for all applications. Nobody ever sees one again, not even its owner.
+//! The model that answers is chosen for each game account.
+
+use std::collections::HashMap;
 
 use serde::Serialize;
-use sqlx::{Error, MySqlConnection};
+use sqlx::MySqlConnection;
 
 use super::{
     Ai,
     provider::{Failure, FailureKind, Model, Provider},
-    secret_box::{Binding, Opened, Sealed, SecretBox, Unreadable, Wrapped},
+    secret_box::{Binding, Sealed, Wrapped},
 };
 use crate::{
-    error::error_number,
+    ai::{FormerKey, StoredKey, Verdict},
+    error::{AppError, error_number},
     rbms::error::{Code, RbmsError, Result},
     time::Timestamp,
 };
 
 /// What talking to a service about a key is called in the list of the work that is not finished.
 const TASK: &str = "rbms ai key";
-/// How much of the end of a key its owner still sees.
-const HINT_LENGTH: usize = 4;
 const NOT_FOUND: &str = "credential_not_found";
 const UNREADABLE: &str = "credential_undecryptable";
-const UNKNOWN_SERVER_KEY: &str = "ai_credential_kek_unknown";
+const NOT_CONFIGURED: &str = "ai_credential_kek_missing";
 const NOT_STORED: &str = "ai_credential_write_failed";
+/// Shown with a connection that has to be set up again.
+const REFUSED: &str = "the service does not accept this key, re-register required";
 
 /// What the pages show of a key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -36,26 +40,20 @@ pub struct Credential {
     pub last_error_kind: Option<FailureKind>,
 }
 
-struct CredentialRow {
-    provider: String,
-    key_hint: String,
-    model: Option<String>,
-    created_at: Timestamp,
-    last_validated_at: Option<i64>,
-    last_error_kind: Option<String>,
-}
-
-impl CredentialRow {
-    /// Leaves out the keys for services that this server does not know.
-    fn into_credential(self) -> Option<Credential> {
-        Some(Credential {
-            provider: self.provider.parse().ok()?,
-            key_hint: self.key_hint,
-            model: self.model,
-            created_at: self.created_at.millis(),
-            last_validated_at: self.last_validated_at,
-            last_error_kind: self.last_error_kind.and_then(|kind| kind.parse().ok()),
-        })
+impl Credential {
+    fn new(provider: Provider, key: StoredKey, model: Option<String>) -> Self {
+        Self {
+            provider,
+            key_hint: key.hint,
+            model,
+            created_at: key.created_at.millis(),
+            last_validated_at: key.checked_at.map(Timestamp::millis),
+            last_error_kind: if key.is_refused {
+                Some(FailureKind::InvalidKey)
+            } else {
+                key.complaint.and_then(|kind| kind.parse().ok())
+            },
+        }
     }
 }
 
@@ -64,41 +62,65 @@ fn is_authenticated(failure: Option<&Failure>) -> bool {
     failure.is_none_or(|failure| failure.kind == FailureKind::Forbidden)
 }
 
-/// Leaves out what was to be stored, which is the key, even though it is encrypted.
-fn not_stored(error: &Error) -> RbmsError {
-    let number = error_number(error).unwrap_or_default();
-    RbmsError::internal(format!("a key for an AI service could not be stored because of error {number}")).with_reason(NOT_STORED)
+/// Words why a key cannot be stored or read. What was to be stored is left out, even though it is encrypted.
+fn worded(error: &AppError) -> RbmsError {
+    match error {
+        AppError::ServiceNotConfigured => RbmsError::from(Code::ServiceNotConfigured).with_reason(NOT_CONFIGURED),
+        AppError::AiCredentialsInvalid(_) => RbmsError::from(Code::AiCredentialInvalid).with_reason(UNREADABLE),
+        AppError::InternalError(error) => {
+            let number = error.downcast_ref().and_then(error_number).unwrap_or_default();
+            RbmsError::internal(format!("a key for an AI service could not be stored because of error {number}")).with_reason(NOT_STORED)
+        }
+        _ => RbmsError::internal("a key for an AI service could not be stored".to_owned()).with_reason(NOT_STORED),
+    }
 }
 
 pub fn not_found() -> RbmsError {
     RbmsError::from(Code::AiCredentialNotFound).with_reason(NOT_FOUND)
 }
 
-/// Takes all keys out of an account that somebody else gets. The transaction has to change the account before that, so that a key
-/// that is still being checked is not stored afterwards.
+/// Takes all that belongs to the previous owner out of an account that somebody else gets.
 pub async fn forget_all(connection: &mut MySqlConnection, account_id: &str) -> sqlx::Result<()> {
-    let delete = sqlx::query!("DELETE FROM rbms_ai_credential WHERE account_id = ?", account_id);
-    delete.execute(connection).await?;
+    let models = sqlx::query!("DELETE FROM rbms_ai_model WHERE account_id = ?", account_id);
+    models.execute(&mut *connection).await?;
+    let former = sqlx::query!("DELETE FROM rbms_ai_credential WHERE account_id = ?", account_id);
+    former.execute(connection).await?;
     Ok(())
 }
 
 /// What is asked about a key is noted even if the player leaves before the service has answered.
 impl Ai {
-    /// The keys of a player. There is at most one for each service.
-    pub async fn credentials(&self, account_id: &str) -> Result<Vec<Credential>> {
-        let rows = sqlx::query_as!(
-            CredentialRow,
-            r#"SELECT provider, key_hint, model, created_at AS "created_at: Timestamp", last_validated_at, last_error_kind
-               FROM rbms_ai_credential WHERE account_id = ? ORDER BY provider"#,
-            account_id
-        );
-        let rows = rows.fetch_all(&self.database).await?;
-        Ok(rows.into_iter().filter_map(CredentialRow::into_credential).collect())
+    /// The user of the hub whose keys an account uses.
+    pub(super) async fn owner(&self, account_id: &str) -> Result<Option<String>> {
+        let owner = sqlx::query_scalar!("SELECT user_id FROM rbms_account WHERE id = ?", account_id);
+        Ok(owner.fetch_optional(&self.database).await?.flatten())
     }
 
-    async fn credential(&self, account_id: &str, provider: Provider) -> Result<Option<Credential>> {
+    async fn stored_key(&self, account_id: &str, provider: Provider) -> Result<StoredKey> {
+        let owner = self.owner(account_id).await?.ok_or_else(not_found)?;
+        self.keys.find(&owner, provider.into()).await?.ok_or_else(not_found)
+    }
+
+    /// The keys of a player. There is at most one for each service.
+    pub async fn credentials(&self, account_id: &str) -> Result<Vec<Credential>> {
+        let Some(owner) = self.owner(account_id).await? else {
+            return Ok(Vec::new());
+        };
+        let models = sqlx::query!("SELECT provider, model FROM rbms_ai_model WHERE account_id = ?", account_id);
+        let models = models.fetch_all(&self.database).await?;
+        let mut models: HashMap<_, _> = models.into_iter().map(|row| (row.provider, row.model)).collect();
+        let keys = self.keys.list(&owner).await?.into_iter();
+        let credentials = keys.filter_map(|key| {
+            let provider = Provider::of(key.provider)?;
+            Some(Credential::new(provider, key, models.remove(provider.name())))
+        });
+        Ok(credentials.collect())
+    }
+
+    async fn credential(&self, account_id: &str, provider: Provider) -> Result<Credential> {
         let credentials = self.credentials(account_id).await?;
-        Ok(credentials.into_iter().find(|credential| credential.provider == provider))
+        let credential = credentials.into_iter().find(|credential| credential.provider == provider);
+        credential.ok_or_else(not_found)
     }
 
     /// Stores a key after its service has accepted it, in place of an older one. The model has to be chosen again.
@@ -109,88 +131,56 @@ impl Ai {
     }
 
     async fn store_if_accepted(&self, account_id: &str, provider: Provider, key: &str) -> Result<Credential> {
-        let secrets = self.secrets()?;
-        let started_at = Timestamp::now();
+        if !self.keys.is_configured() {
+            return Err(worded(&AppError::ServiceNotConfigured));
+        }
+        let owner = self.owner(account_id).await?.ok_or(Code::HubAccountRequired)?;
         let failure = provider.check_key(&self.outbound, key).await.err();
         if let Some(failure) = &failure
             && !is_authenticated(Some(failure))
         {
             return Err(failed(provider, failure));
         }
-        let now = Timestamp::now().millis();
-        let error_kind = failure.map(|failure| failure.kind);
-        // Keys only have characters of one byte.
-        let key_hint = &key[key.len().saturating_sub(HINT_LENGTH)..];
-        let Sealed {
-            ciphertext,
-            iv,
-            auth_tag,
-            wrapped,
-        } = secrets.seal(key, Binding { account_id, provider });
-        let stored = sqlx::query!(
-            "INSERT INTO rbms_ai_credential (account_id, provider, ciphertext, iv, auth_tag, wrapped_dek, dek_iv, dek_tag, kek_version,
-                                             key_hint, model, last_validated_at, last_error_kind, updated_at)
-             SELECT account.id, new.provider, new.ciphertext, new.iv, new.auth_tag, new.wrapped_dek, new.dek_iv, new.dek_tag,
-                    new.kek_version, new.key_hint, NULL, new.last_validated_at, new.last_error_kind, new.updated_at
-             FROM rbms_account account,
-                  (SELECT ? AS provider, ? AS ciphertext, ? AS iv, ? AS auth_tag, ? AS wrapped_dek, ? AS dek_iv, ? AS dek_tag,
-                          ? AS kek_version, ? AS key_hint, ? AS last_validated_at, ? AS last_error_kind, ? AS updated_at) AS new
-             WHERE account.id = ? AND (account.linked_at IS NULL OR account.linked_at < ?) FOR SHARE OF account
-             ON DUPLICATE KEY UPDATE ciphertext = new.ciphertext, iv = new.iv, auth_tag = new.auth_tag, wrapped_dek = new.wrapped_dek,
-                dek_iv = new.dek_iv, dek_tag = new.dek_tag, kek_version = new.kek_version, key_hint = new.key_hint, model = NULL,
-                last_validated_at = new.last_validated_at, last_error_kind = new.last_error_kind, updated_at = new.updated_at",
-            provider.name(),
-            ciphertext,
-            iv,
-            auth_tag,
-            wrapped.wrapped_dek,
-            wrapped.dek_iv,
-            wrapped.dek_tag,
-            wrapped.kek_version,
-            key_hint,
-            now,
-            error_kind.map(FailureKind::name),
-            now,
-            account_id,
-            started_at
-        );
-        let stored = stored.execute(&self.database).await.map_err(|error| not_stored(&error))?;
         // Somebody else may have got the account in the meantime.
-        if stored.rows_affected() == 0 {
+        if self.owner(account_id).await?.as_ref() != Some(&owner) {
             return Err(Code::Unauthorized.into());
         }
-        Ok(self.credential(account_id, provider).await?.unwrap_or_else(|| Credential {
-            provider,
-            key_hint: key_hint.to_owned(),
-            model: None,
-            created_at: now,
-            last_validated_at: Some(now),
-            last_error_kind: error_kind,
-        }))
+        let complaint = failure.map(|failure| failure.kind.name());
+        let stored = self.keys.store(&owner, provider.into(), key, complaint).await;
+        stored.map_err(|error| worded(&error))?;
+        self.forget_model(account_id, provider).await?;
+        self.credential(account_id, provider).await
+    }
+
+    async fn forget_model(&self, account_id: &str, provider: Provider) -> Result<()> {
+        let delete = sqlx::query!(
+            "DELETE FROM rbms_ai_model WHERE account_id = ? AND provider = ?",
+            account_id,
+            provider.name()
+        );
+        delete.execute(&self.database).await?;
+        Ok(())
     }
 
     pub async fn choose_model(&self, account_id: &str, provider: Provider, model: &str) -> Result<Credential> {
-        let update = sqlx::query!(
-            "UPDATE rbms_ai_credential SET model = ?, updated_at = ? WHERE account_id = ? AND provider = ?",
-            model,
-            Timestamp::now().millis(),
+        self.stored_key(account_id, provider).await?;
+        let choose = sqlx::query!(
+            "INSERT INTO rbms_ai_model (account_id, provider, model) VALUES (?, ?, ?) AS new ON DUPLICATE KEY UPDATE model = new.model",
             account_id,
-            provider.name()
+            provider.name(),
+            model
         );
-        update.execute(&self.database).await?;
-        self.credential(account_id, provider).await?.ok_or_else(not_found)
+        choose.execute(&self.database).await?;
+        self.credential(account_id, provider).await
     }
 
+    /// Takes the key away from every application of the hub.
     pub async fn forget(&self, account_id: &str, provider: Provider) -> Result<()> {
-        let delete = sqlx::query!(
-            "DELETE FROM rbms_ai_credential WHERE account_id = ? AND provider = ?",
-            account_id,
-            provider.name()
-        );
-        if delete.execute(&self.database).await?.rows_affected() == 0 {
+        let owner = self.owner(account_id).await?.ok_or_else(not_found)?;
+        if !self.keys.forget(&owner, provider.into()).await? {
             return Err(not_found());
         }
-        Ok(())
+        self.forget_model(account_id, provider).await
     }
 
     /// Asks the service whether a stored key still works.
@@ -201,12 +191,12 @@ impl Ai {
     }
 
     async fn check_stored(&self, account_id: &str, provider: Provider) -> Result<Credential> {
-        let key = self.key(account_id, provider).await?;
-        let failure = provider.check_key(&self.outbound, &key).await.err();
-        self.note_check(account_id, provider, failure.as_ref()).await?;
+        let stored = self.stored_key(account_id, provider).await?;
+        let failure = provider.check_key(&self.outbound, &self.open(&stored).await?).await.err();
+        self.note_check(&stored, failure.as_ref()).await?;
         match failure {
             Some(failure) if !is_authenticated(Some(&failure)) => Err(failed(provider, &failure)),
-            _ => self.credential(account_id, provider).await?.ok_or_else(not_found),
+            _ => self.credential(account_id, provider).await,
         }
     }
 
@@ -217,97 +207,108 @@ impl Ai {
     }
 
     async fn list_models(&self, account_id: &str, provider: Provider) -> Result<Vec<Model>> {
-        let key = self.key(account_id, provider).await?;
-        match provider.models(&self.outbound, &key).await {
+        let stored = self.stored_key(account_id, provider).await?;
+        match provider.models(&self.outbound, &self.open(&stored).await?).await {
             Ok(models) => Ok(models),
             Err(failure) => {
-                self.note_refused_key(account_id, provider, &failure).await?;
+                self.note_refused_key(&stored, &failure).await?;
                 Err(failed(provider, &failure))
             }
         }
     }
 
     /// Remembers that a service does not know a key, so that its owner finds out.
-    pub(super) async fn note_refused_key(&self, account_id: &str, provider: Provider, failure: &Failure) -> Result<()> {
+    pub(super) async fn note_refused_key(&self, key: &StoredKey, failure: &Failure) -> Result<()> {
         if failure.kind == FailureKind::InvalidKey {
-            self.note_check(account_id, provider, Some(failure)).await?;
+            self.note_check(key, Some(failure)).await?;
         }
         Ok(())
     }
 
-    async fn note_check(&self, account_id: &str, provider: Provider, failure: Option<&Failure>) -> Result<()> {
-        let now = Timestamp::now().millis();
-        let update = sqlx::query!(
-            "UPDATE rbms_ai_credential
-             SET last_validated_at = COALESCE(?, last_validated_at), last_error_kind = ?, updated_at = ?
-             WHERE account_id = ? AND provider = ?",
-            is_authenticated(failure).then_some(now),
-            failure.map(|failure| failure.kind.name()),
-            now,
-            account_id,
-            provider.name()
-        );
-        update.execute(&self.database).await?;
-        Ok(())
-    }
-
-    fn secrets(&self) -> Result<&SecretBox> {
-        let secrets = self.secrets.as_ref().as_ref();
-        secrets.map_err(|reason| RbmsError::from(Code::ServiceNotConfigured).with_reason(<&str>::from(reason)))
-    }
-
-    /// Reads a key for sending it to its service. If the server has a newer key of its own, this one is wrapped with that from now on.
-    pub(super) async fn key(&self, account_id: &str, provider: Provider) -> Result<String> {
-        let secrets = self.secrets()?;
-        let row = sqlx::query!(
-            "SELECT ciphertext, iv, auth_tag, wrapped_dek, dek_iv, dek_tag, kek_version
-             FROM rbms_ai_credential WHERE account_id = ? AND provider = ?",
-            account_id,
-            provider.name()
-        );
-        let row = row.fetch_optional(&self.database).await?.ok_or_else(not_found)?;
-        let sealed = Sealed {
-            ciphertext: row.ciphertext,
-            iv: row.iv,
-            auth_tag: row.auth_tag,
-            wrapped: Wrapped {
-                wrapped_dek: row.wrapped_dek,
-                dek_iv: row.dek_iv,
-                dek_tag: row.dek_tag,
-                kek_version: row.kek_version,
-            },
+    async fn note_check(&self, key: &StoredKey, failure: Option<&Failure>) -> Result<()> {
+        let verdict = match failure.map(|failure| failure.kind) {
+            Some(FailureKind::InvalidKey) => Verdict::Refused(REFUSED),
+            Some(kind) if !is_authenticated(failure) => Verdict::Failed(kind.name()),
+            kind => Verdict::Accepted(kind.map(FailureKind::name)),
         };
-        let Opened { secret, rewrapped } = secrets
-            .open(&sealed, Binding { account_id, provider })
-            .map_err(|reason| match reason {
-                Unreadable::UnknownKey => RbmsError::from(Code::ServiceNotConfigured).with_reason(UNKNOWN_SERVER_KEY),
-                Unreadable::Tampered => RbmsError::from(Code::AiCredentialInvalid).with_reason(UNREADABLE),
-            })?;
-        if let Some(new) = rewrapped
-            && let Err(error) = self.rewrap(account_id, provider, &sealed.wrapped, &new).await
-        {
-            // The old one still works, and the next request tries this again.
-            tracing::warn!(number = error_number(&error), "a key for an AI service could not be wrapped again");
-        }
-        Ok(secret)
+        Ok(self.keys.note(key, verdict).await?)
     }
 
-    /// Only replaces what was read, because the player may have stored another key in the meantime.
-    async fn rewrap(&self, account_id: &str, provider: Provider, old: &Wrapped, new: &Wrapped) -> sqlx::Result<()> {
-        let update = sqlx::query!(
-            "UPDATE rbms_ai_credential SET wrapped_dek = ?, dek_iv = ?, dek_tag = ?, kek_version = ?
-             WHERE account_id = ? AND provider = ? AND kek_version = ? AND wrapped_dek = ? AND dek_iv = ?",
-            new.wrapped_dek,
-            new.dek_iv,
-            new.dek_tag,
-            new.kek_version,
-            account_id,
-            provider.name(),
-            old.kek_version,
-            old.wrapped_dek,
-            old.dek_iv
+    /// Reads a key for sending it to its service.
+    async fn open(&self, key: &StoredKey) -> Result<String> {
+        self.keys.open(key).await.map_err(|error| worded(&error))
+    }
+
+    /// The key that an account uses for a service, together with what is stored of it.
+    pub(super) async fn key(&self, account_id: &str, provider: Provider) -> Result<(StoredKey, String)> {
+        let stored = self.stored_key(account_id, provider).await?;
+        let secret = self.open(&stored).await?;
+        Ok((stored, secret))
+    }
+
+    /// Hands the keys that were stored here over to the hub. Their rows stay, but none is handed over twice, so that one that its owner
+    /// removes afterwards does not come back. Those of an account without a user of the hub wait until it is linked to one.
+    pub async fn hand_over_keys(&self, account_id: Option<&str>) -> Result<(), AppError> {
+        let Ok(former) = &*self.former else {
+            return Ok(());
+        };
+        if !self.keys.is_configured() {
+            return Ok(());
+        }
+        let rows = sqlx::query!(
+            r#"SELECT credential.account_id, account.user_id AS "user_id!", credential.provider, credential.ciphertext, credential.iv,
+                      credential.auth_tag, credential.wrapped_dek, credential.dek_iv, credential.dek_tag, credential.kek_version,
+                      credential.created_at AS "created_at: Timestamp"
+               FROM rbms_ai_credential AS credential JOIN rbms_account AS account ON account.id = credential.account_id
+               WHERE credential.moved_at IS NULL AND account.user_id IS NOT NULL AND account.id = COALESCE(?, account.id)"#,
+            account_id
         );
-        update.execute(&self.database).await?;
+        for row in rows.fetch_all(&self.database).await? {
+            let Ok(provider) = row.provider.parse::<Provider>() else {
+                continue;
+            };
+            let sealed = Sealed {
+                ciphertext: row.ciphertext,
+                iv: row.iv,
+                auth_tag: row.auth_tag,
+                wrapped: Wrapped {
+                    wrapped_dek: row.wrapped_dek,
+                    dek_iv: row.dek_iv,
+                    dek_tag: row.dek_tag,
+                    kek_version: row.kek_version,
+                },
+            };
+            let binding = Binding {
+                account_id: &row.account_id,
+                provider,
+            };
+            let key = match former.open(&sealed, binding) {
+                Ok(key) => key,
+                Err(reason) => {
+                    tracing::warn!(
+                        ?reason,
+                        provider = provider.name(),
+                        "a key of rbms for an AI service cannot be read"
+                    );
+                    continue;
+                }
+            };
+            let key = FormerKey {
+                user_id: row.user_id,
+                provider: provider.into(),
+                key,
+                created_at: row.created_at,
+            };
+            self.keys.adopt(&key).await?;
+            sqlx::query!(
+                "UPDATE rbms_ai_credential SET moved_at = ? WHERE account_id = ? AND provider = ?",
+                Timestamp::now(),
+                row.account_id,
+                provider.name()
+            )
+            .execute(&self.database)
+            .await?;
+        }
         Ok(())
     }
 }

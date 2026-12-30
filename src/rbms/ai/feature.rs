@@ -181,7 +181,7 @@ impl Ai {
             return Ok(known);
         }
         let limits = self.limits(subject.account_id).await?;
-        let key = self.key(subject.account_id, provider).await?;
+        let (stored, key) = self.key(subject.account_id, provider).await?;
 
         let ai = self.clone();
         let feature = feature.clone();
@@ -207,7 +207,7 @@ impl Ai {
             let output = match answer.output {
                 Ok(output) => output,
                 Err(failure) => {
-                    ai.note_refused_key(&account_id, provider, &failure).await?;
+                    ai.note_refused_key(&stored, &failure).await?;
                     return Err(failed(provider, &failure));
                 }
             };
@@ -558,7 +558,7 @@ mod tests {
     async fn asks_the_service_that_the_player_prefers() {
         let server = AiServer::start("rbms_ai_choice").await;
         server.register(OWNER, Provider::Ollama, Some("first")).await;
-        let older = "UPDATE rbms_ai_credential SET created_at = '2026-01-01'";
+        let older = "UPDATE ai_providers SET created_at = '2026-01-01'";
         sqlx::raw_sql(older).execute(server.game.database()).await.unwrap();
         server.register(OWNER, Provider::Anthropic, Some("second")).await;
         for (preferred, model) in [

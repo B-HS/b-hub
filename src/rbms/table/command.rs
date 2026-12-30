@@ -5,6 +5,7 @@ use std::{error::Error, io::Write};
 
 use super::{RefreshOptions, TableRefreshReport, refresh::Outcome};
 use crate::{
+    ai::Keys,
     background::Background,
     logs::Logs,
     outbound::Outbound,
@@ -22,6 +23,7 @@ pub async fn copy_large_changes(database_url: &str, is_check: bool, output: impl
     let (background, outbound) = (Background::default(), Outbound::new(None));
     let services = Services {
         logs: Logs::new(database.clone(), background.clone(), outbound.clone(), None),
+        ai_keys: Keys::new(database.clone(), None),
         database,
         background,
         outbound,

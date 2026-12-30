@@ -1,13 +1,15 @@
 use garde::Validate;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::FromRow;
 
 use super::{
     Ai, ProviderName,
     codex::{CodexClient, CodexCredentials},
+    key::hint,
     model::replace_models,
     provider::{Client, ModelInfo},
+    usage::{self, Consumer, Tokens, day_of},
 };
 use crate::{
     error::{AppError, Result, retry_locked},
@@ -17,7 +19,7 @@ use crate::{
 
 const MAX_DETAIL_CHARS: usize = 255;
 /// How a connection was made that only has a key.
-const API_KEY: &str = "apikey";
+pub(super) const API_KEY: &str = "apikey";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, strum::IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -100,7 +102,7 @@ pub struct NewCodexCredentials {
 #[serde(rename_all = "camelCase")]
 pub struct ApiKey {
     #[garde(length(min = 1, max = 512))]
-    api_key: String,
+    pub(super) api_key: String,
 }
 
 #[derive(Deserialize, Validate)]
@@ -115,15 +117,21 @@ pub struct ConnectionChanges {
 /// A connection that may be used, with its credentials still encrypted.
 pub struct UsableConnection {
     pub id: i32,
+    pub user_id: String,
     pub provider: ProviderName,
     pub models_fetched_at: Option<Timestamp>,
+    /// Changes with every new key.
+    pub checked_at: Option<Timestamp>,
     auth_type: String,
     credentials: String,
 }
 
 /// Credentials to store, with how the user obtained them and what they give access to.
 struct Checked {
+    provider: ProviderName,
     encrypted: String,
+    /// The end of a key.
+    hint: Option<String>,
     auth_type: &'static str,
     models: Vec<ModelInfo>,
 }
@@ -149,40 +157,39 @@ impl Ai {
 
     /// Stores credentials that the provider accepts together with the models it offers, replacing those of an earlier connection.
     pub async fn connect(&self, user_id: &str, new: NewConnection) -> Result<Connection> {
+        let has_key = new.credentials.get("apiKey").is_some();
         let checked = match new.provider {
-            ProviderName::Codex if new.credentials.get("apiKey").is_none() => {
-                self.check_codex(read_part("credentials", new.credentials)?).await?
+            ProviderName::Codex if !has_key => self.check_codex(read_part("credentials", new.credentials)?).await?,
+            // Pages from before the two were told apart send keys under the name of the login.
+            ProviderName::Codex => {
+                self.check_key(ProviderName::OpenAi, read_part("credentials", new.credentials)?)
+                    .await?
             }
-            ProviderName::Codex | ProviderName::Anthropic | ProviderName::Ollama => {
-                self.check_key(new.provider, read_part("credentials", new.credentials)?).await?
-            }
+            provider => self.check_key(provider, read_part("credentials", new.credentials)?).await?,
         };
-        let store = || self.store_connection(user_id, new.provider, new.display_name.as_deref(), &checked);
+        let store = || self.store_connection(user_id, new.display_name.as_deref(), &checked);
         Ok(retry_locked(store).await?)
     }
 
-    async fn store_connection(
-        &self,
-        user_id: &str,
-        provider: ProviderName,
-        display_name: Option<&str>,
-        checked: &Checked,
-    ) -> sqlx::Result<Connection> {
+    async fn store_connection(&self, user_id: &str, display_name: Option<&str>, checked: &Checked) -> sqlx::Result<Connection> {
         let now = Timestamp::now();
         let mut transaction = self.database.begin().await?;
         sqlx::query!(
             "
-            INSERT INTO ai_providers (user_id, provider, auth_type, credentials, display_name, models_fetched_at)
-            VALUES (?, ?, ?, ?, ?, ?) AS new
-            ON DUPLICATE KEY UPDATE auth_type = new.auth_type, credentials = new.credentials, status = 'active', status_detail = NULL,
+            INSERT INTO ai_providers (user_id, provider, auth_type, credentials, key_hint, display_name, checked_at, models_fetched_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?) AS new
+            ON DUPLICATE KEY UPDATE auth_type = new.auth_type, credentials = new.credentials, key_hint = new.key_hint,
+                                    status = 'active', status_detail = NULL, checked_at = new.checked_at,
                                     display_name = COALESCE(new.display_name, ai_providers.display_name),
                                     models_fetched_at = new.models_fetched_at, updated_at = ?
             ",
             user_id,
-            provider.as_str(),
+            checked.provider.as_str(),
             checked.auth_type,
             checked.encrypted,
+            checked.hint,
             display_name,
+            now,
             now,
             now
         )
@@ -191,7 +198,7 @@ impl Ai {
         let id = sqlx::query_scalar!(
             "SELECT id FROM ai_providers WHERE user_id = ? AND provider = ?",
             user_id,
-            provider.as_str()
+            checked.provider.as_str()
         )
         .fetch_one(&mut *transaction)
         .await?;
@@ -203,7 +210,9 @@ impl Ai {
 
     async fn check_key(&self, provider: ProviderName, key: ApiKey) -> Result<Checked> {
         Ok(Checked {
-            encrypted: self.encrypt(&key).await?,
+            provider,
+            encrypted: self.keys.encrypt(&key).await?,
+            hint: Some(hint(&key.api_key)),
             auth_type: API_KEY,
             models: check(&self.key_client(provider, key)).await?,
         })
@@ -234,7 +243,9 @@ impl Ai {
             (credentials, "token")
         };
         Ok(Checked {
-            encrypted: self.encrypt(&credentials).await?,
+            provider: ProviderName::Codex,
+            encrypted: self.keys.encrypt(&credentials).await?,
+            hint: None,
             auth_type,
             models: check(&Client::Codex(CodexClient::new(self.outbound.clone(), credentials)?)).await?,
         })
@@ -278,7 +289,8 @@ impl Ai {
     pub(super) async fn usable_connection(&self, user_id: &str, provider: ProviderName) -> Result<UsableConnection> {
         let row = sqlx::query!(
             r#"
-            SELECT id, auth_type, credentials, status, status_detail, models_fetched_at AS "models_fetched_at: Timestamp"
+            SELECT id, auth_type, credentials, status, status_detail, models_fetched_at AS "models_fetched_at: Timestamp",
+                   checked_at AS "checked_at: Timestamp"
             FROM ai_providers
             WHERE user_id = ? AND provider = ?
             "#,
@@ -294,8 +306,10 @@ impl Ai {
         }
         Ok(UsableConnection {
             id: row.id,
+            user_id: user_id.to_owned(),
             provider,
             models_fetched_at: row.models_fetched_at,
+            checked_at: row.checked_at,
             auth_type: row.auth_type,
             credentials: row.credentials,
         })
@@ -303,11 +317,11 @@ impl Ai {
 
     /// Prepares the credentials of a connection for use.
     pub(super) async fn open(&self, connection: &UsableConnection) -> Result<Client> {
-        if connection.provider != ProviderName::Codex || connection.auth_type == API_KEY {
-            let key = self.decrypt(&connection.credentials).await?;
+        if connection.auth_type == API_KEY {
+            let key = self.keys.decrypt(&connection.credentials).await?;
             return Ok(self.key_client(connection.provider, key));
         }
-        let stored: CodexCredentials = self.decrypt(&connection.credentials).await?;
+        let stored: CodexCredentials = self.keys.decrypt(&connection.credentials).await?;
         let credentials = self.fresh_codex_credentials(connection.id, stored).await?;
         Ok(Client::Codex(CodexClient::new(self.outbound.clone(), credentials)?))
     }
@@ -317,7 +331,7 @@ impl Ai {
         match provider {
             ProviderName::Anthropic => Client::Anthropic { outbound, key },
             ProviderName::Ollama => Client::Ollama { outbound, key },
-            ProviderName::Codex => Client::Codex(CodexClient::with_key(outbound, key)),
+            ProviderName::OpenAi | ProviderName::Codex => Client::Codex(CodexClient::with_key(outbound, key)),
         }
     }
 
@@ -347,10 +361,14 @@ impl Ai {
         }
     }
 
-    pub(super) fn record_usage(&self, connection_id: i32) {
+    /// Remembers an answer, which the user has paid for.
+    pub(super) fn record_usage(&self, connection: &UsableConnection, tokens: Tokens) {
         let database = self.database.clone();
+        let (connection_id, user_id) = (connection.id, connection.user_id.clone());
         let now = Timestamp::now();
         self.background.write("ai connection usage", async move {
+            let day = day_of(now);
+            retry_locked(|| usage::add(&database, &user_id, Consumer::Hub, &day, 1, tokens)).await?;
             sqlx::query!(
                 "UPDATE ai_providers SET last_used_at = ?, updated_at = ? WHERE id = ?",
                 now,
@@ -361,16 +379,6 @@ impl Ai {
             .await
             .map(drop)
         });
-    }
-
-    pub(super) async fn encrypt(&self, credentials: &impl Serialize) -> Result<String> {
-        Ok(self.cipher()?.encrypt(&serde_json::to_string(credentials)?).await)
-    }
-
-    pub(super) async fn decrypt<T: DeserializeOwned>(&self, encrypted: &str) -> Result<T> {
-        let invalid = |error: &dyn std::error::Error| AppError::AiCredentialsInvalid(error.to_string());
-        let text = self.cipher()?.decrypt(encrypted).await.map_err(|error| invalid(&error))?;
-        serde_json::from_str(&text).map_err(|error| invalid(&error))
     }
 }
 

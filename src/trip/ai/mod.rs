@@ -18,6 +18,7 @@ use serde::Serialize;
 use tokio::sync::Semaphore;
 
 use super::input::{Checked, Fields, INVALID};
+use crate::ai::ProviderName;
 use key::{KeyCipher, KnownModels};
 
 pub use conversation::{Conversation, NewJob, QueuedJob};
@@ -44,6 +45,28 @@ pub enum Provider {
     Ollama,
 }
 
+impl Provider {
+    /// The same service, unless it is one that trips do not use.
+    fn of(name: ProviderName) -> Option<Self> {
+        match name {
+            ProviderName::OpenAi => Some(Self::OpenAi),
+            ProviderName::Anthropic => Some(Self::Anthropic),
+            ProviderName::Ollama => Some(Self::Ollama),
+            ProviderName::Codex => None,
+        }
+    }
+}
+
+impl From<Provider> for ProviderName {
+    fn from(provider: Provider) -> Self {
+        match provider {
+            Provider::OpenAi => Self::OpenAi,
+            Provider::Anthropic => Self::Anthropic,
+            Provider::Ollama => Self::Ollama,
+        }
+    }
+}
+
 /// How much a model thinks before it answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type, strum::EnumString)]
 #[serde(rename_all = "lowercase")]
@@ -67,8 +90,8 @@ pub enum JobKind {
 
 /// What the application needs to work with models.
 pub struct Assistant {
-    /// Missing when no key can be stored or read.
-    cipher: Option<KeyCipher>,
+    /// Reads the keys that were stored here before the hub did that for all applications.
+    former: Option<KeyCipher>,
     models: Cache<(String, Provider), KnownModels>,
     turns: Semaphore,
 }
@@ -77,10 +100,10 @@ impl Assistant {
     pub fn new(encryption_key: Option<&str>) -> Arc<Self> {
         let cipher = encryption_key.and_then(KeyCipher::new);
         if encryption_key.is_some() && cipher.is_none() {
-            tracing::warn!("TRIP_APP_ENCRYPTION_KEY cannot be used, so the AI of the trips is off");
+            tracing::warn!("TRIP_APP_ENCRYPTION_KEY cannot be used, so the keys that trip has stored itself stay unread");
         }
         Arc::new(Self {
-            cipher,
+            former: cipher,
             models: Cache::builder().max_capacity(MAX_KNOWN_LISTS).time_to_live(MODELS_KEPT_FOR).build(),
             turns: Semaphore::new(MAX_RUNNING),
         })

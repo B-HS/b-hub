@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::{Ai, provider::Tokens, setting::EffectiveLimits};
 use crate::{
+    ai::usage::{self, Consumer, Totals, day_of},
     error::error_number,
     rbms::{
         error::{Code, RbmsError, Result},
@@ -28,14 +29,6 @@ enum Reached {
     ConcurrentRuns,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct Totals {
-    pub calls: i64,
-    pub input_tokens: i64,
-    pub output_tokens: i64,
-    pub cached_input_tokens: i64,
-}
-
 #[derive(Debug, Serialize)]
 pub struct Summary {
     day: String,
@@ -49,6 +42,8 @@ pub struct Summary {
 #[derive(Debug)]
 pub struct Hold {
     account_id: String,
+    /// The user of the hub whose key is used. What they use is counted for them.
+    user_id: String,
     slot: i32,
     run_id: String,
     day: String,
@@ -60,10 +55,6 @@ impl From<Reached> for RbmsError {
     }
 }
 
-fn day_of(instant: Timestamp) -> String {
-    instant.utc().format("%Y-%m-%d").to_string()
-}
-
 fn month_of(instant: Timestamp) -> String {
     instant.utc().format("%Y-%m").to_string()
 }
@@ -71,43 +62,39 @@ fn month_of(instant: Timestamp) -> String {
 impl Ai {
     pub async fn usage(&self, account_id: &str, limits: EffectiveLimits, now: Timestamp) -> Result<Summary> {
         let (day, month) = (day_of(now), month_of(now));
+        let (today, this_month) = match self.owner(account_id).await? {
+            Some(user_id) => (
+                usage::totals(&self.database, &user_id, Consumer::Rbms, &day, &day).await?,
+                self.totals_of_month(&user_id, &month).await?,
+            ),
+            None => Default::default(),
+        };
         Ok(Summary {
-            today: self.totals(account_id, &day, &day).await?,
-            this_month: self.totals_of_month(account_id, &month).await?,
             day,
             month,
+            today,
+            this_month,
             limits,
         })
     }
 
-    async fn totals_of_month(&self, account_id: &str, month: &str) -> Result<Totals> {
-        self.totals(account_id, &format!("{month}-01"), &format!("{month}-31")).await
-    }
-
-    async fn totals(&self, account_id: &str, from: &str, to: &str) -> Result<Totals> {
-        let totals = sqlx::query_as!(
-            Totals,
-            r#"SELECT CAST(COALESCE(SUM(calls), 0) AS SIGNED) AS "calls!", CAST(COALESCE(SUM(input_tokens), 0) AS SIGNED) AS "input_tokens!",
-                      CAST(COALESCE(SUM(output_tokens), 0) AS SIGNED) AS "output_tokens!",
-                      CAST(COALESCE(SUM(cached_input_tokens), 0) AS SIGNED) AS "cached_input_tokens!"
-               FROM rbms_ai_usage WHERE account_id = ? AND day BETWEEN ? AND ?"#,
-            account_id,
-            from,
-            to
-        );
-        Ok(totals.fetch_one(&self.database).await?)
+    async fn totals_of_month(&self, user_id: &str, month: &str) -> Result<Totals> {
+        let (first, last) = (format!("{month}-01"), format!("{month}-31"));
+        Ok(usage::totals(&self.database, user_id, Consumer::Rbms, &first, &last).await?)
     }
 
     /// Takes one of the slots of a player and one of their calls for today, or tells which limit is reached. Nothing is used up then.
     pub(super) async fn reserve(&self, account_id: &str, limits: EffectiveLimits, now: Timestamp) -> Result<Hold> {
+        let user_id = self.owner(account_id).await?.ok_or(Code::HubAccountRequired)?;
         if let Some(limit) = limits.monthly_token_limit {
-            let month = self.totals_of_month(account_id, &month_of(now)).await?;
+            let month = self.totals_of_month(&user_id, &month_of(now)).await?;
             if month.input_tokens + month.output_tokens >= limit {
                 return Err(Reached::MonthlyTokens.into());
             }
         }
         let mut hold = Hold {
             account_id: account_id.to_owned(),
+            user_id,
             slot: 0,
             run_id: new_id("run_"),
             day: day_of(now),
@@ -118,7 +105,7 @@ impl Ai {
                 return Err(Reached::ConcurrentRuns.into());
             }
         }
-        match self.count_call(&hold, limits.daily_calls).await {
+        match usage::count_call(&self.database, &hold.user_id, Consumer::Rbms, &hold.day, limits.daily_calls).await {
             Ok(true) => Ok(hold),
             counted => {
                 self.release(&hold).await;
@@ -152,35 +139,13 @@ impl Ai {
         Ok(update.execute(&self.database).await?.rows_affected() > 0)
     }
 
-    async fn count_call(&self, hold: &Hold, limit: i32) -> sqlx::Result<bool> {
-        let insert = sqlx::query!(
-            "INSERT IGNORE INTO rbms_ai_usage (account_id, day) VALUES (?, ?)",
-            hold.account_id,
-            hold.day
-        );
-        insert.execute(&self.database).await?;
-        let update = sqlx::query!(
-            "UPDATE rbms_ai_usage SET calls = calls + 1 WHERE account_id = ? AND day = ? AND calls < ?",
-            hold.account_id,
-            hold.day,
-            limit
-        );
-        Ok(update.execute(&self.database).await?.rows_affected() > 0)
-    }
-
     pub(super) async fn count_tokens(&self, hold: &Hold, tokens: Tokens) -> Result<()> {
-        let stored = sqlx::query!(
-            "INSERT INTO rbms_ai_usage (account_id, day, input_tokens, output_tokens, cached_input_tokens) VALUES (?, ?, ?, ?, ?) AS new
-             ON DUPLICATE KEY UPDATE input_tokens = rbms_ai_usage.input_tokens + new.input_tokens,
-                output_tokens = rbms_ai_usage.output_tokens + new.output_tokens,
-                cached_input_tokens = rbms_ai_usage.cached_input_tokens + new.cached_input_tokens",
-            hold.account_id,
-            hold.day,
-            tokens.input,
-            tokens.output,
-            tokens.cached_input
-        );
-        stored.execute(&self.database).await?;
+        let tokens = usage::Tokens {
+            input: tokens.input,
+            output: tokens.output,
+            cached_input: tokens.cached_input,
+        };
+        usage::add(&self.database, &hold.user_id, Consumer::Rbms, &hold.day, 0, tokens).await?;
         Ok(())
     }
 
@@ -284,14 +249,14 @@ mod tests {
             concurrent_runs: 8,
             ..LIMITS
         };
-        let results = join_all((0..8).map(|_| ai.reserve("rbms-user-free", many, now))).await;
+        let results = join_all((0..8).map(|_| ai.reserve("rbms-user-admin", many, now))).await;
         let holds: Vec<_> = results.into_iter().filter_map(Result::ok).collect();
         assert_eq!(holds.len(), 3);
         for hold in &holds {
             ai.release(hold).await;
         }
         assert_eq!(slots(&server).await, 0);
-        assert_eq!(ai.usage("rbms-user-free", many, now).await.unwrap().today.calls, 3);
+        assert_eq!(ai.usage("rbms-user-admin", many, now).await.unwrap().today.calls, 3);
         server.stop().await;
     }
 

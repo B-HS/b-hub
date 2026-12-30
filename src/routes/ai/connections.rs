@@ -97,14 +97,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn uses_codex_with_a_key() {
+    async fn uses_openai_with_a_key() {
         let asked = Asked::default();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let kept = asked.clone();
         let router = Router::new().fallback(async move |request: Request| serve(&kept, &request));
         tokio::spawn(axum::serve(listener, router).into_future());
-        let server = TestServer::start_configured("ai_codex_key", |config| {
+        let server = TestServer::start_configured("ai_openai_key", |config| {
             config.trusted_origins = vec![ORIGIN_OF_SITE.parse().unwrap()];
             config.ai_encryption_key = Some("compare-only-ai-encryption-key-00000".to_owned());
             config.stand_in = Some(address.parse().unwrap());
@@ -114,12 +114,17 @@ mod tests {
         let connected = post(
             &server,
             "/api/ai/providers",
-            json!({ "provider": "codex", "credentials": { "apiKey": KEY } }),
+            json!({ "provider": "openai", "credentials": { "apiKey": KEY } }),
         )
         .await;
         assert!(connected.status.is_success(), "{}", connected.body);
+        // Pages from before the two were told apart send the key under the name of the ChatGPT login.
+        let as_codex = json!({ "provider": "codex", "credentials": { "apiKey": KEY } });
+        let stored = post(&server, "/api/ai/providers", as_codex).await;
+        assert_eq!(stored.body["data"]["provider"], "openai", "{}", stored.body);
+        assert_eq!(stored.body["data"]["id"], connected.body["data"]["id"]);
         assert!(!connected.body.to_string().contains(KEY));
-        let models = server.get(Actor::Admin, "/api/ai/codex/models").await;
+        let models = server.get(Actor::Admin, "/api/ai/openai/models").await;
         let names: Vec<_> = models.body["data"]
             .as_array()
             .unwrap()
@@ -129,7 +134,7 @@ mod tests {
         assert_eq!(names.len(), 2, "{}", models.body);
 
         let completion = json!({
-            "provider": "codex",
+            "provider": "openai",
             "modelId": "gpt-5.6-sol",
             "maxTokens": 100,
             "messages": [{ "role": "user", "content": "question" }],

@@ -27,6 +27,10 @@ impl Ai {
     /// Lists the models that a provider offered when they were fetched last.
     pub async fn models(&self, user_id: &str, provider: ProviderName) -> Result<Vec<Model>> {
         let connection = self.usable_connection(user_id, provider).await?;
+        if connection.models_fetched_at.is_none() {
+            // An application has stored the key, which does not ask for the models.
+            return self.refresh_models(user_id, provider).await;
+        }
         Ok(self.stored_models(connection.id).await?)
     }
 
@@ -43,7 +47,7 @@ impl Ai {
         if retry_locked(|| self.store_fetched_models(&connection, &models)).await? {
             Ok(self.stored_models(connection.id).await?)
         } else {
-            self.models(user_id, provider).await
+            Box::pin(self.models(user_id, provider)).await
         }
     }
 
@@ -53,11 +57,12 @@ impl Ai {
         let now = Timestamp::now();
         let mut transaction = self.database.begin().await?;
         let updated = sqlx::query!(
-            "UPDATE ai_providers SET models_fetched_at = ?, updated_at = ? WHERE id = ? AND models_fetched_at <=> ?",
+            "UPDATE ai_providers SET models_fetched_at = ?, updated_at = ? WHERE id = ? AND models_fetched_at <=> ? AND checked_at <=> ?",
             now,
             now,
             connection.id,
-            connection.models_fetched_at
+            connection.models_fetched_at,
+            connection.checked_at
         )
         .execute(&mut *transaction)
         .await?;
