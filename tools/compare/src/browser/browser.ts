@@ -7,7 +7,6 @@ const LOCAL_NAMES = [
     '*.gumyo.net',
     'github.com',
     'accounts.google.com',
-    'accounts.spotify.com',
     'example.test',
     'www.google.com',
     'fonts.googleapis.com',

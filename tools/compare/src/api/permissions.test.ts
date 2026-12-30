@@ -20,7 +20,6 @@ const KNOWN_ENDPOINTS: HubEndpoint[] = [
     { method: 'PATCH', path: '/api/resume/web', access: ['admin'], sites: ['resume'] },
     { method: 'GET', path: '/api/logs', access: ['admin', 'operator'] },
     { method: 'PATCH', path: '/api/logs/:id/resolve', access: ['admin', 'operator'] },
-    { method: 'PATCH', path: '/api/weather/keys/:id/limit', access: ['admin', 'operator'] },
     { method: 'GET', path: '/api/auth/admin/list-users', access: ['admin'] },
     { method: 'POST', path: '/api/auth/admin/set-role', access: ['admin'] },
 ]

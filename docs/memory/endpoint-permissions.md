@@ -60,10 +60,6 @@
 | `DELETE /api/rbms/fe/tokens/:tokenId` | 로그인 |
 | `DELETE /api/resume/:id` | 로그인 |
 | `DELETE /api/resume/admin/:id` | admin |
-| `DELETE /api/spotify/accounts/:accountId` | 로그인 |
-| `DELETE /api/spotify/admin/keys/:id` | admin |
-| `DELETE /api/spotify/keys/:id` | 로그인 |
-| `DELETE /api/spotify/widget-tokens/:id` | 로그인 |
 | `DELETE /api/trip/admin/users/:userId/ban` | admin |
 | `DELETE /api/trip/ai/keys/:provider` | 로그인 |
 | `DELETE /api/trip/comments/:id` | 로그인 |
@@ -76,9 +72,6 @@
 | `DELETE /api/trip/trips/:id/invites/:inviteId` | 로그인 |
 | `DELETE /api/trip/trips/:id/members/:userId` | 로그인 |
 | `DELETE /api/trip/v1/trips/:id` | 키·토큰 |
-| `DELETE /api/weather/admin/cache` | admin, operator |
-| `DELETE /api/weather/admin/keys/:id` | admin, operator |
-| `DELETE /api/weather/keys/:id` | 로그인 |
 | `DELETE /caldav/:token/:uid` | 공개 |
 | `DELETE /caldav/:token/default/:uid` | 공개 |
 | `GET /.well-known/caldav` | 키·토큰 |
@@ -343,20 +336,6 @@
 | `GET /api/resume/admin` | admin |
 | `GET /api/resume/admin/:id` | admin |
 | `GET /api/resume/public/web` | 공개 |
-| `GET /api/spotify/accounts` | 로그인 |
-| `GET /api/spotify/accounts/:accountId` | 로그인 |
-| `GET /api/spotify/accounts/connect` | 로그인 |
-| `GET /api/spotify/accounts/connect/callback` | 로그인 |
-| `GET /api/spotify/admin/accounts` | admin |
-| `GET /api/spotify/admin/keys` | admin |
-| `GET /api/spotify/admin/widget-tokens` | admin |
-| `GET /api/spotify/keys` | 로그인 |
-| `GET /api/spotify/now-playing` | 로그인 |
-| `GET /api/spotify/playing/:token` | 공개 |
-| `GET /api/spotify/playing/:token/data` | 공개 |
-| `GET /api/spotify/playing/:token/widget` | 공개 |
-| `GET /api/spotify/playlists` | 로그인 |
-| `GET /api/spotify/widget-tokens` | 로그인 |
 | `GET /api/trip/admin/posts/removed` | admin |
 | `GET /api/trip/admin/reports` | admin |
 | `GET /api/trip/ai/conversations/:id` | 로그인 |
@@ -394,17 +373,6 @@
 | `GET /api/trip/v1/token` | 키·토큰 |
 | `GET /api/trip/v1/trips` | 키·토큰 |
 | `GET /api/trip/v1/trips/:id` | 키·토큰 |
-| `GET /api/weather/admin/cache` | admin, operator |
-| `GET /api/weather/admin/keys` | admin, operator |
-| `GET /api/weather/admin/logs` | admin, operator |
-| `GET /api/weather/current` | 키·토큰 |
-| `GET /api/weather/keys` | 로그인 |
-| `GET /api/weather/locations` | 키·토큰 |
-| `GET /api/weather/locations/:keyword` | 키·토큰 |
-| `GET /api/weather/locations/convert` | 키·토큰 |
-| `GET /api/weather/short-term` | 키·토큰 |
-| `GET /api/weather/ultra-short` | 키·토큰 |
-| `GET /api/weather/version` | 키·토큰 |
 | `GET /caldav/:token` | 공개 |
 | `GET /caldav/:token/` | 공개 |
 | `GET /caldav/:token/:uid` | 공개 |
@@ -454,14 +422,10 @@
 | `PATCH /api/resume/:id` | 로그인 |
 | `PATCH /api/resume/admin/:id` | admin |
 | `PATCH /api/resume/web` | admin |
-| `PATCH /api/spotify/accounts/:accountId` | 로그인 |
-| `PATCH /api/spotify/admin/widget-tokens/:id` | admin |
-| `PATCH /api/spotify/widget-tokens/:id/active` | 로그인 |
 | `PATCH /api/trip/comments/:id` | 로그인 |
 | `PATCH /api/trip/me/profile` | 로그인 |
 | `PATCH /api/trip/posts/:id` | 로그인 |
 | `PATCH /api/trip/trips/:id/members/:userId` | 로그인 |
-| `PATCH /api/weather/keys/:id/limit` | admin, operator |
 | `POST /api/ai/:provider/models/refresh` | 로그인 |
 | `POST /api/ai/attachments` | 로그인 |
 | `POST /api/ai/completions` | 로그인 |
@@ -710,8 +674,6 @@
 | `POST /api/rbms/scores` | 로그인 |
 | `POST /api/rbms/tables` | admin |
 | `POST /api/resume` | 로그인 |
-| `POST /api/spotify/keys` | 로그인 |
-| `POST /api/spotify/widget-tokens` | 로그인 |
 | `POST /api/trip/admin/posts/:id/restore` | admin |
 | `POST /api/trip/admin/reports/:id/ban` | admin |
 | `POST /api/trip/admin/reports/:id/dismiss` | admin |
@@ -734,7 +696,6 @@
 | `POST /api/trip/trips/from-template` | 로그인 |
 | `POST /api/trip/uploads` | 로그인 |
 | `POST /api/trip/v1/trips` | 키·토큰 |
-| `POST /api/weather/keys` | 로그인 |
 | `POST /upload` | 공개 |
 | `PROPFIND /` | 키·토큰 |
 | `PROPFIND /.well-known/caldav` | 키·토큰 |

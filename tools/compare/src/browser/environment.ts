@@ -5,7 +5,6 @@ import { CACHE_DIR, CRON_SECRET, ORIGIN_DIR, PROJECTS_DIR, SIDE_CONFIG, type Sid
 import { AI_UPSTREAM } from '../cases/ai'
 import { authSuite } from '../cases/auth'
 import { MAILBOX, MAIL_UPSTREAM } from '../cases/mail'
-import { weatherSuite } from '../cases/weather'
 import { connectMailAccounts, resetDatabases } from '../database'
 import { resetMailboxes } from '../mailbox'
 import { buildOrigin, startServer } from '../servers'
@@ -108,9 +107,7 @@ export const startEnvironment = async (side: Side, names: AppName[]) => {
         const files = await createCertificate()
         await resetData()
         if (side === 'origin') await buildOrigin()
-        const upstream = keep(
-            createUpstreamServer(side, [...(authSuite.upstream ?? []), ...MAIL_UPSTREAM, ...AI_UPSTREAM, ...(weatherSuite.upstream ?? [])]),
-        )
+        const upstream = keep(createUpstreamServer(side, [...(authSuite.upstream ?? []), ...MAIL_UPSTREAM, ...AI_UPSTREAM]))
         keep(createSmtpServer(side, upstream.record))
         const environment = side === 'origin' ? { UPLOAD_SERVER_URL: `${UPLOAD_URL}/upload-blog-image` } : undefined
         const hub = keep(await startServer(side, side, { environment, runner: LOCAL_ONLY }))

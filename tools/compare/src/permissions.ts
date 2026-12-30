@@ -19,7 +19,7 @@ const SHARED_ACTORS = ['nobody', 'expired', 'user', 'admin'] as const satisfies 
 type Answer = { status: number; outcome: Outcome }
 
 const EDITOR_ENDPOINTS = [/^\/api\/blog\/(?!admin\/users)/]
-const OPERATOR_ENDPOINTS = [/^\/api\/logs/, /^\/api\/weather\/keys/]
+const OPERATOR_ENDPOINTS = [/^\/api\/logs/]
 
 const BAD_REQUEST = 400
 const HOSTS_PER_SUBNET = 250

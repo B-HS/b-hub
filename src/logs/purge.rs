@@ -24,7 +24,6 @@ pub struct PurgedEvents {
 #[serde(rename_all = "camelCase")]
 pub struct PurgedRecords {
     request_log_deleted: u64,
-    weather_api_log_deleted: u64,
     mail_sync_log_deleted: u64,
     mail_sync_session_deleted: u64,
 }
@@ -89,7 +88,6 @@ impl Logs {
         let requests_before = now - REQUEST_RETENTION;
         Ok(PurgedRecords {
             request_log_deleted: purge!(purge, &self.database, "api_request_log WHERE created_at < ?", requests_before),
-            weather_api_log_deleted: purge!(purge, &self.database, "weather_api_log WHERE created_at < ?", requests_before),
             mail_sync_log_deleted: purge!(purge, &self.database, "mail_sync_logs WHERE created_at < ?", requests_before),
             mail_sync_session_deleted: purge!(
                 purge,

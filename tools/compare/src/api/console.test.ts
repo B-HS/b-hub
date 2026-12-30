@@ -7,7 +7,6 @@ import { HOOK_TIMEOUT_MS, startHub, useHub, type Hub } from './server'
 
 const MAIL_SITE = 'https://mail.gumyo.net/settings'
 const MAIL_PAGE = `${CONSOLE_ORIGIN}/manage/mail/accounts`
-const SPOTIFY_PAGE = `${CONSOLE_ORIGIN}/manage/connections/spotify`
 const START_PAGE = 'https://api.gumyo.net'
 const EMAIL = 'new+box@gmail.test'
 
@@ -20,24 +19,10 @@ const UPSTREAM: UpstreamFixture[] = [
     },
     { match: /oauth2\.googleapis\.com\/token .*code=bad/, status: 400, body: json({ error: 'invalid_grant' }) },
     { match: /userinfo#google-good$/, body: json({ sub: 'google-new', email: EMAIL }) },
-    {
-        match: /accounts\.spotify\.com\/api\/token .*code=good/,
-        body: json({ access_token: 'spotify-good', refresh_token: 'r', expires_in: 3600, scope: 'a' }),
-    },
-    { match: /accounts\.spotify\.com\/api\/token .*code=bad/, status: 400, body: json({ error: 'invalid_grant' }) },
-    { match: /v1\/me#spotify-good$/, body: json({ id: 'spotify-new', display_name: '이름', email: EMAIL }) },
 ]
 
 const CONNECTIONS = [
     ['메일', '/api/mail/accounts/connect/google', MAIL_PAGE, 'MAIL_OAUTH_EXCHANGE_FAILED', 'MAIL_OAUTH_STATE_INVALID', 'MAIL_OAUTH_ACCOUNT_TAKEN'],
-    [
-        'Spotify',
-        '/api/spotify/accounts/connect',
-        SPOTIFY_PAGE,
-        'SPOTIFY_OAUTH_EXCHANGE_FAILED',
-        'SPOTIFY_OAUTH_STATE_INVALID',
-        'SPOTIFY_OAUTH_ACCOUNT_TAKEN',
-    ],
 ] as const
 
 const findSession = ({ cookies }: ApiResponse) => cookies.find((cookie) => cookie.includes('better-auth.session_token='))?.split(';')[0]

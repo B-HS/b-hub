@@ -269,7 +269,7 @@ mod tests {
                 "api/purge-logs",
                 json!({
                     "infoDeleted": 2, "warnDeleted": 1, "errorDeleted": 1, "requestLogDeleted": 1,
-                    "weatherApiLogDeleted": 1, "mailSyncLogDeleted": 2, "mailSyncSessionDeleted": 0,
+                    "mailSyncLogDeleted": 2, "mailSyncSessionDeleted": 0,
                 }),
             ),
             (

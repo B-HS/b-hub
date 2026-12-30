@@ -127,7 +127,7 @@ mod tests {
     fn sends_users_only_to_own_sites() {
         assert!(is_allowed_redirect("https://hub.gumyo.net/a?b=c"));
         assert!(is_allowed_redirect("https://hyns.dev"));
-        assert!(is_allowed_redirect("/manage/spotify?tab=1"));
+        assert!(is_allowed_redirect("/manage/connections?tab=1"));
         for address in [
             "//evil.test",
             "/\\evil.test",

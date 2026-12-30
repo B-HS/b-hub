@@ -131,12 +131,6 @@ impl<'a> Conditions<'a> {
         }
     }
 
-    pub fn at_least(&mut self, column: &str, value: Option<i64>) {
-        if let Some(value) = value {
-            self.begin().push(column).push(" >= ").push_bind(value);
-        }
-    }
-
     /// Finds a text anywhere in one of the columns. Without a text every row is kept.
     pub fn contains(&mut self, columns: &[&str], text: Option<&str>) {
         self.contains_any(columns, text.as_slice());

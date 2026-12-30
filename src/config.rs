@@ -47,7 +47,6 @@ pub struct Config {
     pub caldav_public_url: Option<Url>,
     pub github: Option<ProviderCredentials>,
     pub google: Option<ProviderCredentials>,
-    pub spotify: Option<ProviderCredentials>,
     /// Encrypts the credentials of AI providers.
     pub ai_encryption_key: Option<String>,
     /// Encrypts the passwords of mail accounts.
@@ -66,7 +65,6 @@ pub struct Config {
     pub trender_webhook_secret: Option<String>,
     pub google_drive_root_folder_id: String,
     pub discord_webhook_url: Option<Url>,
-    pub kma_api_key: Option<String>,
     /// Receives the errors that this server did not expect.
     pub sentry_dsn: Option<Dsn>,
     pub storage: Option<StorageConfig>,
@@ -126,7 +124,6 @@ impl Config {
             google: provider("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", &GOOGLE_SCOPES)?,
             ai_encryption_key: optional("AI_ENCRYPTION_KEY")?,
             mail_encryption_key: optional("MAIL_ENCRYPTION_KEY")?,
-            spotify: provider("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", &[])?,
             cron_secret: optional("CRON_SECRET")?,
             upload_server_secret: optional("UPLOAD_SERVER_SECRET")?,
             max_upload_bytes: optional("MAX_UPLOAD_SIZE_BYTES")?.unwrap_or(DEFAULT_MAX_UPLOAD_BYTES),
@@ -135,7 +132,6 @@ impl Config {
             trender_webhook_secret: optional("TRENDER_WEBHOOK_SECRET")?,
             google_drive_root_folder_id: optional("GDRIVE_ROOT_FOLDER_ID")?.unwrap_or_default(),
             discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
-            kma_api_key: optional("KMA_API_KEY")?,
             sentry_dsn: optional("SENTRY_DSN")?,
             storage: storage()?,
             storage_public_url: optional("R2_CUSTOM_DOMAIN")?
@@ -210,7 +206,7 @@ mod tests {
     const TEST_SERVER: &str = include_str!("../deploy/compose.yml");
     const IMAGE: &str = include_str!("../Dockerfile");
     /// What the test server may set for itself. Nothing here may change or sign anything that production uses.
-    const SHARED: [&str; 33] = [
+    const SHARED: [&str; 30] = [
         "AI_ENCRYPTION_KEY",
         "BETTER_AUTH_SECRET",
         "CALDAV_PUBLIC_URL",
@@ -224,7 +220,6 @@ mod tests {
         "HUB_DOMAINS_OFF",
         "IIDX_EXTENSION_ORIGINS",
         "IIDX_PUBLIC_URL",
-        "KMA_API_KEY",
         "LAZY_PUBLIC_URL",
         "MAIL_ENCRYPTION_KEY",
         "MAX_UPLOAD_SIZE_BYTES",
@@ -235,8 +230,6 @@ mod tests {
         "RBMS_RULES_VERSION",
         "RBMS_SERVER_VERSION",
         "SENTRY_DSN",
-        "SPOTIFY_CLIENT_ID",
-        "SPOTIFY_CLIENT_SECRET",
         "TRENDER_WEBHOOK_SECRET",
         "TRIP_PUBLIC_URL",
         "TRIP_R2_BUCKET",

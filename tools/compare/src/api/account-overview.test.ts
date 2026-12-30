@@ -34,16 +34,12 @@ describe('내 현황', () => {
 
         test('아무것도 없는 사용자도 200 이다', async () => {
             expect(await read('editor')).toEqual({
-                services: { ai: { isConfigured: true }, spotify: { isConfigured: true }, googleMail: { isConfigured: true } },
+                services: { ai: { isConfigured: true }, googleMail: { isConfigured: true } },
                 ai: [],
                 mail: [],
                 drive: { used: 0, total: 10485760 },
                 counts: {
                     apiTokens: 0,
-                    weatherKeys: 0,
-                    spotifyKeys: 0,
-                    widgetTokens: 0,
-                    spotifyAccounts: 0,
                     events: 0,
                     calendarGroups: 0,
                     folders: 0,
@@ -76,10 +72,6 @@ describe('내 현황', () => {
                     actor,
                     {
                         apiTokens: await count('api_token'),
-                        weatherKeys: await count('weather_api_key'),
-                        spotifyKeys: await count('spotify_api_keys'),
-                        widgetTokens: await count('spotify_widget_tokens'),
-                        spotifyAccounts: await count('spotify_accounts'),
                         events: await count('calendar_event'),
                         calendarGroups: await count('calendar_group'),
                         folders: await count('drive_folders'),
@@ -100,13 +92,11 @@ describe('내 현황', () => {
             await sql`
                 INSERT INTO api_token (id, user_id, token, name, expires_at) VALUES
                     (801, ${NORMAL}, 'a', '곧', ${at(13.99)}), (802, ${NORMAL}, 'b', '아직', ${at(14.01)}),
-                    (803, ${NORMAL}, 'c', '지남', ${at(-0.01)}), (804, ${ADMIN}, 'd', '남의 것', ${at(1)})`
-            await sql`UPDATE weather_api_key SET expires_at = ${at(3)} WHERE id = 2`
-            await sql`UPDATE spotify_api_keys SET expires_at = ${at(7)} WHERE id = 1`
+                    (803, ${NORMAL}, 'c', '지남', ${at(-0.01)}), (804, ${ADMIN}, 'd', '남의 것', ${at(1)}),
+                    (805, ${NORMAL}, 'e', NULL, ${at(3)})`
             const { expiring } = await read('user')
             expect(expiring.map(({ kind, id, name }) => [kind, id, name])).toEqual([
-                ['weatherKey', 2, null],
-                ['spotifyKey', 1, '스크립트'],
+                ['apiToken', 805, null],
                 ['apiToken', 801, '곧'],
             ])
             expect(Math.abs(Date.parse(expiring[0]?.expiresAt ?? '') - at(3).getTime())).toBeLessThan(HOUR_MS)
@@ -114,11 +104,11 @@ describe('내 현황', () => {
     })
 
     describe('아무것도 구성되지 않은 hub', () => {
-        const getHub = useHub({ environment: { AI_ENCRYPTION_KEY: '', SPOTIFY_CLIENT_ID: '', GOOGLE_CLIENT_ID: '' } })
+        const getHub = useHub({ environment: { AI_ENCRYPTION_KEY: '', GOOGLE_CLIENT_ID: '' } })
 
         test('구성되지 않았다고 알리고, 있던 연결은 보인다', async () => {
             const { services, ai } = await createReader(getHub)('user')
-            expect(services).toEqual({ ai: { isConfigured: false }, spotify: { isConfigured: false }, googleMail: { isConfigured: false } })
+            expect(services).toEqual({ ai: { isConfigured: false }, googleMail: { isConfigured: false } })
             expect(ai).toHaveLength(3)
         })
     })
@@ -131,7 +121,6 @@ describe('관리 현황', () => {
         todo: { kind: string; count: number }[]
         sessions?: { active: number }
         drive?: { assets: number; bytes: number }
-        weather?: { requests24h: number; failed24h: number }
         logs?: { events24h: number; errors24h: number; unresolved: number }
         requestsByHour?: { hour: string; count: number; errorCount: number }[]
     }
@@ -154,18 +143,18 @@ describe('관리 현황', () => {
         expect(await describeSections('editor')).toEqual({ counts: ['comments', 'messages', 'posts'], todo: ['scheduledPosts'], sections: [] })
         expect(await describeSections('operator')).toEqual({
             counts: [],
-            todo: ['unresolvedErrors', 'weatherKeysNearLimit'],
-            sections: ['logs', 'requestsByHour', 'weather'],
+            todo: ['unresolvedErrors'],
+            sections: ['logs', 'requestsByHour'],
         })
         expect(await describeSections('admin')).toEqual({
-            counts: ['apiTokens', 'comments', 'events', 'mailAccounts', 'messages', 'posts', 'resumes', 'spotifyAccounts', 'users'],
-            todo: ['aiReauth', 'failedMailSyncs', 'scheduledPosts', 'unresolvedErrors', 'weatherKeysNearLimit'],
-            sections: ['drive', 'logs', 'requestsByHour', 'sessions', 'weather'],
+            counts: ['apiTokens', 'comments', 'events', 'mailAccounts', 'messages', 'posts', 'resumes', 'users'],
+            todo: ['aiReauth', 'failedMailSyncs', 'scheduledPosts', 'unresolvedErrors'],
+            sections: ['drive', 'logs', 'requestsByHour', 'sessions'],
         })
     })
 
     test('수가 표와 같고, 끝난 세션은 세지 않는다', async () => {
-        const { counts, sessions, drive, logs, weather } = await read()
+        const { counts, sessions, drive, logs } = await read()
         const count = async (rows: string) => countRows(getHub(), rows)
         expect(counts).toEqual({
             users: await count('user'),
@@ -173,7 +162,6 @@ describe('관리 현황', () => {
             comments: await count('comments'),
             messages: await count('messages'),
             mailAccounts: await count('mail_accounts'),
-            spotifyAccounts: await count('spotify_accounts'),
             events: await count('calendar_event'),
             resumes: await count('resumes'),
             apiTokens: await count('api_token'),
@@ -184,21 +172,16 @@ describe('관리 현황', () => {
         expect(drive).toEqual({ assets: 8, bytes: 6090 })
         expect(logs?.unresolved).toBe(await count('log_events WHERE resolved_at IS NULL'))
         expect(logs?.errors24h).toBe(await count('log_events WHERE severity >= 40 AND created_at >= NOW() - INTERVAL 1 DAY'))
-        expect(weather).toEqual({ requests24h: 1, failed24h: 0 })
     })
 
-    test('지난 24시간의 날씨 요청과 이벤트만 센다', async () => {
+    test('지난 24시간의 이벤트만 센다', async () => {
         const { sql } = getHub()
         const before = await read()
         const at = (hours: number) => new Date(Date.now() - hours * HOUR_MS)
         await sql`
-            INSERT INTO weather_api_log (key_id, endpoint, status_code, created_at) VALUES
-                (3, 'a', 500, ${at(23.9)}), (3, 'a', 400, ${at(1)}), (3, 'a', 200, ${at(1)}), (3, 'a', 500, ${at(24.1)})`
-        await sql`
             INSERT INTO log_events (service, error_code, severity, created_at) VALUES
                 ('a', 'A', 40, ${at(23.9)}), ('a', 'A', 39, ${at(1)}), ('a', 'A', 50, ${at(24.1)})`
         const after = await read()
-        expect(after.weather).toEqual({ requests24h: 4, failed24h: 2 })
         expect(after.logs).toEqual({
             events24h: (before.logs?.events24h ?? 0) + 2,
             errors24h: (before.logs?.errors24h ?? 0) + 1,
@@ -259,25 +242,6 @@ describe('관리 현황', () => {
             expect(await compare()).toEqual([2, 2, 2])
             await sql`UPDATE posts SET isHide = 1 WHERE postId IN (1, 2)`
             expect(await compare()).toEqual([0, 0, 0])
-        })
-
-        test('하루 한도의 80% 를 쓴 날씨 키만 센다', async () => {
-            const { sql } = getHub()
-            await sql`DELETE FROM weather_api_log`
-            await sql`UPDATE weather_api_key SET daily_limit = 10, expires_at = NULL`
-            const use = async (keyId: number, times: number, hoursAgo: number) => {
-                for (let index = 0; index < times; index += 1)
-                    await sql`
-                        INSERT INTO weather_api_log (key_id, endpoint, status_code, created_at)
-                        VALUES (${keyId}, 'a', 200, ${new Date(Date.now() - hoursAgo * HOUR_MS)})`
-            }
-            await use(1, 7, 1)
-            await use(1, 5, 25)
-            expect(await readTask('weatherKeysNearLimit')).toBe(0)
-            await use(1, 1, 1)
-            expect(await readTask('weatherKeysNearLimit')).toBe(1)
-            await sql`UPDATE weather_api_key SET expires_at = '2026-01-01' WHERE id = 1`
-            expect(await readTask('weatherKeysNearLimit')).toBe(0)
         })
     })
 

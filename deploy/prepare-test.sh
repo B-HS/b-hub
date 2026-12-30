@@ -43,7 +43,6 @@ query "
     DELETE FROM $TARGET.ai_providers;
     UPDATE $TARGET.account SET access_token = NULL, refresh_token = NULL, id_token = NULL, password = NULL;
     UPDATE $TARGET.mail_accounts SET credentials = NULL, is_active = FALSE;
-    UPDATE $TARGET.spotify_accounts SET is_active = FALSE;
 "
 # The tables of the apps are only there once the hub in production has them.
 change_if_present() { if [[ -n $(query "SHOW TABLES FROM $TARGET LIKE '$1'") ]]; then query "$2"; fi; }

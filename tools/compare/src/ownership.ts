@@ -15,7 +15,7 @@ const STRANGER = 'user'
 const FIRST_ERROR_STATUS = 400
 const SHOWN_LENGTH = 200
 /** Changes to these do not concern anybody's belongings. */
-const IGNORED_TABLES = new Set(['log_events', 'api_request_log', 'session', 'weather_api_log'])
+const IGNORED_TABLES = new Set(['log_events', 'api_request_log', 'session'])
 const SETTLE_MS = 40
 
 type Fields = Record<string, unknown>
@@ -37,7 +37,6 @@ const BELONGINGS: Belonging[] = [
         path: '/api/ai/sessions/compare-ai-admin/messages/stream',
         body: { POST: { content: '질문' } },
     },
-    { pattern: /^\/api\/weather\/keys\/:/, path: '/api/weather/keys/1' },
     { pattern: /^\/api\/blog\/comments\/:/, path: '/api/blog/comments/4', body: { PATCH: { comment: '댓글' } } },
     { pattern: /^\/api\/mail\/accounts\/:accountId$/, path: '/api/mail/accounts/7', body: { PATCH: { displayName: '이름' } } },
     { pattern: /^\/api\/mail\/accounts\/:accountId\/test$/, path: '/api/mail/accounts/7/test' },
@@ -52,10 +51,6 @@ const BELONGINGS: Belonging[] = [
         ownerIsRefused: '받은 메일이라 임시 저장이 아니다',
     },
     { pattern: /^\/api\/mail\/uploads\/:/, path: '/api/mail/uploads/2' },
-    { pattern: /^\/api\/spotify\/accounts\/:/, path: '/api/spotify/accounts/5', body: { PATCH: { displayName: '이름' } } },
-    { pattern: /^\/api\/spotify\/keys\/:/, path: '/api/spotify/keys/3' },
-    { pattern: /^\/api\/spotify\/widget-tokens\/:id$/, path: '/api/spotify/widget-tokens/2' },
-    { pattern: /^\/api\/spotify\/widget-tokens\/:id\/active$/, path: '/api/spotify/widget-tokens/2/active', body: { PATCH: { isActive: false } } },
     { pattern: /^\/api\/resume\/:/, path: '/api/resume/1', body: { PATCH: { title: '제목' } } },
     { pattern: /^\/api\/calendar\/events\/detail\/:/, path: '/api/calendar/events/detail/admin-5' },
     { pattern: /^\/api\/calendar\/events\/:/, path: '/api/calendar/events/admin-5', body: { PUT: { summary: '제목' }, PATCH: { title: '제목' } } },
@@ -96,10 +91,6 @@ const HIDDEN_REFERENCES: Attempt[] = [
     ['POST', '/api/mail/messages/delete', { messageIds: [7] }],
     ['POST', '/api/mail/messages/send', { ...MAIL, accountId: 7, to: RECIPIENT }],
     ['POST', '/api/mail/drafts', { ...MAIL, accountId: 7 }],
-    ['GET', '/api/spotify/now-playing?accountId=5'],
-    ['GET', '/api/spotify/playlists?accountId=5'],
-    ['POST', '/api/spotify/keys', { spotifyAccountId: 5 }],
-    ['POST', '/api/spotify/widget-tokens', { spotifyAccountId: 5 }],
     ['GET', '/api/drive/folders?parentId=compare-folder-admin'],
     ['GET', '/api/drive/assets?folderId=compare-folder-admin'],
     ['POST', '/api/drive/folders', { name: '이름', parentId: 'compare-folder-admin' }],

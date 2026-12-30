@@ -6,6 +6,5 @@ import { mailSuite } from './mail'
 import { resumeSuite } from './resume'
 import { rirekisyoSuite } from './rirekisyo'
 import { storageSuite } from './storage'
-import { weatherSuite } from './weather'
 
-export const SUITES: BrowserSuite[] = [bblogSuite, storageSuite, calendarSuite, mailSuite, resumeSuite, rirekisyoSuite, weatherSuite, bangaSuite]
+export const SUITES: BrowserSuite[] = [bblogSuite, storageSuite, calendarSuite, mailSuite, resumeSuite, rirekisyoSuite, bangaSuite]

@@ -2,7 +2,7 @@ import { SQL, RedisClient, spawn } from 'bun'
 import { resolve } from 'node:path'
 import { MYSQL_PORT, MYSQL_ROOT_PASSWORD, REDIS_PORT, REPOSITORY_DIR, RUST_BINARY, SCHEMA_DATABASE, SIDES, SIDE_CONFIG, type Side } from './config'
 
-const LOG_TABLES = ['log_events', 'weather_api_log']
+const LOG_TABLES = ['log_events']
 /** What only the new hub writes for itself, about how the tables were made and how jobs went. The times are never the same twice. */
 const HUB_TABLES = ['hub_migration', 'job_run']
 
