@@ -128,6 +128,8 @@ async fn only_lets_players_in_who_are_signed_in_to_the_pages() {
 #[tokio::test]
 async fn nobody_sees_the_plays_of_somebody_else() {
     let server = AiServer::start("rbms_ai_play_others").await;
+    let link = "UPDATE rbms_account SET user_id = 'compare-user-other' WHERE id = 'rbms-user-free'";
+    sqlx::raw_sql(link).execute(server.game.database()).await.unwrap();
     server.register(FREE, Provider::Anthropic, Some("claude-test")).await;
     store(&server, OWNER, "play", &[0, 1, 2, 3, 4, 6]).await;
     let (session, other) = (server.game.sign_in(OWNER).await, server.game.sign_in(FREE).await);

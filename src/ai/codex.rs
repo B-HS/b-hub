@@ -129,7 +129,7 @@ impl CodexCredentials {
     }
 }
 
-/// Access to the models of `OpenAI`, either with a `ChatGPT` account or with a key.
+/// Access to the models of `OpenAI`, either with a `ChatGPT` login or with a key.
 pub struct CodexClient {
     outbound: Outbound,
     access: Access,
@@ -430,7 +430,7 @@ impl Ai {
     /// them locks the user out, so failures are recorded with the connection.
     async fn replace_codex_credentials(&self, connection_id: i32, replaced: &str, renewed: &CodexCredentials) {
         let stored = async {
-            let encrypted = self.encrypt(renewed).await?;
+            let encrypted = self.keys.encrypt(renewed).await?;
             let now = Timestamp::now();
             sqlx::query!(
                 "UPDATE ai_providers SET credentials = ?, last_refreshed_at = ?, updated_at = ? WHERE id = ? AND credentials = ?",
@@ -457,7 +457,7 @@ impl Ai {
             .fetch_optional(&self.database)
             .await?
             .ok_or(AppError::AiProviderNotFound)?;
-        let credentials = self.decrypt(&encrypted).await?;
+        let credentials = self.keys.decrypt(&encrypted).await?;
         Ok((encrypted, credentials))
     }
 }

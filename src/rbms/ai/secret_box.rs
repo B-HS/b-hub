@@ -1,6 +1,6 @@
-//! Keeps the keys of players the way the original server did, so that it can read what this one wrote and the other way round.
+//! Reads the keys of players that were stored here before the hub did that for all applications.
 //!
-//! Every key is encrypted with a key of its own, and that one is wrapped with a key of the server. Both name the account and the
+//! Every key was encrypted with a key of its own, and that one was wrapped with a key of the server. Both name the account and the
 //! service that they belong to, so that a row that was copied to somebody else cannot be opened.
 
 use std::{collections::HashMap, sync::LazyLock};
@@ -14,10 +14,7 @@ use base64::{
 use regex::Regex;
 
 use super::Provider;
-use crate::{
-    cipher::{self, Key, TAG_LENGTH},
-    token::random_bytes,
-};
+use crate::cipher::{self, Key, TAG_LENGTH};
 
 const SECRET_LABEL: &str = "rbms-ai-credential|1";
 const WRAPPED_KEY_LABEL: &str = "rbms-ai-dek";
@@ -27,12 +24,10 @@ static ENCODED_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9+/
 /// The last letter of a key has bits that mean nothing. The original does not care what they are.
 const KEY_ENCODING: GeneralPurpose = GeneralPurpose::new(&STANDARD, GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true));
 
-/// Why nobody can keep a key. The names are shown on the pages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+/// Why no key can be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoKeys {
-    #[strum(serialize = "ai_credential_kek_missing")]
     Missing,
-    #[strum(serialize = "ai_credential_kek_invalid")]
     Invalid,
 }
 
@@ -71,24 +66,8 @@ pub struct Binding<'a> {
     pub provider: Provider,
 }
 
-#[derive(Debug)]
-pub struct Opened {
-    pub secret: String,
-    /// The same key wrapped anew, if the server has a newer key now.
-    pub rewrapped: Option<Wrapped>,
-}
-
-struct Encrypted {
-    data: String,
-    iv: String,
-    tag: String,
-}
-
-/// The keys of the server by their version, and which of them wraps new ones.
-pub struct SecretBox {
-    keys: HashMap<String, Key>,
-    current: (String, Key),
-}
+/// The keys of the server by their version.
+pub struct SecretBox(HashMap<String, Key>);
 
 impl SecretBox {
     /// Reads the keys from the settings. All of them have to be right.
@@ -106,53 +85,28 @@ impl SecretBox {
             })
             .collect();
         let keys = keys.ok_or(NoKeys::Invalid)?;
-        let key = *keys.get(current).ok_or(NoKeys::Invalid)?;
-        Ok(Self {
-            keys,
-            current: (current.to_owned(), key),
-        })
-    }
-
-    pub fn seal(&self, secret: &str, binding: Binding<'_>) -> Sealed {
-        let key: Key = random_bytes();
-        let encrypted = encrypt(&key, secret.as_bytes(), &secret_label(binding));
-        Sealed {
-            ciphertext: encrypted.data,
-            iv: encrypted.iv,
-            auth_tag: encrypted.tag,
-            wrapped: self.wrap(&key, binding),
+        if keys.contains_key(current) {
+            Ok(Self(keys))
+        } else {
+            Err(NoKeys::Invalid)
         }
     }
 
-    pub fn open(&self, sealed: &Sealed, binding: Binding<'_>) -> Result<Opened, Unreadable> {
+    pub fn open(&self, sealed: &Sealed, binding: Binding<'_>) -> Result<String, Unreadable> {
         let Wrapped {
             wrapped_dek,
             dek_iv,
             dek_tag,
             kek_version,
         } = &sealed.wrapped;
-        let server_key = self.keys.get(kek_version).ok_or(Unreadable::UnknownKey)?;
+        let server_key = self.0.get(kek_version).ok_or(Unreadable::UnknownKey)?;
         let read = || {
             let key = decrypt(server_key, [wrapped_dek, dek_iv, dek_tag], &wrapped_key_label(kek_version, binding))?;
             let key = Key::try_from(key).ok()?;
             let secret = decrypt(&key, [&sealed.ciphertext, &sealed.iv, &sealed.auth_tag], &secret_label(binding))?;
-            Some(Opened {
-                secret: String::from_utf8(secret).ok()?,
-                rewrapped: (*kek_version != self.current.0).then(|| self.wrap(&key, binding)),
-            })
+            String::from_utf8(secret).ok()
         };
         read().ok_or(Unreadable::Tampered)
-    }
-
-    fn wrap(&self, key: &Key, binding: Binding<'_>) -> Wrapped {
-        let (version, server_key) = &self.current;
-        let encrypted = encrypt(server_key, key, &wrapped_key_label(version, binding));
-        Wrapped {
-            wrapped_dek: encrypted.data,
-            dek_iv: encrypted.iv,
-            dek_tag: encrypted.tag,
-            kek_version: version.clone(),
-        }
     }
 }
 
@@ -164,15 +118,6 @@ fn wrapped_key_label(version: &str, Binding { account_id, provider }: Binding<'_
     format!("{WRAPPED_KEY_LABEL}|{version}|{account_id}|{}", provider.name())
 }
 
-fn encrypt(key: &Key, data: &[u8], label: &str) -> Encrypted {
-    let cipher::Sealed { nonce, tag, encrypted } = cipher::seal(key, data, label.as_bytes());
-    Encrypted {
-        data: BASE64_STANDARD.encode(encrypted),
-        iv: BASE64_STANDARD.encode(nonce),
-        tag: BASE64_STANDARD.encode(tag),
-    }
-}
-
 fn decrypt(key: &Key, [data, iv, tag]: [&String; 3], label: &str) -> Option<Vec<u8>> {
     let [data, iv, tag] = [data, iv, tag].map(|text| BASE64_STANDARD.decode(text).ok());
     let tag = tag.filter(|tag| tag.len() == TAG_LENGTH)?;
@@ -180,24 +125,11 @@ fn decrypt(key: &Key, [data, iv, tag]: [&String; 3], label: &str) -> Option<Vec<
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{cipher::KEY_LENGTH, golden};
-
-    const OWNER: Binding<'_> = Binding {
-        account_id: "rbms-user-owner",
-        provider: Provider::Anthropic,
-    };
-
-    /// Keys as they are written in the settings.
-    pub fn keys(versions: &[(&str, u8)]) -> String {
-        let keys = versions
-            .iter()
-            .map(|(version, byte)| ((*version).to_owned(), BASE64_STANDARD.encode([*byte; KEY_LENGTH]).into()));
-        Value::Object(keys.collect()).to_string()
-    }
+    use crate::golden;
 
     fn text(value: &Value) -> String {
         value.as_str().unwrap().to_owned()
@@ -207,7 +139,11 @@ pub mod tests {
     fn accepts_the_same_keys_as_the_original() {
         for (input, output) in golden::cases(include_str!("../../../tools/compare/golden/rbms/ai-key-ring.json")) {
             let reason = SecretBox::new(input["keks"].as_str(), input["current"].as_str()).err();
-            assert_eq!(output.as_str(), reason.map(<&str>::from), "{input}");
+            let reason = reason.map(|reason| match reason {
+                NoKeys::Missing => "ai_credential_kek_missing",
+                NoKeys::Invalid => "ai_credential_kek_invalid",
+            });
+            assert_eq!(output.as_str(), reason, "{input}");
         }
     }
 
@@ -231,32 +167,12 @@ pub mod tests {
                 account_id: input["binding"]["userId"].as_str().unwrap(),
                 provider: input["binding"]["provider"].as_str().unwrap().parse().unwrap(),
             };
-            let result = match secrets.open(&sealed, binding) {
-                Ok(Opened { secret, rewrapped }) => {
-                    json!({ "plaintext": secret, "rewrapped_as": rewrapped.map(|wrapped| wrapped.kek_version) })
-                }
-                Err(Unreadable::UnknownKey) => json!({ "reason": "unknown_kek" }),
-                Err(Unreadable::Tampered) => json!({ "reason": "tampered" }),
+            let (name, result) = match secrets.open(&sealed, binding) {
+                Ok(secret) => ("plaintext", json!(secret)),
+                Err(Unreadable::UnknownKey) => ("reason", json!("unknown_kek")),
+                Err(Unreadable::Tampered) => ("reason", json!("tampered")),
             };
-            assert_eq!(result, output, "{input}");
+            assert_eq!(output[name], result, "{input}");
         }
-    }
-
-    #[test]
-    fn opens_what_it_sealed_with_older_and_newer_keys() {
-        let secret = "비밀-key";
-        let old = SecretBox::new(Some(&keys(&[("v1", 1)])), Some("v1")).ok().unwrap();
-        let sealed = old.seal(secret, OWNER);
-        assert_ne!(sealed, old.seal(secret, OWNER));
-        let opened = old.open(&sealed, OWNER).unwrap();
-        assert_eq!((opened.secret.as_str(), opened.rewrapped), (secret, None));
-
-        let both = SecretBox::new(Some(&keys(&[("v1", 1), ("v2", 2)])), Some("v2")).ok().unwrap();
-        let wrapped = both.open(&sealed, OWNER).unwrap().rewrapped.unwrap();
-        let rewrapped = Sealed { wrapped, ..sealed.clone() };
-        let new = SecretBox::new(Some(&keys(&[("v2", 2)])), Some("v2")).ok().unwrap();
-        let opened = new.open(&rewrapped, OWNER).unwrap();
-        assert_eq!((opened.secret.as_str(), opened.rewrapped), (secret, None));
-        assert_eq!(new.open(&sealed, OWNER).unwrap_err(), Unreadable::UnknownKey);
     }
 }

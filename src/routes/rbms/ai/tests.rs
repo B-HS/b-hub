@@ -123,9 +123,7 @@ async fn keeps_a_key_without_ever_showing_it() {
     assert_eq!(send(&server, check()).await.body["data"]["model"], "claude-a");
 
     // Nothing of the key is stored in a form that somebody could read.
-    let rows = sqlx::query_scalar!(
-        r#"SELECT CONCAT_WS(' ', ciphertext, iv, auth_tag, wrapped_dek, dek_iv, dek_tag, kek_version, key_hint) AS "row!: String" FROM rbms_ai_credential"#
-    );
+    let rows = sqlx::query_scalar!(r#"SELECT CONCAT_WS(' ', credentials, key_hint) AS "row!: String" FROM ai_providers"#);
     let rows = rows.fetch_all(server.game.database()).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert!(!rows[0].contains(&KEY[..8]));
@@ -142,7 +140,7 @@ async fn keeps_a_key_without_ever_showing_it() {
 #[tokio::test]
 async fn tells_nothing_about_a_key_that_cannot_be_stored() {
     let server = AiServer::start("rbms_ai_not_stored").await;
-    let shrink = "ALTER TABLE rbms_ai_credential MODIFY ciphertext varchar(1) NOT NULL";
+    let shrink = "ALTER TABLE ai_providers MODIFY credentials varchar(1) NOT NULL";
     sqlx::raw_sql(shrink).execute(server.game.database()).await.unwrap();
     server.stand_in.reply_with(&json!({}));
     let error = server.ai().register("rbms-user-owner", Provider::Openai, KEY).await.unwrap_err();
@@ -162,11 +160,7 @@ async fn tells_nothing_about_a_key_that_cannot_be_stored() {
 async fn nobody_reaches_the_key_of_somebody_else() {
     let server = AiServer::start("rbms_ai_others").await;
     server.register("rbms-user-owner", Provider::Anthropic, Some("claude-test")).await;
-    let copy = "INSERT INTO rbms_ai_credential
-        SELECT 'rbms-user-free', provider, ciphertext, iv, auth_tag, wrapped_dek, dek_iv, dek_tag, kek_version, key_hint, model, created_at,
-               updated_at, last_validated_at, last_error_kind
-        FROM rbms_ai_credential";
-    let (session, other) = (owner(&server).await, server.game.sign_in("rbms-user-free").await);
+    let (session, other) = (owner(&server).await, server.game.sign_in("rbms-user-admin").await);
     let delete = |session: &str| Request::delete(CREDENTIAL).session(session);
     for request in [
         Request::patch(CREDENTIAL).json(json!({ "model": "mine" })),
@@ -178,15 +172,6 @@ async fn nobody_reaches_the_key_of_somebody_else() {
         assert_eq!((answer.status, answer.code()), (404, "AI_CREDENTIAL_NOT_FOUND"));
         assert_eq!(answer.body["error"]["details"], json!({ "reason": "credential_not_found" }));
     }
-    // Even a copy of the row does not help.
-    sqlx::raw_sql(copy).execute(server.game.database()).await.unwrap();
-    let models = |session: &str| Request::get("/fe/me/ai/credentials/anthropic/models").session(session);
-    let answer = send(&server, models(&other)).await;
-    assert_eq!((answer.status, answer.code()), (400, "AI_CREDENTIAL_INVALID"));
-    assert_eq!(answer.body["error"]["details"], json!({ "reason": "credential_undecryptable" }));
-    assert!(server.stand_in.take_requests().is_empty());
-
-    assert_eq!(send(&server, delete(&other)).await.status, 204);
     let credentials = server.ai().credentials("rbms-user-owner").await.unwrap();
     assert_eq!(credentials[0].model.as_deref(), Some("claude-test"));
     assert_eq!(send(&server, delete(&session)).await.status, 204);
@@ -195,42 +180,64 @@ async fn nobody_reaches_the_key_of_somebody_else() {
 }
 
 #[tokio::test]
-async fn wraps_a_key_again_with_the_newer_one_of_the_server() {
-    let server = AiServer::start("rbms_ai_rotation").await;
-    server.register("rbms-user-owner", Provider::Anthropic, None).await;
+async fn hands_the_keys_that_it_has_stored_itself_over_to_the_hub() {
+    let server = AiServer::start("rbms_ai_former").await;
     let session = owner(&server).await;
-    let version = async || {
-        let version = sqlx::query_scalar!("SELECT kek_version FROM rbms_ai_credential");
-        version.fetch_one(server.game.database()).await.unwrap()
+    let database = server.game.database();
+    let keys = async || server.ai().credentials("rbms-user-owner").await.unwrap();
+    server.store_former_key().await;
+    server.ai().hand_over_keys(None).await.unwrap();
+    let [credential] = &keys().await[..] else {
+        panic!("one key was stored")
     };
-    let services = crate::services::Services {
-        database: server.game.database().clone(),
-        background: server.game.server.state.background.clone(),
-        outbound: server.stand_in.outbound(),
-        logs: server.game.server.state.logs.clone(),
-    };
-    let with_keys = |keys: &[(&str, u8)], current: &str| {
-        let config = crate::rbms::RbmsConfig {
-            ai_credential_keks: Some(crate::rbms::ai::testing::keys(keys)),
-            ai_credential_kek_current: Some(current.to_owned()),
-            ..Default::default()
-        };
-        crate::rbms::ai::Ai::new(&services, &config)
-    };
-    assert_eq!(version().await, "v1");
-    let both = with_keys(&[("v1", 1), ("v2", 2)], "v2");
-    both.check_again("rbms-user-owner", Provider::Anthropic).await.unwrap();
-    assert_eq!(version().await, "v2");
-    let only_new = with_keys(&[("v2", 2)], "v2");
-    only_new.check_again("rbms-user-owner", Provider::Anthropic).await.unwrap();
-    let sent = server.stand_in.take_requests();
-    assert_eq!(sent.len(), 2);
-    assert!(sent.iter().all(|request| request.headers["x-api-key"] == KEY));
+    assert_eq!(credential.key_hint, "6789");
+    assert_eq!(credential.created_at, 1_767_571_200_000);
+    server.stand_in.reply_with(&json!({}));
+    let check = Request::post("/fe/me/ai/credentials/anthropic/validate").session(&session);
+    assert_eq!(send(&server, check).await.status, 200);
+    assert_eq!(server.stand_in.take_requests()[0].headers["x-api-key"], KEY);
 
-    // This server only has the older one, which is not the fault of the player.
-    let answer = send(&server, Request::get("/fe/me/ai/credentials/anthropic/models").session(&session)).await;
-    assert_eq!((answer.status, answer.code()), (503, "SERVICE_NOT_CONFIGURED"));
-    assert_eq!(answer.body["error"]["details"], json!({ "reason": "ai_credential_kek_unknown" }));
+    // One that was removed does not come back.
+    assert_eq!(send(&server, Request::delete(CREDENTIAL).session(&session)).await.status, 204);
+    server.ai().hand_over_keys(None).await.unwrap();
+    assert_eq!(keys().await, []);
+
+    // What the owner has stored for all applications since then counts.
+    sqlx::raw_sql("UPDATE rbms_ai_credential SET moved_at = NULL")
+        .execute(database)
+        .await
+        .unwrap();
+    server
+        .ai()
+        .register("rbms-user-owner", Provider::Anthropic, "made-up-key-newer")
+        .await
+        .unwrap();
+    server.ai().hand_over_keys(None).await.unwrap();
+    assert_eq!(keys().await[0].key_hint, "ewer");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn keeps_keys_only_for_accounts_that_belong_to_a_user_of_the_hub() {
+    let server = AiServer::start("rbms_ai_unlinked").await;
+    let session = server.game.sign_in("rbms-user-free").await;
+    let [list, register, choose, ..] = requests();
+    assert_eq!(send(&server, list.session(&session)).await.body["data"], json!([]));
+    let answer = send(&server, register.session(&session)).await;
+    assert_eq!((answer.status, answer.code()), (409, "HUB_ACCOUNT_REQUIRED"));
+    assert_eq!(send(&server, choose.session(&session)).await.code(), "AI_CREDENTIAL_NOT_FOUND");
+    assert!(server.stand_in.take_requests().is_empty());
+
+    // A key from before waits until the account is linked.
+    let unlink = "UPDATE rbms_account SET user_id = NULL, linked_at = NULL WHERE id = 'rbms-user-owner'";
+    sqlx::raw_sql(unlink).execute(server.game.database()).await.unwrap();
+    server.store_former_key().await;
+    server.ai().hand_over_keys(None).await.unwrap();
+    assert_eq!(server.ai().credentials("rbms-user-owner").await.unwrap(), []);
+    let link = Request::post("/fe/account/link").session("hub-owner");
+    let link = link.json(json!({ "id": "owner", "password": crate::rbms::testing::PASSWORD }));
+    assert_eq!(send(&server, link).await.status, 200);
+    assert_eq!(server.ai().credentials("rbms-user-owner").await.unwrap()[0].key_hint, "6789");
     server.stop().await;
 }
 
@@ -238,12 +245,10 @@ async fn wraps_a_key_again_with_the_newer_one_of_the_server() {
 async fn needs_a_key_of_its_own_to_keep_others() {
     let server = GameServer::start("rbms_ai_unconfigured").await;
     let session = server.sign_in("rbms-user-owner").await;
-    let [_, register, _, check, models, ..] = requests();
-    for request in [register, check, models] {
-        let answer = server.send(&request.session(&session).on_page()).await;
-        assert_eq!((answer.status, answer.code()), (503, "SERVICE_NOT_CONFIGURED"));
-        assert_eq!(answer.body["error"]["details"], json!({ "reason": "ai_credential_kek_missing" }));
-    }
+    let [_, register, ..] = requests();
+    let answer = server.send(&register.session(&session).on_page()).await;
+    assert_eq!((answer.status, answer.code()), (503, "SERVICE_NOT_CONFIGURED"));
+    assert_eq!(answer.body["error"]["details"], json!({ "reason": "ai_credential_kek_missing" }));
     assert_eq!(server.send(&Request::get("/fe/me/ai/usage").session(&session)).await.status, 200);
     server.stop().await;
 }

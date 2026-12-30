@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::watch, time::timeout};
 
 use super::store::{self, LuckResult, NOT_STORED};
-use crate::{outbound::Outbound, services::Services, testing::TestServer};
+use crate::{ai::Keys, outbound::Outbound, services::Services, testing::TestServer};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -113,6 +113,7 @@ pub fn services(server: &TestServer, outbound: Outbound) -> Services {
         background: server.state.background.clone(),
         outbound,
         logs: server.state.logs.clone(),
+        ai_keys: Keys::new(server.database.clone(), None),
     }
 }
 

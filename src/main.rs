@@ -148,6 +148,12 @@ async fn serve(config: Config) -> Result<(), Box<dyn Error>> {
         // The database may start later than this server, which has always been able to wait for it.
         Err(error) => tracing::warn!(%error, "the structure of the database is unknown"),
     }
+    let apps = state.clone();
+    state.background.spawn("ai-keys", async move {
+        if let Err(error) = apps.gather_ai_keys().await {
+            tracing::error!(%error, "keys for AI services that applications have stored themselves wait until the next start");
+        }
+    });
     let memo = state.memo.clone();
     state.background.spawn("memo-resume", async move {
         if let Err(error) = memo.resume().await {

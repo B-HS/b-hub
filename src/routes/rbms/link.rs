@@ -107,6 +107,7 @@ async fn link(
     let input: Credentials = read_json(request).await?;
     let verified = accounts.sign_in(&input.id, &input.password, Caller::Page(&client)).await?;
     accounts.link(&visitor.user.id, &verified).await?;
+    state.apps.rbms.ai.hand_over_keys(Some(&verified.account.id)).await?;
     Ok(Success(accounts.describe(&verified.account.id).await?))
 }
 

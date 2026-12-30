@@ -21,7 +21,7 @@ use crate::{
 
 const SITE: &str = "https://trip.gumyo.net";
 const UNKNOWN: &str = "3f1a2b6c-4d5e-4f70-8a9b-0c1d2e3f4a5b";
-/// The key of the server, and a key of a user that the original has encrypted with it.
+/// The key with which trip has encrypted those of users itself before, and one that it has encrypted.
 const ENCRYPTION_KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 const SEALED: (&str, &str, &str) = ("5qbqroL1eKbtdnHGOwTRKMNFSQ==", "5EFrxEO48tsKbQ/e", "OrrFL/ykvAf5DG9bWDZpzw==");
 const SECRET: &str = "sk-compare-key-1234";
@@ -66,10 +66,11 @@ impl Reply {
     }
 }
 
-fn configure(config: &mut Config, stand_in: &StandIn, encryption_key: &str) {
+fn configure(config: &mut Config, stand_in: &StandIn, has_assistant: bool) {
     config.stand_in = Some(stand_in.url.clone());
+    config.ai_encryption_key = has_assistant.then(|| "only-for-tests".to_owned());
     config.apps.trip = Ok(TripConfig {
-        encryption_key: Some(encryption_key.to_owned()),
+        encryption_key: Some(ENCRYPTION_KEY.to_owned()),
         ..TripConfig::default()
     });
 }
@@ -94,13 +95,13 @@ fn template() -> Value {
 
 impl Site {
     async fn start(name: &str) -> Self {
-        Self::start_with_key(name, ENCRYPTION_KEY).await
+        Self::start_with(name, true).await
     }
 
     /// Starts a server on which the owner, the editor and the viewer have a key for `OpenAI`.
-    async fn start_with_key(name: &str, encryption_key: &str) -> Self {
+    async fn start_with(name: &str, has_assistant: bool) -> Self {
         let stand_in = StandIn::start().await;
-        let server = TestServer::start_configured(&format!("trip_ai_{name}"), |config| configure(config, &stand_in, encryption_key)).await;
+        let server = TestServer::start_configured(&format!("trip_ai_{name}"), |config| configure(config, &stand_in, has_assistant)).await;
         server.switch("trip", "on").await;
         let mut site = Self {
             server: Box::new(server),
@@ -109,6 +110,8 @@ impl Site {
             trip_id: String::new(),
         };
         site.run(PEOPLE).await;
+        // Users of the sample data have some already.
+        site.run("DELETE FROM ai_providers").await;
         agree(&site.server.database).await;
         let created = site.send(OWNER, Method::POST, "/trips/from-template", template()).await;
         site.trip_id = text(&created.data()["id"]);
@@ -127,6 +130,7 @@ impl Site {
             );
             site.run(&sql).await;
         }
+        site.trip().hand_over_ai_keys().await.unwrap();
         site
     }
 
@@ -137,7 +141,7 @@ impl Site {
     /// Another server on the same database, as while one is replaced by the next.
     fn second_server(&self) -> AppState {
         let mut config = config(self.server.database_url.to_string());
-        configure(&mut config, &self.stand_in, ENCRYPTION_KEY);
+        configure(&mut config, &self.stand_in, true);
         AppState::new(config).unwrap()
     }
 
@@ -300,13 +304,10 @@ async fn keeps_keys_to_itself() {
     assert_eq!(site.get(STRANGER, "/ai/keys").await.data(), json!([]));
     let saved = put(json!("  ollama-key-abcd  ")).await.data();
     assert_eq!(saved, json!({ "provider": "ollama", "hint": "abcd" }));
-    let first = site
-        .find("SELECT CONCAT(ciphertext, iv, tag) FROM trip_ai_key WHERE provider = 'ollama'")
-        .await;
+    let first = site.find("SELECT credentials FROM ai_providers WHERE provider = 'ollama'").await;
     assert_eq!(put(json!("ollama-key-efgh")).await.data()["hint"], "efgh");
     assert_ne!(
-        site.find("SELECT CONCAT(ciphertext, iv, tag) FROM trip_ai_key WHERE provider = 'ollama'")
-            .await,
+        site.find("SELECT credentials FROM ai_providers WHERE provider = 'ollama'").await,
         first
     );
     site.send(STRANGER, Method::PUT, "/ai/keys/anthropic", json!({ "key": "sk-ant-12345" }))
@@ -336,6 +337,40 @@ async fn keeps_keys_to_itself() {
 }
 
 #[tokio::test]
+async fn hands_the_keys_that_it_has_stored_itself_over_to_the_hub() {
+    let site = Site::start("former_keys").await;
+    let hints = async || site.get(OWNER, "/ai/keys").await.data();
+    assert_eq!(hints().await, json!([{ "provider": "openai", "hint": "1234" }]));
+
+    // One that was removed does not come back.
+    site.send(OWNER, Method::DELETE, "/ai/keys/openai", Value::Null).await.data();
+    site.trip().hand_over_ai_keys().await.unwrap();
+    assert_eq!(hints().await, json!([]));
+
+    // What the user has stored for all applications since then counts.
+    site.run("UPDATE trip_ai_key SET moved_at = NULL").await;
+    let newer = json!({ "key": "sk-newer-5678" });
+    site.send(OWNER, Method::PUT, "/ai/keys/openai", newer).await.data();
+    site.trip().hand_over_ai_keys().await.unwrap();
+    assert_eq!(hints().await, json!([{ "provider": "openai", "hint": "5678" }]));
+    assert_eq!(
+        site.find("SELECT COUNT(*) FROM trip_ai_key WHERE moved_at IS NULL")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+
+    // A key that the service refuses does not take the place of one that works.
+    site.stand_in.list_next(401, "{}");
+    let refused = site
+        .send(OWNER, Method::PUT, "/ai/keys/openai", json!({ "key": "sk-wrong-0000" }))
+        .await;
+    assert_eq!(refused.failure().1, "AI_KEY_REJECTED");
+    assert_eq!(hints().await[0]["hint"], "5678");
+    site.stop().await;
+}
+
+#[tokio::test]
 async fn remembers_the_models_of_a_key() {
     let site = Site::start("models").await;
     let list = |query: &'static str| site.get(OWNER, query);
@@ -352,6 +387,7 @@ async fn remembers_the_models_of_a_key() {
     site.send(OWNER, Method::PUT, "/ai/keys/openai", json!({ "key": "another-key" }))
         .await
         .data();
+    site.stand_in.take_asked();
     list("/ai/models?provider=openai").await.data();
     assert_eq!(site.stand_in.take_asked()[0].headers["authorization"], "Bearer another-key");
 
@@ -565,14 +601,14 @@ async fn shows_nothing_to_others() {
 
 #[tokio::test]
 async fn runs_nothing_without_the_key_of_the_server() {
-    let site = Site::start_with_key("not_configured", "too short").await;
+    let site = Site::start_with("not_configured", false).await;
     let expected = (503, "AI_NOT_CONFIGURED", "error.aiNotConfigured");
     assert!(!site.trip().has_assistant());
     let saved = site.send(OWNER, Method::PUT, "/ai/keys/openai", json!({ "key": "12345678" })).await;
     assert_eq!(saved.failure(), expected);
     assert_eq!(site.get(OWNER, "/ai/models?provider=openai").await.failure(), expected);
     assert_eq!(site.post(OWNER, "/ai/jobs", site.question(&json!({}))).await.failure(), expected);
-    assert_eq!(site.get(OWNER, "/ai/keys").await.data()[0]["hint"], "1234");
+    assert_eq!(site.get(OWNER, "/ai/keys").await.data(), json!([]));
     let ids = site.queue(1).await;
     assert_eq!(site.trip().run_ai_job(&ids[0]).await, JobOutcome::Failed);
     assert_eq!(site.state_of(&ids[0]).await, "failed failed 1 0 AI_JOB_FAILED");

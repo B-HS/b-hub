@@ -176,17 +176,21 @@ impl GameServer {
     }
 
     async fn start_with(name: &str, rbms: RbmsConfig, stand_in: Option<Url>) -> Self {
+        let ai_encryption_key = rbms.ai_credential_keks.as_ref().map(|_| "only-for-tests".to_owned());
         let apps = AppConfigs {
             rbms: Ok(rbms),
             ..AppConfigs::default()
         };
         let server = TestServer::start_configured(name, |config| {
             config.apps = apps;
+            config.ai_encryption_key = ai_encryption_key;
             config.stand_in = stand_in.or(config.stand_in.take());
         })
         .await;
         server.switch("rbms", "on").await;
         raw_sql(SEED).execute(&server.database).await.unwrap();
+        // Users of the sample data have keys for language models already.
+        raw_sql("DELETE FROM ai_providers").execute(&server.database).await.unwrap();
         Self {
             server: Box::new(server),
             client: reqwest::Client::builder().redirect(Policy::none()).build().unwrap(),

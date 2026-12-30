@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::shape::Shape;
-use crate::outbound::Outbound;
+use crate::{ai::ProviderName, outbound::Outbound};
 
 /// How long checking a key or listing the models may take.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
@@ -103,6 +103,16 @@ impl Provider {
         self.into()
     }
 
+    /// The same service, unless it is one that players do not use.
+    pub fn of(name: ProviderName) -> Option<Self> {
+        match name {
+            ProviderName::Anthropic => Some(Self::Anthropic),
+            ProviderName::OpenAi => Some(Self::Openai),
+            ProviderName::Ollama => Some(Self::Ollama),
+            ProviderName::Codex => None,
+        }
+    }
+
     pub async fn check_key(self, outbound: &Outbound, key: &str) -> Result<(), Failure> {
         match self {
             Self::Anthropic => anthropic::check_key(outbound, key).await,
@@ -126,6 +136,16 @@ impl Provider {
             Self::Anthropic => anthropic::ask(outbound, key, question).await,
             Self::Openai => openai::ask(outbound, key, question).await,
             Self::Ollama => ollama::ask(outbound, key, question).await,
+        }
+    }
+}
+
+impl From<Provider> for ProviderName {
+    fn from(provider: Provider) -> Self {
+        match provider {
+            Provider::Anthropic => Self::Anthropic,
+            Provider::Openai => Self::OpenAi,
+            Provider::Ollama => Self::Ollama,
         }
     }
 }
