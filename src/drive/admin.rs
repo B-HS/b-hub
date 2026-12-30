@@ -81,7 +81,7 @@ pub struct AnyAssetFilter {
 #[serde(rename_all = "camelCase")]
 pub struct AnyAsset {
     id: i32,
-    purpose: Purpose,
+    purpose: String,
     user_id: String,
     user_email: String,
     original_name: String,

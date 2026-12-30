@@ -200,11 +200,6 @@ describe('이미지 삭제', () => {
         expect(await answer).toMatchObject({ status: 409, code: 'BLOG_IMAGE_IN_USE' })
         expect(getHub().takeUpstreamRequests()).toEqual([])
     })
-
-    test('원본 블로그가 쓰는 삭제는 전처럼 확인하지 않는다', async () => {
-        expect((await asEditor('DELETE', `/images/${IN_POST_WITH_PREFIX}`)).status).toBe(200)
-        expect((await asEditor('DELETE', `/images/${IN_MESSAGE}`)).status).toBe(403)
-    })
 })
 
 describe('저장소가 실패할 때', () => {

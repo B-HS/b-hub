@@ -380,6 +380,10 @@ mod tests {
     const FORMER: &str = "https://blogimg.gumyo.net";
     const LISTED: &str = "/api/drive/admin/files";
 
+    fn count(answer: &serde_json::Value) -> usize {
+        answer["data"].as_array().map_or(0, Vec::len)
+    }
+
     /// Makes files as they were before: two pictures under the keys of their time, one that is no longer stored, and those of the mail and the AI.
     async fn put_former_files(database: &MySqlPool, storage: &FakeStorage) -> [String; 3] {
         raw_sql(
@@ -510,13 +514,12 @@ mod tests {
 
         // Posts that have the former address still reserve room for the picture, and still count as using it.
         let admin = server.get(Actor::Admin, "/api/blog/admin/images?usage=post").await;
-        let used: Vec<_> = admin.body["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|image| image["id"].clone())
-            .collect();
-        assert_eq!(used.len(), 2, "{used:?}");
+        assert_eq!(count(&admin.body), 2, "{}", admin.body);
+        // The console shows the files of the drive unless it asks for those of another application.
+        for (query, listed) in [("", 0), ("?purpose=blog", 3)] {
+            let files = server.get(Actor::Admin, &format!("/api/drive/admin/assets{query}")).await;
+            assert_eq!(count(&files.body), listed, "{}", files.body);
+        }
         let post = server.get(Actor::Admin, "/api/blog/admin/posts/900").await;
         let sized = post.body["data"]["post"]["images"].as_array().unwrap().len();
         assert_eq!(sized, 3, "{}", post.body);
