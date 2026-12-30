@@ -1,8 +1,14 @@
 use axum::{
     Json,
+    http::HeaderValue,
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
+
+/// For answers that only whoever asked may see.
+pub const PRIVATE: HeaderValue = HeaderValue::from_static("private, no-store");
+/// For addresses that always show the same.
+pub const FOREVER: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
 
 /// The `{ "success": true, "data": ... }` envelope.
 pub struct Success<T>(pub T);

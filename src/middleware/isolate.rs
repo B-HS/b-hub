@@ -2,7 +2,7 @@ use std::panic::AssertUnwindSafe;
 
 use axum::{
     extract::{Request, State},
-    http::{HeaderValue, header::CACHE_CONTROL},
+    http::header::CACHE_CONTROL,
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -12,10 +12,10 @@ use crate::{
     domain::Domain,
     error::{AppError, ErrorReport, reword},
     panic,
+    response::PRIVATE,
     switch::Switches,
 };
 
-const PRIVATE: HeaderValue = HeaderValue::from_static("private, no-store");
 const PANIC: &str = "PANIC";
 
 /// How an application words a failure that the hub noticed.
