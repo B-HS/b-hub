@@ -218,12 +218,7 @@ impl Calendar {
                 events.between("calendar_event.dtstart", filter.from, filter.to.map(Timestamp::from));
             })
             .await?;
-        Ok(Page {
-            items: page.items.into_iter().map(EventOverview::from).collect(),
-            page: page.page,
-            limit: page.limit,
-            total: page.total,
-        })
+        Ok(page.map(EventOverview::from))
     }
 
     pub async fn groups_of_everybody(&self, filter: GroupFilter) -> sqlx::Result<Page<GroupOverview>> {

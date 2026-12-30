@@ -10,7 +10,7 @@ use crate::{
     access::{Action, Resource, action, resource},
     error::Result,
     extract::{Id, Permitted, Requester, ValidQuery},
-    response::{Page, Success},
+    response::{DeletedId, Page, Success},
     state::SharedKma,
     weather::{CacheQuery, ForecastCache, KeyQuery, OwnedWeatherKey, RecordedRequest, RequestQuery, WeatherKeys},
 };
@@ -21,11 +21,6 @@ pub fn router() -> Router<AppState> {
         .route("/keys/{id}", delete(delete_key))
         .route("/logs", get(list_requests))
         .route("/cache", get(show_cache).delete(clear_cache))
-}
-
-#[derive(Serialize)]
-struct DeletedKey {
-    id: i32,
 }
 
 #[derive(Serialize)]
@@ -45,9 +40,9 @@ async fn delete_key(
     _: Permitted<resource::Weather, action::Delete>,
     State(keys): State<WeatherKeys>,
     Id(id): Id,
-) -> Result<Success<DeletedKey>> {
+) -> Result<Success<DeletedId>> {
     keys.delete_any(id).await?;
-    Ok(Success(DeletedKey { id }))
+    Ok(Success(DeletedId { id }))
 }
 
 async fn list_requests(

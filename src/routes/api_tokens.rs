@@ -10,7 +10,7 @@ use crate::{
     api_token::{ApiToken, ApiTokens, IssuedToken},
     error::{AppError, InvalidField, Result},
     extract::{CurrentUser, Id, Reason, ValidJson},
-    response::Success,
+    response::{DELETED, Deleted, Success},
 };
 
 #[derive(Deserialize, Validate)]
@@ -51,11 +51,6 @@ struct Choice {
 pub struct RevokedToken {
     #[garde(length(chars, min = 1))]
     token: String,
-}
-
-#[derive(Serialize)]
-pub struct Deleted {
-    deleted: bool,
 }
 
 pub async fn list(CurrentUser(user): CurrentUser, State(tokens): State<ApiTokens>) -> Result<Success<Vec<ApiToken>>> {
@@ -113,14 +108,14 @@ pub async fn revoke(
     ValidJson(input): ValidJson<RevokedToken>,
 ) -> Result<Success<Deleted>> {
     tokens.revoke(&user.id, &input.token).await?;
-    Ok(Success(Deleted { deleted: true }))
+    Ok(Success(DELETED))
 }
 
 pub async fn delete(CurrentUser(user): CurrentUser, State(tokens): State<ApiTokens>, Id(id): Id) -> Result<Success<Deleted>> {
     if !tokens.delete(&user.id, id).await? {
         return Err(AppError::NotFound);
     }
-    Ok(Success(Deleted { deleted: true }))
+    Ok(Success(DELETED))
 }
 
 #[cfg(test)]

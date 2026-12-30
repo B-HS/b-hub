@@ -6,14 +6,13 @@ use axum::{
 use garde::Validate;
 use serde::Deserialize;
 
-use super::{DELETED, Deleted};
 use crate::{
     AppState,
     access::{action, resource},
     ai::{Ai, ConnectionQuery, NewStatus, OwnedConnection, PromptOverview, PromptQuery, SessionOverview, SessionQuery},
     error::Result,
     extract::{Id, Permitted, ValidJson, ValidQuery},
-    response::{Page, Success},
+    response::{DELETED, Deleted, Page, Success},
 };
 
 pub fn router() -> Router<AppState> {

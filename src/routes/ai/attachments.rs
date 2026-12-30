@@ -3,12 +3,11 @@ use axum::{
     http::StatusCode,
 };
 
-use super::{DELETED, Deleted};
 use crate::{
     ai::{Ai, StoredAttachment, UploadedImage},
     error::{AppError, Result},
     extract::{CurrentUser, FormData, Id, Reason},
-    response::Success,
+    response::{DELETED, Deleted, Success},
 };
 
 async fn read_image(mut multipart: Multipart) -> Result<Option<UploadedImage>, MultipartError> {

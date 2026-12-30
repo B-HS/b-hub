@@ -24,7 +24,7 @@ use crate::{
     access::{action, resource},
     error::{AppError, ErrorReport, InvalidField, Result},
     extract::{CurrentUser, ForwardedFor, Id, Permitted, Reason, ValidJson, ValidQuery},
-    response::Success,
+    response::{DELETED, Deleted, Success, UPDATED, Updated},
     state::SharedKma,
     weather::{
         Coordinates, CreatedWeatherKey, CurrentWeather, ForecastKind, Grid, Location, Locations, ShortForecast, UltraForecast,
@@ -275,22 +275,12 @@ struct NewKey {
     expires_in_days: Option<i64>,
 }
 
-#[derive(Serialize)]
-struct Deleted {
-    deleted: bool,
-}
-
 #[derive(Deserialize, Validate)]
 #[garde(allow_unvalidated)]
 #[serde(rename_all = "camelCase")]
 struct KeyLimit {
     #[garde(range(min = 1, max = 100_000))]
     daily_limit: i32,
-}
-
-#[derive(Serialize)]
-struct Updated {
-    updated: bool,
 }
 
 async fn list_keys(CurrentUser(user): CurrentUser, State(keys): State<WeatherKeys>) -> Result<Success<Vec<WeatherKeySummary>>> {
@@ -308,7 +298,7 @@ async fn create_key(
 
 async fn delete_key(CurrentUser(user): CurrentUser, State(keys): State<WeatherKeys>, Id(id): Id) -> Result<Success<Deleted>> {
     keys.delete(&user.id, id).await?;
-    Ok(Success(Deleted { deleted: true }))
+    Ok(Success(DELETED))
 }
 
 async fn set_key_limit(
@@ -318,5 +308,5 @@ async fn set_key_limit(
     ValidJson(limit): ValidJson<KeyLimit>,
 ) -> Result<Success<Updated>> {
     keys.set_daily_limit(id, limit.daily_limit).await?;
-    Ok(Success(Updated { updated: true }))
+    Ok(Success(UPDATED))
 }

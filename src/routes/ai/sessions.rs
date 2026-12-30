@@ -2,12 +2,11 @@ use axum::extract::State;
 use garde::Validate;
 use serde::Deserialize;
 
-use super::{DELETED, Deleted};
 use crate::{
     ai::{Ai, Message, NewSession, Session, SessionChanges, SessionFilter},
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
-    response::{Page, Success},
+    response::{DELETED, Deleted, Page, Success},
 };
 
 const DEFAULT_LIMIT: u32 = 50;

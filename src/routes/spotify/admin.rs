@@ -3,7 +3,6 @@ use axum::{
     extract::State,
     routing::{delete, get, patch},
 };
-use serde::Serialize;
 
 use super::widget_tokens::{ActivatedToken, Activation};
 use crate::{
@@ -11,7 +10,7 @@ use crate::{
     access::{action, resource},
     error::Result,
     extract::{Id, Permitted, ValidJson, ValidQuery},
-    response::{Page, Success},
+    response::{DeletedId, Page, Success},
     spotify::{AccountQuery, KeyQuery, OwnedAccount, OwnedKey, OwnedWidgetToken, Spotify, WidgetTokenQuery},
 };
 
@@ -22,11 +21,6 @@ pub fn router() -> Router<AppState> {
         .route("/keys/{id}", delete(remove_key))
         .route("/widget-tokens", get(widget_tokens))
         .route("/widget-tokens/{id}", patch(activate_widget_token))
-}
-
-#[derive(Serialize)]
-struct DeletedKey {
-    id: i32,
 }
 
 async fn accounts(
@@ -49,9 +43,9 @@ async fn remove_key(
     _: Permitted<resource::Spotify, action::Delete>,
     State(spotify): State<Spotify>,
     Id(id): Id,
-) -> Result<Success<DeletedKey>> {
+) -> Result<Success<DeletedId>> {
     spotify.delete_any_key(id).await?;
-    Ok(Success(DeletedKey { id }))
+    Ok(Success(DeletedId { id }))
 }
 
 async fn widget_tokens(

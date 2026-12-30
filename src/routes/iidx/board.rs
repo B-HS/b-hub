@@ -1,5 +1,4 @@
 use axum::extract::{RawQuery, State};
-use serde::Serialize;
 
 use super::segment::Segment;
 use crate::{
@@ -8,13 +7,8 @@ use crate::{
         extract::{IidxJson, IidxViewer, IidxWriter, LargeIidxJson},
         read_page,
     },
-    response::Success,
+    response::{DeletedId, Success},
 };
-
-#[derive(Serialize)]
-pub struct Deleted {
-    id: String,
-}
 
 fn page(query: Option<&str>) -> Result<u64> {
     read_page(query).ok_or(IidxError::InvalidPost)
@@ -49,9 +43,9 @@ pub async fn edit(
     iidx.edit_post(&editor, id, edit).await.map(Success)
 }
 
-pub async fn delete(State(iidx): State<Iidx>, IidxWriter(viewer): IidxWriter, Segment(id): Segment) -> Result<Success<Deleted>> {
+pub async fn delete(State(iidx): State<Iidx>, IidxWriter(viewer): IidxWriter, Segment(id): Segment) -> Result<Success<DeletedId<String>>> {
     iidx.delete_post(&viewer, check_id(&id)?).await?;
-    Ok(Success(Deleted { id }))
+    Ok(Success(DeletedId { id }))
 }
 
 pub async fn list_comments(
@@ -75,9 +69,13 @@ pub async fn add_comment(
     iidx.add_comment(&author, post_id, &new).await.map(Success)
 }
 
-pub async fn delete_comment(State(iidx): State<Iidx>, IidxWriter(viewer): IidxWriter, Segment(id): Segment) -> Result<Success<Deleted>> {
+pub async fn delete_comment(
+    State(iidx): State<Iidx>,
+    IidxWriter(viewer): IidxWriter,
+    Segment(id): Segment,
+) -> Result<Success<DeletedId<String>>> {
     iidx.delete_comment(&viewer, check_id(&id)?).await?;
-    Ok(Success(Deleted { id }))
+    Ok(Success(DeletedId { id }))
 }
 
 /// What happened to the posts of whoever is signed in.

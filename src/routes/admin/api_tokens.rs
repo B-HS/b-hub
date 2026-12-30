@@ -15,7 +15,7 @@ use crate::{
     error::{AppError, Result},
     extract::{Id, Permitted, ValidQuery},
     listing::{Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
-    response::{Page, Success},
+    response::{DeletedId, Page, Success},
     time::Timestamp,
 };
 
@@ -121,27 +121,17 @@ async fn tokens(
             tokens.when(query.state == Some(TokenState::Expired), "api_token.expires_at < NOW(3)");
         })
         .await?;
-    Ok(Page {
-        items: tokens.items.into_iter().map(Into::into).collect(),
-        page: tokens.page,
-        limit: tokens.limit,
-        total: tokens.total,
-    })
-}
-
-#[derive(Serialize)]
-struct RevokedToken {
-    id: i32,
+    Ok(tokens.map(Into::into))
 }
 
 async fn revoke_token(
     _: Permitted<resource::ApiToken, action::Delete>,
     State(database): State<MySqlPool>,
     Id(id): Id,
-) -> Result<Success<RevokedToken>> {
+) -> Result<Success<DeletedId>> {
     let deleted = sqlx::query!("DELETE FROM api_token WHERE id = ?", id).execute(&database).await?;
     if deleted.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
-    Ok(Success(RevokedToken { id }))
+    Ok(Success(DeletedId { id }))
 }

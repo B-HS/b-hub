@@ -6,7 +6,7 @@ use crate::{
     drive::{Drive, Folder, FolderChanges, FolderContent, FolderDetail, NewFolder},
     error::{AppError, Result},
     extract::{CurrentUser, Id, Reason, ValidJson, ValidQuery},
-    response::Success,
+    response::{DeletedId, Success},
 };
 
 #[derive(Deserialize, Validate)]
@@ -30,11 +30,6 @@ enum Scope {
 pub enum FolderList {
     Children(Vec<Folder>),
     All(Vec<FolderContent>),
-}
-
-#[derive(Serialize)]
-pub struct DeletedFolder {
-    id: String,
 }
 
 pub async fn list(
@@ -73,7 +68,7 @@ pub async fn update(
     drive.change_folder(&id, &user.id, changes).await.map(Success)
 }
 
-pub async fn remove(CurrentUser(user): CurrentUser, State(drive): State<Drive>, Id(id): Id<String>) -> Result<Success<DeletedFolder>> {
+pub async fn remove(CurrentUser(user): CurrentUser, State(drive): State<Drive>, Id(id): Id<String>) -> Result<Success<DeletedId<String>>> {
     drive.delete_folder(&id, &user.id).await?;
-    Ok(Success(DeletedFolder { id }))
+    Ok(Success(DeletedId { id }))
 }

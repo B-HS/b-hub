@@ -14,18 +14,10 @@ use axum::{
     response::Response,
     routing::{delete, get, patch, post},
 };
-use serde::Serialize;
 
 use crate::{AppState, extract::Requester, rate_limit::RateLimits};
 
 const MAX_UPLOAD_BYTES: usize = 21 * 1024 * 1024;
-
-#[derive(Serialize)]
-pub struct Deleted {
-    deleted: bool,
-}
-
-const DELETED: Deleted = Deleted { deleted: true };
 
 pub fn router(state: &AppState) -> Router<AppState> {
     let limited = |kind: &'static str| {

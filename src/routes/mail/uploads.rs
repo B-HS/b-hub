@@ -3,12 +3,11 @@ use axum::{
     http::StatusCode,
 };
 
-use super::{DELETED, Deleted};
 use crate::{
     error::{AppError, Result},
     extract::{CurrentUser, FormData, Id, Reason, ValidQuery},
     mail::{Mail, OwnUpload, StoredUpload, UploadPage, UploadedFile},
-    response::{Page, Success},
+    response::{DELETED, Deleted, Page, Success},
 };
 
 async fn read_form(mut multipart: Multipart) -> Result<Option<UploadedFile>, MultipartError> {

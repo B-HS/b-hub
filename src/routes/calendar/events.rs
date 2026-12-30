@@ -487,12 +487,7 @@ pub async fn search(
     ValidQuery(search): ValidQuery<EventSearch>,
 ) -> Result<Page<EventMatch>> {
     let found = calendar.search_events(&user.id, search).await?;
-    Ok(Page {
-        items: found.items.into_iter().map(EventMatch::from).collect(),
-        page: found.page,
-        limit: found.limit,
-        total: found.total,
-    })
+    Ok(found.map(EventMatch::from))
 }
 
 pub async fn show(CurrentUser(user): CurrentUser, State(calendar): State<Calendar>, Id(uid): Id<String>) -> Result<Success<EventView>> {

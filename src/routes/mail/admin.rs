@@ -16,7 +16,7 @@ use crate::{
         AccountFilter, AccountOverview, AccountWithFolders, LogStatus, Mail, RecordFilter, SessionStatus, SyncSession, SyncStart,
         UploadFilter, UploadOrder, UploadSummary, UserSyncLog, UserUpload,
     },
-    response::{Page, Success},
+    response::{DeletedId, Page, Success},
 };
 
 type MayRead = Permitted<resource::Mail, action::Read>;
@@ -54,11 +54,6 @@ struct Switched {
 pub struct Synchronization {
     account_id: i32,
     state: SyncStart,
-}
-
-#[derive(Serialize)]
-struct Removed {
-    id: i32,
 }
 
 async fn accounts(_: MayRead, State(mail): State<Mail>, ValidQuery(filter): ValidQuery<AccountFilter>) -> Result<Page<AccountOverview>> {
@@ -118,7 +113,7 @@ async fn summarize_uploads(
     Ok(Success(mail.summarize_uploads(filter).await?))
 }
 
-async fn remove_upload(_: MayDelete, State(mail): State<Mail>, Id(id): Id) -> Result<Success<Removed>> {
+async fn remove_upload(_: MayDelete, State(mail): State<Mail>, Id(id): Id) -> Result<Success<DeletedId>> {
     mail.delete_upload_of_anyone(id).await?;
-    Ok(Success(Removed { id }))
+    Ok(Success(DeletedId { id }))
 }

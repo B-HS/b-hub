@@ -12,7 +12,7 @@ use crate::{
     access::{action, resource},
     error::Result,
     extract::{CurrentUser, Id, Permitted, ValidJson, ValidParts, ValidQuery},
-    response::{Page, Success},
+    response::{DeletedId, Page, Success},
     resume::{
         BasedOn, NewResume, PublicWebResume, Resume, ResumeChanges, ResumeFilter, Resumes, Revision, UserResume, UserResumeFilter,
         UserResumeWithContent, WebResume,
@@ -78,11 +78,6 @@ struct Visibility {
 struct Deletion {
     #[serde(default)]
     force: bool,
-}
-
-#[derive(Serialize)]
-struct Deleted {
-    id: i32,
 }
 
 async fn list(
@@ -183,7 +178,7 @@ async fn remove_of_anyone(
     State(resumes): State<Resumes>,
     Id(id): Id,
     ValidQuery(Deletion { force }): ValidQuery<Deletion>,
-) -> Result<Success<Deleted>> {
+) -> Result<Success<DeletedId>> {
     resumes.delete_of_anyone(id, force).await?;
-    Ok(Success(Deleted { id }))
+    Ok(Success(DeletedId { id }))
 }
