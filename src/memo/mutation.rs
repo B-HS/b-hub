@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Acquire, MySqlConnection, types::Json};
+use sqlx::{Acquire, MySql, MySqlConnection, Transaction, types::Json};
 use uuid::Uuid;
 
 use super::{
@@ -154,7 +154,7 @@ impl Operation {
         }
     }
 
-    async fn carry_out(self, mut editor: Editor<'_>) -> Result<Page> {
+    async fn carry_out(self, editor: &mut Editor<'_>) -> Result<Page> {
         match self {
             Self::Create { page } => editor.create(page).await,
             Self::Update { page_id, changes } => editor.update(page_id, changes).await,
@@ -189,12 +189,46 @@ pub(super) fn split<T>(outcome: Result<T>) -> sqlx::Result<Result<T>> {
     }
 }
 
+/// A change in one space that has begun. Without [`Self::finish`] nothing has happened.
+pub(super) struct Edit<'a> {
+    memo: &'a Memo,
+    user_id: &'a str,
+    transaction: Transaction<'static, MySql>,
+    space: Space,
+}
+
+impl Edit<'_> {
+    pub fn editor(&mut self) -> Editor<'_> {
+        Editor {
+            connection: &mut self.transaction,
+            space: &mut self.space,
+            user_id: self.user_id,
+        }
+    }
+
+    /// Keeps what was done and tells the devices, unless it was refused.
+    pub async fn finish<T>(mut self, outcome: Result<T>) -> sqlx::Result<Result<T>> {
+        let outcome = split(outcome)?;
+        if outcome.is_ok() {
+            self.space.save(&mut self.transaction).await?;
+            self.transaction.commit().await?;
+            self.memo.tell(&self.space);
+        }
+        Ok(outcome)
+    }
+}
+
 impl Memo {
     /// Changes one page.
     pub async fn change(&self, user_id: &str, operation: Operation) -> Result<Page> {
         self.space(user_id).await?;
         let owner_id = self.owner_for(user_id, &operation).await?;
-        let page = retry_locked(|| self.try_change(user_id, &owner_id, operation.clone())).await??;
+        let page = retry_locked(async || {
+            let mut edit = self.begin_edit(user_id, &owner_id).await?;
+            let page = operation.clone().carry_out(&mut edit.editor()).await;
+            edit.finish(page).await
+        })
+        .await??;
         if owner_id == user_id {
             return Ok(page);
         }
@@ -280,23 +314,16 @@ impl Memo {
         }
     }
 
-    async fn try_change(&self, user_id: &str, owner_id: &str, operation: Operation) -> sqlx::Result<Result<Page>> {
+    /// Begins a change in the space of its owner. [`retry_locked`] has to be around all of it, because another one may be in its way.
+    pub(super) async fn begin_edit<'a>(&'a self, user_id: &'a str, owner_id: &str) -> sqlx::Result<Edit<'a>> {
         let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, owner_id).await?;
-        let editor = Editor {
-            connection: &mut transaction,
-            space: &mut space,
+        let space = Space::lock(&mut transaction, owner_id).await?;
+        Ok(Edit {
+            memo: self,
             user_id,
-        };
-        match split(operation.carry_out(editor).await)? {
-            Ok(page) => {
-                space.save(&mut transaction).await?;
-                transaction.commit().await?;
-                self.tell(&space);
-                Ok(Ok(page))
-            }
-            Err(refusal) => Ok(Err(refusal)),
-        }
+            transaction,
+            space,
+        })
     }
 
     /// Carries out mutations one after the other. One that is refused changes nothing and does not keep the others from happening,
@@ -399,12 +426,12 @@ async fn known_outcome(connection: &mut MySqlConnection, user_id: &str, id: &str
 async fn try_one(connection: &mut MySqlConnection, space: &mut Space, user_id: &str, operation: Operation) -> sqlx::Result<Outcome> {
     let mut savepoint = connection.begin().await?;
     let mut changed = space.clone();
-    let editor = Editor {
+    let mut editor = Editor {
         connection: &mut savepoint,
         space: &mut changed,
         user_id,
     };
-    match split(operation.carry_out(editor).await)? {
+    match split(operation.carry_out(&mut editor).await)? {
         Ok(_) => {
             savepoint.commit().await?;
             *space = changed;

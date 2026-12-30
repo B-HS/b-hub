@@ -3,7 +3,10 @@
 use std::{io::Read, time::Duration};
 
 use flate2::read::GzDecoder;
-use reqwest::header::{ACCEPT, CONTENT_TYPE, LOCATION, USER_AGENT};
+use reqwest::{
+    RequestBuilder,
+    header::{ACCEPT, CONTENT_TYPE, USER_AGENT},
+};
 use url::Url;
 
 use super::{
@@ -13,8 +16,7 @@ use super::{
 use crate::{
     domain::Domain,
     heavy::{self, Lane},
-    outbound,
-    public_host::is_public,
+    outbound::{self, Astray},
     trender::Trender,
     web_page,
 };
@@ -71,33 +73,20 @@ impl Trender {
     /// Asks for a page. The addresses come from other sites, so none may lead into the network of this server, however often it is
     /// redirected.
     async fn fetch(&self, address: &str) -> Result<String, Failure> {
-        let mut url = Url::parse(address.trim()).map_err(|_| Failure::Address)?;
-        for _ in 0..=MAX_REDIRECTS {
-            let is_website = matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(is_public);
-            if !is_website || !url.username().is_empty() || url.password().is_some() {
-                return Err(Failure::Address);
-            }
-            let request = self.outbound.get_guarded(&url).timeout(FETCH_TIMEOUT);
-            let request = request.header(USER_AGENT, AGENT).header(ACCEPT, ACCEPTED);
-            let response = request.send().await.map_err(|_| Failure::Unavailable)?;
-            let header = |name| {
-                response
-                    .headers()
-                    .get(name)
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned)
-            };
-            if response.status().is_redirection() {
-                let target = header(LOCATION).ok_or(Failure::Unavailable)?;
-                url = url.join(&target).map_err(|_| Failure::Address)?;
-                continue;
-            }
-            let content_type = header(CONTENT_TYPE);
-            let content = outbound::read(response, MAX_PAGE_BYTES).await.ok_or(Failure::Unavailable)?;
-            let content = unpack(&content).ok_or(Failure::Unreadable)?;
-            return Ok(web_page::decode(&content, content_type.as_deref()));
-        }
-        Err(Failure::Unavailable)
+        let url = Url::parse(address.trim()).map_err(|_| Failure::Address)?;
+        let prepare = |request: RequestBuilder| {
+            let request = request.timeout(FETCH_TIMEOUT).header(USER_AGENT, AGENT);
+            request.header(ACCEPT, ACCEPTED)
+        };
+        let answer = self.outbound.follow(url, MAX_REDIRECTS, outbound::website, prepare).await;
+        let (_, response) = answer.map_err(|astray| match astray {
+            Astray::Refused => Failure::Address,
+            Astray::Unanswered => Failure::Unavailable,
+        })?;
+        let content_type = outbound::header(&response, CONTENT_TYPE).map(str::to_owned);
+        let content = outbound::read(response, MAX_PAGE_BYTES).await.ok_or(Failure::Unavailable)?;
+        let content = unpack(&content).ok_or(Failure::Unreadable)?;
+        Ok(web_page::decode(&content, content_type.as_deref()))
     }
 }
 

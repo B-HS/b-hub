@@ -23,6 +23,7 @@ use crate::{
     auth::User,
     error::{AppError, Result, retry_locked},
     extract::Reason,
+    text::truncated,
     time::Timestamp,
 };
 
@@ -702,7 +703,7 @@ fn page_of(thread: &Known) -> Uuid {
 
 /// The beginning of a comment, for whoever hears of it.
 fn shown(text: &str) -> String {
-    text.chars().take(SHOWN_CHARS).collect()
+    truncated(text, SHOWN_CHARS)
 }
 
 /// Those among some users whom nobody can call.

@@ -34,6 +34,7 @@ use crate::{
         space::Space,
         tag,
     },
+    text::truncated,
 };
 
 /// Goes up when the tables get something else from the same documents. What was written by an older version is written again.
@@ -136,7 +137,7 @@ impl Row {
             id: block.id,
             parent_id: block.parent_id,
             position: u32::try_from(position).unwrap_or(u32::MAX),
-            kind: block.kind.chars().take(MAX_KIND_CHARS).collect(),
+            kind: truncated(&block.kind, MAX_KIND_CHARS),
             text: block.text,
             is_checked: block.is_checked,
             props: (!block.props.is_empty()).then(|| Json(block.props.into())),

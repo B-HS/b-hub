@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, str::FromStr, time::Duration};
 
-use chrono::{LocalResult, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
+use chrono::{NaiveDateTime, NaiveTime, TimeDelta};
 use chrono_tz::Tz;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ use crate::{
     calendar::Recurrence,
     error::{AppError, Result, retry_locked},
     extract::Reason,
-    time::Timestamp,
+    time::{Timestamp, moment_at},
 };
 
 /// When reminders of whole days ring.
@@ -267,20 +267,9 @@ pub(super) fn id_of(reason: &str) -> String {
     uuid::Builder::from_custom_bytes(bytes).into_uuid().to_string()
 }
 
-/// What a clock shows somewhere, as the moment that it is there. An hour that a clock skips begins when it goes on.
+/// When a clock somewhere shows a time.
 fn moment_of(local: NaiveDateTime, zone: Tz) -> Timestamp {
-    let moment = match zone.from_local_datetime(&local) {
-        LocalResult::Single(moment) | LocalResult::Ambiguous(moment, _) => moment.to_utc(),
-        LocalResult::None => zone
-            .from_local_datetime(&(local + TimeDelta::hours(1)))
-            .earliest()
-            .map_or_else(|| local.and_utc(), |moment| moment.to_utc()),
-    };
-    moment.into()
-}
-
-fn clock_at(moment: Timestamp, zone: Tz) -> NaiveDateTime {
-    moment.utc().with_timezone(&zone).naive_local()
+    moment_at(local, zone).unwrap_or_else(|| local.and_utc()).into()
 }
 
 impl Timing {
@@ -317,7 +306,7 @@ impl Timing {
             return Some(self.starts_at).filter(|starts_at| *starts_at > after);
         };
         // Rules know whole seconds, and leave out what would begin before the first one.
-        let shown = |moment| Timestamp::from(clock_at(moment, self.zone).and_utc()).whole_second();
+        let shown = |moment: Timestamp| Timestamp::from(moment.clock_in(self.zone).and_utc()).whole_second();
         let rule = Recurrence {
             until: repeat.until.map(shown),
             ..repeat.clone()
@@ -432,7 +421,7 @@ pub(super) async fn take_along(connection: &mut MySqlConnection, space: &mut Spa
     for row in rows.fetch_all(&mut *connection).await? {
         let old = Tz::from_str(&row.time_zone).unwrap_or(Tz::UTC);
         let timing = Timing {
-            starts_at: moment_of(clock_at(row.starts_at, old), zone),
+            starts_at: moment_of(row.starts_at.clock_in(old), zone),
             zone,
             is_local: true,
             repeat: row.rule.map(|rule| rule.0),

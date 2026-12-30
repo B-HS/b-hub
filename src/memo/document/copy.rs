@@ -6,7 +6,6 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use sqlx::MySqlConnection;
 use uuid::Uuid;
 
 use super::{
@@ -29,11 +28,9 @@ use crate::{
         access::{Role, roles},
         filter::Calendar,
         formula::Clock,
-        mutation::split,
         page::{Cover, NewPage, Page, PageKind, select_pages},
         publication::ForeignPage,
         source::{TemplateFilling, ValueChanges},
-        space::Space,
         tree::Editor,
     },
 };
@@ -118,12 +115,7 @@ impl WrittenPage {
     }
 
     /// Creates the page. If it is there already with a text, the request was sent before.
-    pub(super) async fn create(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str) -> Result<Page> {
-        let mut editor = Editor {
-            connection: &mut *connection,
-            space: &mut *space,
-            user_id,
-        };
+    pub(super) async fn create(&self, editor: &mut Editor<'_>) -> Result<Page> {
         let page = editor.create(self.page.clone()).await?;
         if let Some(original) = &self.original {
             let name = |id: &str| copy_of(id, original.first, original.first_copy);
@@ -134,18 +126,13 @@ impl WrittenPage {
         let Some(text) = self.text.as_ref().filter(|_| page.document_revision.is_none()) else {
             return Ok(page);
         };
-        text.write(connection, space, user_id, Uuid::new_v4()).await?;
-        Page::find(connection, &space.id, &page.id).await
+        text.write(editor.connection, editor.space, editor.user_id, Uuid::new_v4()).await?;
+        editor.find(&page.id).await
     }
 
     /// Gives the copy what leads to other pages and sources, or is in properties that do. Databases have to come first.
-    async fn copy_references(&self, connection: &mut MySqlConnection, space: &mut Space, user_id: &str) -> Result<()> {
+    async fn copy_references(&self, editor: &mut Editor<'_>) -> Result<()> {
         let Some(original) = &self.original else { return Ok(()) };
-        let mut editor = Editor {
-            connection,
-            space,
-            user_id,
-        };
         let name = |id: &str| copy_of(id, original.first, original.first_copy);
         let id = self.page.id.to_string();
         if self.page.kind == PageKind::Database {
@@ -420,7 +407,12 @@ impl Memo {
         self.space(user_id).await?;
         let first = pages.first().ok_or(AppError::MemoPageNotFound)?.page.clone();
         let owner_id = self.owner_for(user_id, &Operation::Create { page: first }).await?;
-        let page = retry_locked(|| self.try_create_all(user_id, &owner_id, pages)).await??;
+        let page = retry_locked(async || {
+            let mut edit = self.begin_edit(user_id, &owner_id).await?;
+            let page = edit.editor().create_written(pages).await;
+            edit.finish(page).await
+        })
+        .await??;
         for text in pages.iter().filter_map(|page| page.text.as_ref()) {
             self.projector.schedule(self.clone(), text.page_id);
         }
@@ -430,28 +422,22 @@ impl Memo {
         let (page, _) = self.open_page(user_id, &page.id, Role::Viewer).await?;
         Ok(page)
     }
+}
 
-    async fn try_create_all(&self, user_id: &str, owner_id: &str, pages: &[WrittenPage]) -> sqlx::Result<Result<Page>> {
-        let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, owner_id).await?;
+impl Editor<'_> {
+    /// Creates pages with their texts, and returns the first one.
+    async fn create_written(&mut self, pages: &[WrittenPage]) -> Result<Page> {
         let mut first = None;
         for page in pages {
-            match split(page.create(&mut transaction, &mut space, user_id).await)? {
-                Ok(page) => first = first.or(Some(page)),
-                Err(refusal) => return Ok(Err(refusal)),
-            }
+            let page = page.create(self).await?;
+            first = first.or(Some(page));
         }
         // What the copies lead to may be among them, so all of them have to be there.
         let (databases, others): (Vec<_>, Vec<_>) = pages.iter().partition(|page| page.page.kind == PageKind::Database);
         for page in databases.into_iter().chain(others) {
-            if let Err(refusal) = split(page.copy_references(&mut transaction, &mut space, user_id).await)? {
-                return Ok(Err(refusal));
-            }
+            page.copy_references(self).await?;
         }
-        space.save(&mut transaction).await?;
-        transaction.commit().await?;
-        self.tell(&space);
-        Ok(first.ok_or(AppError::MemoPageNotFound))
+        first.ok_or(AppError::MemoPageNotFound)
     }
 }
 

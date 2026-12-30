@@ -32,7 +32,6 @@ const RECORD_BYTES: u32 = 4096;
 /// Push services take signatures for a day at most.
 const SIGNATURE_SECONDS: i64 = 12 * 60 * 60;
 const TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_ANSWER_BYTES: usize = 4096;
 
 /// Where a browser gets its messages, and how to write them so that only it can read them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,17 +170,11 @@ impl Sender {
             .header("urgency", "high")
             .header("topic", topic)
             .body(body);
-        match request.send().await {
-            Ok(response) => {
-                let status = response.status();
-                drop(outbound::read_start(response, MAX_ANSWER_BYTES).await);
-                match status {
-                    StatusCode::NOT_FOUND | StatusCode::GONE => Delivered::Gone,
-                    status if status.is_success() => Delivered::Yes,
-                    status => Delivered::No(status.to_string()),
-                }
-            }
-            Err(error) => Delivered::No(outbound::describe(error)),
+        match outbound::deliver(request).await {
+            Ok(StatusCode::NOT_FOUND | StatusCode::GONE) => Delivered::Gone,
+            Ok(status) if status.is_success() => Delivered::Yes,
+            Ok(status) => Delivered::No(status.to_string()),
+            Err(failure) => Delivered::No(failure),
         }
     }
 }

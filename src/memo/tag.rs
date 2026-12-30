@@ -10,15 +10,14 @@ use uuid::Uuid;
 use super::{
     Memo,
     document::is_tag,
-    filter::{Condition, Filter, SetTest},
+    filter::{Condition, SetTest},
     page::{Color, Page, select_pages},
-    space::{Choice, Space},
+    space::Choice,
     tree::Editor,
 };
 use crate::{
     error::{AppError, Result, retry_locked},
     extract::{Patch, Reason},
-    memo::mutation::split,
 };
 
 const MAX_NAME_CHARS: usize = 100;
@@ -191,13 +190,12 @@ impl Memo {
     }
 
     async fn tell_of_tags(&self, user_id: &str) -> Result<()> {
-        let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
-        space.record_choice(&mut transaction, Choice::Tags).await?;
-        space.save(&mut transaction).await?;
-        transaction.commit().await?;
-        self.tell(&space);
-        Ok(())
+        retry_locked(async || {
+            let mut edit = self.begin_edit(user_id, user_id).await?;
+            let recorded = edit.editor().record_tags().await;
+            edit.finish(recorded).await
+        })
+        .await?
     }
 
     async fn find_tag(&self, user_id: &str, id: &str) -> Result<Tag> {
@@ -237,32 +235,26 @@ impl Memo {
             let mut filter = known.clone();
             let is_left = filter.retain(&mut |condition| exchange(condition, names, new)) || known.conditions.is_empty();
             if filter != known {
-                retry_locked(|| self.try_change_smart_folder(user_id, &folder.id, is_left.then_some(&filter))).await??;
+                retry_locked(async || {
+                    let mut edit = self.begin_edit(user_id, user_id).await?;
+                    let changed = if is_left {
+                        edit.editor().change_filter(&folder.id, &filter).await
+                    } else {
+                        let id = Uuid::parse_str(&folder.id).unwrap_or_default();
+                        edit.editor().trash(id).await.map(drop)
+                    };
+                    edit.finish(changed).await
+                })
+                .await??;
             }
         }
         Ok(())
     }
+}
 
-    /// Gives a smart folder other conditions, or puts it into the trash.
-    async fn try_change_smart_folder(&self, user_id: &str, id: &str, filter: Option<&Filter>) -> sqlx::Result<Result<()>> {
-        let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
-        let mut editor = Editor {
-            connection: &mut transaction,
-            space: &mut space,
-            user_id,
-        };
-        let changed = match filter {
-            Some(filter) => editor.change_filter(id, filter).await,
-            None => editor.trash(Uuid::parse_str(id).unwrap_or_default()).await.map(drop),
-        };
-        if let Err(refusal) = split(changed)? {
-            return Ok(Err(refusal));
-        }
-        space.save(&mut transaction).await?;
-        transaction.commit().await?;
-        self.tell(&space);
-        Ok(Ok(()))
+impl Editor<'_> {
+    async fn record_tags(&mut self) -> Result<()> {
+        Ok(self.space.record_choice(self.connection, Choice::Tags).await?)
     }
 }
 

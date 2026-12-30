@@ -141,6 +141,7 @@ macOS 메모의 폴더와 Notion 의 페이지는 하는 일이 겹친다. **나
 | `schema.json` | 노드와 마크의 이름, 담는 것, 속성. ProseMirror 의 말로 적었다 |
 | `document.json`, `document.yjs.txt` | 모든 종류가 든 표본. 편집기의 JSON 과 그것을 Yjs 로 바꾼 것(base64) |
 | `document.blocks.json`, `document.md` | hub 가 표본을 블록과 마크다운으로 읽은 결과 |
+| `periods.json`, `row-filters.json` | 기간과 행 거르기의 예시와 답. 인터넷 없이도 기기가 거르므로 두 쪽이 따로 계산한다. 규칙을 바꾸면 이 답을 먼저 고치고 화면 저장소의 `tests/fixtures/memo` 에도 같은 파일을 둔다 |
 
 ## 5. 동기화
 

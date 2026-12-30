@@ -11,7 +11,6 @@ use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
     middleware::{Next, from_fn_with_state},
-    response::Response,
     routing::{delete, get, patch, post, put},
 };
 use serde::Serialize;
@@ -20,7 +19,7 @@ use crate::{
     AppState,
     extract::Requester,
     mail::{MAX_FILE_BYTES, Outcome},
-    rate_limit::{RateLimiter, RateLimits, Usage},
+    rate_limit::{RateLimiter, RateLimits},
 };
 
 /// Leaves room for the parts of a form that are not the file.
@@ -38,12 +37,13 @@ pub struct Reported<T> {
 }
 
 pub fn router(state: &AppState) -> Router<AppState> {
+    // Mail servers block those who ask too often, so users may only do so now and then.
     let limited_by = |limiter: fn(&RateLimits) -> &RateLimiter, kind: &'static str| {
         from_fn_with_state(
             state.clone(),
             move |user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next| {
                 let usage = limiter(&limits).count(&format!("{}:{kind}", user.user.id));
-                limit(usage, user, request, next)
+                usage.enforce_for(user, request, next)
             },
         )
     };
@@ -112,10 +112,4 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .nest("/admin", admin::router())
         .layer(DefaultBodyLimit::max(MAX_MESSAGE_BYTES))
         .merge(uploads)
-}
-
-/// Mail servers block those who ask too often, so users may only do so now and then.
-async fn limit(usage: Usage, user: Requester, mut request: Request, next: Next) -> Response {
-    request.extensions_mut().insert(user);
-    usage.enforce(request, next).await
 }

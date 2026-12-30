@@ -40,7 +40,7 @@ use crate::{
     AppState,
     extract::{ForwardedFor, Requester},
     memo::as_program,
-    rate_limit::{RateLimiter, RateLimits, client_key},
+    rate_limit::{RateLimits, client_key},
 };
 
 pub fn router(state: &AppState) -> Router<AppState> {
@@ -147,12 +147,12 @@ async fn with_program(request: Request, next: Next) -> Response {
 
 /// Clients that keep sending changes would keep the space locked for the other devices of the user.
 async fn limit(user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
-    enforce(&limits.memo_changes, user, request, next).await
+    limits.memo_changes.count(&user.user.id).enforce_for(user, request, next).await
 }
 
 /// Editors send what was written every second.
 async fn limit_writing(user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
-    enforce(&limits.memo_updates, user, request, next).await
+    limits.memo_updates.count(&user.user.id).enforce_for(user, request, next).await
 }
 
 async fn limit_asking(user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
@@ -160,17 +160,11 @@ async fn limit_asking(user: Requester, State(limits): State<Arc<RateLimits>>, re
     if request.method() == Method::GET {
         return next.run(request).await;
     }
-    enforce(&limits.memo_asks, user, request, next).await
+    limits.memo_asks.count(&user.user.id).enforce_for(user, request, next).await
 }
 
 /// The server that draws the pages asks for all of its visitors.
 async fn limit_visitors(client: ForwardedFor, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
     let usage = limits.memo_public.count(&client_key(client.address()));
-    usage.enforce(request, next).await
-}
-
-async fn enforce(limiter: &RateLimiter, user: Requester, mut request: Request, next: Next) -> Response {
-    let usage = limiter.count(&user.user.id);
-    request.extensions_mut().insert(user);
     usage.enforce(request, next).await
 }

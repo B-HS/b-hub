@@ -1,11 +1,11 @@
 //! Dates in formulas. What a day or an hour is depends on where the user is.
 
-use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike, Utc};
 use chrono_tz::Tz;
 
 use crate::{
     memo::source::{DateValue, Moment},
-    time::Timestamp,
+    time::{Timestamp, moment_at},
 };
 
 const DAYS: [&str; 7] = ["월", "화", "수", "목", "금", "토", "일"];
@@ -44,15 +44,12 @@ impl Clock {
     pub fn local(self, moment: Moment) -> NaiveDateTime {
         match moment {
             Moment::Day(day) => day.and_time(NaiveTime::MIN),
-            Moment::Time(time) => time.utc().with_timezone(&self.zone).naive_local(),
+            Moment::Time(time) => time.clock_in(self.zone),
         }
     }
 
     fn moment(self, local: NaiveDateTime) -> Option<Moment> {
-        let find = |local: NaiveDateTime| self.zone.from_local_datetime(&local).earliest();
-        // An hour is missing where the clocks are put forward.
-        let time = find(local).or_else(|| find(local + TimeDelta::hours(1)))?;
-        Timestamp::checked(time.to_utc()).ok().map(Moment::Time)
+        Timestamp::checked(moment_at(local, self.zone)?).ok().map(Moment::Time)
     }
 
     pub fn instant(self, moment: Moment) -> i64 {

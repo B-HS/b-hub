@@ -1,6 +1,6 @@
 use std::{ops::RangeInclusive, str::FromStr};
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SecondsFormat, SubsecRound, TimeDelta, Timelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SecondsFormat, SubsecRound, TimeDelta, TimeZone, Timelike, Utc};
 use chrono_tz::{Asia::Seoul, Tz};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
@@ -55,6 +55,18 @@ impl Timestamp {
     pub fn in_seoul(self) -> DateTime<Tz> {
         self.0.with_timezone(&Seoul)
     }
+
+    /// What a clock shows somewhere at this moment.
+    pub fn clock_in(self, zone: Tz) -> NaiveDateTime {
+        self.0.with_timezone(&zone).naive_local()
+    }
+}
+
+/// When a clock somewhere shows a time, and the first moment if it does so twice. An hour that the clock skips begins when it goes on.
+pub fn moment_at(local: NaiveDateTime, zone: Tz) -> Option<DateTime<Utc>> {
+    let find = |local: NaiveDateTime| zone.from_local_datetime(&local).earliest();
+    let moment = find(local).or_else(|| find(local + TimeDelta::hours(1)))?;
+    Some(moment.to_utc())
 }
 
 impl From<DateTime<Utc>> for Timestamp {
@@ -177,6 +189,23 @@ mod tests {
             r#""2026-12-31 23:59:60.999""#,
         ] {
             assert!(serde_json::from_str::<Timestamp>(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn follows_clocks_that_are_put_forward_and_back() {
+        let berlin = chrono_tz::Europe::Berlin;
+        let moment = |local: &str| moment_at(local.parse().unwrap(), berlin).map(Timestamp::from);
+        for (local, expected, shown) in [
+            ("2026-07-01T12:00:00", "2026-07-01T10:00:00.000Z", "2026-07-01T12:00:00"),
+            // The clocks go from two to three.
+            ("2026-03-29T02:30:00", "2026-03-29T01:30:00.000Z", "2026-03-29T03:30:00"),
+            // They show this twice.
+            ("2026-10-25T02:30:00", "2026-10-25T00:30:00.000Z", "2026-10-25T02:30:00"),
+        ] {
+            let moment = moment(local).unwrap();
+            assert_eq!(moment.to_string(), expected, "{local}");
+            assert_eq!(moment.clock_in(berlin), shown.parse().unwrap(), "{local}");
         }
     }
 

@@ -25,6 +25,7 @@ use crate::{
     error::{AppError, Result, is_duplicate, retry_locked},
     extract::Reason,
     mail::{EmailAddress, MessageSummary, text_of_html},
+    text::truncated,
     time::Timestamp,
     trender::ArticleLabel,
 };
@@ -346,13 +347,9 @@ impl From<Asset> for Detail {
     }
 }
 
-fn short(text: &str, max_chars: usize) -> String {
-    text.chars().take(max_chars).collect()
-}
-
 /// The beginning of a text, which says that there is more.
 fn beginning(text: &str, max_chars: usize) -> String {
-    let beginning = short(text, max_chars);
+    let beginning = truncated(text, max_chars);
     if beginning.len() < text.len() {
         format!("{beginning}…")
     } else {
@@ -441,7 +438,7 @@ impl Memo {
         let NewClip { mut page, target, .. } = new;
         let known = self.known(user_id, target).await?;
         if page.title.trim().is_empty() {
-            page.title = short(&known.title, MAX_TITLE_CHARS);
+            page.title = truncated(&known.title, MAX_TITLE_CHARS);
         }
         let mut text = Vec::new();
         if new.is_task {
@@ -491,7 +488,7 @@ impl Memo {
         if text.chars().count() > MAX_POST_CHARS {
             return Err(AppError::MemoDocumentTooLarge);
         }
-        let title = short(&page.title, MAX_POST_TITLE_CHARS);
+        let title = truncated(&page.title, MAX_POST_TITLE_CHARS);
         let rows = self.connection_rows(user_id, &page.id).await?;
         // The same request again has made its post already.
         let own = new.id.to_string();
@@ -576,7 +573,7 @@ impl Memo {
             name,
             occurrence_date,
             known.reference,
-            short(&known.title, MAX_TITLE_CHARS)
+            truncated(&known.title, MAX_TITLE_CHARS)
         );
         match inserted.execute(&mut *transaction).await {
             // Something else has this id. Whoever asked does not find it among what the page is connected to.

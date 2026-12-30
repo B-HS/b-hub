@@ -12,9 +12,10 @@ use url::Url;
 use uuid::Uuid;
 
 use super::{
-    MAX_DEPTH, Memo,
+    Memo,
     activity::{ActivityKind, Source},
     list::Cursor,
+    tree::way_up,
 };
 use crate::{
     error::{AppError, Result},
@@ -365,22 +366,6 @@ async fn insert(
     .execute(connection)
     .await?;
     Ok(id)
-}
-
-/// The page itself and those above it.
-async fn way_up(connection: &mut MySqlConnection, page_id: &str) -> sqlx::Result<HashSet<String>> {
-    let ids = sqlx::query_scalar!(
-        r#"WITH RECURSIVE way (id, parent_id, depth) AS (
-               SELECT id, parent_id, 1 FROM memo_page WHERE id = ?
-               UNION ALL
-               SELECT parent.id, parent.parent_id, way.depth + 1 FROM memo_page AS parent JOIN way ON parent.id = way.parent_id
-               WHERE way.depth <= ?
-           )
-           SELECT id AS "id!" FROM way"#,
-        page_id,
-        MAX_DEPTH as u64
-    );
-    Ok(ids.fetch_all(connection).await?.into_iter().collect())
 }
 
 macro_rules! select_webhooks {
