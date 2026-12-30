@@ -75,11 +75,11 @@ INSERT INTO `session` (`id`, `expires_at`, `token`, `created_at`, `updated_at`, 
     ('compare-session-stale', DATE(NOW()) + INTERVAL 5 DAY, 'compare-session-token-stale-0001', '2026-01-05 00:00:00.000', '2026-01-05 00:00:00.000', NULL, NULL, 'compare-user-normal'),
     ('compare-session-banned', '2036-01-01 00:00:00.000', 'compare-session-token-banned-001', '2026-01-05 00:00:00.000', '2026-01-05 00:00:00.000', NULL, NULL, 'compare-user-banned');
 
-INSERT INTO `image_assets` (`id`, `r2_key`, `bucket`, `mime_type`, `size_bytes`, `width`, `height`, `uploaded_by`, `created_at`, `updated_at`) VALUES
-    ('11111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111111.webp', 'compare-bucket', 'image/webp', 1000, 640, 480, 'compare-user-admin', '2026-02-01 00:00:00', '2026-02-01 00:00:00'),
-    ('22222222-2222-4222-8222-222222222222', 'blog/22222222-2222-4222-8222-222222222222.webp', 'compare-bucket', 'image/webp', 2000, NULL, NULL, 'compare-user-admin', '2026-02-02 00:00:00', '2026-02-02 00:00:00'),
-    ('33333333-3333-4333-8333-333333333333', 'messages/33333333.webp', 'compare-bucket', 'image/webp', 3000, 100, 200, NULL, '2026-02-03 00:00:00', '2026-02-03 00:00:00'),
-    ('44444444-4444-4444-8444-444444444444', 'elsewhere/4.webp', 'compare-bucket', 'image/webp', 4000, 1, 2, 'compare-user-normal', '2026-02-04 00:00:00', '2026-02-04 00:00:00');
+INSERT INTO `image_assets` (`id`, `r2_key`, `mime_type`, `size_bytes`, `width`, `height`, `uploaded_by`, `created_at`, `updated_at`) VALUES
+    ('11111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111111.webp', 'image/webp', 1000, 640, 480, 'compare-user-admin', '2026-02-01 00:00:00', '2026-02-01 00:00:00'),
+    ('22222222-2222-4222-8222-222222222222', 'blog/22222222-2222-4222-8222-222222222222.webp', 'image/webp', 2000, NULL, NULL, 'compare-user-admin', '2026-02-02 00:00:00', '2026-02-02 00:00:00'),
+    ('33333333-3333-4333-8333-333333333333', 'messages/33333333.webp', 'image/webp', 3000, 100, 200, NULL, '2026-02-03 00:00:00', '2026-02-03 00:00:00'),
+    ('44444444-4444-4444-8444-444444444444', 'elsewhere/4.webp', 'image/webp', 4000, 1, 2, 'compare-user-normal', '2026-02-04 00:00:00', '2026-02-04 00:00:00');
 
 INSERT INTO `posts` (`postId`, `categoryId`, `title`, `description`, `created_at`, `updated_at`, `published_at`, `revision`, `views`, `isPublished`, `isHide`, `isNotice`, `isComment`) VALUES
     (6, 2, '100% 완성_글', CONCAT('![그림](https://blogimg.gumyo.net/11111111-1111-4111-8111-111111111111.webp "제목")\n<img src="https://blogimg.gumyo.net/blog/22222222-2222-4222-8222-222222222222.webp">\n![밖](https://example.test/a.png)\n\n```ts\nconst a = 1\n```\n\n| 이름 | 값 |\n| --- | :-: |\n| 가 | 1 |\n\n- [ ] 할 일\n1. 하나\n> 인용 https://example.test/b 끝 <b>굵게</b> ~~취소~~ `코드`\n\n', REPEAT('긴 본문입니다. ', 200)), '2026-02-06 00:00:00', '2026-02-06 00:00:00', '2026-02-02 00:00:00', 0, 3, 1, 0, 0, 1),
