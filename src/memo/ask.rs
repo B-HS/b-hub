@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::{
     Memo,
+    list::Cursor,
     passage::{Coverage, Passage, Passages, Scope},
 };
 use crate::{
@@ -71,13 +72,13 @@ pub struct Ask {
 #[serde(rename_all = "camelCase")]
 pub struct AskList {
     items: Vec<Ask>,
-    next_cursor: Option<Timestamp>,
+    next_cursor: Option<Cursor>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 #[garde(allow_unvalidated)]
 pub struct AskQuery {
-    cursor: Option<Timestamp>,
+    cursor: Option<Cursor>,
     #[garde(inner(range(min = 1, max = MAX_LIMIT)))]
     limit: Option<u32>,
 }
@@ -289,18 +290,26 @@ fn cited(answer: &str, highest: u32) -> (String, BTreeSet<u32>) {
 impl Memo {
     pub async fn asks(&self, user_id: &str, query: &AskQuery) -> Result<AskList> {
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+        let (time, id) = query
+            .cursor
+            .as_ref()
+            .map_or((None, None), |cursor| (cursor.time(), Some(cursor.id())));
         let asks = select_asks!(
-            "(? IS NULL OR updated_at < ?) ORDER BY updated_at DESC, id DESC LIMIT ?",
+            "(? IS NULL OR (updated_at, id) < (?, ?)) ORDER BY updated_at DESC, id DESC LIMIT ?",
             user_id,
-            query.cursor,
-            query.cursor,
+            time,
+            time,
+            id,
             limit + 1
         );
         let mut items = asks.fetch_all(&self.database).await?;
         let has_more = items.len() > limit as usize;
         items.truncate(limit as usize);
         Ok(AskList {
-            next_cursor: items.last().filter(|_| has_more).map(|ask| ask.updated_at),
+            next_cursor: items
+                .last()
+                .filter(|_| has_more)
+                .and_then(|last| Cursor::at(last.updated_at, &last.id)),
             items,
         })
     }

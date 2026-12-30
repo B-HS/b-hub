@@ -87,6 +87,26 @@ fn titles(pages: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// Reads a list two at a time, and gives the ids of all that it has.
+pub async fn read_in_pairs(server: &TestServer, path: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut cursor = String::new();
+    loop {
+        let list = read(server, &format!("{path}?limit=2{cursor}")).await;
+        ids.extend(
+            list["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_str().unwrap().to_owned()),
+        );
+        let Some(next) = list["nextCursor"].as_str() else {
+            return ids;
+        };
+        cursor = format!("&cursor={next}");
+    }
+}
+
 pub fn refused(status: u16, code: &str) -> (u16, String) {
     (status, code.to_owned())
 }
