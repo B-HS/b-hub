@@ -46,6 +46,7 @@ mod painter;
 mod panic;
 mod password;
 mod picture;
+mod program_file;
 mod public_host;
 mod public_url;
 mod rate_limit;

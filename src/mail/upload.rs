@@ -13,6 +13,7 @@ use crate::{
     error::{AppError, Result},
     filename, image_type,
     listing::{Conditions, Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
+    program_file,
     response::Page,
     sql::push_list,
     time::Timestamp,
@@ -20,20 +21,6 @@ use crate::{
 
 pub const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
 const MAX_INLINE_BYTES: usize = 10 * 1024 * 1024;
-const PROGRAM_TYPES: [&str; 11] = [
-    "application/x-msdownload",
-    "application/x-executable",
-    "application/x-msdos-program",
-    "application/x-sh",
-    "application/x-bat",
-    "application/x-csh",
-    "text/html",
-    "application/javascript",
-    "application/x-msi",
-    "application/hta",
-    "application/x-ms-shortcut",
-];
-const PROGRAM_EXTENSIONS: [&str; 11] = ["exe", "bat", "cmd", "scr", "msi", "pif", "vbs", "js", "ps1", "sh", "com"];
 
 /// A file that a user wants to send later.
 pub struct UploadedFile {
@@ -116,11 +103,10 @@ fn check(file: &UploadedFile, name: &str) -> Result<()> {
         }
         return Ok(());
     }
-    if PROGRAM_TYPES.contains(&file.mime_type.as_str()) {
+    if program_file::has_type(&file.mime_type) {
         return Err(AppError::MailUploadInvalidType);
     }
-    let extension = name.rsplit_once('.').map(|(_, extension)| extension.to_lowercase());
-    if extension.is_some_and(|extension| PROGRAM_EXTENSIONS.contains(&extension.as_str())) {
+    if program_file::has_name(name) {
         return Err(AppError::MailUploadBlockedExtension);
     }
     if file.content.len() > MAX_FILE_BYTES {
@@ -288,7 +274,11 @@ mod tests {
             file("a.EXE", "application/pdf", false),
             Err(AppError::MailUploadBlockedExtension)
         ));
-        for mime_type in ["text/html", "", "pdf", "a/b; c=d"] {
+        assert!(matches!(
+            file("a.jar", "application/java-archive", false),
+            Err(AppError::MailUploadBlockedExtension)
+        ));
+        for mime_type in ["text/html", "Text/HTML", "", "pdf", "a/b; c=d"] {
             assert!(
                 matches!(file("a", mime_type, false), Err(AppError::MailUploadInvalidType)),
                 "{mime_type}"
