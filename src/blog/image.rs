@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::Blog;
 use crate::{
     domain::Domain,
+    drive::{ListedFile, Purpose, add_to_list, picture_key},
     error::{AppError, Result},
     heavy::{self, Busy, Lane},
     picture::{self, PictureError, Webp},
@@ -84,7 +85,7 @@ pub async fn convert<C: AsRef<[u8]>>(read: impl Fn() -> io::Result<C> + Clone + 
     }
 }
 
-pub async fn image_exists(database: &MySqlPool, id: Uuid) -> Result<bool> {
+async fn image_exists(database: &MySqlPool, id: Uuid) -> Result<bool> {
     let exists = sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM image_assets WHERE id = ?) AS "exists: bool""#,
         id.to_string()
@@ -92,7 +93,7 @@ pub async fn image_exists(database: &MySqlPool, id: Uuid) -> Result<bool> {
     Ok(exists.fetch_one(database).await?)
 }
 
-/// Stores a picture and records it. Nothing may have its id yet.
+/// Stores a picture and records it, both as a picture and on the list of files. Nothing may have its id yet.
 pub async fn store_image(database: &MySqlPool, storage: &Storage, image: NewImage, key: &str, content: Vec<u8>) -> Result<StoredImage> {
     let id = image.id;
     storage.upload(key, content, IMAGE_TYPE).await?;
@@ -105,6 +106,7 @@ pub async fn store_image(database: &MySqlPool, storage: &Storage, image: NewImag
 
 async fn record(database: &MySqlPool, storage: &Storage, image: NewImage, key: &str) -> Result<StoredImage> {
     let now = Timestamp::now();
+    let mut transaction = database.begin().await?;
     sqlx::query!(
         "
         INSERT INTO image_assets (id, r2_key, bucket, mime_type, size_bytes, width, height, checksum, uploaded_by, created_at, updated_at)
@@ -122,8 +124,19 @@ async fn record(database: &MySqlPool, storage: &Storage, image: NewImage, key: &
         now,
         now
     )
-    .execute(database)
+    .execute(&mut *transaction)
     .await?;
+    let listed = ListedFile {
+        user_id: &image.uploaded_by,
+        purpose: Purpose::Blog,
+        key,
+        name: key.rsplit('/').next().unwrap_or(key),
+        mime_type: IMAGE_TYPE,
+        size_bytes: image.size_bytes.into(),
+        is_public: true,
+    };
+    add_to_list(&mut *transaction, listed).await?;
+    transaction.commit().await?;
     Ok(StoredImage {
         id: image.id,
         url: storage.public_url(key),
@@ -163,7 +176,7 @@ impl Blog {
             return Ok(Some(address));
         }
         let id = Uuid::new_v4();
-        let key = format!("files/{id}.webp");
+        let key = picture_key(id);
         let new = NewImage::new(id, user_id.to_owned(), source_hash.to_owned(), &image)?;
         let stored = store_image(&self.database, &self.storage, new, &key, image.content).await?;
         Ok(Some(stored.url))

@@ -17,6 +17,7 @@ mod domain;
 mod drive;
 mod error;
 mod extract;
+mod file_move;
 mod filename;
 mod fingerprint;
 #[cfg(test)]

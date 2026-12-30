@@ -11,9 +11,9 @@ use crate::{
     auth::{Auth, AuthConfig},
     background::Background,
     badge::Badges,
-    blog::{Blog, ExpectedImages},
+    blog::Blog,
     calendar::Calendar,
-    config::AppConfigs,
+    config::{AppConfigs, FORMER_STORAGE_URLS},
     console::Console,
     database::{self, AppDatabases},
     domain::Domain,
@@ -120,15 +120,11 @@ from_state!(luck: Luck, lazy: Lazy, iidx: Iidx, trip: Trip, rbms: Rbms);
 
 /// What the addresses that take files from browsers need to know.
 pub struct UploadServer {
-    /// Where images for the blog go.
-    pub url: String,
-    /// Signs what permits to send a file.
-    pub secret: Option<String>,
-    pub expected_images: ExpectedImages,
+    /// Whether this server takes files. A copy of it for tests must not store any.
+    pub is_open: bool,
 }
 
 const UPLOAD_PATH: &str = "/upload";
-const IMAGE_UPLOAD_PATH: &str = "/upload-blog-image";
 
 impl AppState {
     #[allow(clippy::too_many_lines, reason = "every part of the server is made here, once")]
@@ -137,7 +133,8 @@ impl AppState {
         let app_databases = AppDatabases::new(&config.database_url)?;
         let background = Background::default();
         let outbound = Outbound::new(config.stand_in);
-        let storage = Storage::new(config.storage, config.storage_public_url, outbound.clone());
+        let storage =
+            Storage::new(config.storage, config.storage_public_url, outbound.clone()).formerly_at(FORMER_STORAGE_URLS.map(str::to_owned));
         let google_drive = GoogleDrive::new(
             database.clone(),
             outbound.clone(),
@@ -256,9 +253,7 @@ impl AppState {
                 config.ai_encryption_key.as_deref(),
             ),
             upload_server: Arc::new(UploadServer {
-                url: public_url.to(IMAGE_UPLOAD_PATH),
-                secret: config.upload_server_secret,
-                expected_images: ExpectedImages::default(),
+                is_open: config.upload_server_secret.is_some(),
             }),
             spool: Spool::new(config.upload_directory, config.upload_disk_bytes),
             limits: Arc::default(),

@@ -151,7 +151,7 @@ describe('이미지 한 건', () => {
         const form = new FormData()
         for (const [name, value] of Object.entries({ assetId, s3Key, uploadToken })) form.append(name, value)
         form.append('file', new File([PIXEL], 'a.png', { type: 'image/png' }))
-        expect((await fetch(`${getHub().baseUrl}/upload-blog-image`, { method: 'POST', body: form })).status).toBe(200)
+        expect((await fetch(`${getHub().baseUrl}/upload?kind=picture`, { method: 'POST', body: form })).status).toBe(200)
         expect((await asEditor('GET', `/images/${assetId}`)).data).toMatchObject({ id: assetId, mimeType: 'image/webp', width: 1, height: 1 })
     })
 })

@@ -23,7 +23,7 @@ use axum::{
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{query_as, query_scalar, raw_sql};
+use sqlx::{query, query_as, query_scalar, raw_sql};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -32,9 +32,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{MAX_IMAGE_BYTES, SMALL_BODY, is_asset_id, is_drive_key};
+use super::{SMALL_BODY, is_drive_key};
 use crate::{
     auth::ProviderCredentials,
+    drive::MAX_PICTURE_BYTES,
     storage::StorageConfig,
     testing::{Actor, Answer, TestServer},
 };
@@ -351,7 +352,7 @@ impl Site {
 
     async fn prepare_image(&self) -> Ticket {
         let answer = self.server.request(Method::POST, Actor::Editor, "/api/blog/images/prepare").await;
-        assert_eq!(answer.body["data"]["uploadUrl"], "https://hub.example.test/upload-blog-image");
+        assert_eq!(answer.body["data"]["uploadUrl"], "https://hub.example.test/upload?kind=picture");
         Ticket::read(&answer)
     }
 
@@ -361,7 +362,7 @@ impl Site {
 
     async fn send_image(&self, body: Vec<u8>) -> Answer {
         self.server
-            .post("/upload-blog-image", headers("https://storage.gumyo.net"), body)
+            .post("/upload?kind=picture", headers("https://storage.gumyo.net"), body)
             .await
     }
 
@@ -413,16 +414,6 @@ impl Ticket {
             s3_key: text("s3Key"),
             upload_token: text("uploadToken"),
         }
-    }
-}
-
-#[test]
-fn accepts_only_ids_without_a_path() {
-    for id in ["abc-123_XYZ", "11f0a1b2"] {
-        assert!(is_asset_id(id), "{id}");
-    }
-    for id in ["../../etc/passwd", "a/b", "..", "a.b"] {
-        assert!(!is_asset_id(id), "{id}");
     }
 }
 
@@ -675,11 +666,12 @@ async fn forgets_files_that_break_off() {
 #[tokio::test]
 async fn refuses_forms_that_do_not_end() {
     let site = Site::start("uploads_endless").await;
+    // A large picture is only read while one is expected.
+    let mut ticket = site.prepare_image().await;
     let start = format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"");
     for body in [vec![b'a'; 4 * MIB], [start.as_bytes(), &vec![b'a'; 4 * MIB]].concat()] {
         assert_eq!(failure(&site.send_image(body).await), (400, "The form could not be read"));
     }
-    let mut ticket = site.prepare_image().await;
     ticket.upload_token = "a".repeat(5000);
     assert_eq!(
         failure(&site.send_image(form(&ticket, "image/png", b"a")).await),
@@ -871,7 +863,7 @@ async fn sends_files_away_while_there_is_no_room() {
 #[tokio::test]
 async fn answers_every_site_that_sends_files() {
     let site = Site::start("uploads_origins").await;
-    for path in ["/upload", "/upload-blog-image"] {
+    for path in ["/upload", "/upload?kind=picture"] {
         for (origin, is_allowed) in [
             ("https://blog.gumyo.net", true),
             ("https://storage.gumyo.net", true),
@@ -904,7 +896,7 @@ async fn answers_every_site_that_sends_files() {
 #[tokio::test]
 async fn takes_nothing_without_the_secret() {
     let server = Box::pin(TestServer::start("uploads_secret")).await;
-    for path in ["/upload", "/upload-blog-image"] {
+    for path in ["/upload", "/upload?kind=picture"] {
         let answer = server.post(path, headers("https://storage.gumyo.net"), Form::default().end()).await;
         assert_eq!(failure(&answer).0, 503, "{path}");
         assert_eq!(answer.body["code"], "SERVICE_NOT_CONFIGURED", "{path}");
@@ -953,6 +945,14 @@ async fn converts_images_of_the_blog() {
         .await
         .unwrap();
     assert_eq!(row, (i32::try_from(webp.len()).unwrap(), 320, 200, "test-user-editor".to_owned()));
+    let listed: (String, String, i64, bool, bool) =
+        query_as("SELECT purpose, upload_status, size_bytes, is_public, upload_token IS NULL FROM cloud_assets WHERE s3_key = ?")
+            .bind(&ticket.s3_key)
+            .fetch_one(&site.server.database)
+            .await
+            .unwrap();
+    let size = i64::try_from(webp.len()).unwrap();
+    assert_eq!(listed, ("blog".to_owned(), "ready".to_owned(), size, true, true));
 
     // A ticket is good for one image.
     let other = encode(&DynamicImage::new_rgb8(5, 5), ImageFormat::Jpeg);
@@ -976,7 +976,7 @@ async fn refuses_other_images() {
         change(&mut ticket);
         form(&ticket, "image/png", &png)
     };
-    let too_large = usize::try_from(MAX_IMAGE_BYTES).unwrap() + 1;
+    let too_large = usize::try_from(MAX_PICTURE_BYTES).unwrap() + 1;
     for (body, status, message) in [
         (with(|ticket| ticket.s3_key.clear()), 400, MISSING),
         (
@@ -984,8 +984,8 @@ async fn refuses_other_images() {
                 ticket.asset_id = "../../etc/passwd".to_owned();
                 ticket.s3_key = "../../etc/passwd.webp".to_owned();
             }),
-            400,
-            "Invalid assetId",
+            401,
+            "Upload not authorized",
         ),
         (with(|ticket| ticket.s3_key = "other.webp".to_owned()), 500, "Invalid s3Key"),
         (with(|ticket| ticket.upload_token.push('a')), 401, "Upload not authorized"),
@@ -1003,6 +1003,15 @@ async fn refuses_other_images() {
     assert_eq!((answer.status.as_u16(), &answer.body["code"]), (500, &json!("INTERNAL_ERROR")));
     // The same ticket still works.
     assert_eq!(site.send_image(form(&ticket, "image/png", &png)).await.status, 200);
+
+    // Nobody sends an image long after it was announced, and nothing large is read when none is.
+    let late = site.prepare_image().await;
+    let age = "UPDATE cloud_assets SET created_at = created_at - INTERVAL 11 MINUTE WHERE s3_key = ?";
+    query(age).bind(&late.s3_key).execute(&site.server.database).await.unwrap();
+    for content in [png, vec![0; 100_000]] {
+        let answer = site.send_image(form(&late, "image/png", &content)).await;
+        assert_eq!(failure(&answer), (401, "Upload not authorized"));
+    }
     site.stop().await;
 }
 

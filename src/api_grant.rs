@@ -361,7 +361,6 @@ pub const GRANTS: &[Grant] = grants! {
         POST "/api/blog/images/prepare",
     }
     all Image Delete {
-        DELETE "/api/blog/images/{id}",
         DELETE "/api/blog/admin/images/{id}",
     }
     all Comment Read {

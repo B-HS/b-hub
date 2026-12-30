@@ -454,25 +454,26 @@ mod tests {
         let plan = put_file(&server, &storage, "일정 1.PDF", "application/pdf", b"%PDF plan".to_vec()).await;
         let other = put_file(&server, &storage, "비밀.txt", "text/plain", b"secret".to_vec()).await;
         let broken = put_file(&server, &storage, "깨짐.png", "image/png", b"no picture".to_vec()).await;
-        let large = put_file(&server, &storage, "큰 파일.zip", "application/zip", b"large".to_vec()).await;
+        let large = put_file(&server, &storage, "큰 그림.png", "image/png", b"large".to_vec()).await;
         let private = storage.stored().len();
-        let grow = "UPDATE cloud_assets SET size_bytes = 200000000 WHERE original_name = '큰 파일.zip'";
+        let grow = "UPDATE cloud_assets SET size_bytes = 200000000 WHERE original_name = '큰 그림.png'";
         sqlx::query(grow).execute(database).await.unwrap();
-        sqlx::query("UPDATE user SET storage_quota_bytes = 200001000")
+        // What the blog shows takes no room of the writer.
+        sqlx::query("UPDATE user SET storage_quota_bytes = 1")
             .execute(database)
             .await
             .unwrap();
 
         let as_editor = async |method: Method, path: &str, body: Value| send(&server, method, Actor::Editor, path, &body).await;
         let text = format!(
-            "![파도](/app/f/{photo})\n\n![](/app/f/{photo})\n\n[일정](/app/f/{plan})\n\n![](/app/f/{broken})\n\n[큰 것](/app/f/{large})\n\n![](/app/f/{})\n",
+            "![파도](/app/f/{photo})\n\n![](/app/f/{photo})\n\n[일정](/app/f/{plan})\n\n![](/app/f/{broken})\n\n![](/app/f/{large})\n\n![](/app/f/{})\n",
             id()
         );
         let page = as_editor(Method::POST, "/pages", json!({ "title": "여행", "markdown": text })).await;
         let path = format!("/pages/{}/blog-draft", page.body["data"]["id"].as_str().unwrap());
         let sent = as_editor(Method::POST, &path, json!({ "id": id() })).await;
         assert_eq!(sent.status, StatusCode::OK, "{}", sent.body);
-        let missing = json!([{ "name": "깨짐.png", "reason": "unreadable" }, { "name": "큰 파일.zip", "reason": "noSpace" }]);
+        let missing = json!([{ "name": "깨짐.png", "reason": "unreadable" }, { "name": "큰 그림.png", "reason": "tooLarge" }]);
         assert_eq!(sent.body["data"]["missingFiles"], missing);
         assert_eq!(sent.body["data"]["missingFileCount"], 3, "one file is nowhere");
 

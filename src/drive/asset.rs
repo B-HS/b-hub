@@ -24,7 +24,7 @@ use crate::{
     time::Timestamp,
 };
 
-pub(super) const URL_LIFETIME: Duration = Duration::from_mins(5);
+pub const URL_LIFETIME: Duration = Duration::from_mins(5);
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -325,7 +325,7 @@ impl Drive {
             "
             SELECT s3_key, original_name, mime_type, storage_tiers, gdrive_file_id
             FROM cloud_assets
-            WHERE id = ? AND user_id = ? AND upload_status != 'deleted'
+            WHERE id = ? AND user_id = ? AND upload_status != 'deleted' AND purpose IN ('drive', 'memo')
             ",
             id,
             user_id
@@ -364,7 +364,7 @@ impl Drive {
             "
             SELECT s3_key, original_name, storage_tiers, gdrive_file_id
             FROM cloud_assets
-            WHERE id = ? AND user_id = ? AND upload_status != 'deleted'
+            WHERE id = ? AND user_id = ? AND upload_status != 'deleted' AND purpose IN ('drive', 'memo')
             ",
             id,
             user_id
@@ -409,7 +409,7 @@ impl Drive {
             "
             UPDATE cloud_assets
             SET original_name = COALESCE(?, original_name), folder_id = IF(?, folder_id, ?), updated_at = ?
-            WHERE id = ? AND user_id = ? AND upload_status != 'deleted'
+            WHERE id = ? AND user_id = ? AND upload_status != 'deleted' AND purpose IN ('drive', 'memo')
             ",
             original_name,
             changes.folder_id.is_keep(),
@@ -436,7 +436,9 @@ impl Drive {
             return Ok(HashMap::new());
         }
         let mut query = QueryBuilder::new("SELECT id, folder_id FROM cloud_assets WHERE user_id = ");
-        query.push_bind(user_id).push(" AND upload_status != 'deleted' AND id IN ");
+        query
+            .push_bind(user_id)
+            .push(" AND upload_status != 'deleted' AND purpose IN ('drive', 'memo') AND id IN ");
         push_list(&mut query, ids);
         let rows: Vec<(i32, Option<String>)> = query.build_query_as().fetch_all(&self.database).await?;
         Ok(rows.into_iter().collect())
@@ -454,7 +456,7 @@ impl Drive {
         query
             .push(" WHERE user_id = ")
             .push_bind(user_id)
-            .push(" AND upload_status != 'deleted' AND id IN ");
+            .push(" AND upload_status != 'deleted' AND purpose IN ('drive', 'memo') AND id IN ");
         push_list(&mut query, ids);
         query.build().execute(&mut *transaction).await?;
         transaction.commit().await?;

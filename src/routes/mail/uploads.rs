@@ -50,7 +50,7 @@ pub async fn list(
     State(mail): State<Mail>,
     ValidQuery(page): ValidQuery<UploadPage>,
 ) -> Result<Page<OwnUpload>> {
-    Ok(mail.own_uploads(&user.id, page).await?)
+    mail.own_uploads(&user.id, page).await
 }
 
 pub async fn remove(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Id(id): Id) -> Result<Success<Deleted>> {

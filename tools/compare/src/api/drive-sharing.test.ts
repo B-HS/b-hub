@@ -62,9 +62,10 @@ describe('공개 링크', () => {
     })
 
     test('Google Drive 에만 있는 파일은 복사한 뒤에 공개한다', async () => {
-        const key = await addFile(getHub(), { id: 720, tiers: 'L3', googleId: 'gd-720', mimeType: 'text/plain' })
+        await addFile(getHub(), { id: 720, tiers: 'L3', googleId: 'gd-720', mimeType: 'text/plain' })
         const { publicUrl, storageTiers } = readData<Item>(await share(getHub(), 720, true))
-        expect([publicUrl, storageTiers]).toEqual([`${STORAGE_URL}/${key}`, 'L1,L3'])
+        expect(publicUrl).toStartWith(`${STORAGE_URL}/files/`)
+        expect(storageTiers).toBe('L1,L3')
         expect(await open(publicUrl ?? '')).toMatchObject({ status: 200, text: 'google content', contentType: 'text/plain' })
         const moves: unknown[] = await getHub().sql.unsafe(`SELECT action, from_tier, to_tier, reason FROM ${MOVES} WHERE asset_id = 720`)
         expect(moves).toEqual([{ action: 'promote_l1', from_tier: 'L3', to_tier: 'L1,L3', reason: '공개 전환' }])

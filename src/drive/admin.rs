@@ -9,7 +9,7 @@ use super::{
     asset::{has_name, has_type, is_in_folder},
     folder::Ancestor,
     kind::KIND,
-    status::UploadStatus,
+    status::{Purpose, UploadStatus},
 };
 use crate::{
     error::Result,
@@ -69,6 +69,8 @@ pub struct AnyAssetFilter {
     tier: Option<Tier>,
     status: Option<UploadStatus>,
     mime_type: Option<String>,
+    /// What the files are there for. Those of the drive and of memos are listed otherwise.
+    purpose: Option<Purpose>,
     #[serde(default)]
     sort: SortKey,
     #[serde(default)]
@@ -79,6 +81,7 @@ pub struct AnyAssetFilter {
 #[serde(rename_all = "camelCase")]
 pub struct AnyAsset {
     id: i32,
+    purpose: Purpose,
     user_id: String,
     user_email: String,
     original_name: String,
@@ -168,7 +171,7 @@ impl Drive {
     pub async fn assets_of_everyone(&self, filter: &AnyAssetFilter) -> Result<Page<AnyAsset>> {
         let listing = Listing {
             columns: &format!(
-                "cloud_assets.id, cloud_assets.user_id, user.email AS user_email, cloud_assets.original_name, cloud_assets.mime_type, \
+                "cloud_assets.id, cloud_assets.purpose, cloud_assets.user_id, user.email AS user_email, cloud_assets.original_name, cloud_assets.mime_type, \
                  {} AS kind, cloud_assets.size_bytes, cloud_assets.folder_id, drive_folders.name AS folder_name, \
                  cloud_assets.storage_tiers, cloud_assets.upload_status, cloud_assets.is_public, cloud_assets.access_count, \
                  cloud_assets.last_viewed_at, cloud_assets.created_at",
@@ -180,6 +183,8 @@ impl Drive {
         };
         let page = listing.page(&self.database, Paging::new(filter.page, filter.limit), |files| {
             files.when(true, "cloud_assets.upload_status != 'deleted'");
+            files.when(filter.purpose.is_none(), "cloud_assets.purpose IN ('drive', 'memo')");
+            files.equals("cloud_assets.purpose", filter.purpose);
             has_name(files, "cloud_assets.original_name", filter.q.as_deref());
             files.equals("cloud_assets.user_id", filter.user_id.clone());
             is_in_folder(files, "cloud_assets.folder_id", filter.folder_id.as_deref());
