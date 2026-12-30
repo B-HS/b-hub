@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::body::Bytes;
-use percent_encoding::{AsciiSet, utf8_percent_encode};
+use percent_encoding::{AsciiSet, percent_decode_str, utf8_percent_encode};
 use reqwest::{
     Body, Method, RequestBuilder, Response, StatusCode,
     header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE},
@@ -94,6 +94,8 @@ pub struct Storage {
     access: Option<Access>,
     outbound: Outbound,
     public_url: String,
+    /// Where objects could be opened before. Texts may still say so.
+    former_urls: Vec<String>,
     room: Arc<Semaphore>,
 }
 
@@ -138,8 +140,36 @@ impl Storage {
             access,
             outbound,
             public_url,
+            former_urls: Vec::new(),
             room: Arc::new(Semaphore::new(ROOM / KIB)),
         }
+    }
+
+    /// Recognizes addresses from before the public address was another one.
+    #[must_use]
+    pub fn formerly_at(mut self, urls: impl IntoIterator<Item = String>) -> Self {
+        self.former_urls = urls.into_iter().filter(|url| *url != self.public_url).collect();
+        self
+    }
+
+    fn public_urls(&self) -> impl Iterator<Item = Url> {
+        let urls = [&self.public_url].into_iter().chain(&self.former_urls);
+        urls.filter_map(|url| Url::parse(url).ok())
+    }
+
+    /// The hosts at which everybody can open objects.
+    pub fn public_hosts(&self) -> impl Iterator<Item = String> {
+        self.public_urls().filter_map(|url| url.host_str().map(str::to_owned))
+    }
+
+    /// The key of the object that an address leads to, whether that is a current address or a former one.
+    pub fn key_of(&self, address: &str) -> Option<String> {
+        let address = Url::parse(address).ok()?;
+        let place = |url: &Url| (url.host_str().map(str::to_owned), url.port());
+        let found = self.public_urls().find(|url| place(url) == place(&address))?;
+        let key = address.path().strip_prefix(found.path())?.trim_start_matches('/');
+        let key = percent_decode_str(key).decode_utf8().ok()?;
+        (!key.is_empty()).then(|| key.into_owned())
     }
 
     pub fn bucket_name(&self) -> Option<&str> {
@@ -155,6 +185,13 @@ impl Storage {
     pub async fn upload(&self, key: &str, body: impl Into<Bytes>, content_type: &str) -> Result<String, StorageError> {
         let request = self.put(key, content_type)?.body(body.into());
         successful(request.send().await?)?;
+        Ok(self.public_url(key))
+    }
+
+    /// Does the same at a key that does not say what the object is called. Browsers still save it under its name.
+    pub async fn upload_named(&self, key: &str, body: impl Into<Bytes>, content_type: &str, name: &str) -> Result<String, StorageError> {
+        let request = self.outbound.request_patiently(Method::PUT, self.address_to_put(key)?);
+        successful(describe_named(request, content_type, name).body(body.into()).send().await?)?;
         Ok(self.public_url(key))
     }
 
@@ -217,6 +254,16 @@ impl Storage {
 
     /// Copies an object to another key, or onto itself, as something of a type. Returns whether there was one.
     pub async fn copy(&self, from: &str, to: &str, content_type: &str) -> Result<bool, StorageError> {
+        self.copy_with(from, to, |request| describe(request, content_type)).await
+    }
+
+    /// Copies an object to a key that does not say what it is called. Browsers still save it under its name.
+    pub async fn copy_named(&self, from: &str, to: &str, content_type: &str, name: &str) -> Result<bool, StorageError> {
+        self.copy_with(from, to, |request| describe_named(request, content_type, name))
+            .await
+    }
+
+    async fn copy_with(&self, from: &str, to: &str, describe: impl FnOnce(RequestBuilder) -> RequestBuilder) -> Result<bool, StorageError> {
         let Access { bucket, credentials } = self.access()?;
         let source = format!("/{}/{}", bucket.name(), utf8_percent_encode(from, KEY));
         let headers = [(COPY_SOURCE, source.as_str()), (METADATA_DIRECTIVE, REPLACE_METADATA)];
@@ -231,7 +278,7 @@ impl Storage {
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        let response = describe(request, content_type).send().await?;
+        let response = describe(request).send().await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(false);
         }
@@ -328,6 +375,16 @@ fn describe(request: RequestBuilder, content_type: &str) -> RequestBuilder {
     }
 }
 
+/// Does the same for an object whose key does not say what it is called.
+fn describe_named(request: RequestBuilder, content_type: &str, name: &str) -> RequestBuilder {
+    let disposition = if can_run_scripts(content_type) {
+        filename::international_attachment(name)
+    } else {
+        filename::international_inline(name)
+    };
+    request.header(CONTENT_TYPE, content_type).header(CONTENT_DISPOSITION, disposition)
+}
+
 /// Browsers read a type with commas as a list and use the last one of it.
 fn can_run_scripts(content_type: &str) -> bool {
     content_type.split([',', ';']).any(|part| {
@@ -364,6 +421,23 @@ mod tests {
             bucket: "files".to_owned(),
         };
         Storage::new(Some(config), "https://cdn.example.test".to_owned(), Outbound::new(None))
+    }
+
+    #[test]
+    fn finds_the_key_of_public_addresses_only() {
+        let storage = storage().formerly_at(["https://old.example.test".to_owned(), "https://cdn.example.test".to_owned()]);
+        for (address, key) in [
+            ("https://cdn.example.test/a/b.webp?x=1", "a/b.webp"),
+            ("http://old.example.test/a.webp", "a.webp"),
+            ("https://cdn.example.test/%EA%B0%80%20b.webp", "가 b.webp"),
+        ] {
+            assert_eq!(storage.key_of(address).as_deref(), Some(key), "{address}");
+        }
+        for address in ["https://cdn.example.test/", "https://other.example.test/a.webp", "/a.webp", ""] {
+            assert_eq!(storage.key_of(address), None, "{address}");
+        }
+        assert_eq!(storage.public_hosts().collect::<Vec<_>>(), ["cdn.example.test", "old.example.test"]);
+        assert_eq!(storage.public_url("a.webp"), "https://cdn.example.test/a.webp");
     }
 
     /// Serves objects whose size is their name.

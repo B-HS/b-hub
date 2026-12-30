@@ -160,12 +160,13 @@ mod tests {
         HeaderMap, Method, StatusCode,
         header::{ETAG, IF_NONE_MATCH},
     };
+    use image::ImageFormat;
     use serde_json::{Value, json};
 
     use crate::{
         routes::memo::{
             databases::tests::{add, change, name},
-            tests::{create, id, post, read, refusal, refused, send, start},
+            tests::{create, icon_of, id, post, read, refusal, refused, send, start},
         },
         testing::{Actor, TestServer},
     };
@@ -191,7 +192,9 @@ mod tests {
         let server = start("memo_public").await;
         let secret = create(&server, json!({ "title": "비밀 이름", "markdown": "비밀 글" })).await;
         let trip = create(&server, json!({ "title": "Osaka 여행" })).await;
-        let hotels = create(&server, json!({ "parentId": trip, "title": "숙소", "markdown": "난바역 근처" })).await;
+        let icon = json!({ "type": "picture", "data": icon_of(32, ImageFormat::Png) });
+        let hotels = json!({ "parentId": trip, "title": "숙소", "markdown": "난바역 근처", "icon": icon });
+        let hotels = create(&server, hotels).await;
         let markdown = format!("[숙소](/app/p/{hotels}) 와 [다른 것](/app/p/{secret}) #여행");
         post(&server, &format!("/pages/{trip}/blocks"), json!({ "markdown": markdown })).await;
         let site = publish(&server, &trip, json!({})).await;
@@ -202,7 +205,7 @@ mod tests {
 
         let (status, page) = visit(&server, Actor::Nobody, slug).await;
         assert_eq!((status, &page["title"]), (200, &json!("Osaka 여행")));
-        assert_eq!(page["children"], json!([{ "id": hotels, "title": "숙소", "icon": null }]));
+        assert_eq!(page["children"], json!([{ "id": hotels, "title": "숙소", "icon": icon }]));
         let text = page.to_string();
         assert!(
             text.contains(&hotels) && !text.contains(&secret) && !text.contains("비밀"),
@@ -210,6 +213,7 @@ mod tests {
         );
         let (_, below) = visit(&server, Actor::Nobody, &format!("{slug}/pages/{hotels}")).await;
         assert_eq!(below["path"], json!([{ "id": trip, "title": "Osaka 여행", "icon": null }]));
+        assert_eq!(below["icon"], icon);
         assert_eq!(below["content"][0]["content"][0]["text"], "난바역 근처");
         for path in [
             format!("{slug}/pages/{secret}"),

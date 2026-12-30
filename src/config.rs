@@ -17,6 +17,8 @@ const GOOGLE_SCOPES: [&str; 6] = [
 ];
 const DEFAULT_BUCKET: &str = "blog-cloud";
 const DEFAULT_STORAGE_PUBLIC_URL: &str = "https://blogimg.gumyo.net";
+/// Where files were opened before. Posts and mails that were sent still have these addresses, so they stay open.
+pub const FORMER_STORAGE_URLS: [&str; 1] = [DEFAULT_STORAGE_PUBLIC_URL];
 const DEFAULT_MAX_UPLOAD_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 /// The only folder that the container can write to is the home of its user.
 const DEFAULT_UPLOAD_DIRECTORY: &str = "/home/nonroot/uploads";

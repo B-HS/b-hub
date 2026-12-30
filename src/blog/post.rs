@@ -4,7 +4,6 @@ use garde::Validate;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, MySql, QueryBuilder, types::Json};
-use url::Url;
 
 use super::{Blog, text};
 use crate::{
@@ -849,21 +848,24 @@ impl Blog {
 
     /// Finds the size of the images in a text, so that pages can reserve room for them.
     async fn post_images(&self, description: &str) -> Result<Vec<PostImage>> {
-        let public_url = self.storage.public_url("");
         let mut images: Vec<(String, String)> = text::image_urls(description)
             .into_iter()
-            .filter_map(|url| Some((storage_key(&url, &public_url)?, url)))
+            .filter_map(|url| Some((self.storage.key_of(&url)?, url)))
             .collect();
         if images.is_empty() {
             return Ok(Vec::new());
         }
 
-        let mut query = QueryBuilder::new(
-            "SELECT r2_key, width, height FROM image_assets WHERE width IS NOT NULL AND height IS NOT NULL AND r2_key IN (",
-        );
-        let mut keys = query.separated(", ");
-        for (key, _) in &images {
-            keys.push_bind(key);
+        // A picture that has moved is known by its former key as well.
+        let mut query = QueryBuilder::new("");
+        for (index, column) in ["r2_key", "former_key"].into_iter().enumerate() {
+            query.push(if index == 0 { "SELECT " } else { ") UNION ALL SELECT " }).push(column);
+            query.push(", width, height FROM image_assets WHERE width IS NOT NULL AND height IS NOT NULL AND ");
+            query.push(column).push(" IN (");
+            let mut keys = query.separated(", ");
+            for (key, _) in &images {
+                keys.push_bind(key);
+            }
         }
         query.push(")");
         let sizes: Vec<(String, i32, i32)> = query.build_query_as().fetch_all(&self.database).await?;
@@ -903,16 +905,6 @@ impl Blog {
     }
 }
 
-/// The key of a stored object that is addressed by its public address.
-fn storage_key(url: &str, public_url: &str) -> Option<String> {
-    let (url, public_url) = (Url::parse(url).ok()?, Url::parse(public_url).ok()?);
-    if url.host() != public_url.host() || url.port() != public_url.port() {
-        return None;
-    }
-    let key = url.path().strip_prefix(public_url.path())?.trim_start_matches('/');
-    (!key.is_empty()).then(|| key.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -934,18 +926,6 @@ mod tests {
         assert_eq!(PostStatus::at(now, true, Some(now)), PostStatus::Published);
         assert_eq!(PostStatus::at(now, true, Some(later)), PostStatus::Scheduled);
         assert_eq!(PostStatus::at(now, true, None), PostStatus::Scheduled);
-    }
-
-    #[test]
-    fn finds_the_key_of_stored_images_only() {
-        let public_url = "https://img.example.test/";
-        assert_eq!(
-            storage_key("https://img.example.test/a/b.webp?x=1", public_url).as_deref(),
-            Some("a/b.webp")
-        );
-        for url in ["https://img.example.test/", "https://other.example.test/a.webp", "/a.webp", ""] {
-            assert_eq!(storage_key(url, public_url), None, "{url}");
-        }
     }
 
     fn read(filter: &str) -> PostFilter {

@@ -86,7 +86,7 @@ pub mod tests {
     use tokio::{net::TcpListener, time::sleep};
 
     use crate::{
-        routes::memo::tests::{create, id, post, read, refusal, refused, send, start_with},
+        routes::memo::tests::{create, id, post, read, read_in_pairs, refusal, refused, send, start_with},
         testing::{Actor, TestServer},
     };
 
@@ -292,6 +292,25 @@ pub mod tests {
             assert_eq!(answer.body["error"]["code"], "MEMO_WEBHOOK_NOT_FOUND", "{path}");
         }
         assert_eq!(read(&server, "/webhooks").await.as_array().unwrap().len(), 1);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn lists_every_delivery_of_the_same_moment() {
+        let (_, server) = Receiver::start("memo_webhook_list").await;
+        let new = json!({ "name": "알림", "url": "https://hooks.example.com/memo", "events": ["page.created"] });
+        let webhook = post(&server, "/webhooks", new).await["id"].as_str().unwrap().to_owned();
+        let mut sent = Vec::new();
+        for _ in 0..5 {
+            let delivery = post(&server, &format!("/webhooks/{webhook}/test"), json!({})).await;
+            sent.push(delivery["id"].as_str().unwrap().to_owned());
+        }
+        query("UPDATE memo_webhook_delivery SET created_at = '2026-12-30 00:00:00.000'")
+            .execute(&server.state.database)
+            .await
+            .unwrap();
+        sent.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(read_in_pairs(&server, &format!("/webhooks/{webhook}/deliveries")).await, sent);
         server.stop().await;
     }
 }

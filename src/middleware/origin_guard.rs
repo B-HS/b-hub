@@ -121,7 +121,7 @@ mod tests {
             (Method::DELETE, "/api/blog/messages/1"),
             (Method::GET, "/api/blog/images"),
             (Method::POST, "/api/blog/images/prepare"),
-            (Method::DELETE, "/api/blog/images/1"),
+            (Method::DELETE, "/api/blog/admin/images/1"),
         ] {
             assert_eq!(Senders::of(&method, path), Senders::Managers(&["blog"]), "{method} {path}");
         }

@@ -111,10 +111,11 @@ mod tests {
 
     use axum::{Json, Router, http::Method, routing::post as on_post};
     use serde_json::{Value, json};
+    use sqlx::query;
     use tokio::net::TcpListener;
 
     use crate::{
-        routes::memo::tests::{create, id, post, read, refusal, refused, send, start_with},
+        routes::memo::tests::{create, id, post, read, read_in_pairs, refusal, refused, send, start_with},
         testing::{Actor, TestServer},
     };
 
@@ -185,7 +186,10 @@ mod tests {
         let events = ask(&server, &path, "배포는 언제 하지?").await;
         let names: Vec<_> = events.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["sources", "delta", "done"]);
-        assert_eq!(events[0].1["usedVectors"], false);
+        assert_eq!(
+            (&events[0].1["usedVectors"], &events[0].1["coverage"]),
+            (&json!(false), &json!("found"))
+        );
         assert_eq!(events[0].1["sources"][0]["pageId"], page);
         let done = &events[2].1;
         assert_eq!(done["content"], "금요일에 한다 [1].");
@@ -235,13 +239,14 @@ mod tests {
         let prompt = post(&server, &format!("/asks/{id}/prompt"), json!({ "content": "배포는 언제?" })).await;
         assert!(prompt["system"].as_str().unwrap().contains("Answer only from the parts"));
         assert_eq!(prompt["sources"].as_array().unwrap().len(), 1);
+        assert_eq!(prompt["coverage"], "whole");
         let mut sources = prompt["sources"].clone();
         let foreign = json!({ "number": 2, "pageId": super::Uuid::new_v4(), "blockId": null, "quote": "남의 글" });
         sources.as_array_mut().unwrap().push(foreign);
-        let answer = json!({ "question": "배포는 언제?", "content": "금요일 [1], 남 [2]", "modelId": "local", "sources": sources });
+        let answer = json!({ "question": "배포는 언제?", "content": "금요일 [1], 남 [2]", "modelId": "local", "sources": sources, "coverage": "whole" });
         let stored = post(&server, &format!("/asks/{id}/answers"), answer).await;
         assert_eq!(stored["sources"].as_array().unwrap().len(), 1);
-        assert_eq!(stored["modelId"], "local");
+        assert_eq!((&stored["modelId"], &stored["coverage"]), (&json!("local"), &json!("whole")));
         assert!(asked.lock().unwrap().is_empty());
 
         let changed = send(
@@ -259,6 +264,85 @@ mod tests {
         assert_eq!(
             refusal(&server, Method::POST, &format!("/asks/{id}/prompt"), json!({ "content": "?" })).await,
             refused(404, "MEMO_ASK_NOT_FOUND")
+        );
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn reads_all_of_one_memo() {
+        let (server, asked) = start("memo_ask_page", "정리한 글 [1].").await;
+        let page = write(&server, "회의록", "# 정한 것\n\n배포는 금요일에 한다.\n\n# 남은 것\n\n양파를 산다.").await;
+        write(&server, "요리", "간단히 줄여서 볶는다.").await;
+        let ask_id = post(&server, "/asks", json!({ "scope": { "pageIds": [page] } })).await["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // Not a letter of this is in the memo.
+        let events = ask(&server, &format!("/asks/{ask_id}/messages"), "간단히 줄여서 말해 줘").await;
+        assert_eq!(events[0].1["coverage"], "whole");
+        assert_eq!(events[2].1["content"], "정리한 글 [1].");
+        let body = asked.lock().unwrap()[0].clone();
+        let question = body["messages"][0]["content"].to_string();
+        assert!(
+            question.contains("배포는 금요일에 한다.") && question.contains("양파를 산다."),
+            "{question}"
+        );
+        assert!(!question.contains("볶는다"), "{question}");
+        assert!(body["system"].to_string().contains("one whole memo"), "{body}");
+        let messages = read(&server, &format!("/asks/{ask_id}/messages")).await;
+        assert_eq!((messages[0].get("coverage"), &messages[1]["coverage"]), (None, &json!("whole")));
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn tells_that_a_long_memo_was_not_read_to_its_end() {
+        let (server, _) = start("memo_ask_long", "").await;
+        let mut text: Vec<_> = (0..60).map(|number| format!("문단{number} {}", "가나다라 ".repeat(200))).collect();
+        text.push("금고는 창고에 있다.".to_owned());
+        let page = write(&server, "긴 글", &text.join("\n\n")).await;
+        let ask_id = post(&server, "/asks", json!({ "scope": { "pageIds": [page] } })).await["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let prompt = post(
+            &server,
+            &format!("/asks/{ask_id}/prompt"),
+            json!({ "content": "금고는 어디 있지?" }),
+        )
+        .await;
+        assert_eq!(prompt["coverage"], "cut");
+        assert!(prompt["system"].as_str().unwrap().contains("read only a part of it"));
+        let question = prompt["messages"][0]["content"].as_str().unwrap();
+        assert!(
+            question.contains("문단0 ") && question.contains("문단10 "),
+            "it begins at the beginning"
+        );
+        assert!(
+            !question.contains("문단40 ") && question.contains("금고는 창고에 있다."),
+            "what is like the question is there as well"
+        );
+        assert!(question.chars().count() < 26_000);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn lists_every_question_of_the_same_moment() {
+        let (server, _) = start("memo_ask_list", "").await;
+        let mut added = Vec::new();
+        for _ in 0..5 {
+            added.push(post(&server, "/asks", json!({})).await["id"].as_str().unwrap().to_owned());
+        }
+        query("UPDATE memo_ask SET updated_at = '2026-12-30 00:00:00.000'")
+            .execute(&server.state.database)
+            .await
+            .unwrap();
+        added.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(read_in_pairs(&server, "/asks").await, added);
+        assert_eq!(
+            refusal(&server, Method::GET, "/asks?cursor=2026-12-30T00:00:00.000Z", json!({}))
+                .await
+                .0,
+            400
         );
         server.stop().await;
     }

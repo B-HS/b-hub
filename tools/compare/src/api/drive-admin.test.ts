@@ -36,6 +36,7 @@ describe('모든 사용자의 파일', () => {
         const [file] = await list<AnyAsset>('/assets?q=photo')
         expect(file as Record<string, unknown>).toEqual({
             id: 2,
+            purpose: 'drive',
             userId: OWNER,
             userEmail: 'user@example.test',
             originalName: 'photo.png',

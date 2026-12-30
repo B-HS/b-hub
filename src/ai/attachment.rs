@@ -2,10 +2,10 @@ use axum::body::Bytes;
 use futures_util::future::try_join_all;
 use serde::Serialize;
 use sqlx::QueryBuilder;
-use uuid::Uuid;
 
 use super::{Ai, provider::Image};
 use crate::{
+    drive::{ListedFile, Purpose, URL_LIFETIME, add_to_list, new_key, space, take_off_list},
     error::{AppError, Result},
     filename, image_type, token,
 };
@@ -22,6 +22,7 @@ pub struct UploadedImage {
 #[serde(rename_all = "camelCase")]
 pub struct StoredAttachment {
     id: i32,
+    /// Works for a few minutes.
     url: String,
     filename: String,
     mime_type: String,
@@ -41,39 +42,43 @@ impl Ai {
         if !image_type::matches(&image.content, &image.mime_type) {
             return Err(AppError::AiAttachmentInvalidType);
         }
-        let row = sqlx::query!(
-            r#"
-            SELECT storage_quota_bytes AS "quota!",
-                   (SELECT CAST(COALESCE(SUM(size_bytes), 0) AS SIGNED) FROM ai_attachments WHERE user_id = user.id) AS "used!: i64"
-            FROM user
-            WHERE id = ?
-            "#,
-            user_id
-        )
-        .fetch_one(&self.database)
-        .await?;
         let size = i32::try_from(size_bytes).expect("the size is limited");
-        if row.used + i64::from(size) > row.quota {
+        if !space(&self.database, user_id, None).await?.has_room_for(size.into()) {
             return Err(AppError::AiAttachmentTooLarge);
         }
 
         let filename = filename::sanitize(&image.name);
-        let key = format!("ai/attachments/{user_id}/{}/{filename}", Uuid::new_v4());
-        let url = self.storage.upload(&key, image.content, &image.mime_type).await?;
-        let inserted = sqlx::query!(
-            "INSERT INTO ai_attachments (user_id, filename, mime_type, size_bytes, r2_key) VALUES (?, ?, ?, ?, ?)",
-            user_id,
-            filename,
-            image.mime_type,
-            size,
-            key
-        )
-        .execute(&self.database)
-        .await;
-        match inserted {
-            Ok(inserted) => Ok(StoredAttachment {
-                id: i32::try_from(inserted.last_insert_id()).expect("id is an INT column"),
-                url,
+        let key = new_key(user_id, &filename);
+        self.storage.upload_named(&key, image.content, &image.mime_type, &filename).await?;
+        let recorded = async {
+            let mut transaction = self.database.begin().await?;
+            let inserted = sqlx::query!(
+                "INSERT INTO ai_attachments (user_id, filename, mime_type, size_bytes, r2_key) VALUES (?, ?, ?, ?, ?)",
+                user_id,
+                filename,
+                image.mime_type,
+                size,
+                key
+            )
+            .execute(&mut *transaction)
+            .await?;
+            let listed = ListedFile {
+                user_id,
+                purpose: Purpose::Ai,
+                key: &key,
+                name: &filename,
+                mime_type: &image.mime_type,
+                size_bytes: size.into(),
+                is_public: false,
+            };
+            add_to_list(&mut *transaction, listed).await?;
+            transaction.commit().await?;
+            Ok::<_, sqlx::Error>(inserted.last_insert_id())
+        };
+        match recorded.await {
+            Ok(id) => Ok(StoredAttachment {
+                id: i32::try_from(id).expect("id is an INT column"),
+                url: self.storage.temporary_url(&key, URL_LIFETIME)?.into(),
                 filename,
                 mime_type: image.mime_type,
                 size_bytes,
@@ -95,6 +100,7 @@ impl Ai {
         sqlx::query!("DELETE FROM ai_attachments WHERE id = ?", id)
             .execute(&self.database)
             .await?;
+        take_off_list(&self.database, Purpose::Ai, &key).await?;
         self.storage.delete(&key).await?;
         Ok(())
     }

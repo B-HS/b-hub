@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, slice, sync::Arc};
 
 use axum::{
     Router,
@@ -8,12 +8,11 @@ use axum::{
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde::Serialize;
 use sqlx::{FromRow, MySqlConnection, MySqlPool, types::Json};
-use uuid::Uuid;
 
 use crate::{
     AppState, UploadServer,
     access::{action, resource},
-    blog::{UploadToken, UploadTokens, image_key},
+    drive::{Drive, PreparedPicture, Purpose, take_off_list},
     error::{AppError, Result},
     extract::{CurrentUser, Id, Permitted},
     response::Success,
@@ -21,8 +20,6 @@ use crate::{
     time::Timestamp,
     uri::COMPONENT,
 };
-
-pub const MIME_TYPE: &str = "image/webp";
 
 /// What browsers escape in the path of an address.
 const PATH: AsciiSet = CONTROLS
@@ -47,7 +44,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/images", get(list))
         .route("/images/prepare", post(prepare))
-        .route("/images/{id}", get(show).delete(remove))
+        .route("/images/{id}", get(show))
 }
 
 #[derive(Serialize)]
@@ -68,6 +65,8 @@ pub struct Image {
 pub struct ImageRow {
     pub id: String,
     pub r2_key: String,
+    /// Where the image was before it moved. Posts may still show it there.
+    pub former_key: Option<String>,
     mime_type: String,
     size_bytes: i32,
     width: Option<i32>,
@@ -75,7 +74,30 @@ pub struct ImageRow {
     created_at: Timestamp,
 }
 
+/// Where an image is and was.
+#[derive(Clone, FromRow)]
+pub struct ImageKeys {
+    pub r2_key: String,
+    pub former_key: Option<String>,
+}
+
+impl ImageKeys {
+    fn all(&self) -> impl Iterator<Item = &str> {
+        [Some(&self.r2_key), self.former_key.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+    }
+}
+
 impl ImageRow {
+    pub fn keys(&self) -> ImageKeys {
+        ImageKeys {
+            r2_key: self.r2_key.clone(),
+            former_key: self.former_key.clone(),
+        }
+    }
+
     pub fn describe(self, storage: &Storage) -> Image {
         Image {
             url: storage.public_url(&self.r2_key),
@@ -105,34 +127,6 @@ pub struct ImageList {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Upload {
-    #[serde(flatten)]
-    token: UploadToken,
-    upload_url: String,
-}
-
-/// An image that nothing is recorded about yet.
-pub struct NewImage {
-    pub id: Uuid,
-    pub uploaded_by: String,
-    pub size_bytes: i32,
-    pub width: Option<i32>,
-    pub height: Option<i32>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StoredImage {
-    id: Uuid,
-    pub url: String,
-    mime_type: &'static str,
-    size_bytes: i32,
-    width: Option<i32>,
-    height: Option<i32>,
-}
-
-#[derive(Serialize)]
 pub struct DeletedImage {
     pub id: String,
 }
@@ -146,7 +140,7 @@ pub async fn list(
     let rows = sqlx::query_as!(
         ImageRow,
         "
-        SELECT id, r2_key, mime_type, size_bytes, width, height, created_at
+        SELECT id, r2_key, former_key, mime_type, size_bytes, width, height, created_at
         FROM image_assets
         WHERE NOT EXISTS (SELECT 1 FROM message_images WHERE message_images.imageId = image_assets.id)
         ORDER BY created_at DESC
@@ -167,7 +161,7 @@ async fn show(
 ) -> Result<Success<Image>> {
     let row = sqlx::query_as!(
         ImageRow,
-        "SELECT id, r2_key, mime_type, size_bytes, width, height, created_at FROM image_assets WHERE id = ?",
+        "SELECT id, r2_key, former_key, mime_type, size_bytes, width, height, created_at FROM image_assets WHERE id = ?",
         id
     )
     .fetch_optional(&database)
@@ -192,10 +186,10 @@ fn spellings(key: &str) -> BTreeSet<String> {
 /// Finds the posts that show some of the images, whether readers see that already or only the draft does.
 ///
 /// Keys may contain the wildcards of patterns, so they are not looked for with one.
-pub async fn posts_with_images(connection: &mut MySqlConnection, keys: &[impl AsRef<str>]) -> sqlx::Result<Vec<ImageUse>> {
-    let wanted = keys.iter().map(AsRef::as_ref).map(|key| Wanted {
-        key,
-        spellings: spellings(key),
+pub async fn posts_with_images(connection: &mut MySqlConnection, images: &[ImageKeys]) -> sqlx::Result<Vec<ImageUse>> {
+    let wanted = images.iter().map(|image| Wanted {
+        key: &image.r2_key,
+        spellings: image.all().flat_map(spellings).collect(),
     });
     sqlx::query_as!(
         ImageUse,
@@ -217,12 +211,12 @@ pub async fn posts_with_images(connection: &mut MySqlConnection, keys: &[impl As
     .await
 }
 
-/// Deletes an image from the storage and then its row, which stays when the storage fails. Unless this is forced, an image that
+/// Deletes an image from the storage, wherever it is and was, and then its row, which stays when the storage fails. Unless this is forced, an image that
 /// a post, a draft or a message shows is refused. Messages count until they are gone for good, because they can be restored.
 pub async fn delete_image(database: &MySqlPool, storage: &Storage, id: &str, force: bool) -> Result<()> {
     let mut transaction = database.begin().await?;
     // No message can attach the image from here on.
-    let key = sqlx::query_scalar!("SELECT r2_key FROM image_assets WHERE id = ? FOR UPDATE", id)
+    let keys = sqlx::query_as!(ImageKeys, "SELECT r2_key, former_key FROM image_assets WHERE id = ? FOR UPDATE", id)
         .fetch_optional(&mut *transaction)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -232,87 +226,32 @@ pub async fn delete_image(database: &MySqlPool, storage: &Storage, id: &str, for
             id
         );
         let is_attached = is_attached.fetch_one(&mut *transaction).await?;
-        if is_attached || !posts_with_images(&mut transaction, &[&key]).await?.is_empty() {
+        if is_attached || !posts_with_images(&mut transaction, slice::from_ref(&keys)).await?.is_empty() {
             return Err(AppError::BlogImageInUse);
         }
     }
-    storage.delete(&key).await?;
+    for key in keys.all() {
+        storage.delete(key).await?;
+    }
     sqlx::query!("DELETE FROM image_assets WHERE id = ?", id)
         .execute(&mut *transaction)
         .await?;
+    take_off_list(&mut *transaction, Purpose::Blog, &keys.r2_key).await?;
     transaction.commit().await?;
     Ok(())
 }
 
-pub async fn prepare(
+/// Permits to send an image.
+async fn prepare(
     _: Permitted<resource::Image, action::Write>,
     CurrentUser(user): CurrentUser,
     State(upload_server): State<Arc<UploadServer>>,
-) -> Result<Success<Upload>> {
-    let token = UploadTokens::new(upload_server.secret.as_deref())?.issue(&user.id);
-    upload_server.expected_images.expect_one();
-    Ok(Success(Upload {
-        token,
-        upload_url: upload_server.url.clone(),
-    }))
-}
-
-pub async fn exists(database: &MySqlPool, id: Uuid) -> Result<bool> {
-    let exists = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM image_assets WHERE id = ?) AS "exists: bool""#,
-        id.to_string()
-    );
-    Ok(exists.fetch_one(database).await?)
-}
-
-/// Records an image that is in the storage under the key of its id.
-pub async fn record(database: &MySqlPool, storage: &Storage, image: NewImage) -> Result<StoredImage> {
-    let key = image_key(image.id);
-    let now = Timestamp::now();
-    sqlx::query!(
-        "
-        INSERT INTO image_assets (id, r2_key, bucket, mime_type, size_bytes, width, height, uploaded_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ",
-        image.id.to_string(),
-        key,
-        storage.bucket_name().unwrap_or_default(),
-        MIME_TYPE,
-        image.size_bytes,
-        image.width,
-        image.height,
-        image.uploaded_by,
-        now,
-        now
-    )
-    .execute(database)
-    .await?;
-    Ok(StoredImage {
-        id: image.id,
-        url: storage.public_url(&key),
-        mime_type: MIME_TYPE,
-        size_bytes: image.size_bytes,
-        width: image.width,
-        height: image.height,
-    })
-}
-
-pub async fn remove(
-    _: Permitted<resource::Image, action::Delete>,
-    State(database): State<MySqlPool>,
-    State(storage): State<Storage>,
-    Id(id): Id<String>,
-) -> Result<Success<DeletedImage>> {
-    let key = sqlx::query_scalar!("SELECT r2_key FROM image_assets WHERE id = ?", id)
-        .fetch_optional(&database)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if key != format!("{id}.webp") && key != format!("blog/{id}.webp") {
-        return Err(AppError::Forbidden);
+    State(drive): State<Drive>,
+) -> Result<Success<PreparedPicture>> {
+    if !upload_server.is_open {
+        return Err(AppError::ServiceNotConfigured);
     }
-    storage.delete(&key).await?;
-    sqlx::query!("DELETE FROM image_assets WHERE id = ?", id).execute(&database).await?;
-    Ok(Success(DeletedImage { id }))
+    Ok(Success(drive.prepare_picture(&user.id).await?))
 }
 
 #[cfg(test)]

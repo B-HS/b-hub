@@ -32,7 +32,7 @@ pub use markdown::{link, quoted, write as to_markdown};
 pub use node::Node;
 pub use parse::is_tag;
 pub use projection::Projector;
-pub use public::{drop_files, keep_public, to_json};
+pub use public::{PublicFile, drop_files, keep_public, replace_files, shown_files, to_json};
 pub use store::{NewUpdate, Receipt, Stored, StoredDocument};
 pub use suggestion::{Proposal, Suggestion};
 pub use transfer::{ExportSelection, Exported, Imported, NewImport};

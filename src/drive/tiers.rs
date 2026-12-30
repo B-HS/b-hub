@@ -1,7 +1,7 @@
 use std::{fmt, time::Duration};
 
 use super::{Drive, upload::new_key};
-use crate::{storage::StorageError, time::Timestamp};
+use crate::{filename, storage::StorageError, time::Timestamp};
 
 /// Larger files are only kept on Google Drive.
 pub const MAX_OBJECT_BYTES: i64 = 100 * 1024 * 1024;
@@ -43,6 +43,7 @@ pub(super) struct StoredFile {
     pub id: i32,
     pub user_id: String,
     pub s3_key: String,
+    pub name: String,
     pub mime_type: String,
     pub size_bytes: i64,
     pub is_public: bool,
@@ -53,10 +54,25 @@ pub(super) struct StoredFile {
     pub updated_at: Timestamp,
 }
 
+/// Selects files that meet a condition.
+macro_rules! select_stored {
+    ($condition:literal $(, $argument:expr)* $(,)?) => {
+        sqlx::query_as!(
+            StoredFile,
+            r#"SELECT id, user_id, s3_key, original_name AS name, mime_type, size_bytes, is_public AS "is_public: bool", storage_tiers,
+                      gdrive_file_id AS google_drive_id, upload_token, updated_at
+               FROM cloud_assets
+               WHERE "# + $condition
+            $(, $argument)*
+        )
+    };
+}
+pub(super) use select_stored;
+
 impl StoredFile {
     /// Creates a key for the same file that nobody has seen.
     pub fn new_key(&self) -> String {
-        new_key(&self.user_id, self.s3_key.rsplit('/').next().unwrap_or_default())
+        new_key(&self.user_id, &filename::sanitize(&self.name))
     }
 }
 

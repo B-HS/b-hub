@@ -12,7 +12,8 @@ use uuid::Uuid;
 use super::{
     Memo, Neighbors, NewWrittenPage,
     access::Role,
-    document::{Document, Titles, drop_files, keep_public, link, quoted, to_markdown},
+    blog_file::MissingFile,
+    document::{Document, Titles, drop_files, keep_public, link, quoted, replace_files, shown_files, to_markdown},
     live::LiveEvent,
     page::{Icon, NewPage, Page},
     space::Space,
@@ -203,8 +204,9 @@ pub struct NewBlogDraft {
 #[serde(rename_all = "camelCase")]
 pub struct BlogDraft {
     connection: Connection,
-    /// How many files are missing there. They belong to the user, and the blog has a store of its own.
+    /// How many files are missing there.
     missing_file_count: usize,
+    missing_files: Vec<MissingFile>,
 }
 
 /// Something to connect a page to, as the other part of the hub has it.
@@ -468,21 +470,24 @@ impl Memo {
         Ok(Clip { page, connection })
     }
 
-    /// Writes a page into a post that is not public, or into what is kept aside for one that is. Links to other pages, comments and files
-    /// stay here.
+    /// Writes a page into a post that is not public, or into what is kept aside for one that is. Links to other pages and comments
+    /// stay here. Its files come along, as copies that everybody can open.
     pub async fn send_to_blog(&self, user_id: &str, page_id: Uuid, new: NewBlogDraft) -> Result<BlogDraft> {
         let (page, opened) = self.open_page(user_id, &page_id.to_string(), Role::Viewer).await?;
         if !opened.is_own() {
             return Err(AppError::MemoNotAllowed);
         }
         let stored = self.stored(user_id, page_id).await?;
-        let write = |state: &[u8], updates: &[Vec<u8>]| {
+        let read = |state: &[u8], updates: &[Vec<u8>]| {
             let mut nodes = Document::load(state, updates)?.nodes();
-            let missing_file_count = drop_files(&mut nodes);
             keep_public(&mut nodes, &Titles::new());
-            Ok((to_markdown(&nodes, &Titles::new()), missing_file_count))
+            Ok(nodes)
         };
-        let (text, missing_file_count) = stored.with(write).await?;
+        let mut nodes = stored.with(read).await?;
+        let (files, missing_files) = self.open_files_for_blog(&opened.space, shown_files(&nodes)).await?;
+        replace_files(&mut nodes, &files);
+        let missing_file_count = drop_files(&mut nodes);
+        let text = to_markdown(&nodes, &Titles::new());
         if text.chars().count() > MAX_POST_CHARS {
             return Err(AppError::MemoDocumentTooLarge);
         }
@@ -518,6 +523,7 @@ impl Memo {
             return Ok(BlogDraft {
                 connection,
                 missing_file_count,
+                missing_files,
             });
         }
         let (post_id, revision) = blog.create_post(NewPost::draft(new.id, title.clone(), text)).await?.into_parts();
@@ -530,6 +536,7 @@ impl Memo {
         Ok(BlogDraft {
             connection,
             missing_file_count,
+            missing_files,
         })
     }
 

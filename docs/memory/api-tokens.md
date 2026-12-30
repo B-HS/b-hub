@@ -71,7 +71,7 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 | `all:taxonomy:delete` | admin, editor | `DELETE /api/blog/admin/categories/{id}`<br>`DELETE /api/blog/admin/tags/{id}` |
 | `all:image:read` | admin, editor | `GET /api/blog/images`<br>`GET /api/blog/images/{id}`<br>`GET /api/blog/admin/images` |
 | `all:image:write` | admin, editor | `POST /api/blog/images/prepare` |
-| `all:image:delete` | admin, editor | `DELETE /api/blog/images/{id}`<br>`DELETE /api/blog/admin/images/{id}` |
+| `all:image:delete` | admin, editor | `DELETE /api/blog/admin/images/{id}` |
 | `all:comment:read` | admin, editor | `GET /api/blog/admin/comments` |
 | `all:comment:write` | admin, editor | `PATCH /api/blog/admin/comments/{id}` |
 | `all:comment:delete` | admin, editor | `DELETE /api/blog/admin/comments/{id}` |

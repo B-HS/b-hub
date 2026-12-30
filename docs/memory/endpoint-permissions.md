@@ -22,7 +22,6 @@
 | `DELETE /api/blog/admin/tags/:id` | admin, editor |
 | `DELETE /api/blog/admin/users/:id` | admin |
 | `DELETE /api/blog/comments/:id` | 로그인 |
-| `DELETE /api/blog/images/:id` | admin, editor |
 | `DELETE /api/blog/messages/:id` | admin, editor |
 | `DELETE /api/blog/posts/:id/draft` | admin, editor |
 | `DELETE /api/calendar/events/:uid` | 로그인 |
@@ -154,6 +153,7 @@
 | `GET /api/calendar/subscription` | 로그인 |
 | `GET /api/drive/admin/assets` | admin |
 | `GET /api/drive/admin/folders` | admin |
+| `GET /api/drive/admin/files/addresses` | admin |
 | `GET /api/drive/admin/lifecycle-logs` | admin |
 | `GET /api/drive/assets` | 로그인 |
 | `GET /api/drive/assets/:assetId` | 로그인 |
@@ -514,6 +514,7 @@
 | `POST /api/calendar/subscription` | 로그인 |
 | `POST /api/calendar/subscription/regenerate` | 로그인 |
 | `POST /api/calendar/subscription/regenerate-ics` | 로그인 |
+| `POST /api/drive/admin/files/move` | admin |
 | `POST /api/drive/assets` | 로그인 |
 | `POST /api/drive/assets/prepare` | 로그인 |
 | `POST /api/drive/folders` | 로그인 |
@@ -735,7 +736,6 @@
 | `POST /api/trip/v1/trips` | 키·토큰 |
 | `POST /api/weather/keys` | 로그인 |
 | `POST /upload` | 공개 |
-| `POST /upload-blog-image` | 공개 |
 | `PROPFIND /` | 키·토큰 |
 | `PROPFIND /.well-known/caldav` | 키·토큰 |
 | `PROPFIND /.well-known/caldav/` | 키·토큰 |

@@ -38,7 +38,7 @@ pub struct KindUsage {
 
 /// The space of a user, and how much of it is taken up.
 #[derive(FromRow)]
-pub(super) struct Space {
+pub struct Space {
     pub total: i64,
     pub used: i64,
 }
@@ -104,7 +104,7 @@ impl Drive {
 }
 
 /// Finds out how much room a user has, without a file whose size is about to change.
-pub(super) async fn space(executor: impl MySqlExecutor<'_>, user_id: &str, except: Option<i32>) -> Result<Space> {
+pub async fn space(executor: impl MySqlExecutor<'_>, user_id: &str, except: Option<i32>) -> Result<Space> {
     let mut query = QueryBuilder::new(
         "SELECT storage_quota_bytes AS total, \
          (SELECT CAST(COALESCE(SUM(size_bytes), 0) AS SIGNED) FROM cloud_assets WHERE user_id = user.id AND ",
