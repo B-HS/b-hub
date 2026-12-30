@@ -808,6 +808,9 @@ impl AppError {
             && !source.is::<Logged>()
         {
             tracing::error!(error = source.as_ref() as &dyn Error, "unhandled error");
+            // The answer does not say what went wrong, and tests collect no logs.
+            #[cfg(test)]
+            println!("unhandled error: {source:?}");
         }
         let report = ErrorReport {
             code: error.code,
