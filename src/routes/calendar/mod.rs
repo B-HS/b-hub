@@ -11,7 +11,7 @@ use axum::{
 
 use crate::AppState;
 
-pub use ics::requested_domain;
+pub use ics::{ICS, requested_domain};
 
 pub fn router() -> Router<AppState> {
     Router::new()

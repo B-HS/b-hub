@@ -226,7 +226,7 @@
 - 읽지 못하면 503 `CATALOG_UNAVAILABLE` 이다.
 - 화면이 곡명으로 다시 정렬하므로 이 순서는 곡명이 같은 패턴끼리의 앞뒤를 정한다. 원본은 순서를 적지 않아 넣은 순서로 나왔고, 한 곡의 패턴은 늘 H, A, L 순서였다.
 - `POST /api/iidx/catalog/sync` 는 관리자가 지금 받게 한다. `{ source }` 를 주고, 실패는 429 `SYNC_COOLDOWN` 과 503 `SYNC_FAILED` 다.
-- 정기 작업은 아직 붙이지 않았다. `Iidx::sync_catalog_daily` 는 오늘(UTC) 받았으면 지금 상태를 주고, `Iidx::preview_catalog_daily` 는 원본을 받아 해석만 하고 저장하지 않는다. 원본의 `GET /api/catalog/sync` 는 만들지 않는다. `Iidx::sync_catalog` 는 늘 받는다. 시도한 뒤 60초 동안은 `SyncError::Cooldown` 이다. 함께 부르면 한 번만 받는다.
+- 정기 작업 `iidx/sync-catalog` 이 날마다 받는다(`jobs.md`). 이것이 부르는 `Iidx::sync_catalog_daily` 는 오늘(UTC) 받았으면 지금 상태를 주고, `Iidx::preview_catalog_daily` 는 원본을 받아 해석만 하고 저장하지 않는다. 원본의 `GET /api/catalog/sync` 는 만들지 않는다. `Iidx::sync_catalog` 는 늘 받는다. 시도한 뒤 60초 동안은 `SyncError::Cooldown` 이다. 함께 부르면 한 번만 받는다.
 - 표의 모양이 하나라도 다르면 전체를 버리고 앞의 목록을 남긴다. 빠진 곡은 지우지 않고 `is_active` 만 끈다. 기록이 그 곡을 가리킨다.
 - 곡명은 255자, 버전은 64자까지다. 넘는 것이 하나라도 있으면 갱신이 실패하고 앞의 목록이 남는다. 원본에는 한도가 없다.
 - 표 안에 `<template>` 이나 `<select>` 가 있으면 실패한다. 해석기마다 글자를 다르게 읽어 곡 id 가 원본과 달라질 수 있다. 원본은 받는다.

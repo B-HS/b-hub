@@ -5,7 +5,7 @@ use sqlx::{MySqlConnection, query};
 use super::{
     Result, Trip, TripError,
     error::retry,
-    input::{Checked, Fields, INVALID, Input},
+    input::{Checked, Fields, INVALID, Input, is_plain_name},
 };
 use crate::{error::is_duplicate, time::Timestamp, token::random_bytes};
 
@@ -38,8 +38,7 @@ impl Input for ShareRequest {
         let fields = Fields::of(value)?;
         let is_public = fields.flag("isPublic")?;
         let slug = fields.get("slug").map(|_| fields.text("slug", 3..=MAX_SLUG_LENGTH)).transpose()?;
-        let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-        if slug.as_ref().is_some_and(|slug| !slug.bytes().all(is_plain)) {
+        if slug.as_ref().is_some_and(|slug| !is_plain_name(slug)) {
             return Err(INVALID);
         }
         Ok(Self { is_public, slug })

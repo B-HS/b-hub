@@ -58,6 +58,12 @@ fn length_of(text: &str) -> usize {
 }
 
 /// Reads an identifier in the form in which the server makes them. The text stays as it was sent.
+/// Whether a name can stand in an address as it is: only small letters, digits and hyphens.
+pub fn is_plain_name(text: &str) -> bool {
+    text.bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
 pub fn uuid(text: &str) -> Checked<String> {
     if is_uuid(text) { Ok(text.to_owned()) } else { Err(INVALID) }
 }

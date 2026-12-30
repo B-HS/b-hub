@@ -12,6 +12,8 @@ use crate::{
 };
 
 const DEFAULT_NAME: &str = "Schedule";
+/// What applications call a calendar that has no name.
+const NAME_IN_APPLICATIONS: &str = "My Calendar";
 const MAX_NAME_LENGTH: usize = 255;
 /// Applications poll often, so most of their requests are not recorded.
 const ACCESS_RECORD_INTERVAL: TimeDelta = TimeDelta::minutes(5);
@@ -28,6 +30,13 @@ pub struct Subscription {
     pub is_active: bool,
     pub last_accessed_at: Option<Timestamp>,
     pub created_at: Timestamp,
+}
+
+impl Subscription {
+    /// What applications call the calendar.
+    pub fn shown_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(NAME_IN_APPLICATIONS)
+    }
 }
 
 #[derive(Default, Deserialize)]
