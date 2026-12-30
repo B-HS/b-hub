@@ -88,15 +88,6 @@ pub enum JobOutcome {
     Failed,
 }
 
-/// What a run of the queue found.
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub struct QueueRun {
-    /// Jobs that were given up because they used up their attempts.
-    exhausted: usize,
-    /// Jobs whose time has come. The run has begun with them, but has not waited for the answers.
-    waiting: usize,
-}
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetriedJob {
@@ -367,7 +358,7 @@ impl Trip {
     }
 
     /// Gives up the jobs that used up their attempts, which happens when servers ended in the middle of them.
-    async fn close_exhausted_jobs(&self) -> Result<usize> {
+    async fn close_exhausted_jobs(&self) -> Result<()> {
         retry(async || {
             let mut transaction = self.database().begin().await?;
             let now = Timestamp::now();
@@ -378,7 +369,7 @@ impl Trip {
                 .fetch_all(&mut *transaction)
                 .await?;
             if job_ids.is_empty() {
-                return Ok(0);
+                return Ok(());
             }
             let code = Failure::JobFailed.code();
             let mut jobs =
@@ -398,15 +389,15 @@ impl Trip {
             push_list(&mut rows, &job_ids);
             rows.build().execute(&mut *transaction).await?;
             transaction.commit().await?;
-            Ok(job_ids.len())
+            Ok(())
         })
         .await
     }
 
     /// Begins to run the jobs that are waiting, the oldest ones first. An answer can take minutes, so this does not wait for any:
     /// the next run has to find the jobs whose time comes meanwhile. A job that finds no free turn waits for a later run.
-    pub async fn run_waiting_ai_jobs(&self) -> Result<QueueRun> {
-        let exhausted = self.close_exhausted_jobs().await?;
+    pub async fn run_waiting_ai_jobs(&self) -> Result<()> {
+        self.close_exhausted_jobs().await?;
         let now = Timestamp::now();
         let sql =
             format!("SELECT job_id FROM trip_ai_dispatch WHERE {DUE} AND attempts < {MAX_ATTEMPTS} ORDER BY created_at LIMIT {BATCH_SIZE}");
@@ -415,8 +406,7 @@ impl Trip {
             .bind(now)
             .fetch_all(self.database())
             .await?;
-        let waiting = job_ids.len();
-        if waiting > 0 {
+        if !job_ids.is_empty() {
             let trip = self.clone();
             self.services.background.spawn("trip-ai-queue", async move {
                 let trip = &trip;
@@ -426,7 +416,7 @@ impl Trip {
                 stream::iter(job_ids).for_each_concurrent(MAX_RUNNING, run).await;
             });
         }
-        Ok(QueueRun { exhausted, waiting })
+        Ok(())
     }
 
     /// Runs jobs again whose time has come, and those that found no free turn, until the server ends.
@@ -462,24 +452,6 @@ impl Trip {
             let wait = (next - Timestamp::now()).to_std().unwrap_or_default();
             wait.clamp(PAUSE, LONGEST_SLEEP)
         }))
-    }
-
-    /// Counts what [`Self::run_waiting_ai_jobs`] would find now, without a limit.
-    pub async fn count_waiting_ai_jobs(&self) -> Result<QueueRun> {
-        let now = Timestamp::now();
-        let count = async |condition: &str| -> Result<usize> {
-            let sql = format!("SELECT COUNT(*) FROM trip_ai_dispatch WHERE {DUE} AND attempts {condition} {MAX_ATTEMPTS}");
-            let count: i64 = query_scalar(AssertSqlSafe(sql))
-                .bind(now)
-                .bind(now)
-                .fetch_one(self.database())
-                .await?;
-            Ok(usize::try_from(count).unwrap_or_default())
-        };
-        Ok(QueueRun {
-            exhausted: count(">=").await?,
-            waiting: count("<").await?,
-        })
     }
 
     /// Queues a job again that has failed for good, so that nobody has to ask the same twice. Any other job stays as it is.
