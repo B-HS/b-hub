@@ -36,19 +36,16 @@ use crate::{
     site::Sites,
     site_session::SiteSessions,
     spool::Spool,
-    spotify::Spotify,
     storage::Storage,
     switch::Switches,
     trender::Trender,
     trip::Trip,
     user_cleanup::UserCleanups,
-    weather::{Kma, WeatherKeys},
 };
 
 /// Sites that may keep users signed in and send them here to sign in.
 const TRUSTED_DOMAINS: [&str; 3] = ["gumyo.net", "hyns.dev", "seok.dev"];
 
-pub type SharedKma = Arc<Kma>;
 pub type SharedMetrics = Arc<Metrics>;
 
 #[derive(Debug, thiserror::Error)]
@@ -82,13 +79,10 @@ pub struct AppState {
     pub blog: Blog,
     pub calendar: Calendar,
     pub drive: Drive,
-    pub spotify: Spotify,
     pub trender: Trender,
     pub ai: Ai,
     pub mail: Mail,
     pub memo: Memo,
-    pub kma: SharedKma,
-    pub weather_keys: WeatherKeys,
     pub api_tokens: ApiTokens,
     pub api_limits: ApiLimits,
     pub resumes: Resumes,
@@ -169,15 +163,6 @@ impl AppState {
                 console: console.clone(),
             },
         );
-        let spotify = Spotify::new(
-            database.clone(),
-            background.clone(),
-            outbound.clone(),
-            config.spotify,
-            &config.auth_secret,
-            public_url.clone(),
-            console.clone(),
-        );
         let services = |database: &MySqlPool| Services {
             database: database.clone(),
             background: background.clone(),
@@ -231,8 +216,6 @@ impl AppState {
         );
         Ok(Self {
             metrics: Arc::new(Metrics::new(database.clone(), storage.clone(), background.clone())),
-            kma: Arc::new(Kma::new(config.kma_api_key.unwrap_or_default(), outbound.clone())),
-            weather_keys: WeatherKeys::new(database.clone(), background.clone()),
             api_tokens: ApiTokens::new(database.clone()),
             api_limits: ApiLimits::new(database.clone()),
             resumes: Resumes::new(database.clone()),
@@ -263,7 +246,6 @@ impl AppState {
             spool: Spool::new(config.upload_directory, config.upload_disk_bytes),
             limits: Arc::default(),
             bodies: BodyRoom::default(),
-            spotify,
             public_url,
             caldav_url,
             console,

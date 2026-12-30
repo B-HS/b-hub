@@ -6,6 +6,7 @@
 
 - [ ] 배지: JetBrains Mono 100, 200, 300, 700 의 전체 파일을 Google 에서 받아 넣기. 새 파일을 내려받는 일이라 사용자의 허락이 필요하다. 지금은 83개(`⚡`, `≤`, `⁴` 등)의 굵기가 다르다
 - [ ] trender: 옛 앱의 북마크와 읽음을 계정에 연결하기. 사용자가 서버에서 `/hub trender-link` 로 한다(`docs/memory/trender-operations.md`)
+- [ ] 날씨와 Spotify: 기능은 지웠다(사용자 결정 2026-12-30). 남은 표 `weather_*`, `spotify_*` 와 `account` 의 `spotify` 행은 운영 DB 의 백업을 확인한 뒤 따로 지운다
 
 필요해지면 한다: 앱의 스위치를 바꾸는 관리 API(지금은 `/hub domain`), 앱의 계정으로 로그인하는 도구.
 
@@ -129,8 +130,8 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 인증 | `/api/auth/token` 의 목록·발급이 동작한다 | 원본은 better-auth 가 먼저 받아 항상 404 |
 | 인증 | 세션은 `get-session` 에서만 연장한다 | 원본은 다른 API 도 연장하지만 쿠키를 다시 주지 않아 브라우저의 쿠키가 먼저 끝난다. 관리 화면의 "최근 접속" 은 하루 단위로만 바뀐다 |
 | 인증 | `get-session` 에 `permissions` 와 `timezone` 이 있다 | 화면이 역할 이름을 비교하지 않게 한다 |
-| 인증 | `CONSOLE_URL` 이 있으면 돌아갈 곳이 없는 로그인과 실패를 그 화면으로 보낸다. 메일과 Spotify 연결도 같고, 연결 중에 로그인이 끊기면 401 대신 로그인 화면으로 보낸다. 그 화면으로 돌아가는 주소에는 이메일과 Spotify 사용자 ID 를 싣지 않는다. 우리 도메인이 아닌 시험 주소여도 CORS 를 허용하고 돌아갈 곳으로 받는다 | 관리 화면을 `gumyo.net` 으로 옮긴다. 값이 없으면 전과 같다 |
-| 인증 | 돌아갈 주소에 든 한글과 제어 문자는 퍼센트 문자로 바꿔 보낸다. 로그인, 메일 연결, Spotify 연결이 같다 | 전에는 로그인을 마친 뒤 400 이 나거나 갈 곳 없는 302 가 나갔다 |
+| 인증 | `CONSOLE_URL` 이 있으면 돌아갈 곳이 없는 로그인과 실패를 그 화면으로 보낸다. 메일 연결도 같고, 연결 중에 로그인이 끊기면 401 대신 로그인 화면으로 보낸다. 그 화면으로 돌아가는 주소에는 이메일을 싣지 않는다. 우리 도메인이 아닌 시험 주소여도 CORS 를 허용하고 돌아갈 곳으로 받는다 | 관리 화면을 `gumyo.net` 으로 옮긴다. 값이 없으면 전과 같다 |
+| 인증 | 돌아갈 주소에 든 한글과 제어 문자는 퍼센트 문자로 바꿔 보낸다. 로그인과 메일 연결이 같다 | 전에는 로그인을 마친 뒤 400 이 나거나 갈 곳 없는 302 가 나갔다 |
 | 블로그 | 있는 이름으로 태그나 카테고리를 만들면 새로 만들지 않고 그 항목을 준다. 대소문자만 다르면 같은 이름이고, `バス` 와 `パス`, `cafe` 와 `café` 처럼 탁점이나 악센트가 다르면 다른 이름이다(`utf8mb4_0900_as_ci`). 이 규칙에서는 히라가나와 가타카나, `①` 과 `1` 도 같은 이름이다. 숨긴 카테고리면 숨긴 채로 `isHide: true` 를 준다 | 이름이 겹치지 않게 유일 제약을 건다. 운영에는 열의 조합 규칙을 바꾼 뒤에 제약을 건다. 순서가 바뀌면 탁점만 다른 이름을 만들 때 500 이 난다. 원본 블로그 편집기는 `isHide: true` 를 받지 못해 숨긴 이름이면 만들지 못했다고 알린다 |
 | 블로그 | 블로그와 `gumyo.net` 이 아닌 사이트에서 읽으면 편집자와 관리자에게도 방문자용 응답을 준다. 초안, 예약 글, 숨긴 글, 남의 비밀 댓글, 쓰지 않는 태그가 빠진다. 본인의 비밀 댓글은 보인다 | 다른 사이트가 로그인한 편집자의 쿠키로 공개하지 않은 글을 읽지 못하게 한다 |
 | 블로그 | 글의 태그는 id 순서다 | 태그 이름에 유일 제약을 걸면 DB 가 읽는 색인에 따라 순서가 바뀐다 |
@@ -138,7 +139,6 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 캘린더 | `sequence` 는 127 에서 멈춘다. 동기화는 토큰 뒤에 바뀐 일정만 돌려준다 | 원본은 컬럼 범위를 넘으면 500, 토큰과 무관하게 전부 반환 |
 | 캘린더 | ICS·CalDAV 로 내보낼 때 반복 종료 시각을 UTC 로 바꾸고, 제외한 회차에 시간대를 붙인다 | 원본은 사용자 시간대의 시각을 그대로 UTC 라고 적어 CalDAV 로 오갈 때마다 종료 시각이 9시간씩 늘어난다 |
 | AI | 스트림에 `X-Accel-Buffering: no` 추가 | nginx 가 스트림을 모아 두지 않게 하기 위해 |
-| 날씨 | 사용량을 요청당 한 번만 센다 | 원본은 두 번 센다 |
 | 메일 | 바꿀 항목이 없는 계정 수정은 200 | 원본은 500 |
 | 화면 | 쿠키에 `Secure` 를 붙이고 `<!DOCTYPE html>` 을 넣는다 | 원본은 빌드 설정 문제로 `Secure` 가 빠져 있다 |
 | 화면 | 작업 뒤 돌아가는 주소가 모든 필터를 유지한다. 잘못된 이력서 JSON 은 무시하지 않고 알린다 | 원본은 일부 필터를 잃고, 잘못된 JSON 을 버린 채 저장됐다고 표시한다 |
@@ -153,11 +153,11 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 공통 | 요청의 날짜가 UTC 로 0~9999년 밖이거나 초가 60(윤초)이면 400 `VALIDATION_ERROR` 다. 메일의 날짜가 이 범위 밖이면 날짜가 없는 것으로 본다 | DB 가 담지 못하는 값이다 |
 | 공통 | 파일 이름의 자모로 나뉜 한글을 합쳐서 저장한다. 드라이브, 메일 첨부, AI 첨부가 같다. 드라이브의 이름 검색은 나뉜 이름과 합쳐진 이름을 모두 찾는다 | 맥에서 올린 이름은 자모로 나뉘어 있어 검색창에 친 글자와 맞지 않는다 |
 | 공통 | 저장소의 공개 주소는 경로를 조각마다 인코딩한다. 드라이브, 메일 첨부, AI 첨부의 `url` 이 바뀐다. 블로그 그림은 키가 영문이라 같다 | `#`, `?`, `%` 가 든 이름의 주소가 열리지 않았다 |
-| 공통 | API 토큰, 날씨 키, Spotify 키, 위젯 토큰은 종류마다 사용자당 20개까지 만든다. 만료된 것도 폐기할 때까지 센다. 넘으면 400 `CREDENTIAL_LIMIT_EXCEEDED` 다. 옛 화면에서 발급할 때도 같다 | 끝없이 쌓이지 않게 한다 |
+| 공통 | API 토큰은 사용자당 20개까지 만든다. 만료된 것도 폐기할 때까지 센다. 넘으면 400 `CREDENTIAL_LIMIT_EXCEEDED` 다. 옛 화면에서 발급할 때도 같다 | 끝없이 쌓이지 않게 한다 |
 | 공통 | API 토큰에 권한이 있고, `src/api_grant.rs` 의 표에 있는 주소를 토큰으로 부를 수 있다. 사용자마다 1분에 60회까지이고 관리자는 한도가 없다. 한도는 관리자만 바꾼다. 전에 만든 토큰은 그대로 게임의 관리 주소만 연다. 규칙은 `docs/memory/api-tokens.md` 에 있다 | 원본의 토큰은 게임의 관리 주소에서만 받는다 |
 | 인증 | 마지막 관리자의 역할을 빼거나, 차단하거나, 지우는 요청은 409 `LAST_ADMIN` 이다. `set-role`, `update-user`, `ban-user`, `remove-user` 와 `DELETE /api/blog/admin/users/{id}` 가 같다. 차단된 관리자는 세지 않고 기간이 끝난 차단은 센다. 블로그의 주소는 자기 자신이면 400 이고, 없는 사용자는 전처럼 200 이다 | 관리자가 한 명도 남지 않으면 아무도 역할을 되돌릴 수 없다. 두 관리자가 동시에 서로를 빼도 한 명은 남는다 |
 | 인증 | 로그인 수단은 로그인한 사용자가 `/api/auth/link-social` 로 더한다. 마지막 로그인 수단은 끊지 못하고, GitHub 와 Google 만 센다 | 로그인 수단은 본인이 정한다 |
-| 인증 | 메일이나 Spotify 에서 다른 사용자가 연결한 계정을 연결하면 `MAIL_OAUTH_ACCOUNT_TAKEN`, `SPOTIFY_OAUTH_ACCOUNT_TAKEN` 으로 돌아간다 | 제공자의 계정 하나는 사용자 한 명의 것이다 |
+| 인증 | 메일에서 다른 사용자가 연결한 계정을 연결하면 `MAIL_OAUTH_ACCOUNT_TAKEN` 으로 돌아간다 | 제공자의 계정 하나는 사용자 한 명의 것이다 |
 | 공통 | `trip.gumyo.net` 과 `luck.gumyo.net` 은 신뢰하는 출처와 CORS 에 들지 않는다 | 두 사이트의 화면은 hub 를 직접 부르지 않는다 |
 | 공통 | 주소로 세는 한도는 IPv6 를 앞의 64비트로 묶어 센다 | better-auth 와 같다 |
 | 공통 | 큰 본문이 한꺼번에 몰리면 자리가 날 때까지 30초를 기다린 뒤 503 과 `Retry-After` 를 준다. 64KB 까지는 기다리지 않는다(`docs/memory/apps.md` 5절) | 본문을 모두 메모리에 읽어서, 몰리면 서버가 끝난다 |
@@ -168,7 +168,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | 인증 | `permissions` 에 `trip`, `iidx`, `rbms` 가 있다. 관리자만 갖는다 | 앱의 관리자를 hub 의 역할로 정한다 |
 | 로그 | `log_events.created_at` 을 밀리초까지 저장한다 | 열의 기본값은 초 아래를 버린다. 그러면 `before` 로 해결할 때 그 뒤 같은 초에 생긴 오류까지 해결된다 |
 | 로그 | `GET /api/logs` 의 `to` 에 날짜만 오면 그날 끝까지 찾는다 | 원본은 그날 0시로 읽어 고른 날의 기록이 빠진다 |
-| 로그 | `/api` 요청을 `api_request_log` 에 기록한다. 상태 확인, 기기의 로그 전송, metrics 수집, Spotify 위젯은 빼고, 경로의 토큰은 가리고 쿼리는 저장하지 않는다. 1초 또는 200건 단위로 모아서 넣는다. 90일이 지나면 정기 정리가 지우고 응답에 `requestLogDeleted` 가 늘어난다 | 관리 화면의 요청 기록과 시간별 요청 수에 쓴다. 원본은 이 표에 더 쌓지 않는다 |
+| 로그 | `/api` 요청을 `api_request_log` 에 기록한다. 상태 확인, 기기의 로그 전송, metrics 수집은 빼고, 경로의 토큰은 가리고 쿼리는 저장하지 않는다. 1초 또는 200건 단위로 모아서 넣는다. 90일이 지나면 정기 정리가 지우고 응답에 `requestLogDeleted` 가 늘어난다 | 관리 화면의 요청 기록과 시간별 요청 수에 쓴다. 원본은 이 표에 더 쌓지 않는다 |
 | metrics | 토큰 머리글이 없고 로그인했으면 역할로 확인한다. admin 과 operator 는 토큰, 기기, 기록을 읽고 토큰을 관리한다. 권한이 없으면 403 `FORBIDDEN`, 끝난 세션이면 401 `UNAUTHORIZED` 다. 토큰도 로그인 쿠키도 없으면 전처럼 401 `METRICS_TOKEN_INVALID` 다. 토큰을 보내면 로그인과 관계없이 토큰으로 판단한다 | 관리 화면이 metrics 토큰 없이 쓴다 |
 | 블로그 | 글 목록에서 `status` 와 `isHide` 를 함께 적용한다 | 원본은 `status` 가 있으면 `isHide` 를 무시한다. 관리 화면이 두 조건을 함께 고를 수 있게 한다 |
 | 블로그 | 글 목록의 항목에 `revision`(글을 볼 권한이 있는 사람에게만)과 `match`(검색어가 있을 때만)가 있고, 편집기용 글의 `draft` 에 `categoryName`, `tags`, `images`, `readingMinutes` 가 있다 | 목록에서 바로 저장하고, 검색 결과와 미리보기를 요청 하나로 그린다 |
@@ -224,12 +224,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | AI | 모델 목록이나 codex 토큰을 받아 오는 사이에 다시 연결하면 늦게 온 결과(모델, 새 토큰, 거절)를 저장하지 않는다. 그사이 지운 연결의 모델 갱신은 404 다 | 옛 계정의 결과가 새 연결을 덮지 않게 한다 |
 | AI | codex 토큰의 갱신은 요청이 끊겨도 저장까지 마친다 | 갱신 토큰은 한 번만 쓸 수 있어, 저장하지 못하면 다시 연결해야 한다 |
 | AI | codex 를 ChatGPT 로그인 대신 OpenAI API 키로도 연결한다. `POST /api/ai/providers` 의 `credentials` 에 `{ "apiKey": "..." }` 를 넣는다 | 메모의 AI 질문에 자기 키를 쓰기 위해서다. 요금이 쓴 만큼 나가고, 연결은 제공자마다 하나라 로그인과 키 가운데 하나만 둔다 |
-| AI, Spotify | DB 가 교착으로 되돌린 연결의 저장을 최대 5번까지 다시 한다. 외부 서버는 다시 부르지 않는다 | 여러 사람이 동시에 처음 연결하면 가끔 실패했다. Spotify 의 인증 코드는 한 번만 쓸 수 있어 처음부터 다시 연결해야 했다 |
-| 날씨 | 호출 기록에 예보를 부른 격자(`nx`, `ny`)를 남긴다. 예보를 받지 못한 요청도 남긴다 | 원본은 열을 비워 둔다 |
-| 날씨, Spotify | 없거나 본인 것이 아닌 키의 폐기는 404 `NOT_FOUND`, 위젯 토큰의 폐기와 켜기·끄기는 404 `SPOTIFY_WIDGET_TOKEN_NOT_FOUND` 다. 없는 날씨 키의 한도 변경도 404 다. 옛 화면도 찾지 못했다고 알린다 | 원본은 아무것도 바꾸지 않고 성공이라고 답한다 |
-| Spotify | 계정을 다시 연결해도 있는 이름을 바꾸지 않는다. `displayName` 에 `null`, 빈 문자열, 공백을 보내면 이름을 비우고, 다음에 연결할 때 Spotify 의 이름을 넣는다 | 사용자가 정한 이름을 지킨다. 원본은 연결할 때마다 Spotify 의 이름으로 덮는다 |
-| Spotify | 계정을 지우면 연결에 쓴 로그인 정보(`account` 행)도 지운다. 다른 Spotify 계정이 같은 행을 쓰면 남긴다 | 쓰지 않는 로그인 정보를 남기지 않는다 |
-| Spotify | Spotify 가 access token 을 401 로 거절하고 갱신도 `invalid_grant` 로 거절하면 access token 을 지운다. 그 뒤에는 Spotify 를 부르지 않고 502 로 답한다. 만료되기 전에 미리 갱신하다 거절당하면 지우지 않고, 가진 토큰을 끝날 때까지 쓴다 | 끊긴 연결을 계정 목록에 보인다. 응답의 코드와 상태는 전과 같다 |
+| AI | DB 가 교착으로 되돌린 연결의 저장을 최대 5번까지 다시 한다. 외부 서버는 다시 부르지 않는다 | 여러 사람이 동시에 처음 연결하면 가끔 실패했다. |
 | 배지 | 요청한 굵기 그대로 그린다 | 원본은 400 과 700 만 있어 500 은 400, 600 은 700 과 같다 |
 | 배지 | 글자를 자르지 않는다 | 원본은 Noto Sans KR 의 `g`, `y` 아래와 `j`, `f` 의 옆이 잘린다 |
 | 배지 | 아이콘 크기는 500 대신 픽셀 수로 제한한다. `tailwind` 에서 `url()` 이 든 클래스는 버린다 | 배율이 생겨 픽셀 수가 기준이 된다. SVG 에 다른 파일이 들어가지 않게 한다 |
@@ -272,7 +267,7 @@ b-hub 의 엔드포인트와 동작을 Rust 다운 코드로 옮긴다. `api.gum
 | `src/routes/website.rs` | 아이콘 파일과, 옛 화면의 주소로 온 사람을 `gumyo.net` 의 같은 화면으로 보내는 것. 화면은 그리지 않는다(2026-12-27) |
 | `src/extract` | 가드(`CurrentUser`, `Permitted<자원, 동작>`)와 입력 검증(`ValidJson`). axum extractor 라서 핸들러 인자 순서가 곧 검사 순서다. `flatten` 과 `tag` 를 쓴 형은 틀린 값의 위치를 잃으므로, 두 형을 합친 본문은 `ValidParts`, 종류에 따라 모양이 다른 부분은 `read_part` 로 읽는다 |
 | `src/routes` | 경로와 핸들러. 입력을 읽고 도메인 모듈을 부른 뒤 응답 모양으로 바꾼다 |
-| `src/{ai,blog,calendar,drive,logs,mail,metrics,resume,spotify,trender,weather}` | 도메인 로직과 SQL |
+| `src/{ai,blog,calendar,drive,logs,mail,metrics,resume,trender}` | 도메인 로직과 SQL |
 | `src/{luck,lazy,iidx,trip,rbms}`, `src/routes/<앱>` | 합쳐질 앱의 자리. 규칙은 `docs/memory/apps.md` 에 있다 |
 | `src/{domain,switch,heavy,services}.rs` | 앱의 이름, 스위치, 무거운 일의 차례, 앱에 빌려주는 것 |
 | `src/error.rs` | `AppError`. 변형 이름이 응답의 `error.code` 가 된다 |
@@ -292,7 +287,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/migrations` 로 만
 | --- | --- |
 | `admin` | 전부. 원본의 관리자와 같다 |
 | `editor` | 블로그 글, 댓글, 카테고리·태그, 이미지, 사이트 설정, 메시지 |
-| `operator` | 로그, 기기 키, metrics, 날씨 키·캐시, trender 의 수집 상태. 사용자의 메일·일정·파일은 볼 수 없다 |
+| `operator` | 로그, 기기 키, metrics, trender 의 수집 상태. 사용자의 메일·일정·파일은 볼 수 없다 |
 | `user` | 자기 것만. 원본의 일반 사용자와 같다 |
 
 `editor` 와 `operator` 는 새로 정한 역할이고 아직 아무에게도 주지 않았다. 엔드포인트별 표는 `docs/memory/endpoint-permissions.md` 에 있다. trender 의 표는 그 문서의 끝에 따로 있다.
@@ -368,7 +363,7 @@ SQL 은 `sqlx::query!` 로 쓰고 컴파일할 때 `database/migrations` 로 만
 
 값은 배포할 때 사용자가 넣는다. 루트의 `.env.example` 을 `.env` 로 복사해 채우고, 값의 형식과 비웠을 때의 동작은 그 파일의 주석을 따른다. 서버는 `.env` 를 직접 읽지 않으므로 compose 의 `env_file` 이나 `docker run --env-file` 로 넣는다. 이름은 `src/config.rs` 와 `src/<앱>/config.rs` 가 읽는 것과 같다. `UPSTREAM_ORIGIN` 은 모든 외부 요청을 가짜 서버로 돌리는 시험용 값이므로 운영에 넣지 않는다. `COOKIE_DOMAIN` 은 새로 생긴 값이다(시험 `.hyns.dev`, 운영 `.gumyo.net`). 로컬이 아니면 비우지 않는다. 비우면 `TRUSTED_ORIGINS` 에 적은 출처가 블로그와 이력서를 관리할 수 있다. `CONSOLE_URL`(관리 화면의 주소), `CALDAV_PUBLIC_URL`(구독 주소의 앞부분), `MAX_UPLOAD_SIZE_BYTES`(업로드 상한, 기본 10GiB)도 새 값이고 모두 비워도 된다. `TRENDER_WEBHOOK_SECRET` 도 새 값이고 시험과 운영에 서로 다른 값을 넣는다. 비우면 수집 요청이 모두 503 이므로 운영에는 반드시 넣는다. `FONT_DIRECTORY` 도 새 값이고 `deploy/compose.yml` 이 정한다. 배포로 컨테이너가 바뀌어도 남도록 볼륨 `home` 에 둔다. 나머지는 원본과 이름이 같아 값을 그대로 옮긴다. 원본에서 선택이던 `BASE_URL` 과 `BETTER_AUTH_SECRET` 은 필수다.
 
-`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `CRON_SECRET`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `FONT_DIRECTORY`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HUB_DOMAINS_OFF`, `IIDX_PUBLIC_URL`, `KMA_API_KEY`, `LAZY_PUBLIC_URL`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `RBMS_PUBLIC_URL`, `SENTRY_DSN`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `TRENDER_WEBHOOK_SECRET`, `TRIP_PUBLIC_URL`, `TRUSTED_ORIGINS`, `UPLOAD_DIRECTORY`, `UPLOAD_DISK_BYTES`, `UPLOAD_SERVER_SECRET`, `UPSTREAM_ORIGIN`
+`AI_ENCRYPTION_KEY`, `BASE_URL`, `BETTER_AUTH_SECRET`, `CALDAV_PUBLIC_URL`, `CONSOLE_URL`, `COOKIE_DOMAIN`, `CRON_SECRET`, `DATABASE_URL`, `DISCORD_WEBHOOK_URL`, `FONT_DIRECTORY`, `GDRIVE_ROOT_FOLDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HUB_DOMAINS_OFF`, `IIDX_PUBLIC_URL`, `LAZY_PUBLIC_URL`, `MAIL_ENCRYPTION_KEY`, `MAX_UPLOAD_SIZE_BYTES`, `PORT`, `R2_ACCESS_KEY_ID`, `R2_BUCKET`, `R2_CUSTOME_DOMAIN`, `R2_CUSTOM_DOMAIN`, `R2_END_POINT`, `R2_SECRET_ACCESS_KEY`, `RBMS_PUBLIC_URL`, `SENTRY_DSN`, `TRENDER_WEBHOOK_SECRET`, `TRIP_PUBLIC_URL`, `TRUSTED_ORIGINS`, `UPLOAD_DIRECTORY`, `UPLOAD_DISK_BYTES`, `UPLOAD_SERVER_SECRET`, `UPSTREAM_ORIGIN`
 
 ### 배포 구성 (Lightsail)
 

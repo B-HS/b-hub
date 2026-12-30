@@ -69,7 +69,6 @@ fn is_recorded(method: &Method, path: &str) -> bool {
         | ["api", "jobs", _, _]
         | ["api", "logs", "batch"]
         | ["api", "metrics", "ingest", ..]
-        | ["api", "spotify", "playing", ..]
         | ["api", "lazy" | "rbms", "health"]
         | ["api", "rbms", "version"]
         | ["api", "iidx", "files", ..] => false,
@@ -103,8 +102,6 @@ mod tests {
             (Method::POST, "/api/logs/batch"),
             (Method::POST, "/api/metrics/ingest"),
             (Method::POST, "/api/metrics/ingest/batch"),
-            (Method::GET, "/api/spotify/playing/token"),
-            (Method::GET, "/api/spotify/playing/token/widget"),
         ] {
             assert!(!is_recorded(&method, path), "{method} {path}");
         }
@@ -113,7 +110,6 @@ mod tests {
             (Method::GET, "/api/logs/1"),
             (Method::POST, "/api/logs/resolve"),
             (Method::GET, "/api/metrics/tokens"),
-            (Method::GET, "/api/spotify/now-playing"),
             (Method::GET, "/api/healthy"),
             (Method::GET, "/api/rbms/players/a"),
             (Method::GET, "/api/luck/health"),

@@ -59,7 +59,6 @@ mod signed_state;
 mod site;
 mod site_session;
 mod spool;
-mod spotify;
 mod state;
 mod storage;
 mod switch;
@@ -71,7 +70,6 @@ mod trender;
 mod trip;
 mod uri;
 mod user_cleanup;
-mod weather;
 mod web_page;
 mod web_push;
 

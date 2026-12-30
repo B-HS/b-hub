@@ -46,8 +46,7 @@ impl Senders {
             | ["api", _, "admin", ..]
             | ["api", "metrics", "tokens" | "devices" | "logs" | "series", ..]
             | ["api", "trender", "sources", "status"]
-            | ["api", "memo", "rag", "model" | "work" | "results"]
-            | ["api", "weather", "keys", _, "limit"] => Self::Managers(&[]),
+            | ["api", "memo", "rag", "model" | "work" | "results"] => Self::Managers(&[]),
             _ if method.is_safe() => Self::Anyone,
             _ => Self::TrustedSites,
         }
@@ -100,7 +99,6 @@ mod tests {
             "/api/memo/rag/model",
             "/api/memo/rag/work",
             "/api/memo/rag/results",
-            "/api/weather/keys/1/limit",
             "/api/blog/admin/users",
             "/api/blog/admin/users/1",
         ] {
@@ -162,7 +160,7 @@ mod tests {
         for path in [
             "/api/auth/token",
             "/api/metrics/ingest",
-            "/api/weather/keys/1",
+            "/api/ai/providers/1",
             "/api/resume/1",
             "/api/memo/rag/settings",
             "/api/administration",

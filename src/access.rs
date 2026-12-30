@@ -50,7 +50,6 @@ named_by_types! {
         Site,
         Message,
         Resume,
-        Weather,
         Log,
         DeviceKey,
         Metrics,
@@ -58,7 +57,6 @@ named_by_types! {
         Memo,
         Calendar,
         Drive,
-        Spotify,
         Ai,
         /// Whether articles still arrive, and storing them. Reading them needs no permission.
         Trender,
@@ -170,7 +168,7 @@ impl Role {
                         | Resource::Message
                 ),
                 Self::Operator => match resource {
-                    Resource::Dashboard | Resource::Log | Resource::DeviceKey | Resource::Metrics | Resource::Weather => true,
+                    Resource::Dashboard | Resource::Log | Resource::DeviceKey | Resource::Metrics => true,
                     Resource::Trender => matches!(action, Action::Read),
                     _ => false,
                 },

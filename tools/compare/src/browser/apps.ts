@@ -2,8 +2,6 @@ export const API_URL = 'https://api.gumyo.net'
 export const UPLOAD_URL = 'https://upload.gumyo.net'
 export const IMAGE_HOST = 'blogimg.gumyo.net'
 const MONOREPO = 'gumyo.net'
-/** The plain form of a key in the seed data. */
-const WEATHER_KEY = 'weather-key-active'
 
 type App = {
     directory: string
@@ -43,14 +41,6 @@ export const APPS = {
         port: 19407,
         environment: { NEXT_PUBLIC_API_URL: `${API_URL}/api`, NEXT_PUBLIC_AUTH_URL: API_URL },
     },
-    weather: {
-        directory: 'weather',
-        host: 'weather.gumyo.net',
-        port: 19408,
-        environment: { WEATHER_API_BASE_URL: `${API_URL}/api`, WEATHER_API_KEY: WEATHER_KEY },
-        preparations: [['bun', '--no-env-file', 'run', 'build']],
-        bundle: 'api/weather.js',
-    },
     banga: {
         directory: 'Banga',
         host: 'banga.gumyo.net',
@@ -62,7 +52,7 @@ export const APPS = {
 } as const satisfies Record<string, App>
 
 export type AppName = keyof typeof APPS
-export const APP_NAMES: AppName[] = ['bblog', 'storage', 'calendar', 'mail', 'resume', 'rirekisyo', 'weather', 'banga']
+export const APP_NAMES: AppName[] = ['bblog', 'storage', 'calendar', 'mail', 'resume', 'rirekisyo', 'banga']
 export const isAppName = (name: string): name is AppName => name in APPS
 export const getApp = (name: AppName): App => APPS[name]
 export const getAppUrl = (name: AppName) => `https://${APPS[name].host}`

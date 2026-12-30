@@ -52,7 +52,6 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 | `own:resume:read` | `GET /api/resume`<br>`GET /api/resume/{id}` |
 | `own:resume:write` | `POST /api/resume`<br>`PATCH /api/resume/{id}` |
 | `own:resume:delete` | `DELETE /api/resume/{id}` |
-| `own:spotify:read` | `GET /api/spotify/accounts`<br>`GET /api/spotify/accounts/{id}`<br>`GET /api/spotify/now-playing`<br>`GET /api/spotify/playlists` |
 | `own:trender:read` | `GET /api/trender/marks`<br>`GET /api/trender/bookmarks` |
 | `own:trender:write` | `PUT /api/trender/articles/{id}/bookmark`<br>`DELETE /api/trender/articles/{id}/bookmark`<br>`PUT /api/trender/articles/{id}/view`<br>`PUT /api/trender/reports/{id}/bookmark`<br>`DELETE /api/trender/reports/{id}/bookmark` |
 | `own:comment:write` | `POST /api/blog/comments`<br>`PATCH /api/blog/comments/{id}` |
@@ -90,8 +89,6 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 | `all:log:write` | admin, operator | `POST /api/logs/resolve`<br>`PATCH /api/logs/{id}/resolve`<br>`DELETE /api/logs/{id}/resolve` |
 | `all:log:delete` | admin, operator | `POST /api/logs/purge` |
 | `all:metrics:read` | admin, operator | `GET /api/metrics/devices`<br>`GET /api/metrics/logs`<br>`GET /api/metrics/series` |
-| `all:weather:read` | admin, operator | `GET /api/weather/admin/cache`<br>`GET /api/weather/admin/logs` |
-| `all:weather:delete` | admin, operator | `DELETE /api/weather/admin/cache` |
 | `all:rbms:write` | admin | `GET /api/rbms/admin/chart-blocklist`<br>`PUT /api/rbms/admin/chart-blocklist`<br>`GET /api/rbms/admin/traces/usage`<br>`POST /api/rbms/admin/traces/recompute`<br>`PUT /api/rbms/admin/chart-patterns/{md5}`<br>`GET /api/rbms/admin/chart-patterns/coverage`<br>`POST /api/rbms/admin/chart-patterns/recompute` |
 
 ### 권한 없이
@@ -130,7 +127,7 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 ### 열지 않은 것
 
 - 로그인과 세션, 사용자와 역할, 요청 한도, API 토큰의 발급과 폐기. 토큰으로 더 큰 권한을 얻는 길이 된다.
-- 다른 열쇠를 만들거나 보여 주는 주소: 기기 키, 날씨와 Spotify 키, 위젯 토큰, metrics 토큰, 캘린더 구독 주소, AI 연결의 변경, 메일 계정의 변경.
+- 다른 열쇠를 만들거나 보여 주는 주소: 기기 키, metrics 토큰, 캘린더 구독 주소, AI 연결의 변경, 메일 계정의 변경.
 - 다른 사용자의 메일, 일정, 파일, AI 대화, 이력서를 보는 관리 주소.
 - 앱(trip, iidx, lazy, luck)과 게임의 사용자 주소. 앱마다 로그인과 토큰이 따로 있다.
 - `/api/me/overview`. 여러 기능의 자료가 섞여 있어 권한 하나로 나눌 수 없다.

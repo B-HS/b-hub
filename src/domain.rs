@@ -19,9 +19,7 @@ pub enum Domain {
     Mail,
     Memo,
     Resume,
-    Spotify,
     Trender,
-    Weather,
     /// What the hub answers itself, such as whether it works.
     Api,
     /// Everything outside of the API, such as icons.
@@ -58,9 +56,7 @@ impl Domain {
             "mail" => Self::Mail,
             "memo" => Self::Memo,
             "resume" => Self::Resume,
-            "spotify" => Self::Spotify,
             "trender" => Self::Trender,
-            "weather" => Self::Weather,
             "admin" | "health" | "jobs" | "logs" | "me" | "metrics" => Self::Api,
             _ => return None,
         })

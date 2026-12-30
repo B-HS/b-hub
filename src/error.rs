@@ -109,22 +109,6 @@ pub enum AppError {
     #[strum(props(status = 409))]
     BlogSiteLinkConflict,
 
-    #[error("기상청 API 호출에 실패했습니다")]
-    #[strum(props(status = 502))]
-    WeatherKmaApiError(String),
-    #[error("유효하지 않은 격자 좌표입니다")]
-    #[strum(props(status = 400))]
-    WeatherInvalidGrid,
-    #[error("기상 데이터를 찾을 수 없습니다")]
-    #[strum(props(status = 404))]
-    WeatherDataNotFound,
-    #[error("날씨 API 키가 유효하지 않습니다")]
-    #[strum(props(status = 401))]
-    WeatherKeyInvalid,
-    #[error("날씨 API 일일 요청 한도를 초과했습니다")]
-    #[strum(props(status = 429))]
-    WeatherKeyRateLimit,
-
     #[error("metrics 토큰이 유효하지 않습니다")]
     #[strum(props(status = 401))]
     MetricsTokenInvalid,
@@ -183,22 +167,6 @@ pub enum AppError {
     #[error("AI 응답 생성에 실패했습니다")]
     #[strum(props(status = 502))]
     AiCompletionFailed(String),
-
-    #[error("Spotify 계정을 찾을 수 없습니다")]
-    #[strum(props(status = 404))]
-    SpotifyAccountNotFound,
-    #[error("Spotify API 호출에 실패했습니다")]
-    #[strum(props(status = 502))]
-    SpotifyApiError(String),
-    #[error("Spotify API 키가 유효하지 않습니다")]
-    #[strum(props(status = 401))]
-    SpotifyKeyInvalid,
-    #[error("Spotify 위젯 토큰을 찾을 수 없습니다")]
-    #[strum(props(status = 404))]
-    SpotifyWidgetTokenNotFound,
-    #[error("Spotify 위젯 토큰이 비활성화되었습니다")]
-    #[strum(props(status = 403))]
-    SpotifyWidgetTokenInactive,
 
     #[error("캘린더 이벤트를 찾을 수 없습니다")]
     #[strum(props(status = 404))]
@@ -760,8 +728,6 @@ impl AppError {
     pub fn report(&self) -> ErrorReport {
         let description = match self {
             Self::ValidationError(Invalid { reason, .. })
-            | Self::WeatherKmaApiError(reason)
-            | Self::SpotifyApiError(reason)
             | Self::AiCredentialsInvalid(reason)
             | Self::AiReauthRequired(reason)
             | Self::AiTokenRefreshFailed(reason)

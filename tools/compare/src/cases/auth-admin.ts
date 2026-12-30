@@ -160,7 +160,7 @@ export const authAdminSuite: CompareSuite = {
             post(`비로그인 ${path}`, path, { accountId: 'compare-mail-valid' }),
             post(`없는 계정 ${path}`, path, { accountId: 'nothing' }, USER),
             post(`남의 계정 ${path}`, path, { accountId: 'compare-mail-valid' }, ADMIN),
-            post(`모르는 제공자 ${path}`, path, { accountId: 'compare-spotify-valid' }, USER),
+            post(`모르는 제공자 ${path}`, path, { accountId: 'compare-account-github' }, USER),
             post(`아직 쓸 수 있는 토큰 ${path}`, path, { accountId: 'compare-mail-valid' }, USER),
             post(`끝난 토큰 ${path}`, path, { accountId: 'compare-mail-expired' }, USER),
             post(`거절된 토큰 ${path}`, path, { accountId: 'compare-mail-revoked' }, USER),

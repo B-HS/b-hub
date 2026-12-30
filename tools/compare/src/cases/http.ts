@@ -53,7 +53,6 @@ export const httpSuite: CompareSuite = {
         { name: '없는 경로 preflight', request: { method: 'OPTIONS', path: '/api/nope', headers: { origin: ALLOWED_ORIGIN } } },
         { name: 'API 밖 OPTIONS', request: { method: 'OPTIONS', path: '/nope', headers: { origin: ALLOWED_ORIGIN } } },
         { name: '화면 경로 아래 없는 경로', request: { path: '/admin-nope' } },
-        { name: 'CSP 제외 경로 아래 없는 경로', request: { path: '/api/spotify/playing' } },
         {
             name: '전달 헤더가 있는 404 로그',
             request: { path: '/api/blog/nope', headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1', 'x-correlation-id': 'corr-1' } },

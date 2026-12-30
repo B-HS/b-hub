@@ -3,9 +3,7 @@ use chrono::TimeDelta;
 use serde::Serialize;
 use sqlx::MySqlPool;
 
-use crate::{
-    AppState, ai::Ai, drive::Drive, error::Result, extract::CurrentUser, mail::Mail, response::Success, spotify::Spotify, time::Timestamp,
-};
+use crate::{AppState, ai::Ai, drive::Drive, error::Result, extract::CurrentUser, mail::Mail, response::Success, time::Timestamp};
 
 /// How long before the end of a key its owner is told about it.
 const EXPIRY_NOTICE: TimeDelta = TimeDelta::days(14);
@@ -25,7 +23,6 @@ struct Service {
 #[serde(rename_all = "camelCase")]
 struct Services {
     ai: Service,
-    spotify: Service,
     google_mail: Service,
 }
 
@@ -58,10 +55,6 @@ struct StorageUsage {
 #[serde(rename_all = "camelCase")]
 struct Counts {
     api_tokens: i64,
-    weather_keys: i64,
-    spotify_keys: i64,
-    widget_tokens: i64,
-    spotify_accounts: i64,
     events: i64,
     calendar_groups: i64,
     folders: i64,
@@ -92,7 +85,6 @@ async fn overview(
     CurrentUser(user): CurrentUser,
     State(database): State<MySqlPool>,
     State(ai): State<Ai>,
-    State(spotify): State<Spotify>,
     State(mail): State<Mail>,
     State(drive): State<Drive>,
 ) -> Result<Success<Overview>> {
@@ -120,7 +112,6 @@ async fn overview(
     Ok(Success(Overview {
         services: Services {
             ai: service(ai.is_configured()),
-            spotify: service(spotify.is_configured()),
             google_mail: service(mail.is_google_configured()),
         },
         ai: connections.collect(),
@@ -139,10 +130,6 @@ async fn count_belongings(database: &MySqlPool, user_id: &str) -> sqlx::Result<C
         Counts,
         r#"
         SELECT (SELECT COUNT(*) FROM api_token WHERE user_id = user.id) AS "api_tokens!",
-               (SELECT COUNT(*) FROM weather_api_key WHERE user_id = user.id) AS "weather_keys!",
-               (SELECT COUNT(*) FROM spotify_api_keys WHERE user_id = user.id) AS "spotify_keys!",
-               (SELECT COUNT(*) FROM spotify_widget_tokens WHERE user_id = user.id) AS "widget_tokens!",
-               (SELECT COUNT(*) FROM spotify_accounts WHERE user_id = user.id) AS "spotify_accounts!",
                (SELECT COUNT(*) FROM calendar_event WHERE user_id = user.id) AS "events!",
                (SELECT COUNT(*) FROM calendar_group WHERE user_id = user.id) AS "calendar_groups!",
                (SELECT COUNT(*) FROM drive_folders WHERE user_id = user.id) AS "folders!",
@@ -163,14 +150,10 @@ async fn expiring_keys(database: &MySqlPool, user_id: &str) -> sqlx::Result<Vec<
     sqlx::query_as!(
         ExpiringKey,
         r#"
-        SELECT kind AS "kind!", id AS "id!", name, expires_at AS "expires_at!"
-        FROM (SELECT 'apiToken' AS kind, id, user_id, name, expires_at FROM api_token
-              UNION ALL
-              SELECT 'weatherKey', id, user_id, name, expires_at FROM weather_api_key
-              UNION ALL
-              SELECT 'spotifyKey', id, user_id, name, expires_at FROM spotify_api_keys) AS issued
+        SELECT 'apiToken' AS "kind!: String", id, name, expires_at AS "expires_at!"
+        FROM api_token
         WHERE user_id = ? AND expires_at BETWEEN ? AND ?
-        ORDER BY expires_at, kind, id
+        ORDER BY expires_at, id
         "#,
         user_id,
         now,

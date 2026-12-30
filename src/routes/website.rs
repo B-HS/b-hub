@@ -21,7 +21,7 @@ use crate::{
 const POLICY: &str = "/policy";
 const FOR_A_DAY: HeaderValue = HeaderValue::from_static("public, max-age=86400");
 /// Pages that have another address in the console. All others have kept theirs.
-const MOVED: [(&str, &str); 13] = [
+const MOVED: [(&str, &str); 9] = [
     ("/admin/api/tokens", "/admin/api-tokens"),
     ("/admin/api/logs", "/admin/logs/requests"),
     ("/admin/blog/categories", "/admin/blog/taxonomy"),
@@ -29,12 +29,8 @@ const MOVED: [(&str, &str); 13] = [
     ("/admin/blog/tools", "/admin/blog/links"),
     ("/admin/mail/sync-logs", "/admin/mail/sync"),
     ("/admin/mail/sync-sessions", "/admin/mail/sync"),
-    ("/manage/spotify/accounts", "/manage/connections/spotify"),
     ("/manage/ai/providers", "/manage/connections/ai"),
     ("/manage/tokens", "/manage/api-tokens"),
-    ("/manage/weather/keys", "/manage/keys?kind=weather"),
-    ("/manage/spotify/keys", "/manage/keys?kind=spotify"),
-    ("/manage/spotify/widget-tokens", "/manage/keys?kind=widget"),
 ];
 
 pub fn router() -> Router<AppState> {

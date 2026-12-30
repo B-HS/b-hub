@@ -388,13 +388,7 @@ describe('요청 기록', () => {
 
     test('토큰이 든 경로는 가린다. 기기가 늘 보내는 요청과 API 가 아닌 것은 남기지 않는다', async () => {
         await getHub().request('/api/calendar/very-secret-token.ics')
-        for (const path of [
-            '/api/health',
-            '/api/spotify/playing/very-secret-token',
-            '/api/spotify/playing/very-secret-token/data',
-            '/caldav/very-secret-token/',
-        ])
-            await getHub().request(path)
+        for (const path of ['/api/health', '/caldav/very-secret-token/']) await getHub().request(path)
         const event = { service: 'firmware', errorCode: 'BOOT' }
         const device = { headers: { 'x-device-key': 'device-key-named' } }
         expect((await getHub().request('/api/logs', { method: 'POST', ...device, json: event })).status).toBe(200)
@@ -497,7 +491,7 @@ describe('요청 기록', () => {
                 VALUES (${id}, 'GET', '/api/purged', 200, ${new Date(Date.now() - days * DAY_MS)})`
         const headers = { authorization: `Bearer ${CRON_SECRET}` }
         const purged = await getHub().request('/api/jobs/api/purge-logs', { method: 'POST', headers })
-        expect([purged.status, purged.json]).toMatchObject([200, { data: { result: { requestLogDeleted: 2, weatherApiLogDeleted: 1 } } }])
+        expect([purged.status, purged.json]).toMatchObject([200, { data: { result: { requestLogDeleted: 2 } } }])
         const rows: { id: number }[] = await getHub().sql`SELECT id FROM api_request_log WHERE path = '/api/purged'`
         expect(rows).toEqual([{ id: 910001 }])
     })

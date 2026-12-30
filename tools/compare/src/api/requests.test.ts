@@ -13,7 +13,6 @@ const RESERVED = [
     '/api/drive/admin',
     '/api/drive/items',
     '/api/mail/admin',
-    '/api/spotify/admin',
     '/api/ai/admin',
     '/api/blog/admin/nothing',
 ]
@@ -39,9 +38,6 @@ describe('검증 오류의 위치', () => {
         expect(await send('POST', '/api/blog/tags', { tag: 1 })).toEqual([{ path: 'tag', reason: 'invalid_type' }])
         expect(await send('POST', '/api/blog/tags', { tag: '' })).toEqual([{ path: 'tag', reason: 'too_short', limit: 1 }])
         expect(await send('POST', '/api/blog/tags', { tag: '가'.repeat(256) })).toEqual([{ path: 'tag', reason: 'too_long', limit: 255 }])
-        expect(await send('PATCH', '/api/weather/keys/1/limit', { dailyLimit: 0 })).toEqual([
-            { path: 'dailyLimit', reason: 'out_of_range', limit: 1 },
-        ])
     })
 
     test('경계에 있는 값은 받는다', async () => {
@@ -184,16 +180,9 @@ describe('검증 오류의 위치', () => {
             { path: 'displayName', reason: 'too_long', limit: 100 },
         ])
         expect(await send('POST', '/api/mail/messages/mark-all-read', {})).toEqual([{ path: 'accountId', reason: 'required' }])
-        const key = { headers: { 'x-weather-key': 'weather-key-active' } }
-        const found = await getHub().request(`/api/weather/locations/${'a'.repeat(100)}`, key)
-        const tooLong = await getHub().request(`/api/weather/locations/${'a'.repeat(101)}`, key)
-        expect([found.status, tooLong.status]).toEqual([200, 400])
-        expect((tooLong.json as Failure).error.fields).toEqual([{ path: 'keyword', reason: 'too_long', limit: 100 }])
     })
 
     test('핸들러가 직접 확인하는 값', async () => {
-        expect(await send('GET', '/api/spotify/now-playing')).toEqual([{ path: 'accountId', reason: 'required' }])
-        expect(await send('GET', '/api/spotify/now-playing?accountId=first')).toEqual([{ path: 'accountId', reason: 'invalid_format' }])
         const mail = { accountId: 7, to: [{ address: 'a@example.test' }], subject: '제목\r\nBcc: b@example.test', bodyText: '본문' }
         expect(await send('POST', '/api/mail/messages/send', mail)).toEqual([{ path: 'subject', reason: 'invalid_format' }])
 
@@ -232,10 +221,8 @@ describe('검증 오류의 위치', () => {
             const response = await getHub().request(path, { method: 'POST', actor: 'user', json: {} })
             expect([response.status, response.json]).toEqual([400, body])
         }
-        for (const path of ['/api/ai/%FF/models', '/api/spotify/playing/%FF'])
-            expect(await send('GET', path)).toEqual([{ path: 'id', reason: 'invalid_format' }])
-        for (const path of ['/api/mail/accounts/connect/google', '/api/spotify/accounts/connect'])
-            expect(await send('GET', `${path}?redirect=a&redirect=b`)).toEqual([{ path: 'redirect', reason: 'invalid_value' }])
+        expect(await send('GET', '/api/ai/%FF/models')).toEqual([{ path: 'id', reason: 'invalid_format' }])
+        expect(await send('GET', '/api/mail/accounts/connect/google?redirect=a&redirect=b')).toEqual([{ path: 'redirect', reason: 'invalid_value' }])
     })
 
     test('배열 안의 값', async () => {
@@ -321,14 +308,9 @@ describe('요청 한도', () => {
 
     test('최근 24시간을 세는 키의 한도에는 붙이지 않는다', async () => {
         const event = { service: 'firmware', errorCode: 'BOOT' }
-        for (const [path, options, code] of [
-            ['/api/weather/current?nx=60&ny=127', { headers: { 'x-weather-key': 'weather-key-exhausted' } }, 'WEATHER_KEY_RATE_LIMIT'],
-            ['/api/logs', { method: 'POST', json: event, headers: { 'x-device-key': 'device-key-exhausted' } }, 'LOG_DEVICE_KEY_RATE_LIMIT'],
-        ] as const) {
-            const response = await getHub().request(path, options)
-            expect([response.status, (response.json as Failure).error.code]).toEqual([429, code])
-            expect(response.headers.has('retry-after')).toBe(false)
-        }
+        const response = await getHub().request('/api/logs', { method: 'POST', json: event, headers: { 'x-device-key': 'device-key-exhausted' } })
+        expect([response.status, (response.json as Failure).error.code]).toEqual([429, 'LOG_DEVICE_KEY_RATE_LIMIT'])
+        expect(response.headers.has('retry-after')).toBe(false)
     })
 
     test('로그인 경로도 같은 머리글을 준다', async () => {

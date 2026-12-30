@@ -20,11 +20,9 @@ mod metrics;
 mod rbms;
 mod resume;
 mod site_auth;
-mod spotify;
 mod trender;
 mod trip;
 mod uploads;
-mod weather;
 mod website;
 
 use axum::{
@@ -95,9 +93,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/memo", memo::router(&state))
         .nest("/metrics", metrics::router())
         .nest("/resume", resume::router())
-        .nest("/spotify", spotify::router(state.clone()))
         .nest("/trender", trender::router(state.clone()))
-        .nest("/weather", weather::router(state.clone()))
         .layer(from_fn_with_state(state.clone(), admit_programs))
         .layer(from_fn_with_state(state.auth.clone(), origin_guard));
     let bodies = from_fn_with_state(state.bodies.clone(), hold_body);

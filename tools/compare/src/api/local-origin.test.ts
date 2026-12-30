@@ -21,7 +21,6 @@ test('TRUSTED_ORIGINS 에 적은 사이트가 맡은 관리 기능을 쓴다', a
 
 test('나머지 관리 기능과 적지 않은 출처는 막는다', async () => {
     for (const path of ['/api/logs', '/api/auth/admin/list-users']) expect([path, await ask(BLOG, path)]).toEqual([path, 403])
-    expect(await ask(BLOG, '/api/weather/keys/1/limit', 'PATCH')).toBe(403)
     for (const origin of ['http://localhost:4999', 'https://localhost:4101', BLOG_ORIGIN, FOREIGN_ORIGIN]) {
         expect([origin, await ask(origin, '/api/blog/admin/posts/counts')]).toEqual([origin, 403])
         expect([origin, await ask(origin, '/api/resume/web', 'PATCH')]).toEqual([origin, 403])

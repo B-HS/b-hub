@@ -21,7 +21,7 @@ const BADGE_POLICY: HeaderValue =
     HeaderValue::from_static("default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'");
 const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
 
-const EMBEDDABLE_PREFIXES: [&str; 3] = ["/api/spotify/playing", "/caldav/", "/.well-known/caldav"];
+const EMBEDDABLE_PREFIXES: [&str; 2] = ["/caldav/", "/.well-known/caldav"];
 const BADGE_PATHS: [&str; 2] = ["/api/badge/image", "/api/image"];
 
 pub async fn security_headers(request: Request, next: Next) -> Response {

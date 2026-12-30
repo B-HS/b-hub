@@ -294,12 +294,6 @@ pub const GRANTS: &[Grant] = grants! {
     own Resume Delete {
         DELETE "/api/resume/{id}",
     }
-    own Spotify Read {
-        GET "/api/spotify/accounts",
-        GET "/api/spotify/accounts/{id}",
-        GET "/api/spotify/now-playing",
-        GET "/api/spotify/playlists",
-    }
     own Trender Read {
         GET "/api/trender/marks",
         GET "/api/trender/bookmarks",
@@ -438,13 +432,6 @@ pub const GRANTS: &[Grant] = grants! {
         GET "/api/metrics/logs",
         GET "/api/metrics/series",
     }
-    all Weather Read {
-        GET "/api/weather/admin/cache",
-        GET "/api/weather/admin/logs",
-    }
-    all Weather Delete {
-        DELETE "/api/weather/admin/cache",
-    }
     // The game asks for the token itself, in `src/rbms/extract.rs`.
     all Rbms Write {
         GET "/api/rbms/admin/chart-blocklist",
@@ -568,9 +555,6 @@ mod tests {
             (Method::PUT, "/api/admin/api-limits/default"),
             (Method::PATCH, "/api/admin/users/{id}"),
             (Method::GET, "/api/calendar/subscription"),
-            (Method::POST, "/api/weather/keys"),
-            (Method::POST, "/api/spotify/keys"),
-            (Method::GET, "/api/spotify/widget-tokens"),
             (Method::POST, "/api/metrics/tokens"),
             (Method::POST, "/api/logs/device-keys"),
             (Method::POST, "/api/ai/providers"),

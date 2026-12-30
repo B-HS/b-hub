@@ -56,15 +56,6 @@ INSERT INTO `log_events` (`id`, `service`, `error_code`, `error_description`, `s
     (7, 'b-hub-api', 'ERROR', NULL, 40, NULL, NULL, 'server', NULL, NULL, NULL, NULL, NULL, DATE(NOW()) - INTERVAL 40 DAY),
     (8, 'b-hub-api', 'ERROR_OLD', NULL, 50, NULL, NULL, 'server', NULL, NULL, NULL, NULL, NULL, DATE(NOW()) - INTERVAL 200 DAY);
 
-INSERT INTO `weather_api_key` (`id`, `user_id`, `token`, `name`, `daily_limit`, `expires_at`, `last_used_at`, `created_at`) VALUES
-    (1, 'compare-user-admin', SHA2('weather-key-active', 256), '거실 날씨', 1000, NULL, '2026-01-07 00:00:00.000', '2026-01-06 00:00:00.000'),
-    (2, 'compare-user-normal', SHA2('weather-key-exhausted', 256), NULL, 1, '2036-01-01 00:00:00.000', NULL, '2026-01-06 00:00:00.000'),
-    (3, 'compare-user-normal', SHA2('weather-key-expired', 256), '만료', 100, '2026-01-07 00:00:00.000', NULL, '2026-01-06 00:00:00.000');
-
-INSERT INTO `weather_api_log` (`id`, `key_id`, `user_id`, `endpoint`, `status_code`, `created_at`) VALUES
-    (1, 2, 'compare-user-normal', '/api/weather/current', 200, '2036-01-05 00:00:00'),
-    (2, 1, 'compare-user-admin', '/api/weather/current', 200, '2026-01-05 00:00:00');
-
 INSERT INTO `metrics_token` (`id`, `token`, `alias`, `scope`, `daily_limit`, `expires_at`, `last_used_at`, `revoked_at`, `created_at`) VALUES
     (1, SHA2('metrics-admin', 256), '관리', 'admin', 20000, NULL, '2026-01-07 00:00:00.000', NULL, '2026-01-06 00:00:00.000'),
     (2, SHA2('metrics-client', 256), '맥', 'client', 20000, '2036-01-01 00:00:00.000', NULL, NULL, '2026-01-07 00:00:00.000'),
@@ -171,31 +162,6 @@ INSERT INTO `calendar_subscription` (`id`, `user_id`, `token`, `ics_token`, `nam
     ('compare-subscription-admin', 'compare-user-admin', 'caldav-token-admin', 'ics-token-admin', NULL, 1, '0', '2036-01-01 00:00:00', '2026-05-01 00:00:00.000', '2026-05-01 00:00:00.000'),
     ('compare-subscription-banned', 'compare-user-banned', 'caldav-token-off', 'ics-token-off', 'Off', 0, '0', NULL, '2026-05-01 00:00:00.000', '2026-05-01 00:00:00.000');
 
-INSERT INTO `account` (`id`, `account_id`, `provider_id`, `user_id`, `access_token`, `refresh_token`, `access_token_expires_at`, `scope`, `created_at`, `updated_at`) VALUES
-    ('compare-spotify-valid', 'spotify-valid', 'spotify', 'compare-user-normal', 'spotify-valid-token', 'spotify-valid-refresh', '2036-01-01 00:00:00.000', 'user-read-playback-state', '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
-    ('compare-spotify-expired', 'spotify-expired', 'spotify', 'compare-user-normal', 'spotify-expired-token', 'spotify-expired-refresh', '2026-06-01 01:00:00.000', 'user-read-playback-state', '2026-06-02 00:00:00.000', '2026-06-02 00:00:00.000'),
-    ('compare-spotify-revoked', 'spotify-revoked', 'spotify', 'compare-user-normal', 'spotify-revoked-token', 'spotify-revoked-refresh', '2036-01-01 00:00:00.000', 'user-read-playback-state', '2026-06-03 00:00:00.000', '2026-06-03 00:00:00.000'),
-    ('compare-spotify-idle', 'spotify-idle', 'spotify', 'compare-user-admin', 'spotify-idle-token', NULL, '2036-01-01 00:00:00.000', 'user-read-playback-state', '2026-06-04 00:00:00.000', '2026-06-04 00:00:00.000');
-
-INSERT INTO `spotify_accounts` (`id`, `user_id`, `spotify_user_id`, `display_name`, `email`, `better_auth_account_id`, `is_active`, `created_at`, `updated_at`) VALUES
-    (1, 'compare-user-normal', 'spotify-valid', '듣는 사람', 'listener@example.test', 'compare-spotify-valid', 1, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
-    (2, 'compare-user-normal', 'spotify-expired', NULL, NULL, 'compare-spotify-expired', 1, '2026-06-02 00:00:00.000', '2026-06-02 00:00:00.000'),
-    (3, 'compare-user-normal', 'spotify-inactive', '꺼짐', NULL, 'compare-spotify-valid', 0, '2026-06-03 00:00:00.000', '2026-06-03 00:00:00.000'),
-    (4, 'compare-user-normal', 'spotify-unlinked', '연결 끊김', NULL, NULL, 1, '2026-06-04 00:00:00.000', '2026-06-04 00:00:00.000'),
-    (5, 'compare-user-admin', 'spotify-idle', '관리자', NULL, 'compare-spotify-idle', 1, '2026-06-05 00:00:00.000', '2026-06-05 00:00:00.000'),
-    (6, 'compare-user-normal', 'spotify-revoked', NULL, NULL, 'compare-spotify-revoked', 1, '2026-06-06 00:00:00.000', '2026-06-06 00:00:00.000');
-
-INSERT INTO `spotify_api_keys` (`id`, `user_id`, `spotify_account_id`, `token`, `name`, `expires_at`, `last_used_at`, `created_at`) VALUES
-    (1, 'compare-user-normal', 1, SHA2('spotify-key', 256), '스크립트', NULL, NULL, '2026-06-01 00:00:00.000'),
-    (2, 'compare-user-normal', 1, SHA2('spotify-key-expired', 256), NULL, '2026-06-02 00:00:00.000', '2026-06-01 12:00:00.000', '2026-06-01 00:00:00.000'),
-    (3, 'compare-user-admin', 5, SHA2('spotify-key-admin', 256), '관리자', '2036-01-01 00:00:00.000', NULL, '2026-06-01 00:00:00.000');
-
-INSERT INTO `spotify_widget_tokens` (`id`, `user_id`, `spotify_account_id`, `token`, `name`, `is_active`, `created_at`, `updated_at`) VALUES
-    (1, 'compare-user-normal', 1, SHA2('widget-playing', 256), '블로그', 1, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
-    (2, 'compare-user-admin', 5, SHA2('widget-idle', 256), NULL, 1, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
-    (3, 'compare-user-normal', 1, SHA2('widget-off', 256), NULL, 0, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000'),
-    (4, 'compare-user-normal', 3, SHA2('widget-inactive-account', 256), NULL, 1, '2026-06-01 00:00:00.000', '2026-06-01 00:00:00.000');
-
 INSERT INTO `ai_providers` (`id`, `user_id`, `provider`, `auth_type`, `credentials`, `status`, `status_detail`, `display_name`, `last_used_at`, `created_at`, `updated_at`) VALUES
     (1, 'compare-user-normal', 'anthropic', 'apikey', 'v2:/Lpz8db6qavSpfHV0+HIutLe3LupWydDBa77u92o+F0UDCTIWOQzsUXzCXLVCVajdPt8X/iidpB9Vw5j7uRZXXcDZL/IsQ==', 'active', NULL, '내 클로드', '2026-07-05 00:00:00.000', '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000'),
     (2, 'compare-user-normal', 'ollama', 'apikey', 'v2:3JtYukz4ap+QTYca/ZoB7KIHW8AbXV5f6cI24C0//ud5f/plFAXEOkvH/B4Spk2Ejl+/vX6C717uFz8nJfATWMbAFQ==', 'active', NULL, NULL, NULL, '2026-07-02 00:00:00.000', '2026-07-02 00:00:00.000'),
@@ -301,17 +267,6 @@ INSERT INTO `message_likes` (`messageId`, `userId`, `created_at`) VALUES
     ('compare-message-1', 'compare-user-other', '2026-03-07 00:00:00');
 
 INSERT INTO `message_bookmarks` (`messageId`, `userId`, `created_at`) VALUES ('compare-message-1', 'compare-user-other', '2026-03-08 00:00:00');
-
-INSERT INTO `weather_current` (`nx`, `ny`, `base_date`, `base_time`, `category`, `obsr_value`, `created_at`) VALUES
-    (11, 12, '20260101', '0900', 'T1H', '1.5', '2026-01-01 00:00:00'),
-    (11, 12, '20260101', '1000', 'T1H', '2.5', '2026-01-01 01:00:00'),
-    (13, 14, '20260102', '0900', 'REH', '50', '2026-01-02 00:00:00');
-
-INSERT INTO `weather_ultra` (`nx`, `ny`, `base_date`, `base_time`, `fcst_date`, `fcst_time`, `category`, `fcst_value`, `created_at`) VALUES
-    (11, 12, '20260101', '0930', '20260101', '1000', 'T1H', '2', '2026-01-01 00:00:00');
-
-INSERT INTO `weather_short` (`nx`, `ny`, `base_date`, `base_time`, `fcst_date`, `fcst_time`, `category`, `fcst_value`, `created_at`) VALUES
-    (11, 12, '20260101', '0800', '20260101', '1200', 'TMP', '3', '2026-01-01 00:00:00');
 
 INSERT INTO `storage_lifecycle_logs` (`asset_id`, `action`, `from_tier`, `to_tier`, `reason`, `created_at`) VALUES
     (5, 'evict', 'L1', 'L3', '30일 동안 쓰지 않음', '2026-04-20 00:00:00.000'),

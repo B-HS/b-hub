@@ -25,7 +25,7 @@ const POLL_MS = 20
 const WAIT_TIMEOUT_MS = 3000
 
 /** Failed requests are recorded after they were answered, which would show up in later comparisons. */
-const LOG_TABLES = new Set(['log_events', 'api_request_log', 'weather_api_log'])
+const LOG_TABLES = new Set(['log_events', 'api_request_log'])
 
 const ADD_SESSIONS = `
     INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at) VALUES
