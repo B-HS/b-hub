@@ -1,0 +1,46 @@
+{
+    "today": "2026-12-29",
+    "weekStartsOn": "monday",
+    "me": "user-1",
+    "properties": [
+        {"id": "00000001-0000-4000-8000-000000000001", "type": "title", "options": []},
+        {"id": "00000002-0000-4000-8000-000000000001", "type": "status", "options": [{"id": "00000001-0000-4000-8000-000000000002", "name": "시작 전", "color": null, "group": "todo", "position": "a0"}, {"id": "00000002-0000-4000-8000-000000000002", "name": "진행 중", "color": null, "group": "in_progress", "position": "a1"}, {"id": "00000003-0000-4000-8000-000000000002", "name": "완료", "color": null, "group": "complete", "position": "a2"}]},
+        {"id": "00000003-0000-4000-8000-000000000001", "type": "multi_select", "options": [{"id": "00000004-0000-4000-8000-000000000002", "name": "식사", "color": null, "group": null, "position": "a0"}, {"id": "00000005-0000-4000-8000-000000000002", "name": "이동", "color": null, "group": null, "position": "a1"}]},
+        {"id": "00000004-0000-4000-8000-000000000001", "type": "number", "options": []},
+        {"id": "00000005-0000-4000-8000-000000000001", "type": "date", "options": []},
+        {"id": "00000006-0000-4000-8000-000000000001", "type": "checkbox", "options": []},
+        {"id": "00000007-0000-4000-8000-000000000001", "type": "person", "options": []}
+    ],
+    "rows": [
+        {"name": "a", "id": "00000001-0000-4000-8000-000000000003", "title": "a", "values": {"00000002-0000-4000-8000-000000000001": {"status": "00000003-0000-4000-8000-000000000002"}, "00000004-0000-4000-8000-000000000001": {"number": 30}, "00000005-0000-4000-8000-000000000001": {"date": {"from": "2026-12-29", "to": null, "timeZone": null}}, "00000003-0000-4000-8000-000000000001": {"multi_select": ["00000004-0000-4000-8000-000000000002", "00000005-0000-4000-8000-000000000002"]}}},
+        {"name": "b", "id": "00000002-0000-4000-8000-000000000003", "title": "b", "values": {"00000002-0000-4000-8000-000000000001": {"status": "00000001-0000-4000-8000-000000000002"}, "00000004-0000-4000-8000-000000000001": {"number": 10}, "00000005-0000-4000-8000-000000000001": {"date": {"from": "2026-12-31", "to": "2027-01-04", "timeZone": null}}, "00000006-0000-4000-8000-000000000001": {"checkbox": true}}},
+        {"name": "c", "id": "00000003-0000-4000-8000-000000000003", "title": "c", "values": {"00000004-0000-4000-8000-000000000001": {"number": 20}, "00000005-0000-4000-8000-000000000001": {"date": {"from": "2026-11-30", "to": null, "timeZone": null}}, "00000007-0000-4000-8000-000000000001": {"person": ["user-1"]}, "00000003-0000-4000-8000-000000000001": {"multi_select": ["00000005-0000-4000-8000-000000000002"]}}},
+        {"name": "d", "id": "00000004-0000-4000-8000-000000000003", "title": "d", "values": {}}
+    ],
+    "cases": [
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000001-0000-4000-8000-000000000001", "operator": "is_not", "value": "A"}]}, "rows": "bcd"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000001-0000-4000-8000-000000000001", "operator": "contains", "value": "C"}]}, "rows": "c"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000004-0000-4000-8000-000000000001", "operator": ">=", "value": 20}]}, "rows": "ac"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000004-0000-4000-8000-000000000001", "operator": "!=", "value": 20}]}, "rows": "abd"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000004-0000-4000-8000-000000000001", "operator": "empty"}]}, "rows": "d"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000006-0000-4000-8000-000000000001", "operator": "is", "value": false}]}, "rows": "acd"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000002-0000-4000-8000-000000000001", "operator": "none_of", "value": ["00000003-0000-4000-8000-000000000002"]}]}, "rows": "bcd"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000002-0000-4000-8000-000000000001", "operator": "group_none_of", "value": ["complete"]}]}, "rows": "bcd"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000002-0000-4000-8000-000000000001", "operator": "group_any_of", "value": ["complete", "todo"]}]}, "rows": "ab"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000003-0000-4000-8000-000000000001", "operator": "any_of", "value": ["00000004-0000-4000-8000-000000000002", "00000005-0000-4000-8000-000000000002"]}]}, "rows": "ac"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000003-0000-4000-8000-000000000001", "operator": "all_of", "value": ["00000004-0000-4000-8000-000000000002", "00000005-0000-4000-8000-000000000002"]}]}, "rows": "a"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000007-0000-4000-8000-000000000001", "operator": "any_of", "value": ["me"]}]}, "rows": "c"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000005-0000-4000-8000-000000000001", "operator": "is", "value": "2026-12-29"}]}, "rows": "a"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000005-0000-4000-8000-000000000001", "operator": "on_or_after", "value": "2026-12-29"}]}, "rows": "ab"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000005-0000-4000-8000-000000000001", "operator": "between", "value": ["2026-11-30", "2026-12-29"]}]}, "rows": "ac"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000005-0000-4000-8000-000000000001", "operator": "within", "value": {"this": "month"}}]}, "rows": "ab"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000005-0000-4000-8000-000000000001", "operator": "within", "value": {"next": 1, "unit": "week"}}]}, "rows": "ab"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000005-0000-4000-8000-000000000001", "operator": "within", "value": {"last": 1, "unit": "day"}}]}, "rows": "a"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000005-0000-4000-8000-000000000001", "operator": "is", "value": "2027-01-02", "side": "any"}]}, "rows": "b"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000005-0000-4000-8000-000000000001", "operator": "is", "value": "2027-01-04", "side": "end"}]}, "rows": "b"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000005-0000-4000-8000-000000000001", "operator": "is", "value": "2027-01-04"}]}, "rows": ""},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000005-0000-4000-8000-000000000001", "operator": "empty"}]}, "rows": "d"},
+        {"filter": {"match": "any", "conditions": [{"propertyId": "00000004-0000-4000-8000-000000000001", "operator": "<", "value": 20}, {"propertyId": "00000002-0000-4000-8000-000000000001", "operator": "any_of", "value": ["00000003-0000-4000-8000-000000000002"]}]}, "rows": "ab"},
+        {"filter": {"match": "all", "conditions": [{"propertyId": "00000001-0000-4000-8000-000000000001", "operator": "not_empty"}, {"match": "any", "conditions": [{"propertyId": "00000004-0000-4000-8000-000000000001", "operator": "<", "value": 20}, {"propertyId": "00000002-0000-4000-8000-000000000001", "operator": "any_of", "value": ["00000003-0000-4000-8000-000000000002"]}]}]}, "rows": "ab"}
+    ]
+}

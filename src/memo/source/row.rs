@@ -24,7 +24,6 @@ use crate::{
         comment::Naming,
         file,
         filter::Calendar,
-        mutation::split,
         notification::Kind,
         page::{Page, PageKind},
         schedule::{self, Origin, Part, Wanted},
@@ -597,7 +596,12 @@ impl Memo {
                 return Err(AppError::MemoPageNotFound);
             }
         }
-        let mut rows = retry_locked(|| self.try_change_rows(user_id, &space.user_id, source_id, changes.clone())).await??;
+        let mut rows = retry_locked(async || {
+            let mut edit = self.begin_edit(user_id, &space.user_id).await?;
+            let rows = edit.editor().change_rows(source_id, changes.clone()).await;
+            edit.finish(rows).await
+        })
+        .await??;
         self.calculate(user_id, &space.id, &mut rows).await?;
         self.show_rows_to(user_id, &space, &mut rows).await?;
         Ok(rows)
@@ -612,45 +616,16 @@ impl Memo {
         Ok(())
     }
 
-    async fn try_change_rows(&self, user_id: &str, owner_id: &str, source_id: Uuid, changes: RowChanges) -> sqlx::Result<Result<Vec<Row>>> {
-        let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, owner_id).await?;
-        let mut editor = Editor {
-            connection: &mut transaction,
-            space: &mut space,
-            user_id,
-        };
-        match split(editor.change_rows(source_id, changes).await)? {
-            Ok(rows) => {
-                space.save(&mut transaction).await?;
-                transaction.commit().await?;
-                self.tell(&space);
-                Ok(Ok(rows))
-            }
-            Err(refusal) => Ok(Err(refusal)),
-        }
-    }
-
     /// See [`Editor::bring_back`].
     pub(in crate::memo) async fn restore_values(&self, user_id: &str, page_id: Uuid, values: &Values) -> Result<()> {
         let owner_id = self.open(user_id, &page_id.to_string(), Role::Editor).await?.space.user_id;
-        let restore = async || {
-            let mut transaction = self.database.begin().await?;
-            let mut space = Space::lock(&mut transaction, &owner_id).await?;
-            let mut editor = Editor {
-                connection: &mut transaction,
-                space: &mut space,
-                user_id,
-            };
-            if let Err(refusal) = split(editor.bring_back(page_id, values.clone()).await)? {
-                return Ok(Err(refusal));
-            }
-            space.save(&mut transaction).await?;
-            transaction.commit().await?;
-            self.tell(&space);
-            sqlx::Result::Ok(Ok(()))
-        };
-        retry_locked(restore).await?
+        retry_locked(async || {
+            let mut edit = self.begin_edit(user_id, &owner_id).await?;
+            let restored = edit.editor().bring_back(page_id, values.clone()).await;
+            edit.finish(restored).await
+        })
+        .await?
+        .map(drop)
     }
 
     /// Changes one row, and tells what it has afterwards.

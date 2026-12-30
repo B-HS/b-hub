@@ -1,11 +1,8 @@
-use std::convert::Infallible;
-
 use axum::{
     extract::State,
-    http::HeaderName,
     response::{
         IntoResponse, Response,
-        sse::{Event, KeepAlive, Sse},
+        sse::{Event, KeepAlive},
     },
 };
 use futures_util::{Stream, StreamExt};
@@ -15,11 +12,8 @@ use crate::{
     ai::{Ai, Answer, ChatEvent, NewCompletion, NewMessage},
     error::Result,
     extract::{CurrentUser, Id, ValidJson},
-    response::Success,
+    response::{Success, live},
 };
-
-/// Keeps the reverse proxy from holding back parts of an answer.
-const UNBUFFERED: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffering"), "no");
 
 #[derive(Serialize)]
 struct Delta {
@@ -46,9 +40,9 @@ fn relay(events: impl Stream<Item = Result<ChatEvent>> + Send + 'static) -> Resp
                 })
             }
         };
-        Ok::<_, Infallible>(event.expect("the events can be written as JSON"))
+        event.expect("the events can be written as JSON")
     });
-    ([UNBUFFERED], Sse::new(events).keep_alive(KeepAlive::default())).into_response()
+    live(events, KeepAlive::default()).into_response()
 }
 
 pub async fn send(
@@ -88,6 +82,7 @@ pub async fn stream_completion(
 #[cfg(test)]
 mod tests {
     use std::{
+        convert::Infallible,
         sync::{Arc, Mutex},
         time::Duration,
     };

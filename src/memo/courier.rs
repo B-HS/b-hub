@@ -26,13 +26,12 @@ use crate::{
     error::{AppError, Result, retry_locked},
     outbound::{self, Outbound},
     rate_limit::RateLimiter,
+    text::truncated,
     time::Timestamp,
 };
 
 const AGENT: &str = "hub-memo/1.0 (webhook)";
 const TIMEOUT: Duration = Duration::from_secs(20);
-/// Whoever answers may say more, but nobody reads it.
-const MAX_ANSWER_BYTES: usize = 4096;
 const MAX_FAILURE_CHARS: usize = 255;
 /// How long to wait before each time that something is sent again.
 const PAUSES: [TimeDelta; 7] = [
@@ -299,14 +298,9 @@ impl Courier {
             .header("webhook-timestamp", timestamp)
             .header("webhook-signature", signatures)
             .body(body);
-        match request.send().await {
-            Ok(response) => {
-                let status = response.status();
-                // The connection can be used again when the answer is short.
-                drop(outbound::read_start(response, MAX_ANSWER_BYTES).await);
-                Outcome::Answered(status)
-            }
-            Err(error) => Outcome::Failed(outbound::describe(error)),
+        match outbound::deliver(request).await {
+            Ok(status) => Outcome::Answered(status),
+            Err(failure) => Outcome::Failed(failure),
         }
     }
 
@@ -331,7 +325,7 @@ impl Courier {
         let now = Timestamp::now();
         let (status, failure) = match outcome {
             Outcome::Answered(status) => (Some(status.as_u16()), None),
-            Outcome::Failed(failure) => (None, Some(failure.chars().take(MAX_FAILURE_CHARS).collect::<String>())),
+            Outcome::Failed(failure) => (None, Some(truncated(failure, MAX_FAILURE_CHARS))),
         };
         let is_delivered = matches!(outcome, Outcome::Answered(status) if status.is_success());
         let pause = PAUSES

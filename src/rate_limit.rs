@@ -20,7 +20,12 @@ use chrono::TimeDelta;
 use moka::sync::Cache;
 use strum::IntoEnumIterator;
 
-use crate::{api_limit::DEFAULT_PER_MINUTE, error::AppError, extract::ForwardedFor, time::Timestamp};
+use crate::{
+    api_limit::DEFAULT_PER_MINUTE,
+    error::AppError,
+    extract::{ForwardedFor, Requester},
+    time::Timestamp,
+};
 
 const MAX_TRACKED_CLIENTS: u64 = 100_000;
 const MINUTE: Duration = Duration::from_mins(1);
@@ -241,6 +246,12 @@ impl Usage {
         } else {
             (self, next.run(request).await).into_response()
         }
+    }
+
+    /// The same for a request that has shown already whom it is from, so that nobody has to look it up again.
+    pub async fn enforce_for(self, requester: Requester, mut request: Request, next: Next) -> Response {
+        request.extensions_mut().insert(requester);
+        self.enforce(request, next).await
     }
 
     /// How long a client has to wait, in whole seconds that are never too short.

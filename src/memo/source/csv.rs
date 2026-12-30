@@ -21,13 +21,11 @@ use crate::{
     memo::{
         Memo,
         access::Role,
-        filter::Calendar,
         formula::Clock,
-        mutation::split,
         page::{MAX_TITLE_CHARS, NewPage, Page},
-        space::Space,
         tree::Editor,
     },
+    text::truncated,
 };
 
 /// How many bytes of a table come with one request. Clients send longer ones in parts.
@@ -200,7 +198,7 @@ impl Editor<'_> {
         let mut lost_count = 0;
         for (place, name) in header.iter().enumerate().filter(|(place, _)| *place != title_place) {
             let cells: Vec<_> = lines.iter().map(|line| line.get(place).map_or("", |cell| cell.trim())).collect();
-            let name: String = name.trim().chars().take(super::property::MAX_NAME_CHARS).collect();
+            let name = truncated(name.trim(), super::property::MAX_NAME_CHARS);
             let name = if name.is_empty() { format!("열 {}", place + 1) } else { name };
             let property = self
                 .property_for(&source.id, &name, name_in(import.id, MAX_LINES + place), &cells, clock)
@@ -214,7 +212,7 @@ impl Editor<'_> {
                 } else {
                     None
                 };
-                let text = period.unwrap_or_else(|| cell.chars().take(MAX_TEXT_CHARS).collect());
+                let text = period.unwrap_or_else(|| truncated(cell, MAX_TEXT_CHARS));
                 (index.to_string(), Value::Text(text))
             });
             let as_text = Property {
@@ -232,7 +230,7 @@ impl Editor<'_> {
         let row_count = rows.len();
         for (index, (line, values)) in lines.iter().zip(rows).enumerate() {
             let title = line.get(title_place).map_or("", |title| title.trim());
-            let title = title.chars().take(MAX_TITLE_CHARS).collect();
+            let title = truncated(title, MAX_TITLE_CHARS);
             self.create(NewPage::row(name_in(import.id, index), source_id, title, values))
                 .await?;
         }
@@ -251,37 +249,16 @@ impl Memo {
         // Columns without a property get one.
         let owner_id = self.home(user_id, source_id, Role::Editor).await?.user_id;
         let calendar = self.calendar(user_id, None).await?;
-        retry_locked(|| self.try_import(user_id, &owner_id, source_id, import.clone(), calendar)).await?
-    }
-
-    async fn try_import(
-        &self,
-        user_id: &str,
-        owner_id: &str,
-        source_id: Uuid,
-        import: CsvImport,
-        calendar: Calendar,
-    ) -> sqlx::Result<Result<CsvReceipt>> {
         let clock = Clock {
             zone: calendar.zone,
             now: calendar.now,
         };
-        let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, owner_id).await?;
-        let mut editor = Editor {
-            connection: &mut transaction,
-            space: &mut space,
-            user_id,
-        };
-        match split(editor.import(source_id, import, clock).await)? {
-            Ok(receipt) => {
-                space.save(&mut transaction).await?;
-                transaction.commit().await?;
-                self.tell(&space);
-                Ok(Ok(receipt))
-            }
-            Err(refusal) => Ok(Err(refusal)),
-        }
+        retry_locked(async || {
+            let mut edit = self.begin_edit(user_id, &owner_id).await?;
+            let receipt = edit.editor().import(source_id, import.clone(), clock).await;
+            edit.finish(receipt).await
+        })
+        .await?
     }
 
     /// Writes every row that a view shows, with the columns that it shows. Without a view, that is everything.

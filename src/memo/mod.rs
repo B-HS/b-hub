@@ -120,6 +120,11 @@ const MAX_DEPTH: usize = 50;
 /// How many pages a user may have, including those in the trash.
 const MAX_PAGES: i64 = 50_000;
 
+/// What requests mean when they say nothing about it.
+const fn yes() -> bool {
+    true
+}
+
 /// The other parts of the hub that pages can be connected to.
 #[derive(Clone)]
 pub struct Neighbors {

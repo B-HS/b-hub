@@ -12,7 +12,7 @@ use super::{
     page::{Page, select_pages},
     settings::TimeZone,
 };
-use crate::{error::Result, like};
+use crate::{error::Result, like, text::one_line};
 
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 100;
@@ -271,8 +271,7 @@ impl Memo {
             Json(ids)
         );
         let rows = rows.fetch_all(&self.database).await?;
-        let one_line = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        Ok(rows.into_iter().map(|row| (row.page_id, one_line(row.excerpt))).collect())
+        Ok(rows.into_iter().map(|row| (row.page_id, one_line(&row.excerpt))).collect())
     }
 }
 

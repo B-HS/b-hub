@@ -19,6 +19,7 @@ use crate::{
     ai::{Ai, ChatEvent, ChatMessage, ProviderName, Question, Role},
     error::{AppError, Result, is_duplicate, retry_locked},
     extract::Patch,
+    text::truncated,
     time::Timestamp,
 };
 
@@ -246,7 +247,7 @@ impl Source {
             page_id: passage.page_id.parse().unwrap_or_default(),
             page_title: Some(passage.page_title.clone()),
             block_id: passage.block_id.clone(),
-            quote: Some(passage.content.chars().take(QUOTE_CHARS).collect()),
+            quote: Some(truncated(&passage.content, QUOTE_CHARS)),
         }
     }
 }
@@ -454,7 +455,7 @@ impl Memo {
         messages.reverse();
         let before = messages.iter().rev().find(|message| message.role == Role::User);
         let looked_for = before.map_or_else(|| question.to_owned(), |before| format!("{question}\n{}", before.content));
-        let looked_for: String = looked_for.chars().take(SEARCH_CHARS).collect();
+        let looked_for = truncated(&looked_for, SEARCH_CHARS);
         let scope = ask.scope.as_ref().map(|scope| &scope.0);
         let (coverage, found) = self.parts_for(user_id, &looked_for, scope).await?;
         if found.items.is_empty() {
