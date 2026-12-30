@@ -819,12 +819,9 @@ async fn empties_the_queue() {
         ids[0], ids[0], ids[1]
     ))
     .await;
-    let written = async |run| serde_json::to_value(run).unwrap();
-    let preview = site.trip().count_waiting_ai_jobs().await.unwrap();
-    assert_eq!(written(preview).await, json!({ "exhausted": 1, "waiting": 2 }));
-    let run = site.trip().run_waiting_ai_jobs().await.unwrap();
-    assert_eq!(written(run).await, json!({ "exhausted": 1, "waiting": 2 }));
+    site.trip().run_waiting_ai_jobs().await.unwrap();
     site.wait_for_queue(0).await;
+    assert_eq!(site.stand_in.count_questions(), 2);
     let states = [
         "failed failed 4 0 AI_JOB_FAILED",
         "queued failed 1 1",
@@ -834,8 +831,10 @@ async fn empties_the_queue() {
     for (id, expected) in ids.iter().zip(states) {
         assert_eq!(site.state_of(id).await, expected);
     }
-    let run = site.trip().run_waiting_ai_jobs().await.unwrap();
-    assert_eq!(written(run).await, json!({ "exhausted": 0, "waiting": 0 }));
+    // Another run finds nothing to do.
+    site.trip().run_waiting_ai_jobs().await.unwrap();
+    site.wait_for_queue(0).await;
+    assert_eq!(site.stand_in.count_questions(), 2);
     site.stop().await;
 }
 

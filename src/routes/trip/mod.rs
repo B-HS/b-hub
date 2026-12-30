@@ -35,15 +35,7 @@ use crate::{
 pub const IS_COMPLETE: bool = true;
 
 /// Work that is started at certain times.
-pub const JOBS: [Job; 3] = [
-    Job {
-        domain: Domain::Trip,
-        name: "run-ai-jobs",
-        // The server does this itself. The job stays until no crontab asks for it anymore, which would fill the log with failures.
-        overdue_after: None,
-        run: |state| async move { to_result(state.apps.trip.run_waiting_ai_jobs().await?) }.boxed(),
-        preview: |state| async move { to_result(state.apps.trip.count_waiting_ai_jobs().await?) }.boxed(),
-    },
+pub const JOBS: [Job; 2] = [
     Job {
         domain: Domain::Trip,
         name: "purge-keys",
