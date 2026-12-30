@@ -285,7 +285,7 @@ impl SiteAddress {
 
 /// Accepts paths with everything that browsers write in them. They read `//host` and `/\host` as other servers, and skip control
 /// characters.
-fn is_page_path(path: &str) -> bool {
+pub fn is_page_path(path: &str) -> bool {
     let Some(rest) = path.strip_prefix('/') else {
         return false;
     };

@@ -1,10 +1,15 @@
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+use chrono::TimeDelta;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use crate::time::Timestamp;
+
 const TOKEN_BYTES: usize = 32;
 const SHORT_TOKEN_BYTES: usize = 16;
+/// How far the stored time of the last use may be behind, so that not every request writes to the database.
+pub const LAST_USED_PRECISION: TimeDelta = TimeDelta::minutes(5);
 
 /// Creates a random token. Only its [`hash`] is stored, so the token itself is shown once.
 pub fn generate() -> String {
@@ -31,6 +36,11 @@ pub fn random_bytes<const LENGTH: usize>() -> [u8; LENGTH] {
     bytes
 }
 
+/// Whether the time of the last use has to be stored again.
+pub fn is_use_outdated(last_used_at: Option<Timestamp>, now: Timestamp) -> bool {
+    last_used_at.is_none_or(|last_used_at| now - last_used_at >= LAST_USED_PRECISION)
+}
+
 pub fn hash(token: &str) -> String {
     hex::encode(Sha256::digest(token))
 }
@@ -50,6 +60,14 @@ pub fn is_same_secret(provided: &str, expected: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stores_the_last_use_only_now_and_then() {
+        let now = Timestamp::now();
+        assert!(is_use_outdated(None, now));
+        assert!(is_use_outdated(Some(now - LAST_USED_PRECISION), now));
+        assert!(!is_use_outdated(Some(now - TimeDelta::minutes(4)), now));
+    }
 
     #[test]
     fn hashes_to_the_hex_digest_stored_by_the_original_server() {

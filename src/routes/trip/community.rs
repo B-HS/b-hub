@@ -6,6 +6,7 @@ use super::{
     visitor::{TripUser, Visitor},
 };
 use crate::{
+    extract::ForwardedFor,
     javascript::text::trim,
     response::Success,
     time::Timestamp,
@@ -66,8 +67,8 @@ pub async fn post(State(trip): State<Trip>, visitor: Option<Visitor>, Ids(id): I
     trip.post(&id, id_of(visitor.as_ref())).await.map(Success)
 }
 
-pub async fn view_post(State(trip): State<Trip>, visitor: Option<Visitor>, Ids(id): Ids<String>) -> Answer<Viewed> {
-    trip.count_view(&id, id_of(visitor.as_ref())).await?;
+pub async fn view_post(State(trip): State<Trip>, visitor: Option<Visitor>, Ids(id): Ids<String>, client: ForwardedFor) -> Answer<Viewed> {
+    trip.count_view(&id, id_of(visitor.as_ref()), client.address()).await?;
     Ok(Success(Viewed { id }))
 }
 

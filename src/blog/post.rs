@@ -884,7 +884,7 @@ impl Blog {
         .fetch_optional(&self.database)
         .await?
         .ok_or(AppError::BlogPostNotFound)?;
-        if self.visits.entry((id, visitor.to_owned())).or_insert(()).is_fresh() {
+        if self.visits.is_new(&id, visitor) {
             self.count_view(id);
         }
         Ok(())

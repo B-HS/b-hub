@@ -4,7 +4,7 @@ use hmac::Mac;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 
-use crate::{time::Timestamp, token::mac};
+use crate::{site::is_page_path, time::Timestamp, token::mac};
 
 const LIFETIME: TimeDelta = TimeDelta::minutes(10);
 /// Sites that users may be sent back to after they connected an account.
@@ -53,10 +53,9 @@ fn read<T: DeserializeOwned>(payload: &str) -> Option<T> {
 }
 
 /// Whether users may be sent to an address that came from a request.
-/// Paths must not contain control characters, because browsers ignore them and might read the rest as another host.
 pub fn is_allowed_redirect(address: &str) -> bool {
-    if let Some(path) = address.strip_prefix('/') {
-        return !path.starts_with(['/', '\\']) && !path.contains(|char: char| char.is_ascii_control());
+    if address.starts_with('/') {
+        return is_page_path(address);
     }
     let Ok(url) = Url::parse(address) else {
         return false;
@@ -133,6 +132,7 @@ mod tests {
             "//evil.test",
             "/\\evil.test",
             "/\t/evil.test",
+            "/%2Fevil.test",
             "https://gumyo.net.evil.test",
             "https://evilgumyo.net",
             "javascript:alert(1)",
