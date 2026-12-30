@@ -25,11 +25,10 @@ use uuid::Uuid;
 use super::{
     MAX_DEPTH, Memo,
     access::Role,
-    mutation::split,
     page::{Icon, Page, PageKind, is_place},
     position,
     space::Space,
-    tree::Editor,
+    tree::{Editor, way_up},
 };
 use crate::{
     error::{AppError, Result, retry_locked},
@@ -447,7 +446,7 @@ impl Editor<'_> {
         }
         self.refuse_last(source).await?;
         // A database can stand below a row of another one, and then the source must not go there.
-        let place = self.way_up(Some(&database.id)).await?;
+        let place = way_up(self.connection, &database.id).await?;
         let place = Json(place);
         let is_below = sqlx::query_scalar!(
             "SELECT 1 FROM memo_page WHERE source_id = ? AND id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS way) LIMIT 1",
@@ -682,7 +681,12 @@ impl Memo {
         if space.user_id != user_id {
             self.check_reach(user_id, &space, &change).await?;
         }
-        retry_locked(|| self.try_restructure(user_id, &space.user_id, change.clone())).await?
+        retry_locked(async || {
+            let mut edit = self.begin_edit(user_id, &space.user_id).await?;
+            let source = edit.editor().restructure(change.clone()).await;
+            edit.finish(source).await
+        })
+        .await?
     }
 
     /// Relations, and what is worked out from them, show what other databases have. Somebody who may not see those does not get to it by
@@ -726,25 +730,6 @@ impl Memo {
             Ok(())
         } else {
             Err(AppError::MemoNotAllowed)
-        }
-    }
-
-    async fn try_restructure(&self, user_id: &str, owner_id: &str, change: StructureChange) -> sqlx::Result<Result<Source>> {
-        let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, owner_id).await?;
-        let mut editor = Editor {
-            connection: &mut transaction,
-            space: &mut space,
-            user_id,
-        };
-        match split(editor.restructure(change).await)? {
-            Ok(source) => {
-                space.save(&mut transaction).await?;
-                transaction.commit().await?;
-                self.tell(&space);
-                Ok(Ok(source))
-            }
-            Err(refusal) => Ok(Err(refusal)),
         }
     }
 }

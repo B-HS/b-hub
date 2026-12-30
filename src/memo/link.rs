@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use reqwest::header::{ACCEPT, CONTENT_TYPE, LOCATION, USER_AGENT};
+use reqwest::{
+    RequestBuilder,
+    header::{ACCEPT, CONTENT_TYPE, USER_AGENT},
+};
 use scraper::{Html, Selector};
 use serde::Serialize;
 use tokio::time::timeout;
@@ -14,7 +17,7 @@ use crate::{
     error::Result,
     heavy::{self, Lane},
     outbound,
-    public_host::is_public,
+    text::{one_line, truncated},
     web_page,
 };
 
@@ -79,10 +82,10 @@ impl LinkPreview {
     }
 }
 
-/// One line of a text.
+/// The beginning of a text in a single line.
 fn shorten(text: &str, max_chars: usize) -> Option<String> {
-    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!words.is_empty()).then(|| words.chars().take(max_chars).collect())
+    let line = one_line(text);
+    (!line.is_empty()).then(|| truncated(&line, max_chars))
 }
 
 impl Memo {
@@ -101,38 +104,18 @@ impl Memo {
 
     /// Reads the start of a page, and tells where it was in the end.
     async fn read_page(&self, address: &str) -> Option<(Url, String)> {
-        let mut url = Url::parse(address.trim()).ok()?;
-        for _ in 0..=MAX_REDIRECTS {
-            let is_website = matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(is_public);
-            if !is_website || !url.username().is_empty() || url.password().is_some() {
-                return None;
-            }
-            let request = self.outbound.get_guarded(&url).timeout(TIMEOUT);
-            let response = request
-                .header(USER_AGENT, AGENT)
-                .header(ACCEPT, "text/html,application/xhtml+xml")
-                .send()
-                .await
-                .ok()?;
-            let header = |name| {
-                response
-                    .headers()
-                    .get(name)
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned)
-            };
-            if response.status().is_redirection() {
-                url = url.join(&header(LOCATION)?).ok()?;
-                continue;
-            }
-            let content_type = header(CONTENT_TYPE)?;
-            if !content_type.to_lowercase().contains("html") {
-                return None;
-            }
-            let content = outbound::read_start(response, MAX_PAGE_BYTES).await?;
-            return Some((url, web_page::decode(&content, Some(&content_type))));
+        let url = Url::parse(address.trim()).ok()?;
+        let prepare = |request: RequestBuilder| {
+            let request = request.timeout(TIMEOUT).header(USER_AGENT, AGENT);
+            request.header(ACCEPT, "text/html,application/xhtml+xml")
+        };
+        let (url, response) = self.outbound.follow(url, MAX_REDIRECTS, outbound::website, prepare).await.ok()?;
+        let content_type = outbound::header(&response, CONTENT_TYPE)?.to_owned();
+        if !content_type.to_lowercase().contains("html") {
+            return None;
         }
-        None
+        let content = outbound::read_start(response, MAX_PAGE_BYTES).await?;
+        Some((url, web_page::decode(&content, Some(&content_type))))
     }
 }
 

@@ -1,11 +1,11 @@
-use std::{collections::HashSet, convert::Infallible, time::Duration};
+use std::{collections::HashSet, time::Duration};
 
 use axum::{
     extract::State,
-    http::{HeaderMap, HeaderName},
+    http::HeaderMap,
     response::{
         IntoResponse,
-        sse::{Event, KeepAlive, Sse},
+        sse::{Event, KeepAlive},
     },
 };
 use futures_util::StreamExt;
@@ -18,11 +18,9 @@ use crate::{
     error::Result,
     extract::{CurrentUser, Reason, ValidJson, ValidQuery},
     memo::{Heard, Memo, Presence},
-    response::Success,
+    response::{Success, live},
 };
 
-/// Keeps the reverse proxy from holding back what happens.
-const UNBUFFERED: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffering"), "no");
 /// How often something is sent when nothing happens. Proxies end a connection that is silent for a minute.
 const KEEP_ALIVE: Duration = Duration::from_secs(20);
 const MAX_OPEN_PAGES: usize = 20;
@@ -73,9 +71,8 @@ pub async fn events(
     };
     let pages = query.pages().unwrap_or_default();
     let events = memo.events(&user.id, pages, query.client_id, is_signed_in).await?;
-    let events = events.map(|event| Event::default().event(event.name()).json_data(event).map(Ok::<_, Infallible>));
-    let events = events.filter_map(|event| std::future::ready(event.ok()));
-    Ok(([UNBUFFERED], Sse::new(events).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))))
+    let events = events.filter_map(|event| std::future::ready(Event::default().event(event.name()).json_data(event).ok()));
+    Ok(live(events, KeepAlive::new().interval(KEEP_ALIVE)))
 }
 
 pub async fn show_presence(

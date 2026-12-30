@@ -9,9 +9,12 @@ use super::{
     MAX_BLOCKS,
     node::{Node, TEXT},
 };
-use crate::memo::{
-    schedule::{Origin, Wanted},
-    source::Moment,
+use crate::{
+    memo::{
+        schedule::{Origin, Wanted},
+        source::Moment,
+    },
+    text::truncated,
 };
 
 /// What the database takes as the name of a block. Clients use a UUID.
@@ -270,7 +273,7 @@ impl Reader<'_> {
             if &*node.kind == "tag"
                 && let Some(name) = node.string("name").filter(|name| !name.is_empty())
             {
-                self.outline.tags.insert(name.chars().take(MAX_TAG_CHARS).collect());
+                self.outline.tags.insert(truncated(name, MAX_TAG_CHARS));
             }
             if &*node.kind == "dateMention" {
                 self.add_reminder(node, block_id);

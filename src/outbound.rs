@@ -2,10 +2,17 @@ use std::{error::Error, iter, sync::Arc, time::Duration};
 
 use axum::body::Bytes;
 use futures_util::TryStreamExt;
-use reqwest::{Client, ClientBuilder, IntoUrl, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
+use reqwest::{
+    Client, ClientBuilder, IntoUrl, Method, RequestBuilder, Response, StatusCode,
+    header::{HeaderName, LOCATION},
+    redirect::Policy,
+};
 use url::Url;
 
-use crate::{public_host::PublicResolver, spool::Progress};
+use crate::{
+    public_host::{PublicResolver, is_public},
+    spool::Progress,
+};
 
 const LOCAL_HOST: &str = "127.0.0.1";
 /// How long an answer may take, up to its last byte. Requests that need another limit set their own.
@@ -17,6 +24,8 @@ const UNREAD_ANSWER: u32 = 256 * 1024;
 /// The same for all answers of one server, because they share a connection. Those that nobody reads yet must leave some of it to the
 /// others, which would never arrive otherwise.
 const UNREAD_ANSWERS: u32 = 64 * UNREAD_ANSWER;
+/// What is read of an answer that only matters for its status.
+const IGNORED_ANSWER: usize = 4096;
 
 /// Why something large could not be sent.
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +34,15 @@ pub enum SendError {
     Request(#[from] reqwest::Error),
     #[error("the other side did not take anything for minutes")]
     Stalled,
+}
+
+/// Why nothing was found at an address that somebody else has written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Astray {
+    /// It leads to where nobody may ask.
+    Refused,
+    /// There was no answer, or only ones that lead further.
+    Unanswered,
 }
 
 /// The client for every request to an external service.
@@ -97,6 +115,27 @@ impl Outbound {
         self.request_with(&self.guarded, method, url).timeout(TIMEOUT)
     }
 
+    /// Asks for what is at an address that somebody else has written, and goes where the answers lead. `admit` sees every address before
+    /// anybody is asked there, and `prepare` adds to every request. Returns where the last answer is from.
+    pub async fn follow(
+        &self,
+        mut url: Url,
+        max_redirects: usize,
+        admit: impl Fn(Url) -> Option<Url>,
+        prepare: impl Fn(RequestBuilder) -> RequestBuilder,
+    ) -> Result<(Url, Response), Astray> {
+        for _ in 0..=max_redirects {
+            url = admit(url).ok_or(Astray::Refused)?;
+            let response = prepare(self.get_guarded(&url)).send().await.map_err(|_| Astray::Unanswered)?;
+            if !response.status().is_redirection() {
+                return Ok((url, response));
+            }
+            let target = header(&response, LOCATION).ok_or(Astray::Unanswered)?;
+            url = url.join(target).map_err(|_| Astray::Refused)?;
+        }
+        Err(Astray::Unanswered)
+    }
+
     pub fn get(&self, url: impl IntoUrl) -> RequestBuilder {
         self.request(Method::GET, url)
     }
@@ -120,6 +159,25 @@ fn redirect(stand_in: &Url, url: &Url) -> Url {
     redirected.set_path(&format!("/{}{}", url.authority(), url.path()));
     redirected.set_query(url.query());
     redirected
+}
+
+/// Admits the addresses of public websites for [`Outbound::follow`], unless they have a password in them.
+pub fn website(url: Url) -> Option<Url> {
+    let is_website = matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(is_public);
+    (is_website && url.username().is_empty() && url.password().is_none()).then_some(url)
+}
+
+pub fn header(response: &Response, name: HeaderName) -> Option<&str> {
+    response.headers().get(name)?.to_str().ok()
+}
+
+/// Sends something of which only matters whether it has arrived. Otherwise it tells why nobody has answered.
+pub async fn deliver(request: RequestBuilder) -> Result<StatusCode, String> {
+    let response = request.send().await.map_err(describe)?;
+    let status = response.status();
+    // The connection can be used again when the answer is short.
+    drop(read_start(response, IGNORED_ANSWER).await);
+    Ok(status)
 }
 
 /// Tells why a request failed, down to the first cause. The address is left out, because it may contain a secret.
@@ -178,7 +236,11 @@ pub async fn read(response: Response, max_bytes: usize) -> Option<Bytes> {
 mod tests {
     use std::time::Duration;
 
-    use axum::{Router, http::Version};
+    use axum::{
+        Router,
+        http::{Uri, Version},
+        response::IntoResponse,
+    };
     use tokio::{
         io::AsyncWriteExt,
         net::TcpListener,
@@ -271,6 +333,46 @@ mod tests {
         assert_eq!(timeout(outbound.get_guarded(&url)), Some(TIMEOUT));
         assert_eq!(timeout(outbound.get(url.clone()).timeout(SILENCE)), Some(SILENCE));
         assert_eq!(timeout(outbound.request_patiently(Method::GET, url)), None);
+    }
+
+    #[test]
+    fn admits_only_public_websites() {
+        for (address, is_admitted) in [
+            ("https://example.com/a?b=1", true),
+            ("http://example.com:8080/", true),
+            ("ftp://example.com/", false),
+            ("https://localhost/", false),
+            ("http://169.254.169.254/latest", false),
+            ("https://user@example.com/", false),
+            ("https://:secret@example.com/", false),
+        ] {
+            assert_eq!(website(address.parse().unwrap()).is_some(), is_admitted, "{address}");
+        }
+    }
+
+    #[tokio::test]
+    async fn follows_only_where_it_may() {
+        let answer = async |uri: Uri| match uri.path() {
+            "/example.com/start" => (StatusCode::FOUND, [("location", "https://www.example.com/next")]).into_response(),
+            "/www.example.com/next" => (StatusCode::FOUND, [("location", "/end")]).into_response(),
+            "/www.example.com/end" => "arrived".into_response(),
+            "/example.com/inside" => (StatusCode::FOUND, [("location", "http://192.168.0.1/")]).into_response(),
+            _ => StatusCode::FOUND.into_response(),
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stand_in = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
+        tokio::spawn(axum::serve(listener, Router::new().fallback(answer)).into_future());
+        let outbound = Outbound::new(Some(stand_in));
+        let follow = async |path: &str, max_redirects| {
+            let url = format!("https://example.com/{path}").parse().unwrap();
+            let (url, response) = outbound.follow(url, max_redirects, website, |request| request).await?;
+            Ok((url.to_string(), response.text().await.unwrap()))
+        };
+        let arrived = ("https://www.example.com/end".to_owned(), "arrived".to_owned());
+        assert_eq!(follow("start", 2).await, Ok(arrived));
+        assert_eq!(follow("start", 1).await, Err(Astray::Unanswered));
+        assert_eq!(follow("inside", 2).await, Err(Astray::Refused));
+        assert_eq!(follow("nowhere", 2).await, Err(Astray::Unanswered));
     }
 
     #[test]

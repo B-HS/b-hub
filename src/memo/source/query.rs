@@ -1182,3 +1182,78 @@ async fn facts(connection: &mut MySqlConnection, source: &Source, property_ids: 
     }
     Ok(facts)
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value as Json, json};
+
+    use super::*;
+    use crate::{
+        memo::{NewProperty, NewWrittenPage, StructureChange, settings::WeekStart},
+        testing::TestServer,
+    };
+
+    const EXAMPLES: &str = include_str!("../../../contract/memo/row-filters.json");
+
+    /// The application works out the same without the hub, and its tests read the same file.
+    #[tokio::test]
+    async fn finds_the_rows_that_the_application_finds() {
+        let server = TestServer::start("memo_row_filters").await;
+        let memo = &server.state.memo;
+        let user_id = sqlx::query_scalar!("SELECT id FROM user LIMIT 1")
+            .fetch_one(&server.database)
+            .await
+            .unwrap();
+        let create = async |page: Json| {
+            let page: NewWrittenPage = serde_json::from_value(page).unwrap();
+            memo.create(&user_id, page).await.unwrap().id
+        };
+        let database = create(json!({ "kind": "database", "title": "할 일" })).await;
+        let database = memo.database(&user_id, database.parse().unwrap()).await.unwrap();
+        let source = &database.sources[0];
+        let source_id: Uuid = source.id.parse().unwrap();
+        // Every source comes with its title.
+        let examples: Json = serde_json::from_str(EXAMPLES).unwrap();
+        let examples = EXAMPLES
+            .replace(examples["properties"][0]["id"].as_str().unwrap(), &source.properties[0].id)
+            .replace(examples["me"].as_str().unwrap(), &user_id);
+        let mut examples: Json = serde_json::from_str(&examples).unwrap();
+        let of_status = examples["properties"][1]["id"].as_str().unwrap().to_owned();
+        for (index, property) in examples["properties"].as_array_mut().unwrap().iter_mut().enumerate().skip(1) {
+            property["name"] = json!(format!("속성 {index}"));
+            let property: NewProperty = serde_json::from_value(property.take()).unwrap();
+            let change = StructureChange::AddProperty(source_id, property);
+            memo.restructure(&user_id, change).await.unwrap();
+        }
+        for row in examples["rows"].as_array().unwrap() {
+            let (id, title, mut values) = (&row["id"], &row["title"], row["values"].clone());
+            // A row that says nothing about its status gets the first one.
+            values.as_object_mut().unwrap().entry(&of_status).or_insert(Json::Null);
+            create(json!({ "id": id, "sourceId": source_id, "title": title, "values": values })).await;
+        }
+
+        let mut calendar = memo.calendar(&user_id, None).await.unwrap();
+        calendar.now = format!("{}T03:00:00Z", examples["today"].as_str().unwrap()).parse().unwrap();
+        calendar.week_starts_on = serde_json::from_value::<WeekStart>(examples["weekStartsOn"].clone()).unwrap();
+        let space = memo.space(&user_id).await.unwrap();
+        let mut connection = server.database.acquire().await.unwrap();
+        let source = Source::find(&mut connection, &space.id, &source.id).await.unwrap();
+        let mut calculator = Calculator::new(&mut connection, &space.id, source.clone(), calendar, true)
+            .await
+            .unwrap();
+        for case in examples["cases"].as_array().unwrap() {
+            let query: RowQuery = serde_json::from_value(json!({ "filter": case["filter"] })).unwrap();
+            let plan = Plan::new(&query, None, &source, calendar).unwrap();
+            let ids = plan
+                .ids(&mut connection, (&user_id, &space.id), &source, &mut calculator)
+                .await
+                .unwrap();
+            let rows = examples["rows"].as_array().unwrap().iter();
+            let found = rows.filter(|row| ids.iter().any(|id| row["id"] == **id));
+            let names: String = found.map(|row| row["name"].as_str().unwrap()).collect();
+            assert_eq!(names, case["rows"], "{}", case["filter"]);
+        }
+        drop(connection);
+        server.stop().await;
+    }
+}

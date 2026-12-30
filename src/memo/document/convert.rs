@@ -25,6 +25,7 @@ use crate::{
         space::Space,
         tree::Editor,
     },
+    text::{one_line, truncated},
 };
 
 /// How many lines become rows at once. Each of them is a page of its own.
@@ -131,7 +132,7 @@ impl Memo {
         for line in sheet.lines {
             let row_id = Uuid::new_v4();
             let values = table.values(line.cells, line.is_checked);
-            let title = line.title.chars().take(MAX_TITLE_CHARS).collect();
+            let title = truncated(&line.title, MAX_TITLE_CHARS);
             rows.push(ReadyRow {
                 page: NewPage::row(row_id, table.source_id, title, values),
                 text: compose(row_id, line.body).await?.map(Into::into),
@@ -266,7 +267,7 @@ fn read_table(table: Node, titles: &Titles) -> Sheet {
         sheet.lines.push(line);
     }
     for name in sheet.title.iter_mut().chain(&mut sheet.columns) {
-        *name = one_line(name).chars().take(MAX_COLUMN_CHARS).collect();
+        *name = truncated(&one_line(name), MAX_COLUMN_CHARS);
     }
     sheet
 }
@@ -294,10 +295,6 @@ fn read_list(list: Node, titles: &Titles) -> Sheet {
 fn text_of(nodes: &[Node], titles: &Titles) -> String {
     let blocks = Outline::read(nodes, titles).blocks;
     blocks.into_iter().map(|block| block.text).collect::<Vec<_>>().join("\n")
-}
-
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]

@@ -95,7 +95,7 @@ fn closest_storable(time: Timestamp) -> Timestamp {
 
 /// What the clocks of a timezone show at an instant.
 fn clock_reading(instant: Timestamp, zone: Tz) -> Timestamp {
-    instant.utc().with_timezone(&zone).naive_local().and_utc().into()
+    instant.clock_in(zone).and_utc().into()
 }
 
 /// Writes an instant in the compact form that calendar clients use to detect changes.

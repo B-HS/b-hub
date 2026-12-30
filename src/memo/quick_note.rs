@@ -254,7 +254,7 @@ impl Memo {
             FolderConversion::Smart { tag } => self.make_smart_folder(user_id, id, tag).await,
             FolderConversion::Database { .. } => {
                 self.space(user_id).await?;
-                retry_locked(|| self.try_make_folder(user_id, id, None)).await?
+                self.make_folder(user_id, id, None).await
             }
         }
     }
@@ -272,7 +272,7 @@ impl Memo {
             id.to_string()
         );
         let pages = pages.fetch_all(&self.database).await?;
-        let folder = retry_locked(|| self.try_make_folder(user_id, id, Some(&filter))).await??;
+        let folder = self.make_folder(user_id, id, Some(&filter)).await?;
         for page in pages {
             let is_tagged = page.tags.iter().any(|known| known.to_lowercase() == tag.to_lowercase());
             if !is_tagged {
@@ -284,25 +284,15 @@ impl Memo {
     }
 
     /// Makes a smart folder with these conditions, or a database without any.
-    async fn try_make_folder(&self, user_id: &str, id: Uuid, filter: Option<&Filter>) -> sqlx::Result<Result<Page>> {
-        let mut transaction = self.database.begin().await?;
-        let mut space = Space::lock(&mut transaction, user_id).await?;
-        let mut editor = Editor {
-            connection: &mut transaction,
-            space: &mut space,
-            user_id,
-        };
-        let made = match filter {
-            Some(filter) => editor.make_smart(id, filter).await,
-            None => editor.make_database(id).await,
-        };
-        let folder = match split(made)? {
-            Ok(folder) => folder,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        space.save(&mut transaction).await?;
-        transaction.commit().await?;
-        self.tell(&space);
-        Ok(Ok(folder))
+    async fn make_folder(&self, user_id: &str, id: Uuid, filter: Option<&Filter>) -> Result<Page> {
+        retry_locked(async || {
+            let mut edit = self.begin_edit(user_id, user_id).await?;
+            let folder = match filter {
+                Some(filter) => edit.editor().make_smart(id, filter).await,
+                None => edit.editor().make_database(id).await,
+            };
+            edit.finish(folder).await
+        })
+        .await?
     }
 }

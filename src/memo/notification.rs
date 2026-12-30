@@ -114,12 +114,8 @@ pub struct NotificationSelection {
     #[serde(default)]
     ids: Option<Vec<u64>>,
     /// `false` takes it back.
-    #[serde(default = "yes")]
+    #[serde(default = "super::yes")]
     value: bool,
-}
-
-const fn yes() -> bool {
-    true
 }
 
 impl NewNotification<'_> {

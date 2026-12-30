@@ -8,6 +8,7 @@ use super::{
     node::{Mark, Node, TEXT},
     parse::{TAGS, is_tag},
 };
+use crate::text::one_line;
 
 /// What a mention says when nobody may see the title of the page, or it is gone.
 pub const UNKNOWN_PAGE: &str = "페이지";
@@ -235,7 +236,7 @@ fn media(node: &Node) -> String {
         return String::new();
     };
     let sign = if matches!(&*node.kind, "image" | "drawing") { "!" } else { "" };
-    let text = caption(node).split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = one_line(caption(node));
     let text = if text.is_empty() && sign.is_empty() { place } else { &text };
     format!("{sign}[{}]({})", escape(text), address(place))
 }
