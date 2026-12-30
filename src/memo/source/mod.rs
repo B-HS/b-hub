@@ -411,6 +411,12 @@ impl Editor<'_> {
     async fn change_source(&mut self, source: &Source, changes: SourceChanges) -> Result<()> {
         if let Some(settings) = &changes.settings {
             source.check_settings(settings)?;
+            if let Some(sprints) = settings.sprints {
+                let target = sprints.target(source).ok_or(AppError::MemoPropertyConfig)?;
+                if !sprints.fit(&self.source(&target.to_string()).await?) {
+                    return Err(AppError::MemoPropertyConfig);
+                }
+            }
         }
         sqlx::query!(
             "UPDATE memo_source SET title = ?, icon = ?, description = ?, position = ?, settings = ? WHERE id = ?",

@@ -18,6 +18,7 @@ use crate::{
 
 const MAX_LAYOUT: usize = 200;
 const MAX_TEMPLATES: usize = 100;
+const MAX_PINNED: usize = 4;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", default)]
@@ -40,6 +41,12 @@ pub struct SourceSettings {
     pub(super) dependencies: Option<Dependencies>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) tasks: Option<Tasks>,
+    /// Where clients put the properties when they show a row as a page.
+    #[garde(dive)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page: Option<PageLayout>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) sprints: Option<Sprints>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +104,39 @@ pub struct Tasks {
     date_id: Option<Uuid>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Validate)]
+pub struct PageLayout {
+    /// Those that stand out below the title, in this order. Clients pass over what is gone, as in the layout.
+    #[garde(length(max = MAX_PINNED))]
+    #[serde(default)]
+    pinned: Vec<Uuid>,
+    #[garde(skip)]
+    #[serde(default)]
+    place: Place,
+}
+
+/// Where the other properties are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Place {
+    /// Above the text.
+    #[default]
+    Top,
+    /// Next to it.
+    Side,
+}
+
+/// Which sprint a task is in. Sprints are the rows of another source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sprints {
+    /// The relation that leads from a task to its sprint.
+    pub(super) relation_id: Uuid,
+    /// From when to when a sprint goes. This and the status belong to the source of the sprints.
+    pub(super) date_id: Uuid,
+    pub(super) status_id: Uuid,
+}
+
 impl Source {
     /// Whether a property is a relation of the source to itself, which nobody shows only from the other side.
     fn leads_to_itself(&self, property: &Property) -> bool {
@@ -127,6 +167,21 @@ impl Source {
         } else {
             Err(AppError::MemoPropertyConfig)
         }
+    }
+}
+
+impl Sprints {
+    /// Whether a relation leads a row to its only sprint. Returns the source that the sprints are in.
+    pub(super) fn target(self, source: &Source) -> Option<Uuid> {
+        let relation = source.property(self.relation_id).ok()?;
+        let target = relation.config.relation.filter(|_| relation.config.is_single == Some(true))?;
+        Some(target.source_id)
+    }
+
+    /// Whether the sprints have what is needed.
+    pub(super) fn fit(self, sprints: &Source) -> bool {
+        let is = |id: Uuid, kind: PropertyType| sprints.property(id).is_ok_and(|property| property.kind == kind);
+        is(self.date_id, PropertyType::Date) && is(self.status_id, PropertyType::Status)
     }
 }
 
@@ -175,6 +230,15 @@ impl SourceSettings {
                 status_id: name(tasks.status_id),
                 person_id: tasks.person_id.map(name),
                 date_id: tasks.date_id.map(name),
+            }),
+            page: self.page.as_ref().map(|page| PageLayout {
+                pinned: page.pinned.iter().map(|id| name(*id)).collect(),
+                place: page.place,
+            }),
+            // Whether the sprints are copied as well is only known when everything is there.
+            sprints: self.sprints.map(|sprints| Sprints {
+                relation_id: name(sprints.relation_id),
+                ..sprints
             }),
         }
     }
