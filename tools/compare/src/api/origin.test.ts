@@ -125,16 +125,9 @@ describe('역할이 더 보여 주는 것', () => {
 })
 
 describe('블로그 주소에 있는 사용자 관리', () => {
-    test('블로그에서는 읽지도 지우지도 못한다', async () => {
-        const before = await getHub().readTables()
-        for (const [method, path] of [
-            ['GET', '/api/blog/admin/users'],
-            ['DELETE', '/api/blog/admin/users/compare-user-other'],
-        ] as const) {
-            const response = await getHub().request(path, { method, actor: 'admin', origin: BLOG_ORIGIN })
-            expect([path, response.status, response.json]).toEqual([path, 403, FORBIDDEN])
-        }
-        expect(await getHub().readTables()).toEqual(before)
+    test('블로그에서는 읽지 못한다', async () => {
+        const response = await getHub().request('/api/blog/admin/users', { actor: 'admin', origin: BLOG_ORIGIN })
+        expect([response.status, response.json]).toEqual([403, FORBIDDEN])
     })
 
     test('관리 화면과 앱 서버에서는 읽는다', async () => {

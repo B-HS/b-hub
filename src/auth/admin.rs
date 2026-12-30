@@ -732,6 +732,9 @@ async fn unban(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) -> Res
 async fn remove_user(State(auth): State<Auth>, headers: HeaderMap, body: Bytes) -> Result<Json<Succeeded>, AuthError> {
     let current = auth.require_permission(&headers, &DELETE_USER).await?;
     let Target { user_id } = parse(&body)?;
+    // The database does not tell the case of ids apart, so this compares the one that it finds.
+    let found = sqlx::query_scalar!("SELECT id FROM user WHERE id = ?", user_id);
+    let user_id = found.fetch_optional(&auth.pool).await?.ok_or(USER_NOT_FOUND)?;
     if user_id == current.user.id {
         return Err(Refusal::new(StatusCode::BAD_REQUEST, "YOU_CANNOT_REMOVE_YOURSELF", "You cannot remove yourself").into());
     }

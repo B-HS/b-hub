@@ -100,7 +100,6 @@ mod tests {
             "/api/memo/rag/work",
             "/api/memo/rag/results",
             "/api/blog/admin/users",
-            "/api/blog/admin/users/1",
         ] {
             for method in [Method::GET, Method::PATCH] {
                 assert_eq!(Senders::of(&method, path), Senders::Managers(&[]), "{method} {path}");

@@ -15,7 +15,7 @@ test.each(TRUSTED)('쿠키를 나누는 도메인이 있으면 TRUSTED_ORIGINS �
     expect(await ask('POST', '/api/blog/posts', post)).toBe(403)
     expect(await ask('GET', '/api/blog/images')).toBe(403)
     expect(await ask('GET', '/api/blog/admin/posts/4')).toBe(403)
-    expect(await ask('DELETE', '/api/blog/admin/users/compare-user-other')).toBe(403)
+    expect(await ask('GET', '/api/blog/admin/users')).toBe(403)
     expect(await ask('PATCH', '/api/resume/web', {})).toBe(403)
     expect(await ask('GET', '/api/blog/posts/4')).toBe(404)
     expect(await getHub().readTables()).toEqual(before)

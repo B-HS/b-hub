@@ -649,22 +649,6 @@ async fn keeps_all_files_unless_it_may_delete_them() {
 }
 
 impl Site {
-    /// Deletes a user the way the console of the blog does.
-    async fn remove_from_blog(&self, person: Person) {
-        let address = format!("http://{}/api/blog/admin/users/{}", self.server.address, person.id());
-        let request = self.client.delete(address).header("cookie", self.cookie(Person::Owner).unwrap());
-        let response = request.header("origin", "https://hub.example.test").send().await.unwrap();
-        assert_eq!(response.status(), 200, "{:?}", response.text().await);
-    }
-
-    async fn remove(&self, person: Person, is_from_blog: bool) {
-        if is_from_blog {
-            self.remove_from_blog(person).await;
-        } else {
-            self.administrate("remove-user", person).await;
-        }
-    }
-
     async fn add_post(&self, id: &str) {
         self.run(&format!(
             "INSERT INTO trip_post (id, board_id, author_id, title, body, excerpt) SELECT '{id}', id, '{}', 'A', '{{}}', '' FROM trip_board LIMIT 1",
@@ -678,8 +662,9 @@ impl Site {
 #[tokio::test]
 async fn forgets_what_a_user_adds_at_the_last_moment() {
     let (site, storage) = start("deleted_meanwhile").await;
-    for (person, is_from_blog) in [(Person::Editor, false), (Person::Viewer, true)] {
-        let (post, id) = (format!("post-{is_from_blog}"), person.id());
+    for person in [Person::Editor, Person::Viewer] {
+        let id = person.id();
+        let post = format!("post-{id}");
         site.add_post(&post).await;
         let mut request = site.server.database.begin().await.unwrap();
         for sql in [
@@ -695,7 +680,7 @@ async fn forgets_what_a_user_adds_at_the_last_moment() {
             sleep(Duration::from_millis(500)).await;
             request.commit().await.unwrap();
         };
-        tokio::join!(site.remove(person, is_from_blog), finish);
+        tokio::join!(site.administrate("remove-user", person), finish);
         site.settle().await;
         assert_eq!(site.count(&format!("trip_post WHERE id = '{post}' AND like_count = 0")).await, 1);
         assert_eq!(storage.take(), [format!("DELETE {post}")]);
@@ -707,8 +692,9 @@ async fn forgets_what_a_user_adds_at_the_last_moment() {
 #[tokio::test]
 async fn deletes_a_user_whose_request_is_in_the_way() {
     let site = Site::start("deleted_deadlock").await;
-    for (person, is_from_blog) in [(Person::Editor, false), (Person::Viewer, true)] {
-        let (post, id) = (format!("post-{is_from_blog}"), person.id());
+    for person in [Person::Editor, Person::Viewer] {
+        let id = person.id();
+        let post = format!("post-{id}");
         site.add_post(&post).await;
         site.run(&format!("INSERT INTO trip_post_like (user_id, post_id) VALUES ('{id}', '{post}')"))
             .await;
@@ -722,7 +708,7 @@ async fn deletes_a_user_whose_request_is_in_the_way() {
             raw_sql(AssertSqlSafe(comment)).execute(&mut *request).await.unwrap();
             request.commit().await.unwrap();
         };
-        tokio::join!(site.remove(person, is_from_blog), finish);
+        tokio::join!(site.administrate("remove-user", person), finish);
         let left = format!("trip_post WHERE id = '{post}' AND like_count = 0 AND comment_count = 0");
         assert_eq!(site.count(&left).await, 1);
         assert_eq!(site.count(&format!("trip_profile WHERE user_id = '{id}'")).await, 0);

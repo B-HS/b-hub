@@ -20,7 +20,6 @@
 | `DELETE /api/blog/admin/messages/:id` | admin, editor |
 | `DELETE /api/blog/admin/posts/:id` | admin, editor |
 | `DELETE /api/blog/admin/tags/:id` | admin, editor |
-| `DELETE /api/blog/admin/users/:id` | admin |
 | `DELETE /api/blog/comments/:id` | 로그인 |
 | `DELETE /api/blog/messages/:id` | admin, editor |
 | `DELETE /api/blog/posts/:id/draft` | admin, editor |
