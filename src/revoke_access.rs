@@ -5,7 +5,7 @@ use sqlx::{Connection, MySqlConnection, query, query_scalar};
 /// Everything that keeps somebody signed in, with its name for the operator. Those at the sites come first, because the sessions of
 /// the hub would take them along uncounted. An application adds here what it gives out itself. One with accounts also ends the
 /// sessions of those that the user has linked and empties their passwords.
-const GRANTS: [(&str, &str); 9] = [
+const GRANTS: [(&str, &str); 10] = [
     // The password goes first, so that nobody signs in with it while the rest is being ended.
     (
         "게임 계정의 비밀번호",
@@ -33,6 +33,12 @@ const GRANTS: [(&str, &str); 9] = [
     (
         "여행의 API 토큰",
         "UPDATE trip_developer_api_token SET revoked_at = CURRENT_TIMESTAMP(3) WHERE user_id = ? AND revoked_at IS NULL",
+    ),
+    // The calendar gets new addresses, which its settings show to the user.
+    (
+        "캘린더 앱의 주소",
+        "UPDATE calendar_subscription SET token = LOWER(HEX(RANDOM_BYTES(32))), ics_token = LOWER(HEX(RANDOM_BYTES(32))),
+                updated_at = CURRENT_TIMESTAMP(3) WHERE user_id = ?",
     ),
     ("사이트의 로그인", "DELETE FROM site_session WHERE user_id = ?"),
     ("hub 의 로그인", "DELETE FROM session WHERE user_id = ?"),
@@ -172,6 +178,27 @@ mod tests {
         assert!(output.contains("여행의 API 토큰 1개를 끊었습니다."), "{output}");
         let working = query_scalar!("SELECT id FROM trip_developer_api_token WHERE revoked_at IS NULL");
         assert_eq!(working.fetch_all(&server.database).await.unwrap(), ["other"]);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn gives_the_calendar_other_addresses() {
+        let server = TestServer::start("revoke_calendar").await;
+        let mut output = Vec::new();
+        revoke_access(server.database_url.as_str(), "compare-user-normal", &mut output)
+            .await
+            .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("캘린더 앱의 주소 1개를 끊었습니다."), "{output}");
+        let subscription = sqlx::query!("SELECT token, ics_token FROM calendar_subscription WHERE user_id = 'compare-user-normal'");
+        let subscription = subscription.fetch_one(&server.database).await.unwrap();
+        assert_eq!((subscription.token.len(), subscription.ics_token.len()), (64, 64));
+        assert_ne!(subscription.token, subscription.ics_token);
+        let others = query_scalar!("SELECT token FROM calendar_subscription WHERE user_id <> 'compare-user-normal' ORDER BY token");
+        assert_eq!(
+            others.fetch_all(&server.database).await.unwrap(),
+            ["caldav-token-admin", "caldav-token-off"]
+        );
         server.stop().await;
     }
 }
