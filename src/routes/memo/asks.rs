@@ -111,10 +111,11 @@ mod tests {
 
     use axum::{Json, Router, http::Method, routing::post as on_post};
     use serde_json::{Value, json};
+    use sqlx::query;
     use tokio::net::TcpListener;
 
     use crate::{
-        routes::memo::tests::{create, id, post, read, refusal, refused, send, start_with},
+        routes::memo::tests::{create, id, post, read, read_in_pairs, refusal, refused, send, start_with},
         testing::{Actor, TestServer},
     };
 
@@ -321,6 +322,28 @@ mod tests {
             "what is like the question is there as well"
         );
         assert!(question.chars().count() < 26_000);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn lists_every_question_of_the_same_moment() {
+        let (server, _) = start("memo_ask_list", "").await;
+        let mut added = Vec::new();
+        for _ in 0..5 {
+            added.push(post(&server, "/asks", json!({})).await["id"].as_str().unwrap().to_owned());
+        }
+        query("UPDATE memo_ask SET updated_at = '2026-12-30 00:00:00.000'")
+            .execute(&server.state.database)
+            .await
+            .unwrap();
+        added.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(read_in_pairs(&server, "/asks").await, added);
+        assert_eq!(
+            refusal(&server, Method::GET, "/asks?cursor=2026-12-30T00:00:00.000Z", json!({}))
+                .await
+                .0,
+            400
+        );
         server.stop().await;
     }
 }

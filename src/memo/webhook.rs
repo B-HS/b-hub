@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::{
     MAX_DEPTH, Memo,
     activity::{ActivityKind, Source},
+    list::Cursor,
 };
 use crate::{
     error::{AppError, Result},
@@ -148,7 +149,7 @@ pub struct Delivery {
 pub struct DeliveryQuery {
     /// Lists what is older than this.
     #[garde(skip)]
-    cursor: Option<Timestamp>,
+    cursor: Option<Cursor>,
     #[garde(inner(range(min = 1, max = MAX_LIMIT)))]
     limit: Option<u32>,
     /// Lists only what is as far as this.
@@ -160,7 +161,7 @@ pub struct DeliveryQuery {
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryList {
     items: Vec<Delivery>,
-    next_cursor: Option<Timestamp>,
+    next_cursor: Option<Cursor>,
 }
 
 impl Event {
@@ -512,20 +513,28 @@ impl Memo {
     pub async fn deliveries(&self, user_id: &str, id: Uuid, query: &DeliveryQuery) -> Result<DeliveryList> {
         let webhook = self.webhook(user_id, id).await?;
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+        let (time, last_id) = query
+            .cursor
+            .as_ref()
+            .map_or((None, None), |cursor| (cursor.time(), Some(cursor.id())));
         let deliveries = select_deliveries!(
-            "(? IS NULL OR status = ?) AND (? IS NULL OR created_at < ?) ORDER BY created_at DESC, id DESC LIMIT ?",
+            "(? IS NULL OR status = ?) AND (? IS NULL OR (created_at, id) < (?, ?)) ORDER BY created_at DESC, id DESC LIMIT ?",
             webhook.id,
             query.status,
             query.status,
-            query.cursor,
-            query.cursor,
+            time,
+            time,
+            last_id,
             limit + 1
         );
         let mut items = deliveries.fetch_all(&self.database).await?;
         let has_more = items.len() > limit as usize;
         items.truncate(limit as usize);
         Ok(DeliveryList {
-            next_cursor: items.last().filter(|_| has_more).map(|delivery| delivery.created_at),
+            next_cursor: items
+                .last()
+                .filter(|_| has_more)
+                .and_then(|last| Cursor::at(last.created_at, &last.id)),
             items,
         })
     }
