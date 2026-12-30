@@ -7,7 +7,7 @@
 - [ ] AI 키를 한 표로 모으기(사용자 결정 2026-12-30): 코드는 `ai_providers` 만 쓴다. 옛 표 `trip_ai_key`, `rbms_ai_credential` 은 `moved_at` 이 빈 행이 없는 것과 운영 DB 의 백업을 확인한 뒤 따로 지운다. 그때 `TRIP_APP_ENCRYPTION_KEY`, `RBMS_AI_CREDENTIAL_KEKS`, `RBMS_AI_CREDENTIAL_KEK_CURRENT` 도 뺀다
 - [ ] 배지: JetBrains Mono 100, 200, 300, 700 의 전체 파일을 Google 에서 받아 넣기. 새 파일을 내려받는 일이라 사용자의 허락이 필요하다. 지금은 83개(`⚡`, `≤`, `⁴` 등)의 굵기가 다르다
 - [ ] trender: 옛 앱의 북마크와 읽음을 계정에 연결하기. 사용자가 서버에서 `/hub trender-link` 로 한다(`docs/memory/trender-operations.md`)
-- [ ] 날씨와 Spotify: 기능은 지웠다(사용자 결정 2026-12-30). 남은 표 `weather_*`, `spotify_*` 와 `account` 의 `spotify` 행은 운영 DB 의 백업을 확인한 뒤 따로 지운다
+- [x] 날씨와 Spotify: 기능(사용자 결정 2026-12-30)과 남은 표 `weather_*`, `spotify_*`, `account` 의 `spotify` 행을 지웠다
 
 필요해지면 한다: 앱의 스위치를 바꾸는 관리 API(지금은 `/hub domain`), 앱의 계정으로 로그인하는 도구.
 
