@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use axum::http::{HeaderName, HeaderValue};
+use axum::http::HeaderName;
 use regex::Regex;
 use reqwest::{Method, RequestBuilder};
 use serde::Deserialize;
@@ -10,10 +10,12 @@ use super::{
     ANSWER_TIMEOUT, Answer, CHECK_TIMEOUT, Failure, FailureKind, Model, Question, Tokens,
     http::{Reply, call, read_json, with_json},
 };
-use crate::{javascript::number::deserialize_optional_integer, outbound::Outbound};
+use crate::{
+    ai::vendor::{ANTHROPIC_URL, for_anthropic},
+    javascript::number::deserialize_optional_integer,
+    outbound::Outbound,
+};
 
-const URL: &str = "https://api.anthropic.com/v1";
-const VERSION: &str = "2023-06-01";
 const REQUEST_ID: HeaderName = HeaderName::from_static("request-id");
 /// The most that the service lists at once.
 const MAX_MODELS: u32 = 1000;
@@ -89,17 +91,7 @@ struct Capability {
 }
 
 fn request(outbound: &Outbound, method: Method, path: &str, key: &str) -> RequestBuilder {
-    let request = outbound
-        .request_guarded(method, format!("{URL}{path}"))
-        .header("anthropic-version", VERSION);
-    match HeaderValue::from_str(key) {
-        Ok(mut key) => {
-            key.set_sensitive(true);
-            request.header("x-api-key", key)
-        }
-        // Sending this fails.
-        Err(_) => request.header("x-api-key", key),
-    }
+    for_anthropic(outbound.request_guarded(method, format!("{ANTHROPIC_URL}{path}")), key)
 }
 
 fn describe(reply: &Reply) -> Failure {

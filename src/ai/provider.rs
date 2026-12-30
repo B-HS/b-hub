@@ -13,6 +13,7 @@ use url::Url;
 use super::{
     codex::CodexClient,
     stream::{self, EventStream},
+    vendor::{ANTHROPIC_URL, OLLAMA_URL, for_anthropic},
 };
 use crate::{
     error::{AppError, Result},
@@ -20,12 +21,9 @@ use crate::{
     storage::StorageError,
 };
 
-const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1";
-const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_MAX_TOKENS: u32 = 4096;
 const ANTHROPIC_MAX_TEMPERATURE: f64 = 1.0;
 const ANTHROPIC_MAX_PAGES: usize = 20;
-const OLLAMA_URL: &str = "https://ollama.com/api";
 const MAX_REASON_CHARS: usize = 500;
 /// How many bytes become a piece of base64 that does not depend on the others.
 const BASE64_GROUP: usize = 3;
@@ -197,7 +195,7 @@ impl Client {
         let model_id = question.model_id.clone();
         match self {
             Self::Anthropic { outbound, key } => {
-                let request = anthropic(outbound.request_patiently(Method::POST, format!("{ANTHROPIC_URL}/messages")), key);
+                let request = for_anthropic(outbound.request_patiently(Method::POST, format!("{ANTHROPIC_URL}/messages")), key);
                 let request = with_body(request, &anthropic_body(&question, false), question);
                 let answer: AnthropicMessage = read(request, AppError::AiCompletionFailed).await?;
                 let texts = answer.content.into_iter().filter(|block| block.kind == "text");
@@ -210,7 +208,7 @@ impl Client {
             }
             Self::Ollama { outbound, key } => {
                 let request = outbound
-                    .request_patiently(Method::POST, format!("{OLLAMA_URL}/chat"))
+                    .request_patiently(Method::POST, format!("{OLLAMA_URL}/api/chat"))
                     .bearer_auth(key);
                 let request = with_body(request, &ollama_body(&question, false), question);
                 let answer: OllamaMessage = read(request, AppError::AiCompletionFailed).await?;
@@ -230,7 +228,7 @@ impl Client {
         let model_id = question.model_id.clone();
         match self {
             Self::Anthropic { outbound, key } => {
-                let request = anthropic(outbound.request_patiently(Method::POST, format!("{ANTHROPIC_URL}/messages")), key);
+                let request = for_anthropic(outbound.request_patiently(Method::POST, format!("{ANTHROPIC_URL}/messages")), key);
                 let request = with_body(request, &anthropic_body(&question, true), question);
                 let response = request.send().await.map_err(failed)?;
                 let response = accepted(response, AppError::AiCompletionFailed).await?;
@@ -238,7 +236,7 @@ impl Client {
             }
             Self::Ollama { outbound, key } => {
                 let request = outbound
-                    .request_patiently(Method::POST, format!("{OLLAMA_URL}/chat"))
+                    .request_patiently(Method::POST, format!("{OLLAMA_URL}/api/chat"))
                     .bearer_auth(key);
                 let request = with_body(request, &ollama_body(&question, true), question);
                 let response = request.send().await.map_err(failed)?;
@@ -248,10 +246,6 @@ impl Client {
             Self::Codex(client) => client.stream(question).await,
         }
     }
-}
-
-fn anthropic(request: RequestBuilder, key: &str) -> RequestBuilder {
-    request.header("x-api-key", key).header("anthropic-version", ANTHROPIC_VERSION)
 }
 
 #[derive(Deserialize)]
@@ -332,7 +326,7 @@ async fn anthropic_models(outbound: &Outbound, key: &str) -> Result<Vec<ModelInf
         if let Some(last_id) = &last_id {
             url.query_pairs_mut().append_pair("after_id", last_id);
         }
-        let page: AnthropicModels = read(anthropic(outbound.get(url), key), AppError::AiModelFetchFailed).await?;
+        let page: AnthropicModels = read(for_anthropic(outbound.get(url), key), AppError::AiModelFetchFailed).await?;
         models.extend(page.data.into_iter().map(|model| {
             ModelInfo {
                 id: model.id,
@@ -407,7 +401,7 @@ fn ollama_body(question: &Question, is_streamed: bool) -> Value {
 }
 
 async fn ollama_models(outbound: &Outbound, key: &str) -> Result<Vec<ModelInfo>> {
-    let request = outbound.get(format!("{OLLAMA_URL}/tags")).bearer_auth(key);
+    let request = outbound.get(format!("{OLLAMA_URL}/api/tags")).bearer_auth(key);
     let list: OllamaModels = read(request, AppError::AiModelFetchFailed).await?;
     let models = list.models.into_iter().map(|model| ModelInfo {
         name: Some(model.model.unwrap_or_else(|| model.name.clone())),
