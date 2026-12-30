@@ -827,6 +827,11 @@ pub fn is_duplicate(error: &sqlx::Error) -> bool {
     error.as_database_error().is_some_and(DatabaseError::is_unique_violation)
 }
 
+/// The same for one index of a table that has several.
+pub fn is_duplicate_of(error: &sqlx::Error, index: &str) -> bool {
+    is_duplicate(error) && error.as_database_error().is_some_and(|error| error.message().contains(index))
+}
+
 /// Whether something was not stored because what it refers to is not there, maybe since another request has just deleted it.
 pub fn is_missing_parent(error: &sqlx::Error) -> bool {
     error.as_database_error().is_some_and(DatabaseError::is_foreign_key_violation)

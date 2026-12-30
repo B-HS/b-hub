@@ -16,10 +16,9 @@ use crate::{
         input::{Credentials, NewName, NewPassword},
         limits::Limit,
     },
-    mask::masked,
     response::Success,
     site::Site,
-    site_session::{SignedIn, Visitor},
+    site_session::{HubIdentity, Visitor},
 };
 
 pub fn router() -> Router<AppState> {
@@ -37,33 +36,12 @@ struct Connection {
     account: Option<LinkedAccount>,
 }
 
-#[derive(Serialize)]
-struct HubIdentity {
-    name: String,
-    email: String,
-    /// What the page sends back with a change, so that nobody changes the account of somebody else who has signed in since.
-    mark: String,
-}
-
-impl From<Visitor> for HubIdentity {
-    fn from(visitor: Visitor) -> Self {
-        Self {
-            mark: visitor.mark(Site::Iidx),
-            email: masked(&visitor.user.email),
-            name: visitor.user.name,
-        }
-    }
-}
-
 async fn show(State(iidx): State<Iidx>, visitor: SiteAccount<Iidx>) -> Result<Success<Connection>> {
     let account = match visitor.account {
         Some(account) => iidx.accounts.describe(&account.id).await?,
         None => None,
     };
-    let hub = match visitor.signed_in {
-        SignedIn::Hub(visitor) => Some(HubIdentity::from(*visitor)),
-        SignedIn::Account(_) => None,
-    };
+    let hub = visitor.signed_in.identity(Site::Iidx);
     Ok(Success(Connection { hub, account }))
 }
 
@@ -73,7 +51,7 @@ async fn connection(iidx: &Iidx, visitor: Visitor) -> Result<Success<Connection>
         None => None,
     };
     Ok(Success(Connection {
-        hub: Some(visitor.into()),
+        hub: Some(visitor.identity(Site::Iidx)),
         account,
     }))
 }
