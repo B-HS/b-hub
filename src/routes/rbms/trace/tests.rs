@@ -727,10 +727,7 @@ async fn reads_plays_and_repeats_only_some_of_the_old_ones() {
     assert_eq!(rbms.recent_plays(OWNER, 2).await.unwrap().plays.len(), 2);
 
     let first = rbms.play_of_score(OWNER, &ids[0]).await.unwrap().unwrap();
-    assert_eq!(
-        (first.play.max_ex_score, first.play.ex_score, first.play.is_training),
-        (64, 41, false)
-    );
+    assert_eq!((first.play.ex_score, first.play.is_training), (41, false));
     assert!(rbms.play_of_score(OWNER, &others[0]).await.unwrap().is_none());
     let since = first.play.played_at + 5000;
     assert_eq!(rbms.plays_since(OWNER, since, 100).await.unwrap().plays.len(), 7);

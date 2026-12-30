@@ -140,6 +140,7 @@ impl SiteSessions {
     }
 
     /// Finds who is signed in with the hub.
+    #[cfg(test)]
     pub async fn visitor(&self, address: &SiteAddress, headers: &HeaderMap) -> Result<Option<Visitor>> {
         let found = self.look_up(address, headers, false).await?;
         Ok(found.signed_in.and_then(SignedIn::into_visitor))

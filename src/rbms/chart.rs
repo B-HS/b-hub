@@ -27,8 +27,6 @@ pub struct Chart {
     pub title: String,
     pub artist: String,
     pub level: Option<i32>,
-    pub mode: String,
-    pub notes: i32,
 }
 
 impl<'a> ChartHashes<'a> {
@@ -82,19 +80,15 @@ impl Rbms {
         let chart = if let Some(sha256) = hashes.sha256 {
             sqlx::query_as!(
                 Chart,
-                "SELECT sha256, md5, title, artist, level, mode, notes FROM rbms_chart WHERE sha256 = ?",
+                "SELECT sha256, md5, title, artist, level FROM rbms_chart WHERE sha256 = ?",
                 sha256
             )
             .fetch_optional(database)
             .await?
         } else if let Some(md5) = hashes.md5 {
-            sqlx::query_as!(
-                Chart,
-                "SELECT sha256, md5, title, artist, level, mode, notes FROM rbms_chart WHERE md5 = ?",
-                md5
-            )
-            .fetch_optional(database)
-            .await?
+            sqlx::query_as!(Chart, "SELECT sha256, md5, title, artist, level FROM rbms_chart WHERE md5 = ?", md5)
+                .fetch_optional(database)
+                .await?
         } else {
             None
         };

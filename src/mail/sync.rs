@@ -289,18 +289,6 @@ impl Mail {
             .await
     }
 
-    /// Synchronizes an account for an administrator.
-    pub async fn synchronize_for_owner(&self, account_id: i32) -> Result<()> {
-        if let Some(owner) = self.owner(account_id).await? {
-            let request = SyncRequest {
-                account_id,
-                folder_id: None,
-            };
-            self.synchronize(owner, request).await?;
-        }
-        Ok(())
-    }
-
     /// Synchronizes an account that was locked for it, and unlocks it afterwards.
     async fn synchronize_locked(&self, access: &Access, request: &SyncRequest) -> Result<SyncSummary> {
         let start = Instant::now();

@@ -291,11 +291,6 @@ impl Writer {
 }
 
 impl Incoming {
-    /// How much has arrived.
-    pub fn size(&self) -> u64 {
-        self.size
-    }
-
     /// Adds the next part of the file, which must not become larger than its place.
     pub async fn write(&mut self, content: &[u8]) -> Result<()> {
         self.size += content.len() as u64;
