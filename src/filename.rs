@@ -84,13 +84,7 @@ fn join(last: char, next: char) -> Option<char> {
     None
 }
 
-/// Creates a `Content-Disposition` value that makes browsers save a file under its name.
-pub fn attachment(name: &str) -> HeaderValue {
-    let name = utf8_percent_encode(name, COMPONENT);
-    HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")).expect("escaped names are valid")
-}
-
-/// Like [`attachment`], but also names the file for browsers that read nothing but ASCII.
+/// Creates a `Content-Disposition` value that makes browsers save a file under its name, also those that read nothing but ASCII.
 pub fn international_attachment(name: &str) -> HeaderValue {
     international("attachment", name)
 }
@@ -175,7 +169,6 @@ mod tests {
 
     #[test]
     fn escapes_names_in_headers() {
-        assert_eq!(attachment("a 가\".txt"), "attachment; filename=\"a%20%EA%B0%80%22.txt\"");
         assert_eq!(
             international_attachment("a(1) 가\".txt"),
             "attachment; filename=\"a(1) __.txt\"; filename*=UTF-8''a%281%29%20%EA%B0%80%22.txt"

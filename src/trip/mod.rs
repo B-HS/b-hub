@@ -43,7 +43,7 @@ use std::sync::Arc;
 use sqlx::{MySql, MySqlConnection, MySqlPool, Transaction, query};
 use tokio::sync::Mutex;
 
-use crate::{services::Services, time::Timestamp};
+use crate::{services::Services, time::Timestamp, visits::Visits};
 
 pub use access::Level;
 pub use ai::{Applied, Conversation, Decided, Decision, KeyStatus, Model, NewJob, NewKey, Provider, QueuedJob, RetriedJob};
@@ -95,6 +95,7 @@ pub struct Trip {
     /// Held while a picture is deleted, which keeps a connection until the storage answers. So that is one connection at most.
     deleting: Arc<Mutex<()>>,
     assistant: Arc<Assistant>,
+    visits: Visits,
 }
 
 impl Trip {
@@ -109,6 +110,7 @@ impl Trip {
             jobs,
             deleting: Arc::default(),
             assistant: Assistant::new(config.encryption_key.as_deref()),
+            visits: Visits::default(),
         }
     }
 

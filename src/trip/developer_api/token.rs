@@ -214,13 +214,15 @@ impl Trip {
         .await?
         .ok_or_else(refusal)?;
 
-        let (database, id) = (self.database().clone(), row.id.clone());
-        self.services.background.write("trip token usage", async move {
-            query!("UPDATE trip_developer_api_token SET last_used_at = ? WHERE id = ?", now, id)
-                .execute(&database)
-                .await?;
-            Ok(())
-        });
+        if token::is_use_outdated(row.last_used_at, now) {
+            let (database, id) = (self.database().clone(), row.id.clone());
+            self.services.background.write("trip token usage", async move {
+                query!("UPDATE trip_developer_api_token SET last_used_at = ? WHERE id = ?", now, id)
+                    .execute(&database)
+                    .await?;
+                Ok(())
+            });
+        }
         Ok(Authorized {
             user_id: row.user_id,
             token: ApiToken {

@@ -115,12 +115,12 @@ async fn keeps_posts_with_their_authors() {
     );
     assert_ne!(post["updatedAt"], post["createdAt"]);
 
-    // Everybody counts who opens the post, except its author.
+    // Everybody counts once who opens the post, except its author.
     for person in [Person::Nobody, Person::Viewer, Person::Viewer, Person::Editor, Person::Newcomer] {
         assert_eq!(site.post(person, &format!("{path}/view"), Value::Null).await.data()["id"], id);
     }
     let viewed = site.show_post(&id).await;
-    assert_eq!((&viewed["viewCount"], &viewed["updatedAt"]), (&json!(4), &post["updatedAt"]));
+    assert_eq!((&viewed["viewCount"], &viewed["updatedAt"]), (&json!(3), &post["updatedAt"]));
 
     // Administrators may delete what others wrote.
     assert_eq!(site.delete(Person::Owner, &path).await.data(), place);

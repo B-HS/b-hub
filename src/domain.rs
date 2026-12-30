@@ -138,6 +138,7 @@ mod tests {
         "token",
         "uri",
         "user_cleanup",
+        "visits",
     ];
     /// The only table of the hub that applications may read and refer to, but not change. Those who sign in there are users of the applications too.
     const USERS: &str = "user";

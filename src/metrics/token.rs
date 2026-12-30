@@ -9,7 +9,6 @@ use crate::{
 };
 
 const QUOTA_WINDOW: TimeDelta = TimeDelta::days(1);
-const LAST_USED_PRECISION: TimeDelta = TimeDelta::minutes(5);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, strum::AsRefStr, strum::EnumString)]
 #[serde(rename_all = "lowercase")]
@@ -63,10 +62,7 @@ impl Metrics {
         .await?
         .ok_or(AppError::MetricsTokenInvalid)?;
 
-        if token
-            .last_used_at
-            .is_none_or(|last_used_at| now - last_used_at >= LAST_USED_PRECISION)
-        {
+        if token::is_use_outdated(token.last_used_at, now) {
             let database = self.database.clone();
             self.background.write("metrics token usage", async move {
                 sqlx::query!("UPDATE metrics_token SET last_used_at = ? WHERE id = ?", now, token.id)

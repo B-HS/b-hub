@@ -9,10 +9,10 @@ mod text;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use moka::{future::Cache, sync};
+use moka::future::Cache;
 use sqlx::MySqlPool;
 
-use crate::{background::Background, storage::Storage};
+use crate::{background::Background, storage::Storage, visits::Visits};
 use cover::Cover;
 
 pub use edit::{
@@ -26,9 +26,6 @@ pub use site::{EditableSettings, SiteLinkReplacement, SiteLinks, SiteProfileRepl
 
 const MAX_COVERS: u64 = 20;
 const COVER_LIFETIME: Duration = Duration::from_hours(1);
-const MAX_VISITS: u64 = 100_000;
-/// Visitors who come back to a post within this time are not counted again.
-const VISIT_LIFETIME: Duration = Duration::from_mins(30);
 
 /// Stores posts and the settings of the blog around them.
 #[derive(Clone)]
@@ -37,8 +34,7 @@ pub struct Blog {
     background: Background,
     storage: Storage,
     covers: Cache<Cover, Bytes>,
-    /// Who has just been to which post.
-    visits: sync::Cache<(i32, String), ()>,
+    visits: Visits,
 }
 
 impl Blog {
@@ -48,7 +44,7 @@ impl Blog {
             background,
             storage,
             covers: Cache::builder().max_capacity(MAX_COVERS).time_to_live(COVER_LIFETIME).build(),
-            visits: sync::Cache::builder().max_capacity(MAX_VISITS).time_to_live(VISIT_LIFETIME).build(),
+            visits: Visits::default(),
         }
     }
 }

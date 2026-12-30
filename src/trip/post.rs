@@ -376,10 +376,10 @@ impl Trip {
         })
     }
 
-    /// Counts that somebody has opened a post, unless they wrote it.
-    pub async fn count_view(&self, post_id: &str, viewer_id: Option<&str>) -> Result<()> {
+    /// Counts that somebody has opened a post, unless they wrote it or have just been there. Visitors are told apart by their address.
+    pub async fn count_view(&self, post_id: &str, viewer_id: Option<&str>, address: &str) -> Result<()> {
         let post = self.visible_post(post_id, viewer_id).await?;
-        if viewer_id != Some(post.author_id.as_str()) {
+        if viewer_id != Some(post.author_id.as_str()) && self.visits.is_new(&post.id, viewer_id.unwrap_or(address)) {
             query!("UPDATE trip_post SET view_count = view_count + 1 WHERE id = ?", post.id)
                 .execute(self.database())
                 .await?;

@@ -19,7 +19,6 @@ const SHOWN_LENGTH: usize = 4;
 
 const LIFETIME: TimeDelta = TimeDelta::days(90);
 const MAX_PER_USER: i64 = 20;
-const LAST_USED_PRECISION: TimeDelta = TimeDelta::minutes(5);
 
 /// The tokens with which programs act for a user.
 #[derive(Clone)]
@@ -145,7 +144,7 @@ impl ApiTokens {
             "UPDATE api_token SET last_used_at = ? WHERE token = ? AND (last_used_at IS NULL OR last_used_at <= ?)",
             now,
             token_hash,
-            now - LAST_USED_PRECISION
+            now - token::LAST_USED_PRECISION
         )
         .execute(&self.database)
         .await?;

@@ -562,9 +562,8 @@ async fn only_tokens_of_users_open_profiles() {
             assert_eq!(answer.headers[header::CACHE_CONTROL], "private, no-store", "{name}");
         }
     }
-    let bearer = format!("bearer {}", token_of(ADMIN));
     let basic = format!("Basic {}", token_of(ADMIN));
-    for headers in [&[][..], &[("authorization", &*bearer)], &[("authorization", &*basic)]] {
+    for headers in [&[][..], &[("authorization", &*basic)]] {
         for method in [Method::GET, Method::PUT] {
             lazy.send(method, "/api/lazy/profile", headers, String::new())
                 .await
@@ -582,6 +581,11 @@ async fn only_tokens_of_users_open_profiles() {
     }
 
     assert_eq!(lazy.read(&token_of(ADMIN)).await.data()["userId"], ADMIN);
+    let lowercase = format!("bearer {}", token_of(ADMIN));
+    let answer = lazy
+        .send(Method::GET, "/api/lazy/profile", &[("authorization", &lowercase)], String::new())
+        .await;
+    assert_eq!(answer.data()["userId"], ADMIN, "the scheme may be written in any case");
     assert_eq!(lazy.read(&token_of("4004")).await.data()["userId"], "4004", "the ban is over");
     lazy.server.stop().await;
 }

@@ -74,6 +74,7 @@ mod trender;
 mod trip;
 mod uri;
 mod user_cleanup;
+mod visits;
 mod weather;
 mod web_page;
 mod web_push;

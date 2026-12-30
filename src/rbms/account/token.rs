@@ -6,13 +6,11 @@ use super::{Account, Accounts, Verified};
 use crate::{
     rbms::{error::Result, new_id},
     time::Timestamp,
-    token::{generate_with, hash},
+    token::{LAST_USED_PRECISION, generate_with, hash},
 };
 
 const PREFIX: &str = "rbms_";
 const SCHEME: &str = "bearer";
-/// When a token was used is written down this often.
-const LAST_USED_REFRESH_MILLIS: i64 = 60_000;
 
 /// A token as its owner sees it later.
 #[derive(Debug, Serialize)]
@@ -74,7 +72,10 @@ impl Accounts {
             return Ok(None);
         };
         let now = Timestamp::now().millis();
-        if row.last_used_at.is_none_or(|last| now - last > LAST_USED_REFRESH_MILLIS) {
+        if row
+            .last_used_at
+            .is_none_or(|last| now - last >= LAST_USED_PRECISION.num_milliseconds())
+        {
             sqlx::query!("UPDATE rbms_api_token SET last_used_at = ? WHERE id = ?", now, row.token_id)
                 .execute(&self.database)
                 .await?;

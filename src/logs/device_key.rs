@@ -9,7 +9,6 @@ use crate::{
 };
 
 const QUOTA_WINDOW: TimeDelta = TimeDelta::days(1);
-const LAST_USED_PRECISION: TimeDelta = TimeDelta::minutes(1);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,10 +42,7 @@ impl Logs {
         .await?
         .ok_or(AppError::LogDeviceKeyInvalid)?;
 
-        if key
-            .last_used_at
-            .is_none_or(|last_used_at| now - last_used_at >= LAST_USED_PRECISION)
-        {
+        if token::is_use_outdated(key.last_used_at, now) {
             sqlx::query!("UPDATE device_key SET last_used_at = ? WHERE id = ?", now, key.id)
                 .execute(&self.database)
                 .await?;
