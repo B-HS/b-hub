@@ -109,12 +109,11 @@ async fn record(database: &MySqlPool, storage: &Storage, image: NewImage, key: &
     let mut transaction = database.begin().await?;
     sqlx::query!(
         "
-        INSERT INTO image_assets (id, r2_key, bucket, mime_type, size_bytes, width, height, checksum, uploaded_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO image_assets (id, r2_key, mime_type, size_bytes, width, height, checksum, uploaded_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ",
         image.id.to_string(),
         key,
-        storage.bucket_name().unwrap_or_default(),
         IMAGE_TYPE,
         image.size_bytes,
         image.width,

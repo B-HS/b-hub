@@ -198,9 +198,13 @@ INSERT INTO `ai_messages` (`id`, `session_id`, `role`, `content`, `model_id`, `i
     (3, 'compare-ai-codex', 'user', '코덱스 질문', NULL, NULL, NULL, NULL, '2026-07-09 00:00:00.000'),
     (4, 'compare-ai-codex', 'assistant', '코덱스 답', 'gpt-5.5', NULL, NULL, 100, '2026-07-09 00:00:01.000');
 
-INSERT INTO `ai_attachments` (`id`, `user_id`, `message_id`, `filename`, `mime_type`, `size_bytes`, `r2_key`, `created_at`) VALUES
-    (1, 'compare-user-normal', NULL, '없어진 그림.png', 'image/png', 100, 'ai/attachments/compare-user-normal/a/missing.png', '2026-07-01 00:00:00.000'),
-    (2, 'compare-user-admin', NULL, 'admin.png', 'image/png', 100, 'ai/attachments/compare-user-admin/b/admin.png', '2026-07-01 00:00:00.000');
+INSERT INTO `ai_attachments` (`id`, `user_id`, `message_id`, `r2_key`, `created_at`) VALUES
+    (1, 'compare-user-normal', NULL, 'ai/attachments/compare-user-normal/a/missing.png', '2026-07-01 00:00:00.000'),
+    (2, 'compare-user-admin', NULL, 'ai/attachments/compare-user-admin/b/admin.png', '2026-07-01 00:00:00.000');
+
+INSERT INTO `cloud_assets` (`user_id`, `s3_key`, `original_name`, `mime_type`, `size_bytes`, `file_hash`, `purpose`, `created_at`, `updated_at`) VALUES
+    ('compare-user-normal', 'ai/attachments/compare-user-normal/a/missing.png', '없어진 그림.png', 'image/png', 0, 'ai_1', 'ai', '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000'),
+    ('compare-user-admin', 'ai/attachments/compare-user-admin/b/admin.png', 'admin.png', 'image/png', 0, 'ai_2', 'ai', '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000');
 
 INSERT INTO `account` (`id`, `account_id`, `provider_id`, `user_id`, `access_token`, `refresh_token`, `access_token_expires_at`, `scope`, `created_at`, `updated_at`) VALUES
     ('compare-mail-valid', 'google-valid', 'google', 'compare-user-normal', 'mail-valid-token', 'mail-valid-refresh', '2036-01-01 00:00:00.000', 'openid,email', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
@@ -250,9 +254,13 @@ INSERT INTO `mail_attachments` (`id`, `message_id`, `remote_attachment_id`, `fil
     (5, 7, '2', 'secret.txt', 'text/plain', 5, NULL, 0, NULL, '2026-08-07 02:00:00.000'),
     (6, 5, NULL, '원본 없음.txt', NULL, NULL, NULL, 0, NULL, '2026-08-05 02:00:00.000');
 
-INSERT INTO `mail_uploads` (`id`, `user_id`, `filename`, `mime_type`, `size_bytes`, `r2_key`, `is_inline`, `created_at`) VALUES
-    (1, 'compare-user-normal', '없어진 파일.txt', 'text/plain', 5, 'mail/uploads/compare-user-normal/a/missing.txt', 0, '2026-08-01 00:00:00.000'),
-    (2, 'compare-user-admin', 'admin.txt', 'text/plain', 5, 'mail/uploads/compare-user-admin/b/admin.txt', 0, '2026-08-01 00:00:00.000');
+INSERT INTO `mail_uploads` (`id`, `user_id`, `r2_key`, `is_inline`, `created_at`) VALUES
+    (1, 'compare-user-normal', 'mail/uploads/compare-user-normal/a/missing.txt', 0, '2026-08-01 00:00:00.000'),
+    (2, 'compare-user-admin', 'mail/uploads/compare-user-admin/b/admin.txt', 0, '2026-08-01 00:00:00.000');
+
+INSERT INTO `cloud_assets` (`user_id`, `s3_key`, `original_name`, `mime_type`, `size_bytes`, `file_hash`, `purpose`, `created_at`, `updated_at`) VALUES
+    ('compare-user-normal', 'mail/uploads/compare-user-normal/a/missing.txt', '없어진 파일.txt', 'text/plain', 5, 'mail_1', 'mail', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000'),
+    ('compare-user-admin', 'mail/uploads/compare-user-admin/b/admin.txt', 'admin.txt', 'text/plain', 5, 'mail_2', 'mail', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000');
 
 INSERT INTO `mail_sync_logs` (`id`, `account_id`, `sync_type`, `status`, `folder_id`, `messages_added`, `messages_updated`, `messages_deleted`, `duration_ms`, `error_message`, `started_at`, `completed_at`, `created_at`) VALUES
     (1, 1, 'incremental', 'error', NULL, 0, 0, 0, 10, '실패', '2026-08-01 00:00:00.000', '2026-08-01 00:00:01.000', '2026-08-01 00:00:00.000'),

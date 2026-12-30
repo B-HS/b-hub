@@ -18,9 +18,13 @@ describe('올린 첨부', () => {
     beforeAll(async () => {
         const daysAgo = (days: number) => new Date(Date.now() - days * DAY)
         await getHub().sql`
-            INSERT INTO mail_uploads (id, user_id, filename, mime_type, size_bytes, r2_key, is_inline, created_at) VALUES
-                (11, 'compare-user-normal', '100%_보고서.pdf', 'application/pdf', 25000000, 'mail/uploads/n/11', 0, ${daysAgo(29.9)}),
-                (12, 'compare-user-other', 'a.png', 'image/png', 7, 'mail/uploads/o/12', 1, ${daysAgo(30.1)})`
+            INSERT INTO mail_uploads (id, user_id, r2_key, is_inline, created_at) VALUES
+                (11, 'compare-user-normal', 'mail/uploads/n/11', 0, ${daysAgo(29.9)}),
+                (12, 'compare-user-other', 'mail/uploads/o/12', 1, ${daysAgo(30.1)})`
+        await getHub().sql`
+            INSERT INTO cloud_assets (user_id, s3_key, original_name, mime_type, size_bytes, file_hash, purpose) VALUES
+                ('compare-user-normal', 'mail/uploads/n/11', '100%_보고서.pdf', 'application/pdf', 25000000, 'mail_11', 'mail'),
+                ('compare-user-other', 'mail/uploads/o/12', 'a.png', 'image/png', 7, 'mail_12', 'mail')`
         await getHub().sql`UPDATE mail_uploads SET created_at = ${daysAgo(60)} WHERE id IN (1, 2)`
     })
 

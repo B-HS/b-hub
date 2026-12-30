@@ -56,8 +56,10 @@ pub struct StoredUpload {
 }
 
 /// The columns of an [`Upload`].
-pub const UPLOAD_COLUMNS: &str =
-    "upload.id, upload.filename, upload.mime_type, upload.size_bytes, upload.is_inline, upload.created_at, upload.r2_key";
+pub const UPLOAD_COLUMNS: &str = "upload.id, file.original_name AS filename, file.mime_type, file.size_bytes, upload.is_inline, upload.created_at, \
+                                  upload.r2_key";
+/// Where they are. The list of files knows what every file is.
+pub const UPLOAD_TABLES: &str = "mail_uploads upload JOIN cloud_assets file ON file.s3_key = upload.r2_key";
 
 /// A file that was uploaded before, and may be part of messages that are still being written.
 #[derive(FromRow, Serialize)]
@@ -66,7 +68,7 @@ pub struct Upload {
     id: i32,
     filename: String,
     mime_type: String,
-    size_bytes: i32,
+    size_bytes: i64,
     is_inline: bool,
     created_at: Timestamp,
     #[serde(skip)]
@@ -134,7 +136,6 @@ impl Mail {
         let filename = filename::sanitize(&file.name);
         check(&file, &filename)?;
         let size_bytes = file.content.len();
-        let size = i32::try_from(size_bytes).expect("the size is limited");
         // Mails show pictures of their text at this address, for as long as somebody keeps the mail. Everything else goes along in the
         // mail itself, so nobody else ever needs an address of it.
         let key = if file.is_inline {
@@ -146,11 +147,8 @@ impl Mail {
         let recorded = async {
             let mut transaction = self.database.begin().await?;
             let inserted = sqlx::query!(
-                "INSERT INTO mail_uploads (user_id, filename, mime_type, size_bytes, r2_key, is_inline) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO mail_uploads (user_id, r2_key, is_inline) VALUES (?, ?, ?)",
                 user_id,
-                filename,
-                file.mime_type,
-                size,
                 key,
                 file.is_inline
             )
@@ -162,7 +160,7 @@ impl Mail {
                 key: &key,
                 name: &filename,
                 mime_type: &file.mime_type,
-                size_bytes: size.into(),
+                size_bytes: i64::try_from(size_bytes).expect("the size is limited"),
                 is_public: file.is_inline,
             };
             add_to_list(&mut *transaction, listed).await?;
@@ -191,7 +189,7 @@ impl Mail {
     pub async fn own_uploads(&self, user_id: &str, UploadPage { page, limit }: UploadPage) -> Result<Page<OwnUpload>> {
         let listing = Listing {
             columns: UPLOAD_COLUMNS,
-            from: "mail_uploads upload",
+            from: UPLOAD_TABLES,
             order: &Order::Desc.by("upload.created_at", "upload.id"),
         };
         let of_user = |uploads: &mut Conditions<'_>| uploads.equals("upload.user_id", Some(user_id.to_owned()));
@@ -247,10 +245,11 @@ impl Mail {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut query = QueryBuilder::new("SELECT filename, mime_type, r2_key FROM mail_uploads WHERE user_id = ");
-        query.push_bind(user_id).push(" AND id IN ");
+        let mut query = QueryBuilder::new("SELECT file.original_name, file.mime_type, upload.r2_key FROM ");
+        query.push(UPLOAD_TABLES).push(" WHERE upload.user_id = ").push_bind(user_id);
+        query.push(" AND upload.id IN ");
         push_list(&mut query, &ids);
-        query.push(" ORDER BY id");
+        query.push(" ORDER BY upload.id");
         let uploads: Vec<(String, String, String)> = query.build_query_as().fetch_all(&self.database).await?;
         if uploads.len() != ids.len() {
             return Err(AppError::MailUploadNotFound);

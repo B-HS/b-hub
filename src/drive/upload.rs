@@ -172,11 +172,7 @@ pub fn new_key(user_id: &str, name: &str) -> String {
 
 /// Creates a key for a file that everybody may open. It says neither whose the file is nor what it is called.
 pub fn new_public_key(name: &str) -> String {
-    public_key_for(&Uuid::new_v4().to_string(), name)
-}
-
-/// The key that a file with an id has when everybody may open it.
-pub fn public_key_for(id: &str, name: &str) -> String {
+    let id = Uuid::new_v4();
     let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_ascii_lowercase());
     let ending =
         ending.filter(|ending| (1..=MAX_ENDING).contains(&ending.len()) && ending.bytes().all(|byte| byte.is_ascii_alphanumeric()));

@@ -42,8 +42,8 @@ impl Ai {
         if !image_type::matches(&image.content, &image.mime_type) {
             return Err(AppError::AiAttachmentInvalidType);
         }
-        let size = i32::try_from(size_bytes).expect("the size is limited");
-        if !space(&self.database, user_id, None).await?.has_room_for(size.into()) {
+        let size = i64::try_from(size_bytes).expect("the size is limited");
+        if !space(&self.database, user_id, None).await?.has_room_for(size) {
             return Err(AppError::AiAttachmentTooLarge);
         }
 
@@ -52,23 +52,16 @@ impl Ai {
         self.storage.upload_named(&key, image.content, &image.mime_type, &filename).await?;
         let recorded = async {
             let mut transaction = self.database.begin().await?;
-            let inserted = sqlx::query!(
-                "INSERT INTO ai_attachments (user_id, filename, mime_type, size_bytes, r2_key) VALUES (?, ?, ?, ?, ?)",
-                user_id,
-                filename,
-                image.mime_type,
-                size,
-                key
-            )
-            .execute(&mut *transaction)
-            .await?;
+            let inserted = sqlx::query!("INSERT INTO ai_attachments (user_id, r2_key) VALUES (?, ?)", user_id, key)
+                .execute(&mut *transaction)
+                .await?;
             let listed = ListedFile {
                 user_id,
                 purpose: Purpose::Ai,
                 key: &key,
                 name: &filename,
                 mime_type: &image.mime_type,
-                size_bytes: size.into(),
+                size_bytes: size,
                 is_public: false,
             };
             add_to_list(&mut *transaction, listed).await?;
@@ -113,13 +106,17 @@ impl Ai {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut query = QueryBuilder::new("SELECT mime_type, r2_key FROM ai_attachments WHERE user_id = ");
-        query.push_bind(user_id).push(" AND id IN (");
+        let mut query = QueryBuilder::new(
+            "SELECT file.mime_type, attachment.r2_key
+             FROM ai_attachments AS attachment JOIN cloud_assets AS file ON file.s3_key = attachment.r2_key
+             WHERE attachment.user_id = ",
+        );
+        query.push_bind(user_id).push(" AND attachment.id IN (");
         let mut list = query.separated(", ");
         for id in &ids {
             list.push_bind(id);
         }
-        query.push(") ORDER BY id");
+        query.push(") ORDER BY attachment.id");
         let attachments: Vec<(String, String)> = query.build_query_as().fetch_all(&self.database).await?;
         if attachments.len() != ids.len() {
             return Err(AppError::AiAttachmentNotFound);

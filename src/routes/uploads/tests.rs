@@ -733,7 +733,8 @@ async fn keeps_nothing_of_a_file_that_is_gone() {
 async fn keeps_the_space_of_a_file_for_a_day_only() {
     let site = Site::start("uploads_late").await;
     let used = "SELECT CAST(SUM(size_bytes) AS SIGNED) FROM cloud_assets
-        WHERE user_id = ? AND (upload_status = 'ready' OR (upload_status IN ('preparing', 'uploading') AND updated_at > NOW() - INTERVAL 1 DAY))";
+        WHERE user_id = ? AND purpose <> 'mail'
+          AND (upload_status = 'ready' OR (upload_status IN ('preparing', 'uploading') AND updated_at > NOW() - INTERVAL 1 DAY))";
     let (late, lost) = (
         site.prepare("a.txt", "text/plain", 3).await,
         site.prepare("b.txt", "text/plain", 3).await,

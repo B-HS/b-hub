@@ -65,7 +65,6 @@ struct Removal {
 struct StoredImage {
     #[sqlx(flatten)]
     image: ImageRow,
-    bucket: String,
     uploaded_by: Option<String>,
     uploader_email: Option<String>,
     message_count: i64,
@@ -99,6 +98,7 @@ struct Uses {
 struct ImageItem {
     #[serde(flatten)]
     image: Image,
+    /// All pictures are in the same one.
     bucket: String,
     uploaded_by: Option<Uploader>,
     used_by: Uses,
@@ -121,7 +121,7 @@ async fn images(
     ValidQuery(filter): ValidQuery<ImageFilter>,
 ) -> Result<Page<ImageItem>> {
     let listing = Listing {
-        columns: "image_assets.id, image_assets.r2_key, image_assets.former_key, image_assets.bucket, image_assets.mime_type, image_assets.size_bytes, \
+        columns: "image_assets.id, image_assets.r2_key, image_assets.former_key, image_assets.mime_type, image_assets.size_bytes, \
                   image_assets.width, image_assets.height, image_assets.uploaded_by, user.email AS uploader_email, \
                   image_assets.created_at, \
                   (SELECT COUNT(*) FROM message_images WHERE message_images.imageId = image_assets.id) AS message_count",
@@ -159,7 +159,7 @@ async fn images(
             message_count: item.message_count,
         },
         image: item.image.describe(&storage),
-        bucket: item.bucket,
+        bucket: storage.bucket_name().unwrap_or_default().to_owned(),
         uploaded_by: item.uploaded_by.map(|id| Uploader {
             id,
             email: item.uploader_email,
