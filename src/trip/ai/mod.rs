@@ -15,7 +15,7 @@ use std::{str::FromStr, sync::Arc, time::Duration};
 
 use moka::sync::Cache;
 use serde::Serialize;
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 use super::input::{Checked, Fields, INVALID};
 use crate::ai::ProviderName;
@@ -94,6 +94,8 @@ pub struct Assistant {
     former: Option<KeyCipher>,
     models: Cache<(String, Provider), KnownModels>,
     turns: Semaphore,
+    /// Rings when a job has ended, since others may have waited for its turn, or it may have to run again.
+    ended: Notify,
 }
 
 impl Assistant {
@@ -106,6 +108,7 @@ impl Assistant {
             former: cipher,
             models: Cache::builder().max_capacity(MAX_KNOWN_LISTS).time_to_live(MODELS_KEPT_FOR).build(),
             turns: Semaphore::new(MAX_RUNNING),
+            ended: Notify::new(),
         })
     }
 }

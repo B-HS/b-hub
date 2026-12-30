@@ -202,7 +202,11 @@ async fn only_lets_in_tokens_that_work() {
     ] {
         assert_refused(&api.visit(OWNER, method, path, &Value::Null).await, refusal);
     }
-    assert_eq!(api.count("trip_developer_api_rate_limit").await, 0);
+    let trip = &api.server.state.apps.trip;
+    for is_reading in [true, false] {
+        let usage = trip.count_program_request("owner", is_reading);
+        assert_eq!(usage.remaining() + 1, usage.limit(), "refused requests do not count");
+    }
 
     // A ban ends the access here as well as in the hub, and only for as long as it lasts.
     for (ban, lift) in [
@@ -268,8 +272,9 @@ async fn counts_requests_of_each_token() {
     let refused = api.create("owner", "", &beginning()).await;
     assert_refused(&refused, (400, "VALIDATION_ERROR", "error.idempotencyKeyRequired"));
     assert_eq!(refused.header("x-ratelimit-limit"), None);
-    api.run("UPDATE trip_developer_api_rate_limit SET request_count = 19 WHERE bucket = 'write'")
-        .await;
+    for _ in 0..18 {
+        api.server.state.apps.trip.count_program_request("owner", false);
+    }
     let last = api.create("owner", "a", &beginning()).await;
     assert_eq!((last.status, last.header("x-ratelimit-remaining")), (201, Some("0")));
 
@@ -284,13 +289,12 @@ async fn counts_requests_of_each_token() {
     assert_eq!(api.count("trip_trip").await, 1);
 
     assert_eq!(api.create("other", "b", &beginning()).await.status, 201);
-    api.run("UPDATE trip_developer_api_rate_limit SET window_started_at = NOW(3) - INTERVAL 60 SECOND")
-        .await;
+    api.server.state.apps.trip.forget_program_requests();
     let next = api.create("owner", "b", &beginning()).await;
     assert_eq!((next.status, next.header("x-ratelimit-remaining")), (201, Some("19")));
 
     // First requests that come at once are all counted.
-    api.run("DELETE FROM trip_developer_api_rate_limit").await;
+    api.server.state.apps.trip.forget_program_requests();
     let replies = join!(
         api.get("owner", "/v1/trips"),
         api.get("owner", "/v1/trips"),
@@ -505,7 +509,7 @@ async fn refuses_changes_in_the_order_of_the_original() {
             let reply = api.send(method.clone(), &format!("/v1/trips/{trip}"), &headers, &nothing).await;
             assert_refused(&reply, expected);
         }
-        api.run("DELETE FROM trip_developer_api_rate_limit").await;
+        api.server.state.apps.trip.forget_program_requests();
     }
     assert_refused(
         &api.change("owner", "b", &id, &etag(0), &nothing).await,

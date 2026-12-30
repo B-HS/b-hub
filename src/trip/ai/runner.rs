@@ -2,10 +2,13 @@
 //!
 //! Whoever runs a job takes a lease on it first, so that no two servers ask the same question. An answer costs the user money.
 
+use std::time::Duration;
+
 use chrono::TimeDelta;
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
 use sqlx::{AssertSqlSafe, MySqlConnection, QueryBuilder, query, query_scalar};
+use tokio::{select, time::sleep};
 use uuid::Uuid;
 
 use super::{
@@ -16,8 +19,10 @@ use super::{
     provider::{self, Answer, Question},
 };
 use crate::{
+    domain::Domain,
     error::AppError,
     sql::push_list,
+    switch::{Mode, Switches},
     time::Timestamp,
     trip::{Level, Result, Trip, TripError, error::retry, input::uuid},
 };
@@ -26,6 +31,10 @@ use crate::{
 const LEASE: TimeDelta = TimeDelta::minutes(10);
 const RETRY_DELAY: TimeDelta = TimeDelta::minutes(1);
 const MAX_ATTEMPTS: i32 = 4;
+/// How long the queue is left alone if nothing in it has a time. Only another server that is ending could leave a job there meanwhile.
+const LONGEST_SLEEP: Duration = Duration::from_mins(10);
+/// How long a job waits at least that was not begun although its time has come.
+const PAUSE: Duration = Duration::from_mins(1);
 /// How many jobs one run of the queue takes.
 const BATCH_SIZE: u32 = 20;
 /// The rows that [`is_due`] accepts. It takes the time twice. A failed row without a next time has ended for good.
@@ -187,11 +196,16 @@ impl Trip {
         if self.services.background.is_closing() {
             return JobOutcome::Busy;
         }
-        let Ok(_turn) = self.assistant.turns.try_acquire() else {
+        let Ok(turn) = self.assistant.turns.try_acquire() else {
             return JobOutcome::Busy;
         };
         let outcome = match self.claim(job_id).await {
-            Ok(Claimed::Taken(claim)) => self.run_claimed(&claim).await,
+            Ok(Claimed::Taken(claim)) => {
+                let outcome = self.run_claimed(&claim).await;
+                drop(turn);
+                self.assistant.ended.notify_one();
+                outcome
+            }
             Ok(Claimed::AlreadyDone) => return JobOutcome::Done,
             Ok(Claimed::Busy) => return JobOutcome::Busy,
             Err(error) => Err(error),
@@ -413,6 +427,41 @@ impl Trip {
             });
         }
         Ok(QueueRun { exhausted, waiting })
+    }
+
+    /// Runs jobs again whose time has come, and those that found no free turn, until the server ends.
+    pub async fn keep_ai_queue(&self, switches: &Switches) {
+        let background = &self.services.background;
+        while !background.is_closing() {
+            let wait = if switches.mode(Domain::Trip).await == Mode::On {
+                self.look_after_ai_queue().await.unwrap_or_else(|error| {
+                    tracing::warn!(?error, "waiting AI jobs are late");
+                    PAUSE
+                })
+            } else {
+                LONGEST_SLEEP
+            };
+            select! {
+                () = sleep(wait) => {}
+                () = self.assistant.ended.notified() => {}
+                _ = background.closed_at() => {}
+            }
+        }
+    }
+
+    /// Begins to run the jobs that are waiting, and tells after how long to look again.
+    async fn look_after_ai_queue(&self) -> Result<Duration> {
+        self.run_waiting_ai_jobs().await?;
+        let next = query_scalar!(
+            r#"SELECT MIN(CASE status WHEN 'queued' THEN created_at WHEN 'failed' THEN next_attempt_at ELSE lease_expires_at END)
+                   AS "next: Timestamp"
+               FROM trip_ai_dispatch WHERE status <> 'sent'"#
+        );
+        let next = next.fetch_one(self.database()).await?;
+        Ok(next.map_or(LONGEST_SLEEP, |next| {
+            let wait = (next - Timestamp::now()).to_std().unwrap_or_default();
+            wait.clamp(PAUSE, LONGEST_SLEEP)
+        }))
     }
 
     /// Counts what [`Self::run_waiting_ai_jobs`] would find now, without a limit.

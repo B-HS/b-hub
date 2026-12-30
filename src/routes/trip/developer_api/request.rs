@@ -18,12 +18,15 @@ use crate::{
     error::{AppError, ErrorReport},
     extract::{Actor, BYTE_ORDER_MARK},
     javascript::text,
+    rate_limit::Usage,
     response::Success,
-    trip::{Action, Authorized, Conditions, Mutation, Rate, Result, Scope, Trip, TripError, fingerprint},
+    time::Timestamp,
+    trip::{Action, Authorized, Conditions, Mutation, Result, Scope, Trip, TripError, fingerprint},
 };
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const MAX_KEY_LENGTH: usize = 255;
+const MILLIS_PER_SECOND: i64 = 1000;
 /// Where the hub has what the site shows below its root.
 const HUB_PREFIX: &str = "/api/trip/";
 const PUBLIC_PREFIX: &str = "/api/";
@@ -37,7 +40,7 @@ const CONFIRMATION: HeaderName = HeaderName::from_static("x-trip-confirm");
 /// A program with a token that works and requests left. Taking it from a request counts that, whatever becomes of it.
 pub struct Program {
     pub access: Authorized,
-    rate: Rate,
+    usage: Usage,
 }
 
 /// A request for a change, before it is clear what it changes.
@@ -59,29 +62,29 @@ impl FromRequestParts<AppState> for Program {
         let access = access.map_err(IntoResponse::into_response)?;
         Actor::identify_by_id(&parts.extensions, &access.user_id);
         let is_reading = matches!(parts.method, Method::GET | Method::HEAD);
-        let rate = trip.count_program_request(&access.token.id, is_reading).await;
-        let rate = rate.map_err(IntoResponse::into_response)?;
-        match rate.retry_after {
-            Some(retry_after) => Err(refuse(rate, retry_after)),
-            None => Ok(Self { access, rate }),
+        let usage = trip.count_program_request(&access.token.id, is_reading);
+        if usage.is_exceeded() {
+            Err(refuse(usage))
+        } else {
+            Ok(Self { access, usage })
         }
     }
 }
 
-fn refuse(rate: Rate, retry_after: i64) -> Response {
-    let Rate { limit, reset, .. } = rate;
+fn refuse(usage: Usage) -> Response {
+    let retry_after = usage.seconds_left(Timestamp::now());
     let code = "RATE_LIMITED";
     let report = ErrorReport {
         code,
         ..AppError::RateLimitExceeded.report()
     };
-    let details = json!({ "retryAfter": retry_after, "limit": limit, "reset": reset });
+    let details = json!({ "retryAfter": retry_after, "limit": usage.limit(), "reset": reset(usage) });
     let error = json!({ "code": code, "message": "error.rateLimited", "details": details });
     let body = json!({ "success": false, "error": error });
     let headers = [(RETRY_AFTER, HeaderValue::from(retry_after))];
     (
         StatusCode::TOO_MANY_REQUESTS,
-        rate_headers(rate),
+        rate_headers(usage),
         headers,
         Extension(report),
         Json(body),
@@ -89,11 +92,16 @@ fn refuse(rate: Rate, retry_after: i64) -> Response {
         .into_response()
 }
 
-fn rate_headers(rate: Rate) -> [(HeaderName, HeaderValue); 3] {
+/// When counting begins anew, in seconds since the epoch. The other addresses of the hub tell it in milliseconds.
+fn reset(usage: Usage) -> i64 {
+    (usage.resets_at().millis() + MILLIS_PER_SECOND - 1).div_euclid(MILLIS_PER_SECOND)
+}
+
+fn rate_headers(usage: Usage) -> [(HeaderName, HeaderValue); 3] {
     [
-        (LIMIT, rate.limit.into()),
-        (REMAINING, rate.remaining.into()),
-        (RESET, rate.reset.into()),
+        (LIMIT, usage.limit().into()),
+        (REMAINING, usage.remaining().into()),
+        (RESET, reset(usage).into()),
     ]
 }
 
@@ -110,7 +118,7 @@ impl Program {
     pub fn answer(&self, status: u16, etag: Option<&str>, data: impl Serialize) -> Response {
         let status = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
         let etag = etag.and_then(|etag| HeaderValue::from_str(etag).ok());
-        let mut response = (status, rate_headers(self.rate), Success(data)).into_response();
+        let mut response = (status, rate_headers(self.usage), Success(data)).into_response();
         response.headers_mut().extend(etag.map(|etag| (ETAG, etag)));
         response
     }

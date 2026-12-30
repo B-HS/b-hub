@@ -273,6 +273,11 @@ impl AppState {
         self.apps.trip.hand_over_ai_keys().await?;
         self.apps.rbms.ai.hand_over_keys(None).await
     }
+
+    /// Looks after the questions about trips that could not be answered at once, until the server ends.
+    pub async fn keep_trip_ai_queue(&self) {
+        self.apps.trip.keep_ai_queue(&self.switches).await;
+    }
 }
 
 impl Apps {

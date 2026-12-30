@@ -8,7 +8,7 @@ mod replay;
 mod token;
 
 pub use mutation::{Action, Conditions, Mutation, Outcome, etag};
-pub use rate::Rate;
+pub use rate::ProgramLimits;
 pub use replay::{count_expired_keys, fingerprint, remove_expired_keys};
 pub use token::{ApiToken, Authorized, IssuedToken, NewToken, Scope};
 

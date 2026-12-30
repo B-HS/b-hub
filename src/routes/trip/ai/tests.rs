@@ -880,6 +880,28 @@ async fn does_not_let_a_long_answer_hold_up_the_queue() {
 }
 
 #[tokio::test]
+async fn looks_after_the_queue_by_itself() {
+    let site = Site::start("clock").await;
+    let ids = site.queue(3).await;
+    site.stand_in.hold();
+    let run = async |id: &str| site.trip().run_ai_job(id).await;
+    let state = site.server.state.clone();
+    let clock = tokio::spawn(async move { state.keep_trip_ai_queue().await });
+    site.wait_for_questions(2).await;
+    let fourth = site.queue_from(3, 1).await.remove(0);
+    assert_eq!(run(&fourth).await, JobOutcome::Busy, "there is no free turn");
+    // Nobody asks for the job again, but it begins as soon as another one has ended.
+    site.stand_in.let_go();
+    site.wait_for_questions(4).await;
+    clock.abort();
+    site.wait_for_queue(0).await;
+    for id in ids.iter().chain([&fourth]) {
+        assert_eq!(site.state_of(id).await, "done sent 1 0");
+    }
+    site.stop().await;
+}
+
+#[tokio::test]
 async fn begins_nothing_that_it_cannot_end() {
     let site = Site::start("turns").await;
     let ids = site.queue(3).await;
