@@ -6,7 +6,6 @@ mod post;
 mod site;
 mod text;
 mod tool;
-mod upload_token;
 
 use std::time::Duration;
 
@@ -22,10 +21,9 @@ pub use edit::{
     WrittenPost,
 };
 pub use facets::PostFacets;
-pub use image::{NewImage, convert, image_exists, store_image};
+pub use image::{NewImage, convert, store_image};
 pub use post::{Audience, FeedPost, FoundPost, PostCounts, PostDetail, PostEditor, PostFilter, PostItem, PostLabel, PostOverview};
 pub use site::{EditableSettings, SiteLinkReplacement, SiteLinks, SiteProfileReplacement, SiteSettings, SiteTool, trimmed};
-pub use upload_token::{ExpectedImages, UploadToken, UploadTokens, image_key};
 
 const MAX_COVERS: u64 = 20;
 const COVER_LIFETIME: Duration = Duration::from_hours(1);

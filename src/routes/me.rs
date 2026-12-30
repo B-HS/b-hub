@@ -146,7 +146,7 @@ async fn count_belongings(database: &MySqlPool, user_id: &str) -> sqlx::Result<C
                (SELECT COUNT(*) FROM calendar_event WHERE user_id = user.id) AS "events!",
                (SELECT COUNT(*) FROM calendar_group WHERE user_id = user.id) AS "calendar_groups!",
                (SELECT COUNT(*) FROM drive_folders WHERE user_id = user.id) AS "folders!",
-               (SELECT COUNT(*) FROM cloud_assets WHERE user_id = user.id) AS "assets!",
+               (SELECT COUNT(*) FROM cloud_assets WHERE user_id = user.id AND purpose IN ('drive', 'memo')) AS "assets!",
                (SELECT COUNT(*) FROM resumes WHERE user_id = user.id) AS "resumes!"
         FROM user
         WHERE id = ?

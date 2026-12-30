@@ -62,9 +62,10 @@ describe('공개 링크', () => {
     })
 
     test('Google Drive 에만 있는 파일은 복사한 뒤에 공개한다', async () => {
-        const key = await addFile(getHub(), { id: 720, tiers: 'L3', googleId: 'gd-720', mimeType: 'text/plain' })
+        await addFile(getHub(), { id: 720, tiers: 'L3', googleId: 'gd-720', mimeType: 'text/plain' })
         const { publicUrl, storageTiers } = readData<Item>(await share(getHub(), 720, true))
-        expect([publicUrl, storageTiers]).toEqual([`${STORAGE_URL}/${key}`, 'L1,L3'])
+        expect(publicUrl).toStartWith(`${STORAGE_URL}/files/`)
+        expect(storageTiers).toBe('L1,L3')
         expect(await open(publicUrl ?? '')).toMatchObject({ status: 200, text: 'google content', contentType: 'text/plain' })
         const moves: unknown[] = await getHub().sql.unsafe(`SELECT action, from_tier, to_tier, reason FROM ${MOVES} WHERE asset_id = 720`)
         expect(moves).toEqual([{ action: 'promote_l1', from_tier: 'L3', to_tier: 'L1,L3', reason: '공개 전환' }])
@@ -78,7 +79,7 @@ describe('공개 링크', () => {
         const refused = await share(getHub(), 722, true)
         expect([refused.status, readError(refused).code]).toEqual([413, 'DRIVE_FILE_TOO_LARGE'])
         expect(await getHub().readTables()).toEqual(before)
-        await addFile(getHub(), { id: 723, size: LARGEST_COPY + 1 })
+        await storeObject(await addFile(getHub(), { id: 723, size: LARGEST_COPY + 1 }), 'large')
         expect((await share(getHub(), 723, true)).status).toBe(200)
     })
 
@@ -183,8 +184,11 @@ describe('공개 링크', () => {
 })
 
 describe('스크립트가 들 수 있는 파일', () => {
-    const upstream: UpstreamFixture[] = [{ match: /^HEAD \/r2\/compare-bucket\/hidden/, status: 500, body: '' }, ...GOOGLE_DRIVE]
+    const upstream: UpstreamFixture[] = [...GOOGLE_DRIVE]
     const getHub = useHub({ upstream, environment: PUBLIC_STORAGE })
+    const IS_SAVED = expect.stringMatching(/^attachment/) as unknown
+    /** An open file has its name with it, because its address does not have it. */
+    const named = (disposition: string | null, name: string) => `${disposition ?? 'inline'}; filename="${name}"; filename*=UTF-8''${name}`
     const SCRIPT = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
     const publish = async (id: number) => {
         const { publicUrl } = readData<Item>(await share(getHub(), id, true))
@@ -208,7 +212,7 @@ describe('스크립트가 들 수 있는 파일', () => {
         expect((await sendFile(getHub(), prepared, text)).status).toBe(200)
         // Whoever has uploaded a file knows its key, so it must not even open before it is public.
         expect((await openObject(prepared.s3Key)).disposition).toBe(disposition)
-        expect(await publish(prepared.assetId)).toEqual({ status: 200, text, contentType: mimeType, disposition })
+        expect(await publish(prepared.assetId)).toEqual({ status: 200, text, contentType: mimeType, disposition: named(disposition, 'a.bin') })
     })
 
     test.each([
@@ -217,17 +221,17 @@ describe('스크립트가 들 수 있는 파일', () => {
         ['application/octet-stream', 'application/xhtml+xml', null],
         ['image/svg+xml', 'text/html', 'attachment'],
     ])('전에 %s 라고 하고 %s 로 저장한 파일은 처음 말한 형식으로 열린다', async (mimeType, storedType, disposition) => {
-        const expected = { status: 200, text: SCRIPT, contentType: mimeType, disposition }
         const [last = 0] = (await listIds(getHub())).slice(-1)
         const [closed, opened] = [last + 1, last + 2]
         await storeObject(await addFile(getHub(), { id: closed, mimeType }), SCRIPT, storedType)
         await storeObject(await addFile(getHub(), { id: opened, mimeType, isPublic: true }), SCRIPT, storedType)
-        expect(await publish(closed)).toEqual(expected)
+        const expected = { status: 200, text: SCRIPT, contentType: mimeType, disposition }
+        expect(await publish(closed)).toEqual({ ...expected, disposition: named(disposition, `${closed}.bin`) })
         expect((await share(getHub(), opened, false)).status).toBe(200)
         expect(await openObject((await readFile(getHub(), opened)).s3_key)).toEqual(expected)
     })
 
-    test('형식이 맞게 저장된 파일은 다시 복사하지 않는다', async () => {
+    test('공개하면 새 자리로 한 번 복사하고 옛 자리는 지운다', async () => {
         const mimeType = 'text/plain'
         await setQuota(getHub(), 1_000_000)
         const content = 'plain'
@@ -239,15 +243,15 @@ describe('스크립트가 들 수 있는 파일', () => {
         const requests = getHub()
             .takeUpstreamRequests()
             .filter((request) => request.includes('/r2/'))
-        expect(requests.map((request) => request.split(' ')[0])).toEqual(['PUT', 'HEAD', 'HEAD'])
+        expect(requests.map((request) => request.split(' ')[0])).toEqual(['PUT', 'HEAD', 'PUT', 'DELETE'])
     })
 
     test('전에 올린 파일, 옮긴 파일, 직접 올린 파일도 저장만 된다', async () => {
         const mimeType = 'image/svg+xml'
         await storeObject(await addFile(getHub(), { id: 750, name: '그림 #1.svg', mimeType }), SCRIPT, mimeType)
         await addFile(getHub(), { id: 751, mimeType, tiers: 'L3', googleId: 'gd-751' })
-        expect(await publish(750)).toMatchObject({ status: 200, text: SCRIPT, contentType: mimeType, disposition: 'attachment' })
-        expect(await publish(751)).toMatchObject({ status: 200, text: 'google content', contentType: mimeType, disposition: 'attachment' })
+        expect(await publish(750)).toMatchObject({ status: 200, text: SCRIPT, contentType: mimeType, disposition: IS_SAVED })
+        expect(await publish(751)).toMatchObject({ status: 200, text: 'google content', contentType: mimeType, disposition: IS_SAVED })
         expect((await share(getHub(), 750, false)).status).toBe(200)
         expect(await openObject((await readFile(getHub(), 750)).s3_key)).toMatchObject({ text: SCRIPT, disposition: 'attachment' })
 
@@ -267,10 +271,10 @@ describe('스크립트가 들 수 있는 파일', () => {
 
     test('저장만 되게 하지 못하면 공개하지 않는다', async () => {
         const mimeType = 'image/svg+xml'
-        await addFile(getHub(), { id: 755, key: 'hidden/755', mimeType })
-        await storeObject(await addFile(getHub(), { id: 756, key: 'fails/756', mimeType }), SCRIPT, mimeType)
+        await addFile(getHub(), { id: 755, mimeType })
+        await storeObject(await addFile(getHub(), { id: 756, mimeType }), SCRIPT, mimeType)
         const before = await getHub().readTables()
-        upstream.unshift({ match: /^PUT \/r2\/compare-bucket\/fails/, status: 500, body: '' })
+        upstream.unshift({ match: /^PUT \/r2\/compare-bucket\/files/, status: 500, body: '' })
         for (const id of [755, 756]) expect([id, (await share(getHub(), id, true)).status]).toEqual([id, 500])
         upstream.shift()
         expect(await getHub().readTables()).toEqual(before)
@@ -292,13 +296,13 @@ describe('저장소가 실패할 때', () => {
     const getHub = useHub({ upstream, environment: PUBLIC_STORAGE })
 
     test.each([
-        ['복사가 거절되면', 'old/copy-fails.txt'],
-        ['복사가 도중에 실패하면', 'old/copy-breaks.txt'],
-        ['옛 파일이 지워지지 않으면', 'kept/delete-fails.txt'],
-    ])('%s 공개된 채로 옛 주소를 유지한다', async (_, key) => {
+        ['복사가 거절되면', 'old/a.txt', 'copy-fails.txt'],
+        ['복사가 도중에 실패하면', 'old/b.txt', 'copy-breaks.txt'],
+        ['옛 파일이 지워지지 않으면', 'kept/c.txt', 'delete-fails.txt'],
+    ])('%s 공개된 채로 옛 주소를 유지한다', async (_, key, name) => {
         const [last = 0] = (await listIds(getHub())).slice(-1)
         const id = Math.max(last, 799) + 1
-        await addFile(getHub(), { id, key, isPublic: true })
+        await addFile(getHub(), { id, key, name, isPublic: true })
         await storeObject(key, 'content')
         const before = await getHub().readTables()
         getHub().takeUpstreamRequests()
@@ -313,7 +317,7 @@ describe('저장소가 실패할 때', () => {
     })
 
     test('저장소가 멈춘 동안 비공개로 바꾸지 못하면 다시 할 수 있다', async () => {
-        const key = await addFile(getHub(), { id: 810, key: 'outage/810.txt', isPublic: true })
+        const key = await addFile(getHub(), { id: 810, name: '810.txt', key: 'outage/810.txt', isPublic: true })
         await storeObject(key, 'secret')
         await addFile(getHub(), { id: 815, key: 'outage/815.txt', tiers: 'L1,L3', googleId: 'gd-815', isPublic: true })
         const outage: UpstreamFixture = { match: /^(?:DELETE|GET) \/r2\/compare-bucket\/outage/, status: 503, body: '' }
@@ -432,6 +436,7 @@ describe('저장소가 실패할 때', () => {
             [500, 'INTERNAL_ERROR'],
         ])
         expect(await getHub().readTables()).toEqual(before)
+        await storeObject((await readFile(getHub(), 1)).s3_key, 'content')
         const outcome = await readOutcome(getHub(), 'visibility', { assetIds: [1, 820, 821], isPublic: true })
         expect(outcome).toEqual({
             done: files(1),

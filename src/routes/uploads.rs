@@ -20,16 +20,16 @@ use axum::{
     Extension, Json, Router,
     body::{Body, BodyDataStream, Bytes, HttpBody},
     extract::{
-        DefaultBodyLimit, FromRequest, Multipart, Request, State,
+        DefaultBodyLimit, FromRequest, Multipart, Query, Request, State,
         multipart::{Field, MultipartError},
+        rejection::QueryRejection,
     },
     http::{StatusCode, header::CONTENT_LENGTH, request::Parts},
     response::{IntoResponse, Response},
     routing::post,
 };
 use futures_util::{Stream, StreamExt};
-use serde::Serialize;
-use sqlx::MySqlPool;
+use serde::{Deserialize, Serialize};
 use tokio::{
     runtime::Handle,
     time::{Instant, timeout, timeout_at},
@@ -39,15 +39,14 @@ use uuid::Uuid;
 use crate::{
     AppState, UploadServer,
     background::Background,
-    blog::{self, NewImage, UploadTokens, image_key},
-    drive::{Drive, Tiers},
+    blog::{self, NewImage},
+    drive::{Drive, MAX_PICTURE_BYTES, Tiers, picture_key},
     error::{AppError, ErrorReport},
     extract::ForwardedFor,
     image_type,
     middleware::Unrecorded,
     rate_limit::client_key,
-    spool::{Place, Queue, Spool, SpooledFile},
-    storage::Storage,
+    spool::{Place, Queue, SpooledFile},
 };
 
 /// How much a form may add to its file.
@@ -55,7 +54,6 @@ const MAX_FORM_BYTES: u64 = 16 * 1024;
 /// Requests up to this size are read whoever sends them, so that they hear what is wrong with them.
 const SMALL_BODY: u64 = 64 * 1024;
 const MAX_FIELD_BYTES: usize = 4 * 1024;
-const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// How much of a body may be in memory without being part of anything. The form is broken when nothing ends in so much.
 const MAX_UNREAD_BYTES: u64 = 1024 * 1024;
 /// How long the next part of a body may take to arrive.
@@ -71,10 +69,7 @@ const NOT_STORED: &str = "UPLOAD_NOT_STORED";
 const NOT_AUTHORIZED: &str = "Upload not authorized";
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/upload", post(upload))
-        .route("/upload-blog-image", post(upload_blog_image))
-        .layer(DefaultBodyLimit::disable())
+    Router::new().route("/upload", post(upload)).layer(DefaultBodyLimit::disable())
 }
 
 /// Why a file was not taken.
@@ -394,19 +389,15 @@ where
     Ok(Form { file, mime_type, ticket })
 }
 
-fn is_asset_id(text: &str) -> bool {
-    text.chars().all(|char| char.is_ascii_alphanumeric() || matches!(char, '-' | '_'))
-}
-
 /// Whether a key looks like `users/<user>/<random>/<name>`.
 fn is_drive_key(key: &str) -> bool {
     let parts: Vec<_> = key.split('/').collect();
     parts.len() == 4 && parts[0] == "users" && !key.contains('\\') && !parts.iter().any(|part| matches!(*part, "" | "." | ".."))
 }
 
-/// Without the secret, this server takes no files. A copy of it for tests must not store any.
+/// A server that is about to end takes no new files.
 fn require_uploads(server: &UploadServer, background: &Background) -> Result<()> {
-    if server.secret.is_none() {
+    if !server.is_open {
         return Err(AppError::ServiceNotConfigured.into());
     }
     if background.is_closing() {
@@ -415,16 +406,38 @@ fn require_uploads(server: &UploadServer, background: &Background) -> Result<()>
     Ok(())
 }
 
-/// Stores a file of a user. The hub has reserved the space for it.
+/// What is sent. The hub has put it into the address, because that is known before the form is read.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    #[default]
+    File,
+    /// A picture for the blog, which is converted.
+    Picture,
+}
+
+#[derive(Deserialize)]
+struct Address {
+    #[serde(default)]
+    kind: Kind,
+}
+
+/// Takes whatever browsers send.
 async fn upload(
-    State(drive): State<Drive>,
-    State(spool): State<Spool>,
-    State(server): State<Arc<UploadServer>>,
-    State(background): State<Background>,
+    State(state): State<AppState>,
+    address: Result<Query<Address>, QueryRejection>,
     client: ForwardedFor,
     delivery: Delivery,
-) -> Result<Json<StoredFile>> {
-    require_uploads(&server, &background)?;
+) -> Result<Response> {
+    require_uploads(&state.upload_server, &state.background)?;
+    match address.map_or_else(|_| Kind::File, |Query(address)| address.kind) {
+        Kind::File => store_file(&state, &client, delivery).await.map(IntoResponse::into_response),
+        Kind::Picture => store_picture(&state, &client, delivery).await.map(IntoResponse::into_response),
+    }
+}
+
+/// Stores a file of a user. The hub has reserved the space for it.
+async fn store_file(AppState { drive, spool, .. }: &AppState, client: &ForwardedFor, delivery: Delivery) -> Result<Json<StoredFile>> {
     let length = delivery.length()?;
     let too_large = || mistake(StatusCode::PAYLOAD_TOO_LARGE, "File too large");
     if length > drive.max_upload_bytes().saturating_add(MAX_FORM_BYTES) {
@@ -472,64 +485,57 @@ async fn upload(
     }))
 }
 
+/// The id of a picture that may be sent, and who sends it.
+async fn sender_of(drive: &Drive, ticket: CompleteTicket<'_>) -> Result<(Uuid, String)> {
+    let id = Uuid::parse_str(ticket.asset_id).map_err(|_| unauthorized())?;
+    let user_id = drive.check_picture(id, ticket.upload_token).await.map_err(unless_authorized)?;
+    Ok((id, user_id))
+}
+
 /// Converts an image for the blog and stores it.
-async fn upload_blog_image(
-    State(database): State<MySqlPool>,
-    State(storage): State<Storage>,
-    State(spool): State<Spool>,
-    State(server): State<Arc<UploadServer>>,
-    State(background): State<Background>,
-    client: ForwardedFor,
-    delivery: Delivery,
-) -> Result<Json<StoredImage>> {
-    require_uploads(&server, &background)?;
+async fn store_picture(state: &AppState, client: &ForwardedFor, delivery: Delivery) -> Result<Json<StoredImage>> {
+    let drive = &state.drive;
     let failed = |message: String| mistake(StatusCode::INTERNAL_SERVER_ERROR, message);
     let length = delivery.length()?;
-    if length > MAX_IMAGE_BYTES + MAX_FORM_BYTES {
+    if length > MAX_PICTURE_BYTES + MAX_FORM_BYTES {
         return Err(failed(format!("File too large: {length}")));
     }
     let is_small = length <= SMALL_BODY;
-    if !is_small && !server.expected_images.is_expected() {
+    if !is_small && !drive.expects_picture().await? {
         return Err(unauthorized());
     }
-    let tokens = UploadTokens::new(server.secret.as_deref())?;
-    let verify = |ticket: CompleteTicket<'_>| {
-        let id = Uuid::parse_str(ticket.asset_id).map_err(|_| unauthorized())?;
-        let user_id = tokens.verify(ticket.upload_token, id).map_err(unless_authorized)?;
-        Ok::<_, Refusal>((id, user_id))
-    };
     let queue = if is_small { Queue::Small } else { Queue::Pictures };
-    let place = spool.take(queue, &client_key(client.address()), length).await?;
-    let form = read_form(delivery, place, async |ticket| verify(ticket.require()?).map(drop)).await?;
+    let place = state.spool.take(queue, &client_key(client.address()), length).await?;
+    let form = read_form(delivery, place, async |ticket| sender_of(drive, ticket.require()?).await.map(drop)).await?;
     let ticket = form.ticket.require()?;
-    if !is_asset_id(ticket.asset_id) {
-        return Err(mistake(StatusCode::BAD_REQUEST, "Invalid assetId"));
-    }
     if !image_type::is_supported(&form.mime_type) {
         return Err(failed(format!("Invalid mime type: {}", form.mime_type)));
     }
-    if form.file.size() > MAX_IMAGE_BYTES {
+    if form.file.size() > MAX_PICTURE_BYTES {
         return Err(failed(format!("File too large: {}", form.file.size())));
     }
-    if ticket.s3_key.strip_suffix(".webp") != Some(ticket.asset_id) {
+    let (id, uploaded_by) = sender_of(drive, ticket).await?;
+    let key = picture_key(id);
+    if ticket.s3_key != key {
         return Err(failed("Invalid s3Key".to_owned()));
     }
-    let (id, uploaded_by) = verify(ticket)?;
 
     let (file, source_hash) = (form.file.clone(), form.file.hash().to_owned());
     let webp = blog::convert(move || file.read()).await?.map_err(|error| {
         tracing::warn!(%error, "an image for the blog could not be converted");
         mistake(StatusCode::INTERNAL_SERVER_ERROR, "The image could not be converted")
     })?;
+    drive.start_picture(id, ticket.upload_token).await.map_err(unless_authorized)?;
+    let (database, storage, drive) = (state.database.clone(), state.storage.clone(), drive.clone());
     let storing = async move {
-        // A token is good for one image. Another must not take the place of the first one.
-        if blog::image_exists(&database, id).await? {
-            return Err(AppError::Unauthorized);
-        }
         let image = NewImage::new(id, uploaded_by, source_hash, &webp)?;
-        blog::store_image(&database, &storage, image, &image_key(id), webp.content).await
+        let stored = blog::store_image(&database, &storage, image, &key, webp.content).await;
+        if stored.is_err() {
+            drive.give_back_picture(id).await?;
+        }
+        stored
     };
-    let stored = background.complete("storing an image", storing).await;
+    let stored = state.background.complete("storing an image", storing).await;
     let image = stored.map_err(unless_authorized)?;
     Ok(Json(StoredImage {
         success: true,

@@ -7,6 +7,7 @@ use sqlx::{FromRow, MySqlPool, QueryBuilder};
 use crate::{
     AppState,
     access::{Resource, action, resource},
+    drive::COUNTED,
     error::Result,
     extract::{Permitted, Requester},
     logs::{HourlyRequests, Logs},
@@ -77,7 +78,7 @@ struct SessionStatistics {
     active: i64,
 }
 
-#[derive(Serialize)]
+#[derive(FromRow, Serialize)]
 struct DriveStatistics {
     assets: i64,
     bytes: i64,
@@ -176,18 +177,11 @@ async fn session_statistics(database: &MySqlPool) -> sqlx::Result<SessionStatist
 
 /// Uploads that never finished are listed with the files, but take up no space.
 async fn drive_statistics(database: &MySqlPool) -> sqlx::Result<DriveStatistics> {
-    sqlx::query_as!(
-        DriveStatistics,
-        r#"
-        SELECT COUNT(*) AS assets,
-               CAST(COALESCE(SUM(IF(upload_status = 'ready'
-                                    OR (upload_status IN ('preparing', 'uploading') AND updated_at >= NOW(3) - INTERVAL 1 DAY),
-                                    size_bytes, 0)), 0) AS SIGNED) AS "bytes!: i64"
-        FROM cloud_assets
-        "#
-    )
-    .fetch_one(database)
-    .await
+    let mut query = QueryBuilder::new("SELECT COUNT(*) AS assets, CAST(COALESCE(SUM(IF(");
+    query
+        .push(COUNTED)
+        .push(", size_bytes, 0)), 0) AS SIGNED) AS bytes FROM cloud_assets WHERE purpose IN ('drive', 'memo')");
+    query.build_query_as().fetch_one(database).await
 }
 
 async fn weather_statistics(database: &MySqlPool) -> sqlx::Result<WeatherStatistics> {

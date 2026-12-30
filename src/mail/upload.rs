@@ -6,10 +6,10 @@ use garde::Validate;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder};
-use uuid::Uuid;
 
 use super::{Mail, folder::push_ids, outgoing::OutgoingFile};
 use crate::{
+    drive::{ListedFile, Purpose, URL_LIFETIME, add_to_list, new_key, new_public_key, take_off_list},
     error::{AppError, Result},
     filename, image_type,
     listing::{Conditions, Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
@@ -133,23 +133,45 @@ impl Mail {
         let filename = filename::sanitize(&file.name);
         check(&file, &filename)?;
         let size_bytes = file.content.len();
-        let key = format!("mail/uploads/{user_id}/{}/{filename}", Uuid::new_v4());
-        let url = self.storage.upload(&key, file.content, &file.mime_type).await?;
-        let inserted = sqlx::query!(
-            "INSERT INTO mail_uploads (user_id, filename, mime_type, size_bytes, r2_key, is_inline) VALUES (?, ?, ?, ?, ?, ?)",
-            user_id,
-            filename,
-            file.mime_type,
-            i32::try_from(size_bytes).expect("the size is limited"),
-            key,
-            file.is_inline
-        )
-        .execute(&self.database)
-        .await;
-        match inserted {
-            Ok(inserted) => Ok(StoredUpload {
-                id: i32::try_from(inserted.last_insert_id()).expect("id is an INT column"),
-                url,
+        let size = i32::try_from(size_bytes).expect("the size is limited");
+        // Mails show pictures of their text at this address, for as long as somebody keeps the mail. Everything else goes along in the
+        // mail itself, so nobody else ever needs an address of it.
+        let key = if file.is_inline {
+            new_public_key(&filename)
+        } else {
+            new_key(user_id, &filename)
+        };
+        self.storage.upload_named(&key, file.content, &file.mime_type, &filename).await?;
+        let recorded = async {
+            let mut transaction = self.database.begin().await?;
+            let inserted = sqlx::query!(
+                "INSERT INTO mail_uploads (user_id, filename, mime_type, size_bytes, r2_key, is_inline) VALUES (?, ?, ?, ?, ?, ?)",
+                user_id,
+                filename,
+                file.mime_type,
+                size,
+                key,
+                file.is_inline
+            )
+            .execute(&mut *transaction)
+            .await?;
+            let listed = ListedFile {
+                user_id,
+                purpose: Purpose::Mail,
+                key: &key,
+                name: &filename,
+                mime_type: &file.mime_type,
+                size_bytes: size.into(),
+                is_public: file.is_inline,
+            };
+            add_to_list(&mut *transaction, listed).await?;
+            transaction.commit().await?;
+            Ok::<_, sqlx::Error>(inserted.last_insert_id())
+        };
+        match recorded.await {
+            Ok(id) => Ok(StoredUpload {
+                id: i32::try_from(id).expect("id is an INT column"),
+                url: self.upload_address(&key, file.is_inline)?,
                 filename,
                 mime_type: file.mime_type,
                 size_bytes,
@@ -165,7 +187,7 @@ impl Mail {
     }
 
     /// Lists what a user has uploaded, the latest first.
-    pub async fn own_uploads(&self, user_id: &str, UploadPage { page, limit }: UploadPage) -> sqlx::Result<Page<OwnUpload>> {
+    pub async fn own_uploads(&self, user_id: &str, UploadPage { page, limit }: UploadPage) -> Result<Page<OwnUpload>> {
         let listing = Listing {
             columns: UPLOAD_COLUMNS,
             from: "mail_uploads upload",
@@ -173,16 +195,26 @@ impl Mail {
         };
         let of_user = |uploads: &mut Conditions<'_>| uploads.equals("upload.user_id", Some(user_id.to_owned()));
         let found: Page<Upload> = listing.page(&self.database, Paging::new(page, limit), of_user).await?;
-        let own = |upload: Upload| OwnUpload {
-            url: self.storage.public_url(&upload.r2_key),
-            upload,
+        let own = |upload: Upload| {
+            Ok::<_, AppError>(OwnUpload {
+                url: self.upload_address(&upload.r2_key, upload.is_inline)?,
+                upload,
+            })
         };
         Ok(Page {
-            items: found.items.into_iter().map(own).collect(),
+            items: found.items.into_iter().map(own).collect::<Result<_>>()?,
             page: found.page,
             limit: found.limit,
             total: found.total,
         })
+    }
+
+    /// Where a file can be opened. Only pictures that mails show have an address that works for everybody and always.
+    fn upload_address(&self, key: &str, is_inline: bool) -> Result<String> {
+        if is_inline {
+            return Ok(self.storage.public_url(key));
+        }
+        Ok(self.storage.temporary_url(key, URL_LIFETIME)?.into())
     }
 
     pub async fn delete_upload(&self, user_id: &str, id: i32) -> Result<()> {
@@ -204,6 +236,7 @@ impl Mail {
         sqlx::query!("DELETE FROM mail_uploads WHERE id = ?", id)
             .execute(&self.database)
             .await?;
+        take_off_list(&self.database, Purpose::Mail, &key).await?;
         Ok(())
     }
 

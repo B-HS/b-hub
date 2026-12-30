@@ -28,8 +28,6 @@ pub enum Obstacle {
     TooLarge,
     /// A picture that cannot be made smaller, such as one in an unusual format.
     Unreadable,
-    /// The user has no space left for a copy.
-    NoSpace,
 }
 
 #[derive(Debug, Serialize)]
@@ -142,7 +140,6 @@ fn obstacle(error: AppError) -> Result<Obstacle> {
     match error {
         AppError::DriveAssetNotFound => Ok(Obstacle::NoContent),
         AppError::DriveFileTooLarge => Ok(Obstacle::TooLarge),
-        AppError::DriveQuotaExceeded => Ok(Obstacle::NoSpace),
         error => Err(error),
     }
 }

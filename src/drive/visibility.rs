@@ -12,9 +12,8 @@ use super::{
     Drive,
     asset::URL_LIFETIME,
     status::Purpose,
-    tiers::{GOOGLE_DRIVE, MAX_OBJECT_BYTES, StoredFile, Tiers},
+    tiers::{GOOGLE_DRIVE, MAX_OBJECT_BYTES, StoredFile, Tiers, select_stored},
     upload::new_public_key,
-    usage::space,
 };
 use crate::{
     error::{AppError, Result, is_duplicate},
@@ -108,9 +107,6 @@ impl Drive {
             return Ok(address);
         }
         let file = self.file_at_hand(id, user_id, COPIED).await?;
-        if !space(&self.database, user_id, None).await?.has_room_for(file.size_bytes) {
-            return Err(AppError::DriveQuotaExceeded);
-        }
         let s3_key = new_public_key(&source.original_name);
         let copied = self
             .storage
@@ -128,7 +124,7 @@ impl Drive {
             file.mime_type,
             file.size_bytes,
             mark,
-            Purpose::Memo
+            Purpose::Blog
         )
         .execute(&self.database)
         .await;
@@ -148,7 +144,7 @@ impl Drive {
         let key = sqlx::query_scalar!(
             "SELECT s3_key FROM cloud_assets WHERE user_id = ? AND purpose = ? AND file_hash = ? AND is_public = TRUE",
             user_id,
-            Purpose::Memo,
+            Purpose::Blog,
             mark
         );
         let key = key.fetch_optional(&self.database).await?;
@@ -156,14 +152,8 @@ impl Drive {
     }
 
     pub(super) async fn stored_file(&self, id: i32, user_id: &str) -> Result<StoredFile> {
-        sqlx::query_as!(
-            StoredFile,
-            r#"
-            SELECT id, user_id, s3_key, mime_type, size_bytes, is_public AS "is_public: bool", storage_tiers,
-                   gdrive_file_id AS google_drive_id, upload_token, updated_at
-            FROM cloud_assets
-            WHERE id = ? AND user_id = ? AND upload_status != 'deleted'
-            "#,
+        select_stored!(
+            r#"id = ? AND user_id = ? AND upload_status != 'deleted' AND purpose IN ('drive', 'memo')"#,
             id,
             user_id
         )
@@ -172,7 +162,8 @@ impl Drive {
         .ok_or(AppError::DriveAssetNotFound)
     }
 
-    /// Opens a file to everybody. Returns `false` when it has changed and needs another look.
+    /// Opens a file to everybody, at an address that does not say whose it is. Returns `false` when it has changed and needs another
+    /// look.
     async fn publish(&self, file: &StoredFile, deadline: Instant) -> Result<bool> {
         // Forms send this along with other changes, which must not fail because an older public file cannot be copied.
         if file.is_public {
@@ -188,9 +179,33 @@ impl Drive {
             }
             return Ok(false);
         }
-        let is_renewed = tiers.object_storage && self.storage.correct_type(&file.s3_key, &file.mime_type).await?;
+        // Uploads that are still running arrive at the key they were given.
+        let s3_key = if tiers.object_storage {
+            new_public_key(&file.name)
+        } else {
+            file.s3_key.clone()
+        };
+        let is_copied = tiers.object_storage && self.storage.copy_named(&file.s3_key, &s3_key, &file.mime_type, &file.name).await?;
+        if tiers.object_storage && !is_copied {
+            tracing::warn!(id = file.id, "a file was missing in object storage");
+            if !tiers.google_drive || file.google_drive_id.is_none() {
+                return Err(AppError::DriveAllTiersFailed);
+            }
+            // The next look copies it from there.
+            sqlx::query!(
+                "UPDATE cloud_assets SET storage_tiers = ? WHERE id = ? AND s3_key = ? AND storage_tiers = ?",
+                GOOGLE_DRIVE,
+                file.id,
+                file.s3_key,
+                file.storage_tiers
+            )
+            .execute(&self.database)
+            .await?;
+            return Ok(false);
+        }
         let published = sqlx::query!(
-            "UPDATE cloud_assets SET is_public = TRUE, updated_at = ? WHERE id = ? AND s3_key = ? AND storage_tiers = ?",
+            "UPDATE cloud_assets SET s3_key = ?, is_public = TRUE, updated_at = ? WHERE id = ? AND s3_key = ? AND storage_tiers = ?",
+            s3_key,
             Timestamp::now(),
             file.id,
             file.s3_key,
@@ -198,11 +213,12 @@ impl Drive {
         )
         .execute(&self.database)
         .await?;
-        if published.rows_affected() == 0 && is_renewed {
-            // The file has left this key or is gone, but it may have come back here after it was deleted.
-            self.storage.delete_quietly(&file.s3_key).await;
+        let is_published = published.rows_affected() > 0;
+        if is_copied {
+            // One of the two is left without a record.
+            self.storage.delete_quietly(if is_published { &file.s3_key } else { &s3_key }).await;
         }
-        Ok(published.rows_affected() > 0)
+        Ok(is_published)
     }
 
     /// Closes a file and moves it away from its public address. Returns `false` when it has changed and needs another look.
