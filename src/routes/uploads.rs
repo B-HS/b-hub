@@ -20,39 +20,33 @@ use axum::{
     Extension, Json, Router,
     body::{Body, BodyDataStream, Bytes, HttpBody},
     extract::{
-        DefaultBodyLimit, FromRequest, Multipart, Request, State,
+        DefaultBodyLimit, FromRequest, Multipart, Query, Request, State,
         multipart::{Field, MultipartError},
+        rejection::QueryRejection,
     },
     http::{StatusCode, header::CONTENT_LENGTH, request::Parts},
     response::{IntoResponse, Response},
     routing::post,
 };
 use futures_util::{Stream, StreamExt};
-use serde::Serialize;
-use sqlx::MySqlPool;
+use serde::{Deserialize, Serialize};
 use tokio::{
     runtime::Handle,
-    sync::Semaphore,
     time::{Instant, timeout, timeout_at},
 };
 use uuid::Uuid;
 
-use super::blog::images::{self, NewImage};
 use crate::{
     AppState, UploadServer,
     background::Background,
-    blog::{UploadTokens, image_key},
-    domain::Domain,
-    drive::{Drive, Tiers},
+    blog::{self, NewImage},
+    drive::{Drive, MAX_PICTURE_BYTES, Tiers, picture_key},
     error::{AppError, ErrorReport},
     extract::ForwardedFor,
-    heavy::{self, Busy, Lane},
     image_type,
     middleware::Unrecorded,
-    picture::{self, Webp},
     rate_limit::client_key,
-    spool::{Place, Queue, Spool, SpooledFile},
-    storage::Storage,
+    spool::{Place, Queue, SpooledFile},
 };
 
 /// How much a form may add to its file.
@@ -60,7 +54,6 @@ const MAX_FORM_BYTES: u64 = 16 * 1024;
 /// Requests up to this size are read whoever sends them, so that they hear what is wrong with them.
 const SMALL_BODY: u64 = 64 * 1024;
 const MAX_FIELD_BYTES: usize = 4 * 1024;
-const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// How much of a body may be in memory without being part of anything. The form is broken when nothing ends in so much.
 const MAX_UNREAD_BYTES: u64 = 1024 * 1024;
 /// How long the next part of a body may take to arrive.
@@ -69,22 +62,14 @@ const SILENCE: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 60 });
 const SLOWEST: u64 = 32 * 1024;
 /// How long the rest of a refused body is still read.
 const LINGERING: Duration = Duration::from_secs(2);
-/// How long an image waits until it is its turn to be converted.
-const PATIENCE: Duration = Duration::from_secs(60);
 /// When whoever was sent away may ask again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 const REFUSED: &str = "UPLOAD_REFUSED";
 const NOT_STORED: &str = "UPLOAD_NOT_STORED";
 const NOT_AUTHORIZED: &str = "Upload not authorized";
 
-/// Pictures are converted one after the other, because each of them takes much memory.
-static CONVERSIONS: Semaphore = Semaphore::const_new(1);
-
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/upload", post(upload))
-        .route("/upload-blog-image", post(upload_blog_image))
-        .layer(DefaultBodyLimit::disable())
+    Router::new().route("/upload", post(upload)).layer(DefaultBodyLimit::disable())
 }
 
 /// Why a file was not taken.
@@ -404,19 +389,15 @@ where
     Ok(Form { file, mime_type, ticket })
 }
 
-fn is_asset_id(text: &str) -> bool {
-    text.chars().all(|char| char.is_ascii_alphanumeric() || matches!(char, '-' | '_'))
-}
-
 /// Whether a key looks like `users/<user>/<random>/<name>`.
 fn is_drive_key(key: &str) -> bool {
     let parts: Vec<_> = key.split('/').collect();
     parts.len() == 4 && parts[0] == "users" && !key.contains('\\') && !parts.iter().any(|part| matches!(*part, "" | "." | ".."))
 }
 
-/// Without the secret, this server takes no files. A copy of it for tests must not store any.
+/// A server that is about to end takes no new files.
 fn require_uploads(server: &UploadServer, background: &Background) -> Result<()> {
-    if server.secret.is_none() {
+    if !server.is_open {
         return Err(AppError::ServiceNotConfigured.into());
     }
     if background.is_closing() {
@@ -425,16 +406,38 @@ fn require_uploads(server: &UploadServer, background: &Background) -> Result<()>
     Ok(())
 }
 
-/// Stores a file of a user. The hub has reserved the space for it.
+/// What is sent. The hub has put it into the address, because that is known before the form is read.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    #[default]
+    File,
+    /// A picture for the blog, which is converted.
+    Picture,
+}
+
+#[derive(Deserialize)]
+struct Address {
+    #[serde(default)]
+    kind: Kind,
+}
+
+/// Takes whatever browsers send.
 async fn upload(
-    State(drive): State<Drive>,
-    State(spool): State<Spool>,
-    State(server): State<Arc<UploadServer>>,
-    State(background): State<Background>,
+    State(state): State<AppState>,
+    address: Result<Query<Address>, QueryRejection>,
     client: ForwardedFor,
     delivery: Delivery,
-) -> Result<Json<StoredFile>> {
-    require_uploads(&server, &background)?;
+) -> Result<Response> {
+    require_uploads(&state.upload_server, &state.background)?;
+    match address.map_or_else(|_| Kind::File, |Query(address)| address.kind) {
+        Kind::File => store_file(&state, &client, delivery).await.map(IntoResponse::into_response),
+        Kind::Picture => store_picture(&state, &client, delivery).await.map(IntoResponse::into_response),
+    }
+}
+
+/// Stores a file of a user. The hub has reserved the space for it.
+async fn store_file(AppState { drive, spool, .. }: &AppState, client: &ForwardedFor, delivery: Delivery) -> Result<Json<StoredFile>> {
     let length = delivery.length()?;
     let too_large = || mistake(StatusCode::PAYLOAD_TOO_LARGE, "File too large");
     if length > drive.max_upload_bytes().saturating_add(MAX_FORM_BYTES) {
@@ -482,100 +485,60 @@ async fn upload(
     }))
 }
 
+/// The id of a picture that may be sent, and who sends it.
+async fn sender_of(drive: &Drive, ticket: CompleteTicket<'_>) -> Result<(Uuid, String)> {
+    let id = Uuid::parse_str(ticket.asset_id).map_err(|_| unauthorized())?;
+    let user_id = drive.check_picture(id, ticket.upload_token).await.map_err(unless_authorized)?;
+    Ok((id, user_id))
+}
+
 /// Converts an image for the blog and stores it.
-async fn upload_blog_image(
-    State(database): State<MySqlPool>,
-    State(storage): State<Storage>,
-    State(spool): State<Spool>,
-    State(server): State<Arc<UploadServer>>,
-    State(background): State<Background>,
-    client: ForwardedFor,
-    delivery: Delivery,
-) -> Result<Json<StoredImage>> {
-    require_uploads(&server, &background)?;
+async fn store_picture(state: &AppState, client: &ForwardedFor, delivery: Delivery) -> Result<Json<StoredImage>> {
+    let drive = &state.drive;
     let failed = |message: String| mistake(StatusCode::INTERNAL_SERVER_ERROR, message);
     let length = delivery.length()?;
-    if length > MAX_IMAGE_BYTES + MAX_FORM_BYTES {
+    if length > MAX_PICTURE_BYTES + MAX_FORM_BYTES {
         return Err(failed(format!("File too large: {length}")));
     }
     let is_small = length <= SMALL_BODY;
-    if !is_small && !server.expected_images.is_expected() {
+    if !is_small && !drive.expects_picture().await? {
         return Err(unauthorized());
     }
-    let tokens = UploadTokens::new(server.secret.as_deref())?;
-    let verify = |ticket: CompleteTicket<'_>| {
-        let id = Uuid::parse_str(ticket.asset_id).map_err(|_| unauthorized())?;
-        let user_id = tokens.verify(ticket.upload_token, id).map_err(unless_authorized)?;
-        Ok::<_, Refusal>((id, user_id))
-    };
     let queue = if is_small { Queue::Small } else { Queue::Pictures };
-    let place = spool.take(queue, &client_key(client.address()), length).await?;
-    let form = read_form(delivery, place, async |ticket| verify(ticket.require()?).map(drop)).await?;
+    let place = state.spool.take(queue, &client_key(client.address()), length).await?;
+    let form = read_form(delivery, place, async |ticket| sender_of(drive, ticket.require()?).await.map(drop)).await?;
     let ticket = form.ticket.require()?;
-    if !is_asset_id(ticket.asset_id) {
-        return Err(mistake(StatusCode::BAD_REQUEST, "Invalid assetId"));
-    }
     if !image_type::is_supported(&form.mime_type) {
         return Err(failed(format!("Invalid mime type: {}", form.mime_type)));
     }
-    if form.file.size() > MAX_IMAGE_BYTES {
+    if form.file.size() > MAX_PICTURE_BYTES {
         return Err(failed(format!("File too large: {}", form.file.size())));
     }
-    if ticket.s3_key.strip_suffix(".webp") != Some(ticket.asset_id) {
+    let (id, uploaded_by) = sender_of(drive, ticket).await?;
+    let key = picture_key(id);
+    if ticket.s3_key != key {
         return Err(failed("Invalid s3Key".to_owned()));
     }
-    let (id, uploaded_by) = verify(ticket)?;
 
-    let webp = convert(form.file).await?;
+    let (file, source_hash) = (form.file.clone(), form.file.hash().to_owned());
+    let webp = blog::convert(move || file.read()).await?.map_err(|error| {
+        tracing::warn!(%error, "an image for the blog could not be converted");
+        mistake(StatusCode::INTERNAL_SERVER_ERROR, "The image could not be converted")
+    })?;
+    drive.start_picture(id, ticket.upload_token).await.map_err(unless_authorized)?;
+    let (database, storage, drive) = (state.database.clone(), state.storage.clone(), drive.clone());
     let storing = async move {
-        let key = image_key(id);
-        let image = NewImage {
-            id,
-            uploaded_by,
-            size_bytes: i32::try_from(webp.content.len()).map_err(|error| AppError::InternalError(error.into()))?,
-            width: i32::try_from(webp.width).ok(),
-            height: i32::try_from(webp.height).ok(),
-        };
-        // A token is good for one image. Another must not take the place of the first one.
-        if images::exists(&database, id).await? {
-            return Err(AppError::Unauthorized);
+        let image = NewImage::new(id, uploaded_by, source_hash, &webp)?;
+        let stored = blog::store_image(&database, &storage, image, &key, webp.content).await;
+        if stored.is_err() {
+            drive.give_back_picture(id).await?;
         }
-        storage.upload(&key, webp.content, images::MIME_TYPE).await?;
-        let recorded = images::record(&database, &storage, image).await;
-        if recorded.is_err() && !images::exists(&database, id).await? {
-            storage.delete_quietly(&key).await;
-        }
-        recorded
+        stored
     };
-    let stored = background.complete("storing an image", storing).await;
+    let stored = state.background.complete("storing an image", storing).await;
     let image = stored.map_err(unless_authorized)?;
     Ok(Json(StoredImage {
         success: true,
         url: image.url,
     }))
-}
-
-/// Converts an image as soon as it is its turn.
-async fn convert(file: SpooledFile) -> Result<Webp> {
-    let deadline = Instant::now() + PATIENCE;
-    let busy = || Refusal::from(AppError::ServiceUnavailable(RETRY_AFTER));
-    let Ok(turn) = timeout_at(deadline, CONVERSIONS.acquire()).await else {
-        return Err(busy());
-    };
-    let _turn = turn.expect("nothing closes this");
-    loop {
-        let file = file.clone();
-        let work = move || file.read().map(|content| picture::to_webp(&content));
-        match heavy::run(Domain::Blog, Lane::Large, work).await {
-            Ok(webp) => {
-                let webp = webp.map_err(AppError::from)?;
-                return webp.map_err(|error| {
-                    tracing::warn!(%error, "an image for the blog could not be converted");
-                    mistake(StatusCode::INTERNAL_SERVER_ERROR, "The image could not be converted")
-                });
-            }
-            Err(Busy) if Instant::now() < deadline => {}
-            Err(Busy) => return Err(busy()),
-        }
-    }
 }

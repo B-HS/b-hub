@@ -1,16 +1,11 @@
 use axum::{
     extract::{OriginalUri, Request, State},
-    http::{
-        HeaderValue,
-        header::{CACHE_CONTROL, SET_COOKIE},
-    },
+    http::header::{CACHE_CONTROL, SET_COOKIE},
     middleware::Next,
     response::Response,
 };
 
-use crate::{api_token::is_api_token, auth::Auth, extract::bearer_token};
-
-const PRIVATE: HeaderValue = HeaderValue::from_static("private, no-store");
+use crate::{api_token::is_api_token, auth::Auth, extract::bearer_token, response::PRIVATE};
 
 /// Whether a path belongs to the administration, as in `/api/admin` and `/api/calendar/admin`.
 fn is_administration(path: &str) -> bool {

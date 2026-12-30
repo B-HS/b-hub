@@ -27,8 +27,8 @@ use super::RbmsConfig;
 use crate::{background::Background, outbound::Outbound, services::Services};
 
 pub use credential::{Credential, forget_all, not_found as no_credential};
-pub use feature::{Effort, Feature, Interpretation, Output, Subject, hash_input, not_enough_data};
-pub use play::{CompareQuery, Shown};
+pub use feature::{Effort, Feature, Interpretation, Notice, Output, Subject, hash_input, not_enough_data};
+pub use play::CompareQuery;
 pub use prompt::{ASSIST_GRADE_RULE, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Language, clean_line, cut_text, digest_keys, fits_line};
 pub use provider::{Model, Provider};
 pub use setting::{OperatorLimits, UserSetting};

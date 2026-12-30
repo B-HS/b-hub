@@ -17,6 +17,7 @@ use super::{
 use crate::{
     error::{AppError, Result},
     logs::{NewLogEvent, Severity},
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -380,12 +381,9 @@ impl Ai {
         let message_id = inserted.last_insert_id();
         if !exchange.attachment_ids.is_empty() {
             let mut query = QueryBuilder::new("UPDATE ai_attachments SET message_id = ");
-            query.push_bind(message_id).push(" WHERE id IN (");
-            let mut list = query.separated(", ");
-            for id in &exchange.attachment_ids {
-                list.push_bind(id);
-            }
-            query.push(")").build().execute(&mut *transaction).await?;
+            query.push_bind(message_id).push(" WHERE id IN ");
+            push_list(&mut query, &exchange.attachment_ids);
+            query.build().execute(&mut *transaction).await?;
         }
         transaction.commit().await?;
         Ok(message_id + 1)

@@ -8,6 +8,7 @@ use super::{Mail, action::FlagChange, remote::EmailAddress, text::from_html};
 use crate::{
     error::{AppError, Result},
     like,
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -298,12 +299,8 @@ impl Mail {
             .push(SUMMARY_COLUMNS)
             .push(" FROM mail_messages message JOIN mail_accounts account ON account.id = message.account_id WHERE account.user_id = ")
             .push_bind(user_id)
-            .push(" AND message.id IN (");
-        let mut list = query.separated(", ");
-        for id in ids {
-            list.push_bind(id);
-        }
-        list.push_unseparated(")");
+            .push(" AND message.id IN ");
+        push_list(&mut query, ids);
         query.build_query_as().fetch_all(&self.database).await
     }
 

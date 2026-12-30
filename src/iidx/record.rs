@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     error::retry_locked,
-    extract::{Patch, Reason},
+    extract::{Patch, Reason, present},
     time::Timestamp,
 };
 
@@ -95,11 +95,6 @@ pub struct RecordInput {
     #[serde(default, deserialize_with = "present")]
     #[garde(inner(length(chars, max = MAX_MEMO_LENGTH)))]
     memo: Option<String>,
-}
-
-/// Refuses `null`, which is not the same as leaving a field out.
-fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
 }
 
 fn score_grade<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Patch<ScoreGrade>, D::Error> {

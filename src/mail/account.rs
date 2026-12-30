@@ -18,7 +18,7 @@ use super::{
 use crate::{
     error::{AppError, InvalidField, Result},
     extract::{Patch, Reason},
-    public_host,
+    public_host, sql,
     time::Timestamp,
 };
 
@@ -608,7 +608,7 @@ impl Mail {
         .execute(&self.database)
         .await;
         match inserted {
-            Ok(inserted) => Ok(i32::try_from(inserted.last_insert_id()).expect("id is an INT column")),
+            Ok(inserted) => Ok(sql::new_id(&inserted)),
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Err(AppError::MailAccountAlreadyExists),
             Err(error) => Err(error.into()),
         }

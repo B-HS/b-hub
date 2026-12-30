@@ -10,7 +10,7 @@ use strum::{EnumProperty, IntoStaticStr};
 
 use super::catalog::SyncError;
 use crate::{
-    error::{AppError, ErrorReport},
+    error::{AppError, ErrorReport, status_of},
     heavy::Busy,
 };
 
@@ -226,9 +226,7 @@ impl IidxError {
     }
 
     pub fn status(&self) -> StatusCode {
-        self.get_int("status")
-            .and_then(|status| StatusCode::from_u16(status.try_into().ok()?).ok())
-            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+        status_of(self)
     }
 
     /// Gives a failure of the server the code that the pages of one part know. What the visitor did wrong stays as it is.

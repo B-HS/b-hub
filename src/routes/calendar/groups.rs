@@ -1,12 +1,12 @@
 use axum::{extract::State, http::StatusCode};
 use garde::Validate;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::{
     calendar::{Calendar, CreatedGroup, Group, GroupChanges, GroupChoice, GroupOrder, NewGroup},
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
-    response::Success,
+    response::{Success, UPDATED, Updated},
 };
 
 #[derive(Deserialize, Validate)]
@@ -15,11 +15,6 @@ use crate::{
 pub struct Removal {
     /// Where the events of the group go.
     move_to: Option<GroupChoice>,
-}
-
-#[derive(Serialize)]
-pub struct Updated {
-    updated: bool,
 }
 
 pub async fn list(CurrentUser(user): CurrentUser, State(calendar): State<Calendar>) -> Result<Success<Vec<Group>>> {
@@ -50,7 +45,7 @@ pub async fn reorder(
     ValidJson(order): ValidJson<GroupOrder>,
 ) -> Result<Success<Updated>> {
     calendar.reorder_groups(&user.id, order).await?;
-    Ok(Success(Updated { updated: true }))
+    Ok(Success(UPDATED))
 }
 
 pub async fn remove(

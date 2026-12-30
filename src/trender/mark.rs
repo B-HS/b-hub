@@ -2,10 +2,11 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::QueryBuilder;
 
-use super::{Trender, filter::push_ids};
+use super::Trender;
 use crate::{
-    error::{AppError, Result, retry_locked},
+    error::{AppError, Result, is_missing_parent, retry_locked},
     extract::comma_separated,
+    sql::push_list,
 };
 
 const MAX_IDS: usize = 100;
@@ -33,10 +34,7 @@ pub struct Marks {
 
 /// Only what exists can be marked, which the foreign keys check.
 fn missing(error: sqlx::Error, target: AppError) -> AppError {
-    match &error {
-        sqlx::Error::Database(cause) if cause.is_foreign_key_violation() => target,
-        _ => error.into(),
-    }
+    if is_missing_parent(&error) { target } else { error.into() }
 }
 
 /// Marks are set and taken back at the same time, and MySQL ends one of two statements that wait for each other on the same index.
@@ -60,7 +58,7 @@ impl Trender {
         }
         let mut query = QueryBuilder::new(format!("SELECT {target} FROM {table} WHERE user_id = "));
         query.push_bind(user_id).push(format!(" AND {target} IN "));
-        push_ids(&mut query, ids);
+        push_list(&mut query, ids);
         query.push(format!(" ORDER BY {target}"));
         query.build_query_scalar().fetch_all(&self.database).await
     }

@@ -1,7 +1,3 @@
-use std::sync::LazyLock;
-
-use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{query, query_as, query_scalar, types::Json};
@@ -9,7 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    javascript::text::is_whitespace,
+    javascript::{is_utc_instant, text::is_whitespace},
     time::Timestamp,
     token,
     trip::{Checked, Fields, INVALID, Input, Result, Trip, TripError, error::retry, input::Issue},
@@ -19,14 +15,9 @@ const PREFIX: &str = "trip_pat_";
 /// How much of a token lists show, so that its owner recognizes it.
 const SHOWN_LENGTH: usize = PREFIX.len() + 8;
 const LAST_LENGTH: usize = 4;
-const RANDOM_BYTES: usize = 32;
 const MAX_LABEL_LENGTH: usize = 80;
 /// Tokens that were revoked do not count.
 const MAX_PER_USER: i64 = 20;
-
-static INSTANT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?Z$").expect("the pattern is valid")
-});
 
 const SCOPES_INVALID: Issue = Issue("error.invalidApiTokenScopes");
 const EXPIRY_INVALID: Issue = Issue("error.invalidApiTokenExpiry");
@@ -109,14 +100,8 @@ impl Input for NewToken {
 
 /// Reads an instant in UTC.
 fn instant(text: &str) -> Checked<Timestamp> {
-    let written = text.strip_suffix('Z').filter(|_| INSTANT.is_match(text));
+    let written = text.strip_suffix('Z').filter(|_| is_utc_instant(text));
     written.and_then(|text| text.parse().ok()).ok_or(INVALID)
-}
-
-fn generate() -> String {
-    let mut bytes = [0; RANDOM_BYTES];
-    getrandom::fill(&mut bytes).expect("the operating system provides randomness");
-    format!("{PREFIX}{}", BASE64_URL_SAFE_NO_PAD.encode(bytes))
 }
 
 impl Authorized {
@@ -144,7 +129,7 @@ impl Trip {
     }
 
     pub async fn issue_api_token(&self, user_id: &str, new: NewToken) -> Result<IssuedToken> {
-        let token = generate();
+        let token = token::generate_with(PREFIX);
         let listed = ApiToken {
             id: Uuid::new_v4().to_string(),
             token_prefix: token[..SHOWN_LENGTH].to_owned(),
@@ -229,13 +214,15 @@ impl Trip {
         .await?
         .ok_or_else(refusal)?;
 
-        let (database, id) = (self.database().clone(), row.id.clone());
-        self.services.background.write("trip token usage", async move {
-            query!("UPDATE trip_developer_api_token SET last_used_at = ? WHERE id = ?", now, id)
-                .execute(&database)
-                .await?;
-            Ok(())
-        });
+        if token::is_use_outdated(row.last_used_at, now) {
+            let (database, id) = (self.database().clone(), row.id.clone());
+            self.services.background.write("trip token usage", async move {
+                query!("UPDATE trip_developer_api_token SET last_used_at = ? WHERE id = ?", now, id)
+                    .execute(&database)
+                    .await?;
+                Ok(())
+            });
+        }
         Ok(Authorized {
             user_id: row.user_id,
             token: ApiToken {
@@ -288,10 +275,10 @@ mod tests {
 
     #[test]
     fn makes_tokens_that_nobody_guesses() {
-        let token = generate();
+        let token = token::generate_with(PREFIX);
         assert!(token.starts_with(PREFIX));
         assert_eq!(token.len(), PREFIX.len() + 43);
-        assert_ne!(token, generate());
+        assert_ne!(token, token::generate_with(PREFIX));
     }
 
     #[test]

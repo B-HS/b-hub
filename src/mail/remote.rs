@@ -9,7 +9,7 @@ use mail_parser::{AddressList, Headers, Message, MessageParser, MessagePart, Par
 use serde::{Deserialize, Serialize};
 
 use super::text;
-use crate::time::Timestamp;
+use crate::{text::truncated, time::Timestamp};
 
 const MAX_THREAD_ID_CHARS: usize = 255;
 const MAX_SNIPPET_CHARS: usize = 200;
@@ -161,7 +161,7 @@ impl Envelope {
             .into_iter()
             .flatten()
             .find_map(|ids| ids.split(' ').next())
-            .map(|id| text::truncated(id, MAX_THREAD_ID_CHARS))
+            .map(|id| truncated(id, MAX_THREAD_ID_CHARS))
     }
 }
 
@@ -209,7 +209,7 @@ impl RemoteMessage {
             id: state.uid.to_string(),
             uid: state.uid.try_into().ok(),
             thread_id: envelope.thread_id(),
-            snippet: text.as_deref().map(|text| text::truncated(text, MAX_SNIPPET_CHARS)),
+            snippet: text.as_deref().map(|text| truncated(text, MAX_SNIPPET_CHARS)),
             envelope,
             html,
             text,

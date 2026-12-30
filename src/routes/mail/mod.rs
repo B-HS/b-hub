@@ -28,19 +28,6 @@ const MAX_UPLOAD_BYTES: usize = MAX_FILE_BYTES + 1024 * 1024;
 /// Messages may contain a megabyte of characters twice.
 const MAX_MESSAGE_BYTES: usize = 10 * 1024 * 1024;
 
-#[derive(Serialize)]
-pub struct Updated {
-    updated: bool,
-}
-
-#[derive(Serialize)]
-pub struct Deleted {
-    deleted: bool,
-}
-
-const UPDATED: Updated = Updated { updated: true };
-const DELETED: Deleted = Deleted { deleted: true };
-
 /// Adds to an answer what became of every message.
 #[derive(Serialize)]
 pub struct Reported<T> {

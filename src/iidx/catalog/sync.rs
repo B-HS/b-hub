@@ -1,6 +1,6 @@
 use std::{
     str::{Utf8Error, from_utf8},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
 };
 
 use chrono::TimeDelta;
@@ -10,6 +10,7 @@ use tokio::{sync::watch, try_join};
 
 use super::{Catalog, CatalogSource, HARD_SHEET, INTRO_SHEET, NORMAL_SHEET, ParseError, SOURCE_ID, parse, read_source, sheet_url};
 use crate::{
+    background::lock,
     domain::Domain,
     error::retry_locked,
     heavy::{self, Busy, Lane},
@@ -91,7 +92,7 @@ impl Iidx {
     }
 
     fn join_sync(&self) -> watch::Receiver<Option<SyncResult>> {
-        let mut current = self.catalog_sync.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut current = lock(&self.catalog_sync.0);
         // The sender is gone once the synchronization has ended.
         if let Some(running) = current.as_ref().filter(|running| running.has_changed().is_ok()) {
             return running.clone();

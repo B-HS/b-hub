@@ -19,10 +19,9 @@ use crate::{
     extract::ForwardedFor,
     fingerprint::{etag, is_unchanged},
     rate_limit::{RateLimits, client_key},
+    response::FOREVER,
 };
 
-/// The address describes the whole badge, so what it shows never changes.
-const FOREVER: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
 const PNG: HeaderValue = HeaderValue::from_static("image/png");
 const SVG: HeaderValue = HeaderValue::from_static("image/svg+xml");
 const CDN_CACHE_CONTROL: HeaderName = HeaderName::from_static("cdn-cache-control");

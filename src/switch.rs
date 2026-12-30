@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     error::Error,
     io::Write,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -11,7 +11,7 @@ use sqlx::{Connection, MySqlConnection, MySqlExecutor, MySqlPool, query};
 use strum::{EnumString, IntoStaticStr};
 use tokio::time::timeout;
 
-use crate::{domain::Domain, error::AppError, routes};
+use crate::{background::lock, domain::Domain, error::AppError, routes};
 
 /// How long what was read counts. Tests change the switches and look at once.
 const LIFETIME: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
@@ -118,7 +118,7 @@ impl Switches {
 
 impl Inner {
     fn last(&self) -> Last {
-        self.last.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        lock(&self.last).clone()
     }
 
     fn is_recent(&self, last: &Last) -> bool {
@@ -151,7 +151,7 @@ impl Inner {
                 last.modes
             }
         };
-        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Last {
+        *lock(&self.last) = Last {
             modes: modes.clone(),
             tried_at: Some(Instant::now()),
         };

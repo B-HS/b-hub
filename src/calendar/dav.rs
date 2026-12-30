@@ -3,6 +3,7 @@ use std::fmt::Write;
 use roxmltree::{Document, Node};
 
 use super::{CalendarEvent, Subscription, zone_component};
+use crate::text::escape_markup;
 
 const EVENT_CONTENT_TYPE: &str = "text/calendar; component=vevent";
 const SYNC_TOKEN_PREFIX: &str = "http://b-calendar/sync/";
@@ -87,14 +88,6 @@ impl Report {
     }
 }
 
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
 pub fn sync_token(ctag: &str) -> String {
     format!("{SYNC_TOKEN_PREFIX}{ctag}")
 }
@@ -102,15 +95,15 @@ pub fn sync_token(ctag: &str) -> String {
 /// Describes one property of a calendar. Unknown properties are left out of the answer.
 fn property(name: &str, subscription: &Subscription, home: &str) -> Option<String> {
     let element = |prefix: &str, content: &str| format!("<{prefix}:{name}>{content}</{prefix}:{name}>");
-    let home = format!("<D:href>{}</D:href>", escape(home));
+    let home = format!("<D:href>{}</D:href>", escape_markup(home));
     Some(match name {
         "resourcetype" => element("D", "<D:collection/><C:calendar/>"),
         "current-user-principal" | "principal-URL" | "owner" | "principal-collection-set" => element("D", &home),
         "calendar-home-set" => element("C", &home),
         "calendar-user-address-set" => element("C", "<D:href>mailto:user@b-calendar</D:href>"),
-        "displayname" => element("D", &escape(subscription.name.as_deref().unwrap_or(DEFAULT_NAME))),
-        "getctag" => element("CS", &escape(&subscription.ctag)),
-        "sync-token" => element("D", &escape(&sync_token(&subscription.ctag))),
+        "displayname" => element("D", &escape_markup(subscription.name.as_deref().unwrap_or(DEFAULT_NAME))),
+        "getctag" => element("CS", &escape_markup(&subscription.ctag)),
+        "sync-token" => element("D", &escape_markup(&sync_token(&subscription.ctag))),
         "supported-calendar-component-set" => element("C", r#"<C:comp name="VEVENT"/>"#),
         "supported-calendar-data" => element("C", r#"<C:calendar-data content-type="text/calendar" version="2.0"/>"#),
         "current-user-privilege-set" => {
@@ -131,7 +124,7 @@ fn property(name: &str, subscription: &Subscription, home: &str) -> Option<Strin
         "calendar-timezone" => {
             let timezone = &subscription.timezone;
             let zone = zone_component(timezone).unwrap_or_else(|| format!("BEGIN:VTIMEZONE\r\nTZID:{timezone}\r\nEND:VTIMEZONE"));
-            element("C", &escape(&zone))
+            element("C", &escape_markup(&zone))
         }
         _ => return None,
     })
@@ -159,7 +152,7 @@ impl Multistatus {
             self.0,
             "<D:response><D:href>{}</D:href><D:propstat><D:prop>{properties}</D:prop><D:status>HTTP/1.1 200 OK</D:status>\
              </D:propstat></D:response>",
-            escape(address)
+            escape_markup(address)
         )
         .expect("writing to a string never fails");
     }
@@ -168,7 +161,7 @@ impl Multistatus {
         write!(
             self.0,
             "<D:response><D:href>{}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>",
-            escape(address)
+            escape_markup(address)
         )
         .expect("writing to a string never fails");
     }
@@ -184,7 +177,7 @@ impl Multistatus {
     pub fn event(&mut self, address: &str, event: &CalendarEvent) {
         let properties = format!(
             "<D:getetag>&quot;{}&quot;</D:getetag><D:getcontenttype>{EVENT_CONTENT_TYPE}</D:getcontenttype>",
-            escape(&event.etag())
+            escape_markup(&event.etag())
         );
         self.found(address, &properties);
     }
@@ -192,14 +185,14 @@ impl Multistatus {
     pub fn event_data(&mut self, address: &str, event: &CalendarEvent, ics: &str) {
         let properties = format!(
             "<D:getetag>&quot;{}&quot;</D:getetag><C:calendar-data>{}</C:calendar-data>",
-            escape(&event.etag()),
-            escape(ics)
+            escape_markup(&event.etag()),
+            escape_markup(ics)
         );
         self.found(address, &properties);
     }
 
     pub fn sync_token(&mut self, ctag: &str) {
-        write!(self.0, "<D:sync-token>{}</D:sync-token>", escape(&sync_token(ctag))).expect("writing to a string never fails");
+        write!(self.0, "<D:sync-token>{}</D:sync-token>", escape_markup(&sync_token(ctag))).expect("writing to a string never fails");
     }
 
     /// Accepts a change of properties without storing it, which satisfies clients that set colors and orders.

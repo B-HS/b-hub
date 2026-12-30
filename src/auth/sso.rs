@@ -9,24 +9,23 @@ use axum::{
     },
     response::{IntoResponse, Response},
 };
-use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use url::{Position, Url};
 
-use super::{Auth, AuthError, ProviderId, SessionWithUser, SignIn, error::Refusal, random, router::set_cookies};
+use super::{
+    Auth, AuthError, ProviderId, SessionWithUser, SignIn,
+    error::Refusal,
+    one_time::{CHALLENGE_LENGTH, CodeKind, challenge},
+    router::set_cookies,
+};
 use crate::{
     site::{HOME, PendingSignIn, Site, SiteAddress, without_error},
-    time::Timestamp,
     token, uri,
 };
 
-const CODE_LIFETIME: TimeDelta = TimeDelta::seconds(60);
 const YES: &str = "1";
 /// A site makes both of these, so anything longer is not from there.
 const MAX_STATE_LENGTH: usize = 128;
-const CHALLENGE_LENGTH: usize = 43;
 /// Browsers do not keep larger cookies, and nobody would be signed in then.
 const MAX_NEXT_LENGTH: usize = 1000;
 const MAX_ERROR_LENGTH: usize = 64;
@@ -300,33 +299,8 @@ impl Auth {
             hub_session_id: found.session.id.clone(),
             challenge: challenge.to_owned(),
         };
-        sqlx::query!(
-            "INSERT INTO verification (id, identifier, value, expires_at) VALUES (?, ?, ?, ?)",
-            random::id(),
-            code_identifier(&code),
-            serde_json::to_string(&handover).expect("the handover consists of plain values"),
-            Timestamp::now() + CODE_LIFETIME
-        )
-        .execute(&self.pool)
-        .await?;
+        self.store_code(CodeKind::Site, &code, &handover).await?;
         Ok(code)
-    }
-
-    /// Makes sure that nobody else can use a code. Of several requests with the same code only one gets what it stands for.
-    async fn use_up_code(&self, code: &str) -> Result<Option<Handover>, AuthError> {
-        let identifier = code_identifier(code);
-        let value = sqlx::query_scalar!("SELECT value FROM verification WHERE identifier = ?", identifier)
-            .fetch_optional(&self.pool)
-            .await?;
-        let Some(value) = value else { return Ok(None) };
-        let deleted = sqlx::query!(
-            "DELETE FROM verification WHERE identifier = ? AND expires_at > ?",
-            identifier,
-            Timestamp::now()
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(serde_json::from_str(&value).ok().filter(|_| deleted.rows_affected() == 1))
     }
 
     /// Where a site sends a visitor who wants to sign in, and the cookie that the browser has to come back with. Only pages of the site
@@ -376,7 +350,7 @@ impl Auth {
     ) -> Result<Result<HandedOver, SsoFailure>, AuthError> {
         // Whatever is wrong with the rest, whoever sees the address of this request must not be able to use the code later.
         let handover = match &visitor.code {
-            Some(code) => self.use_up_code(code).await?,
+            Some(code) => self.use_up_code::<Handover>(CodeKind::Site, code).await?,
             None => None,
         };
         let Some(pending) = address.pending(headers) else {
@@ -415,14 +389,6 @@ impl Auth {
 
 fn is_yes(value: Option<&str>) -> bool {
     value == Some(YES)
-}
-
-fn code_identifier(code: &str) -> String {
-    format!("sso:{}", token::hash(code))
-}
-
-fn challenge(verifier: &str) -> String {
-    BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))
 }
 
 /// Passes on the codes that the hub writes. The value comes from the address bar, so it could say anything.

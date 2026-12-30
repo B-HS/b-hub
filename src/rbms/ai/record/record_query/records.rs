@@ -3,9 +3,10 @@
 use sqlx::{FromRow, MySql, QueryBuilder};
 
 use super::compile::{Condition, Op, SortDirection, SortField};
-use crate::rbms::{
-    Rbms, ai::record::progress::MIN_TAG_RATIO, browse::is_better_result, course::catalog::push_list, error::Result,
-    trace::pattern::push_tag_condition,
+use crate::{
+    like,
+    rbms::{Rbms, ai::record::progress::MIN_TAG_RATIO, browse::is_better_result, error::Result, trace::pattern::push_tag_condition},
+    sql::push_list,
 };
 
 /// The most points that a play can have. Older versions of the game did not send them.
@@ -88,24 +89,8 @@ fn push_ids(query: &mut QueryBuilder<MySql>, column: &'static str, op: Op, value
         query.push(operator(op)).push_bind(values.first().copied().unwrap_or_default());
         return;
     }
-    query.push(" IN (");
-    let mut list = query.separated(", ");
-    for value in values {
-        list.push_bind(*value);
-    }
-    query.push(")");
-}
-
-/// Finds a text wherever it is, whatever signs it has.
-fn pattern_for(text: &str) -> String {
-    let mut pattern = String::from("%");
-    for char in text.chars() {
-        if matches!(char, '\\' | '%' | '_') {
-            pattern.push('\\');
-        }
-        pattern.push(char);
-    }
-    pattern + "%"
+    query.push(" IN ");
+    push_list(query, values.iter().copied());
 }
 
 fn push_condition(query: &mut QueryBuilder<MySql>, condition: &Condition, results: Results) {
@@ -114,7 +99,11 @@ fn push_condition(query: &mut QueryBuilder<MySql>, condition: &Condition, result
         Condition::Lamp { op, values } => push_ids(query, results.column("score.clear", "best.clear"), *op, values),
         Condition::Gauge { op, values } => push_ids(query, "score.gauge", *op, values),
         Condition::Random { op, values } => {
-            query.push(if *op == Op::Ne { "score.random NOT" } else { "score.random" });
+            query.push(if *op == Op::Ne {
+                "score.random NOT IN "
+            } else {
+                "score.random IN "
+            });
             push_list(query, values.iter().copied());
         }
         Condition::ExRate { op, basis_points } => {
@@ -139,7 +128,7 @@ fn push_condition(query: &mut QueryBuilder<MySql>, condition: &Condition, result
             query.push(column).push(" = ").push_bind(*value);
         }
         Condition::Title { text, .. } => {
-            query.push("chart.title LIKE ").push_bind(pattern_for(text));
+            query.push("chart.title LIKE ").push_bind(like::containing(text));
         }
         Condition::Tag { tags, .. } => push_tag_condition(query, "chart.md5", tags, MIN_TAG_RATIO),
         Condition::Training { value, .. } => {
@@ -203,7 +192,7 @@ impl Rbms {
         {
             query.push(IS_BETTER);
         }
-        query.push(" AND chart.md5");
+        query.push(" AND chart.md5 IN ");
         push_list(&mut query, md5s.iter().copied());
         for condition in conditions {
             push_condition(&mut query, condition, Results::Bests);
@@ -221,7 +210,7 @@ impl Rbms {
             "SELECT DISTINCT chart.md5 FROM rbms_chart_best best JOIN rbms_chart chart ON chart.sha256 = best.chart_sha256
              WHERE best.account_id = ",
         );
-        query.push_bind(account_id).push(" AND chart.md5");
+        query.push_bind(account_id).push(" AND chart.md5 IN ");
         push_list(&mut query, md5s.iter().copied());
         let played = query.build_query_scalar().persistent(false);
         Ok(played.fetch_all(&self.services.database).await?)

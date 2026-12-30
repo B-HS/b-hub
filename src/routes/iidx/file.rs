@@ -11,11 +11,9 @@ use axum::{
 use super::segment::Segment;
 use crate::{
     iidx::{Iidx, IidxError, MAX_UPLOAD_BYTES, Purpose, Result, Upload, UploadedFile, extract::IidxWriter, read_key},
-    response::Success,
+    response::{FOREVER, Success},
 };
 
-/// A key never stands for another file later.
-const FOREVER: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
 const FORM: &str = "multipart/form-data";
 
 /// Sends a file while it still arrives from the storage.
@@ -24,6 +22,7 @@ pub async fn show(State(iidx): State<Iidx>, Segment(key): Segment) -> Result<Res
     let stored = iidx.open_file(&key).await?;
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(format.mime_type()));
+    // A key never stands for another file later.
     headers.insert(CACHE_CONTROL, FOREVER);
     if let Some(length) = stored.content_length() {
         headers.insert(CONTENT_LENGTH, length.into());

@@ -2,12 +2,12 @@ use std::time::Duration;
 
 use axum::http::{HeaderMap, HeaderValue, header::COOKIE};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use hmac::{Hmac, KeyInit, Mac};
+use hmac::{Hmac, Mac};
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use sha2::Sha256;
 
 use super::{Auth, AuthConfig, session::SESSION_COOKIE};
-use crate::uri::COMPONENT;
+use crate::{token, uri::COMPONENT};
 
 const COOKIE_PREFIX: &str = "better-auth";
 const SECURE_PREFIX: &str = "__Secure-";
@@ -113,9 +113,7 @@ impl AuthConfig {
     }
 
     fn mac(&self, value: &str) -> Hmac<Sha256> {
-        Hmac::<Sha256>::new_from_slice(self.secret.as_bytes())
-            .expect("keys may have any length")
-            .chain_update(value)
+        token::mac(value, &self.secret)
     }
 }
 

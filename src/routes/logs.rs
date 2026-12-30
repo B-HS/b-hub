@@ -22,7 +22,7 @@ use crate::{
     logs::{
         DeviceKeySummary, EventCount, EventFilter, EventGroup, LogEvent, Logs, NewLogEvent, Purge, PurgedEvents, PurgedRecords, Severity,
     },
-    response::{Page, Success},
+    response::{Page, REVOKED, Revoked, Success},
     time::Timestamp,
 };
 
@@ -427,11 +427,6 @@ struct CreatedDeviceKey {
     key: String,
 }
 
-#[derive(Serialize)]
-struct Revoked {
-    revoked: bool,
-}
-
 async fn list_device_keys(
     _: Permitted<resource::DeviceKey, action::Read>,
     State(logs): State<Logs>,
@@ -454,5 +449,5 @@ async fn revoke_device_key(
     Id(id): Id,
 ) -> Result<Success<Revoked>> {
     logs.revoke_device_key(id).await?;
-    Ok(Success(Revoked { revoked: true }))
+    Ok(Success(REVOKED))
 }

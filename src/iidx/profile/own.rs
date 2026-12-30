@@ -10,8 +10,8 @@ use crate::{
         account::lock_account,
         error::{IidxError, Result},
         file::{Purpose, file_url, is_own_file, read_key},
-        text::deserialize_trimmed,
     },
+    javascript::text::deserialize_trimmed,
     time::Timestamp,
 };
 

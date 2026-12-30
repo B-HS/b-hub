@@ -15,10 +15,10 @@ use serde::Serialize;
 use crate::{
     AppState,
     error::{AppError, ErrorReport},
-    extract::ForwardedFor,
+    extract::{ForwardedFor, is_json},
     iidx::{
         Iidx, SessionUser, Verified,
-        extract::{is_json, read_bytes},
+        extract::read_bytes,
         input::{SignIn, SignUp},
         limits::Limit,
         sign_in::SignInError,

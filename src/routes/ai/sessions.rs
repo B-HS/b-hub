@@ -1,47 +1,23 @@
 use axum::extract::State;
-use garde::Validate;
-use serde::Deserialize;
 
-use super::{DELETED, Deleted};
 use crate::{
     ai::{Ai, Message, NewSession, Session, SessionChanges, SessionFilter},
     error::Result,
-    extract::{CurrentUser, Id, ValidJson, ValidQuery},
-    response::{Page, Success},
+    extract::{CurrentUser, Id, ListQuery, PageQuery, ValidJson, ValidQuery},
+    listing::MAX_LIMIT,
+    response::{DELETED, Deleted, Page, Success},
 };
 
-const DEFAULT_LIMIT: u32 = 50;
-
-#[derive(Deserialize, Validate)]
-pub struct PageQuery {
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = 100))]
-    limit: u32,
-}
-
-fn first_page() -> u32 {
-    1
-}
-
-fn default_limit() -> u32 {
-    DEFAULT_LIMIT
-}
+/// Messages are read in bulk, so there are more on a page than of other things.
+const MESSAGES_ON_PAGE: u32 = 50;
 
 pub async fn list(
     CurrentUser(user): CurrentUser,
     State(ai): State<Ai>,
-    ValidQuery(filter): ValidQuery<SessionFilter>,
+    ListQuery(filter, paging): ListQuery<SessionFilter>,
 ) -> Result<Page<Session>> {
-    let (items, total) = ai.sessions(&user.id, &filter).await?;
-    Ok(Page {
-        items,
-        page: filter.page,
-        limit: filter.limit,
-        total,
-    })
+    let (items, total) = ai.sessions(&user.id, &filter, paging).await?;
+    Ok(paging.page_of(items, total))
 }
 
 pub async fn create(
@@ -70,8 +46,9 @@ pub async fn messages(
     CurrentUser(user): CurrentUser,
     State(ai): State<Ai>,
     Id(id): Id<String>,
-    ValidQuery(PageQuery { page, limit }): ValidQuery<PageQuery>,
+    ValidQuery(page): ValidQuery<PageQuery<MAX_LIMIT, MESSAGES_ON_PAGE>>,
 ) -> Result<Page<Message>> {
-    let (items, total) = ai.messages(&user.id, &id, page, limit).await?;
-    Ok(Page { items, page, limit, total })
+    let paging = page.paging();
+    let (items, total) = ai.messages(&user.id, &id, paging).await?;
+    Ok(paging.page_of(items, total))
 }

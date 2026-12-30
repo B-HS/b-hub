@@ -5,7 +5,7 @@
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
-    http::{StatusCode, header::CONTENT_TYPE},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
@@ -13,9 +13,8 @@ use serde::Serialize;
 
 use crate::{
     AppState,
-    javascript::json,
     rbms::{
-        Code, Rbms, RbmsError, Result,
+        Code, Rbms, RbmsError, Result, Shown,
         ai::{
             Language,
             record::{
@@ -55,16 +54,9 @@ pub fn router() -> Router<AppState> {
     Router::new().merge(small).merge(folder).merge(search)
 }
 
-#[derive(Serialize)]
-struct Envelope<'a, T> {
-    success: bool,
-    data: &'a T,
-}
-
-/// Wraps an answer whose numbers are written like the original wrote them, where `2.0` is `2`.
-fn answer<T: Serialize>(status: StatusCode, data: &T) -> Result<Response> {
-    let body = serde_json::to_value(Envelope { success: true, data }).map_err(|error| RbmsError::internal(error.to_string()))?;
-    Ok((status, [(CONTENT_TYPE, "application/json")], json::to_string(&body)).into_response())
+/// Writes the numbers of an answer like the original wrote them.
+fn answer<T: Serialize>(status: StatusCode, data: &T) -> Response {
+    (status, Shown(data)).into_response()
 }
 
 fn count_read(rbms: &Rbms, account_id: &str, feature: &str) -> Result<()> {
@@ -91,10 +83,10 @@ async fn show_recommendations(
 ) -> Result<Response> {
     count_read(&rbms, &account.id, RECOMMEND)?;
     let RbmsQuery(TableQuery { table }) = query?;
-    answer(
+    Ok(answer(
         StatusCode::OK,
         &rbms.recommendations(&account.id, table.as_deref(), language).await?,
-    )
+    ))
 }
 
 async fn interpret_recommendations(
@@ -106,7 +98,7 @@ async fn interpret_recommendations(
     count_run(&rbms, &account.id, RECOMMEND)?;
     let TableQuery { table } = read_json(request).await?;
     let interpreted = rbms.interpret_recommendations(&account.id, table.as_deref(), language).await?;
-    answer(StatusCode::OK, &interpreted)
+    Ok(answer(StatusCode::OK, &interpreted))
 }
 
 async fn show_folder(
@@ -117,7 +109,7 @@ async fn show_folder(
 ) -> Result<Response> {
     count_read(&rbms, &account.id, PRACTICE)?;
     let RbmsQuery(source) = query?;
-    answer(StatusCode::OK, &rbms.practice_source(&account.id, &source, language).await?)
+    Ok(answer(StatusCode::OK, &rbms.practice_source(&account.id, &source, language).await?))
 }
 
 async fn suggest_folder(
@@ -128,7 +120,10 @@ async fn suggest_folder(
 ) -> Result<Response> {
     count_run(&rbms, &account.id, PRACTICE)?;
     let source: PracticeSource = read_json(request).await?;
-    answer(StatusCode::OK, &rbms.suggest_practice_folder(&account.id, &source, language).await?)
+    Ok(answer(
+        StatusCode::OK,
+        &rbms.suggest_practice_folder(&account.id, &source, language).await?,
+    ))
 }
 
 async fn store_folder(State(rbms): State<Rbms>, SiteAccount(account): SiteAccount, request: Request) -> Result<Response> {
@@ -140,18 +135,18 @@ async fn store_folder(State(rbms): State<Rbms>, SiteAccount(account): SiteAccoun
         FolderOutcome::Created => StatusCode::CREATED,
         FolderOutcome::Updated => StatusCode::OK,
     };
-    answer(status, &stored)
+    Ok(answer(status, &stored))
 }
 
 async fn list_goals(State(rbms): State<Rbms>, SiteAccount(account): SiteAccount) -> Result<Response> {
     count_read(&rbms, &account.id, GOAL)?;
-    answer(StatusCode::OK, &rbms.goals(&account.id).await?)
+    Ok(answer(StatusCode::OK, &rbms.goals(&account.id).await?))
 }
 
 async fn add_goal(State(rbms): State<Rbms>, SiteAccount(account): SiteAccount, request: Request) -> Result<Response> {
     rbms.limits.count(Limit::AiSettingWrite, &account.id)?;
     let goal = GoalParams::read(&read_body(request).await?)?;
-    answer(StatusCode::CREATED, &rbms.add_goal(&account.id, goal).await?)
+    Ok(answer(StatusCode::CREATED, &rbms.add_goal(&account.id, goal).await?))
 }
 
 async fn archive_goal(
@@ -173,7 +168,7 @@ async fn show_plan(
 ) -> Result<Response> {
     count_read(&rbms, &account.id, GOAL)?;
     check_goal_id(&goal_id)?;
-    answer(StatusCode::OK, &rbms.goal_plan(&account.id, &goal_id, language).await?)
+    Ok(answer(StatusCode::OK, &rbms.goal_plan(&account.id, &goal_id, language).await?))
 }
 
 async fn plan_goal(
@@ -184,7 +179,7 @@ async fn plan_goal(
 ) -> Result<Response> {
     count_run(&rbms, &account.id, GOAL)?;
     check_goal_id(&goal_id)?;
-    answer(StatusCode::OK, &rbms.plan_goal(&account.id, &goal_id, language).await?)
+    Ok(answer(StatusCode::OK, &rbms.plan_goal(&account.id, &goal_id, language).await?))
 }
 
 async fn show_week(
@@ -195,7 +190,7 @@ async fn show_week(
 ) -> Result<Response> {
     count_read(&rbms, &account.id, WEEKLY)?;
     let RbmsQuery(WeekQuery { week }) = query?;
-    answer(StatusCode::OK, &rbms.week(&account.id, week.as_deref(), language).await?)
+    Ok(answer(StatusCode::OK, &rbms.week(&account.id, week.as_deref(), language).await?))
 }
 
 async fn review_week(
@@ -206,19 +201,22 @@ async fn review_week(
 ) -> Result<Response> {
     count_run(&rbms, &account.id, WEEKLY)?;
     let WeekQuery { week } = read_json(request).await?;
-    answer(StatusCode::OK, &rbms.review_week(&account.id, week.as_deref(), language).await?)
+    Ok(answer(
+        StatusCode::OK,
+        &rbms.review_week(&account.id, week.as_deref(), language).await?,
+    ))
 }
 
 async fn ask(State(rbms): State<Rbms>, SiteAccount(account): SiteAccount, language: Language, request: Request) -> Result<Response> {
     rbms.limits.count(Limit::AiRecordQuery, &account.id)?;
     let AskedQuestion { question } = read_json(request).await?;
-    answer(StatusCode::OK, &rbms.ask_records(&account.id, &question, language).await?)
+    Ok(answer(StatusCode::OK, &rbms.ask_records(&account.id, &question, language).await?))
 }
 
 async fn search(State(rbms): State<Rbms>, SiteAccount(account): SiteAccount, request: Request) -> Result<Response> {
     rbms.limits.count(Limit::AiRecordQueryRun, &account.id)?;
     let search: Search = read_json(request).await?;
-    answer(StatusCode::OK, &rbms.search_records(&account.id, search).await?)
+    Ok(answer(StatusCode::OK, &rbms.search_records(&account.id, search).await?))
 }
 
 #[cfg(test)]

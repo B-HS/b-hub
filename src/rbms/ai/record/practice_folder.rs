@@ -9,23 +9,24 @@ use strum::{EnumString, IntoStaticStr};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{
-    ANALYSIS_VERSION, MAX_OUTPUT_TOKENS, Notice, check_md5, check_table_id, count_characters,
+    ANALYSIS_VERSION, MAX_OUTPUT_TOKENS, check_md5, check_table_id,
     goal::is_goal_id,
-    hash, line, present,
+    hash,
     progress::{Candidate, ChartProgress, FeaturesOfCharts, charts_for_weakness},
     require,
 };
 use crate::{
     error::{is_duplicate, retry_locked},
-    extract::Reason,
-    javascript::text::trim,
+    extract::present,
+    javascript::text::{deserialize_trimmed, trim},
     rbms::{
         Rbms,
         ai::{
-            ASSIST_GRADE_RULE, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Output, Shape, Subject,
-            clean_line, fits_line, hash_input, not_enough_data,
+            ASSIST_GRADE_RULE, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Notice, Output, Shape,
+            Subject, clean_line, fits_line, hash_input, not_enough_data,
         },
         analysis::{pattern_tags::PatternTag, weakness_key::WeaknessKey, weakness_profile::ProfileItem},
+        check::check_length,
         error::{Code, RbmsError, Result},
         folder::{MAX_FOLDERS, NewFolderItem, input::FolderContent},
         score::value::{deserialize_name, deserialize_objects},
@@ -84,10 +85,10 @@ pub struct PracticeSource {
 #[derive(Debug, Deserialize, Validate)]
 #[cfg_attr(test, derive(Serialize))]
 pub struct NewPracticeFolder {
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_name))]
     name_suffix: String,
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_line::<MAX_DESCRIPTION_LENGTH>))]
     description: String,
     #[serde(deserialize_with = "deserialize_objects")]
@@ -101,7 +102,7 @@ struct NewItem {
     #[serde(deserialize_with = "hash")]
     #[garde(custom(check_md5))]
     md5: String,
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_line::<MAX_MEMO_LENGTH>))]
     memo: String,
 }
@@ -189,18 +190,11 @@ fn check_goal_id(id: &str, (): &()) -> garde::Result {
 }
 
 fn check_line<const MAX: usize>(text: &str, (): &()) -> garde::Result {
-    if count_characters(text) > MAX {
-        Err(Reason::TooLong.with_limit(MAX))
-    } else {
-        Ok(())
-    }
+    check_length(text, 0, MAX)
 }
 
 fn check_name(name: &str, (): &()) -> garde::Result {
-    if name.is_empty() {
-        return Err(Reason::TooShort.with_limit(1));
-    }
-    check_line::<MAX_NAME_LENGTH>(name, &())
+    check_length(name, 1, MAX_NAME_LENGTH)
 }
 
 pub(super) fn feature(language: Language) -> Feature {
@@ -489,9 +483,7 @@ impl Rbms {
         language: Language,
     ) -> Result<Interpretation<Suggestion>> {
         let resolved = self.resolve_source(account_id, input).await?;
-        if let Some(Notice { need }) = resolved.notice() {
-            return Err(not_enough_data(need));
-        }
+        Notice::refuse(resolved.notice())?;
         let room = self.folder_room(account_id).await?;
         if !room.can_create {
             let cause = format!("folders: 1 more than {} of {}", room.used, room.limit);

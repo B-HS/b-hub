@@ -4,6 +4,7 @@ use sqlx::MySqlPool;
 use crate::{
     access::{self, Action, Resource},
     error::{AppError, Result},
+    sql::begin_for_user,
     time::Timestamp,
 };
 
@@ -101,12 +102,10 @@ impl ApiLimits {
 
     /// Gives a user a limit of their own, or takes it away so that the default counts again.
     pub async fn change(&self, user_id: &str, per_minute: Option<u32>) -> Result<()> {
-        let mut transaction = self.database.begin().await?;
-        // Requests about the same user wait for each other here, so none of them undoes the other.
-        sqlx::query!("SELECT id FROM user WHERE id = ? FOR UPDATE", user_id)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .ok_or(AppError::NotFound)?;
+        let mut transaction = match begin_for_user(&self.database, user_id).await {
+            Err(sqlx::Error::RowNotFound) => return Err(AppError::NotFound),
+            begun => begun?,
+        };
         match per_minute {
             Some(per_minute) => sqlx::query!(
                 "INSERT INTO api_limit (user_id, requests_per_minute, updated_at) VALUES (?, ?, ?) AS new

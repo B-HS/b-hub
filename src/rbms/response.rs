@@ -1,8 +1,33 @@
 use axum::{
     Json,
+    http::header::CONTENT_TYPE,
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
+
+use super::{analysis::to_json, error::RbmsError};
+
+/// An answer in the usual envelope, with numbers as JavaScript writes them, where `2.0` is `2`.
+pub struct Shown<T>(pub T);
+
+#[derive(Serialize)]
+struct Envelope<T> {
+    success: bool,
+    data: T,
+}
+
+impl<T: Serialize> IntoResponse for Shown<T> {
+    fn into_response(self) -> Response {
+        let envelope = Envelope {
+            success: true,
+            data: self.0,
+        };
+        match to_json(&envelope) {
+            Ok(text) => ([(CONTENT_TYPE, "application/json")], text).into_response(),
+            Err(error) => RbmsError::internal(error.to_string()).into_response(),
+        }
+    }
+}
 
 /// One page of a list for the pages. Unlike elsewhere in the hub, an empty list has one page.
 pub struct Paged<T> {

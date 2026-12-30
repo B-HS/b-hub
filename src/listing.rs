@@ -12,9 +12,11 @@ use crate::{
     time::{InvalidTimestamp, Timestamp},
 };
 
-/// Lists of records may allow more, because they are read in bulk.
 pub const MAX_LIMIT: u32 = 100;
-const DEFAULT_LIMIT: u32 = 20;
+pub const DEFAULT_LIMIT: u32 = 20;
+/// Records are read in bulk, so there are more on a page than of other things.
+pub const MAX_RECORDS: u32 = 200;
+pub const DEFAULT_RECORDS: u32 = 30;
 
 /// The page that requests ask for unless they name one.
 pub const fn first_page() -> u32 {
@@ -39,6 +41,16 @@ impl Paging {
 
     pub fn offset(self) -> u64 {
         u64::from(self.page.saturating_sub(1)) * u64::from(self.size)
+    }
+
+    /// Answers with the rows on this page of the list, which has `total` rows.
+    pub fn page_of<T>(self, items: Vec<T>, total: i64) -> Page<T> {
+        Page {
+            items,
+            page: self.page,
+            limit: self.size,
+            total,
+        }
     }
 }
 
@@ -223,12 +235,7 @@ impl Listing<'_> {
         T: for<'r> FromRow<'r, MySqlRow> + Send + Unpin,
     {
         let (items, total) = self.fetch(database, paging, filter).await?;
-        Ok(Page {
-            items,
-            page: paging.page,
-            limit: paging.size,
-            total,
-        })
+        Ok(paging.page_of(items, total))
     }
 }
 

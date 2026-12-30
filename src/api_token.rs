@@ -7,6 +7,7 @@ use crate::{
     api_grant, api_limit,
     auth::User,
     error::{AppError, Result},
+    sql::begin_for_user,
     time::Timestamp,
     token,
 };
@@ -18,7 +19,6 @@ const SHOWN_LENGTH: usize = 4;
 
 const LIFETIME: TimeDelta = TimeDelta::days(90);
 const MAX_PER_USER: i64 = 20;
-const LAST_USED_PRECISION: TimeDelta = TimeDelta::minutes(5);
 
 /// The tokens with which programs act for a user.
 #[derive(Clone)]
@@ -144,7 +144,7 @@ impl ApiTokens {
             "UPDATE api_token SET last_used_at = ? WHERE token = ? AND (last_used_at IS NULL OR last_used_at <= ?)",
             now,
             token_hash,
-            now - LAST_USED_PRECISION
+            now - token::LAST_USED_PRECISION
         )
         .execute(&self.database)
         .await?;
@@ -183,11 +183,7 @@ impl ApiTokens {
         let permissions = permissions.map(|permissions| Json(permissions.iter().map(ToString::to_string).collect::<Vec<_>>()));
         let created_at = Timestamp::now();
         let expires_at = created_at + lifetime.unwrap_or(LIFETIME);
-        let mut transaction = self.database.begin().await?;
-        // Requests of the same user wait for each other here, so that together they cannot exceed the limit either.
-        sqlx::query!("SELECT id FROM user WHERE id = ? FOR UPDATE", user_id)
-            .fetch_one(&mut *transaction)
-            .await?;
+        let mut transaction = begin_for_user(&self.database, user_id).await?;
         let existing = sqlx::query_scalar!("SELECT COUNT(*) FROM api_token WHERE user_id = ?", user_id)
             .fetch_one(&mut *transaction)
             .await?;

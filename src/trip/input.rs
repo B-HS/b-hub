@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use super::TripError;
-use crate::javascript::{number, text};
+use crate::javascript::{is_uuid, number, text};
 
 /// Refuses a value for which the site has no sentence of its own.
 pub const INVALID: Issue = Issue("error.invalidInput");
@@ -20,13 +20,6 @@ const MAX_URL_LENGTH: usize = 500;
 const LINK_SCHEMES: [&str; 4] = ["http", "https", "mailto", "tel"];
 const DATE_FORMAT: &str = "YYYY-MM-DD";
 
-static UUID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\
-         |00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-    )
-    .expect("the pattern is valid")
-});
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$")
         .expect("the pattern is valid")
@@ -65,8 +58,14 @@ fn length_of(text: &str) -> usize {
 }
 
 /// Reads an identifier in the form in which the server makes them. The text stays as it was sent.
+/// Whether a name can stand in an address as it is: only small letters, digits and hyphens.
+pub fn is_plain_name(text: &str) -> bool {
+    text.bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
 pub fn uuid(text: &str) -> Checked<String> {
-    if UUID.is_match(text) { Ok(text.to_owned()) } else { Err(INVALID) }
+    if is_uuid(text) { Ok(text.to_owned()) } else { Err(INVALID) }
 }
 
 pub fn date(text: &str) -> Checked<NaiveDate> {

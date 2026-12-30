@@ -12,6 +12,8 @@ use crate::{
 };
 
 const DEFAULT_NAME: &str = "Schedule";
+/// What applications call a calendar that has no name.
+const NAME_IN_APPLICATIONS: &str = "My Calendar";
 const MAX_NAME_LENGTH: usize = 255;
 /// Applications poll often, so most of their requests are not recorded.
 const ACCESS_RECORD_INTERVAL: TimeDelta = TimeDelta::minutes(5);
@@ -28,6 +30,13 @@ pub struct Subscription {
     pub is_active: bool,
     pub last_accessed_at: Option<Timestamp>,
     pub created_at: Timestamp,
+}
+
+impl Subscription {
+    /// What applications call the calendar.
+    pub fn shown_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(NAME_IN_APPLICATIONS)
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -59,7 +68,7 @@ impl Subscription {
 }
 
 macro_rules! select_subscription {
-    ($condition:literal, $argument:expr) => {
+    ($condition:literal $(+ $more:literal)*, $($argument:expr),+) => {
         sqlx::query_as!(
             Subscription,
             "SELECT subscription.user_id, subscription.token, subscription.ics_token, subscription.name, subscription.ctag, user.timezone,
@@ -68,8 +77,22 @@ macro_rules! select_subscription {
              FROM calendar_subscription AS subscription
              JOIN user ON user.id = subscription.user_id
              WHERE "
+                + $condition
+                $(+ $more)*,
+            $($argument),+
+        )
+    };
+}
+
+/// Finds the calendar that an address opens, unless it was turned off or its user is banned.
+macro_rules! select_open_subscription {
+    ($condition:literal, $token:expr) => {
+        select_subscription!(
+            "subscription.is_active
+               AND NOT (COALESCE(user.banned, FALSE) AND (user.ban_expires IS NULL OR user.ban_expires >= ?)) AND "
                 + $condition,
-            $argument
+            Timestamp::now(),
+            $token
         )
     };
 }
@@ -124,7 +147,7 @@ impl Calendar {
 
     /// Finds the calendar that a calendar application has access to.
     pub async fn authenticate(&self, token: &str) -> Result<Subscription> {
-        let subscription = select_subscription!("subscription.token = ? AND subscription.is_active", token)
+        let subscription = select_open_subscription!("subscription.token = ?", token)
             .fetch_optional(&self.database)
             .await?
             .ok_or(AppError::CalendarSubscriptionNotFound)?;
@@ -139,7 +162,7 @@ impl Calendar {
     }
 
     pub async fn authenticate_reader(&self, ics_token: &str) -> Result<Subscription> {
-        select_subscription!("subscription.ics_token = ? AND subscription.is_active", ics_token)
+        select_open_subscription!("subscription.ics_token = ?", ics_token)
             .fetch_optional(&self.database)
             .await?
             .ok_or(AppError::CalendarSubscriptionNotFound)

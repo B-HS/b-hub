@@ -1,11 +1,10 @@
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use chrono::TimeDelta;
-use hmac::{Hmac, KeyInit, Mac};
+use hmac::Mac;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use sha2::Sha256;
 use url::Url;
 
-use crate::time::Timestamp;
+use crate::{site::is_page_path, time::Timestamp, token::mac};
 
 const LIFETIME: TimeDelta = TimeDelta::minutes(10);
 /// Sites that users may be sent back to after they connected an account.
@@ -53,17 +52,10 @@ fn read<T: DeserializeOwned>(payload: &str) -> Option<T> {
     serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
 }
 
-fn mac(payload: &str, secret: &str) -> Hmac<Sha256> {
-    let mut mac = Hmac::new_from_slice(secret.as_bytes()).expect("keys of any length are valid");
-    mac.update(payload.as_bytes());
-    mac
-}
-
 /// Whether users may be sent to an address that came from a request.
-/// Paths must not contain control characters, because browsers ignore them and might read the rest as another host.
 pub fn is_allowed_redirect(address: &str) -> bool {
-    if let Some(path) = address.strip_prefix('/') {
-        return !path.starts_with(['/', '\\']) && !path.contains(|char: char| char.is_ascii_control());
+    if address.starts_with('/') {
+        return is_page_path(address);
     }
     let Ok(url) = Url::parse(address) else {
         return false;
@@ -140,6 +132,7 @@ mod tests {
             "//evil.test",
             "/\\evil.test",
             "/\t/evil.test",
+            "/%2Fevil.test",
             "https://gumyo.net.evil.test",
             "https://evilgumyo.net",
             "javascript:alert(1)",

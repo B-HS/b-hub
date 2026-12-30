@@ -12,6 +12,9 @@ services:
             - --innodb-file-per-table=OFF
             - --innodb-doublewrite=0
             - --innodb-flush-log-at-trx-commit=0
+            # Every test at the same time has a database of its own. With less, MySQL forgets tables that are in use, and now and then fails
+            # with "Prepared statement needs to be re-prepared".
+            - --table-definition-cache=16384
         environment:
             MYSQL_ROOT_PASSWORD: compare
             MYSQL_DATABASE: hub_schema

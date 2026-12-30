@@ -21,6 +21,11 @@ pub fn comma_separated<'de, T: FromStr<Err: Display>, D: Deserializer<'de>>(dese
         .collect()
 }
 
+/// Reads a field that may be missing, but refuses `null`.
+pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
 #[cfg(test)]
 mod tests {
     use serde::de::{IntoDeserializer, value};

@@ -19,6 +19,7 @@ use super::{
 use crate::{
     error::{is_duplicate, retry_locked},
     javascript::text::trim,
+    sql::push_list,
     time::Timestamp,
 };
 use input::{FolderContent, FolderText, MAX_ITEMS, NewFolder, is_control};
@@ -490,7 +491,7 @@ impl Rbms {
             return Ok(Err(missing()));
         };
         let mut delete = QueryBuilder::new("DELETE FROM rbms_user_folder_item WHERE folder_id = ");
-        delete.push_bind(folder_id).push(" AND md5 IN (");
+        delete.push_bind(folder_id).push(" AND md5 IN ");
         push_list(&mut delete, md5s.iter().map(String::as_str));
         let deleted = delete.build().persistent(false).execute(&mut *transaction).await?;
         let items = sqlx::query_scalar!("SELECT COUNT(*) FROM rbms_user_folder_item WHERE folder_id = ?", folder_id);
@@ -592,7 +593,7 @@ impl Rbms {
         if items.is_empty() {
             return Ok(Vec::new());
         }
-        let mut select = QueryBuilder::new("SELECT md5, sha256, title, artist FROM rbms_chart WHERE md5 IN (");
+        let mut select = QueryBuilder::new("SELECT md5, sha256, title, artist FROM rbms_chart WHERE md5 IN ");
         push_list(&mut select, items.iter().map(|item| item.md5.as_str()));
         let played: Vec<PlayedChart> = select.build_query_as().persistent(false).fetch_all(connection).await?;
         let played: HashMap<&str, &PlayedChart> = played.iter().map(|chart| (chart.md5.as_str(), chart)).collect();
@@ -601,15 +602,6 @@ impl Rbms {
             .map(|item| describe(item, played.get(item.md5.as_str()).copied(), self.table_text(&item.md5)));
         Ok(described.collect())
     }
-}
-
-/// Adds the values of a list and closes its parenthesis.
-fn push_list<'a>(query: &mut QueryBuilder<MySql>, values: impl Iterator<Item = &'a str>) {
-    let mut list = query.separated(", ");
-    for value in values {
-        list.push_bind(value.to_owned());
-    }
-    list.push_unseparated(")");
 }
 
 #[cfg(test)]

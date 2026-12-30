@@ -34,7 +34,6 @@ impl Domain {
             (Some("api"), segment) => segment.and_then(Self::of_api).unwrap_or(Self::Api),
             (Some("caldav" | ".well-known"), _) => Self::Caldav,
             (Some("upload"), None) => Self::Drive,
-            (Some("upload-blog-image"), None) => Self::Blog,
             _ => Self::Web,
         }
     }
@@ -126,13 +125,16 @@ mod tests {
         "signed_state",
         "site",
         "site_session",
+        "sql",
         "storage",
         "switch",
         "testing",
+        "text",
         "time",
         "token",
         "uri",
         "user_cleanup",
+        "visits",
     ];
     /// The only table of the hub that applications may read and refer to, but not change. Those who sign in there are users of the applications too.
     const USERS: &str = "user";
@@ -157,7 +159,6 @@ mod tests {
             ("/caldav/token/", "b-hub-caldav"),
             ("/.well-known/caldav", "b-hub-caldav"),
             ("/upload", "b-hub-drive"),
-            ("/upload-blog-image", "b-hub-blog"),
             ("/admin/users", "b-hub-web"),
             ("/", "b-hub-web"),
         ] {

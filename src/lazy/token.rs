@@ -1,10 +1,9 @@
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use chrono::TimeDelta;
-use hmac::{Hmac, KeyInit, Mac};
+use hmac::Mac;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use sha2::Sha256;
 
-use crate::time::Timestamp;
+use crate::{time::Timestamp, token::mac};
 
 /// Installed applications cannot renew a token.
 const LIFETIME: TimeDelta = TimeDelta::days(30);
@@ -62,12 +61,6 @@ fn seconds(instant: Timestamp) -> i64 {
 
 fn read<T: DeserializeOwned>(part: &str) -> Option<T> {
     serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(part).ok()?).ok()
-}
-
-fn mac(content: &str, secret: &str) -> Hmac<Sha256> {
-    let mut mac = Hmac::new_from_slice(secret.as_bytes()).expect("keys of any length are valid");
-    mac.update(content.as_bytes());
-    mac
 }
 
 #[cfg(test)]

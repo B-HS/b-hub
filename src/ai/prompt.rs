@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     error::{AppError, Result},
+    sql::{self, push_list},
     time::Timestamp,
 };
 
@@ -158,7 +159,7 @@ impl Ai {
         )
         .execute(&self.database)
         .await?;
-        let id = i32::try_from(inserted.last_insert_id()).expect("id is an INT column");
+        let id = sql::new_id(&inserted);
         self.prompt(user_id, id).await
     }
 
@@ -206,12 +207,9 @@ impl Ai {
             return Ok(Preamble::default());
         }
         let mut query = QueryBuilder::new("SELECT stage, content, is_active FROM ai_prompts WHERE user_id = ");
-        query.push_bind(user_id).push(" AND id IN (");
-        let mut list = query.separated(", ");
-        for id in &ids {
-            list.push_bind(id);
-        }
-        query.push(") ORDER BY sort_order, id");
+        query.push_bind(user_id).push(" AND id IN ");
+        push_list(&mut query, &ids);
+        query.push(" ORDER BY sort_order, id");
         let prompts: Vec<(String, String, bool)> = query.build_query_as().fetch_all(&self.database).await?;
         if prompts.len() != ids.len() {
             return Err(AppError::AiPromptNotFound);

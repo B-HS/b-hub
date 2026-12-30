@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use axum::{Router, extract::State, routing::get};
 use garde::Validate;
 use serde::{Deserialize, Serialize, Serializer};
@@ -6,9 +8,10 @@ use sqlx::{FromRow, MySqlPool, QueryBuilder};
 use crate::{
     AppState,
     access::{Role, action, resource},
+    drive::COUNTED,
     error::{AppError, Result},
-    extract::{Id, Permitted, Reason, ValidJson, ValidQuery},
-    listing::{Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
+    extract::{Id, ListQuery, Permitted, Reason, ValidJson},
+    listing::{Listing, Order},
     response::{Page, Success},
     time::Timestamp,
 };
@@ -16,15 +19,17 @@ use crate::{
 /// Bans that have run out stay in the database until the user signs in again.
 const ACTIVE_BAN: &str = "(user.banned IS TRUE AND (user.ban_expires IS NULL OR user.ban_expires >= NOW(3)))";
 
-/// Files take up space once they are stored. Uploads that were not finished within a day do not count any more.
 /// Whoever looks at the site as somebody else does not count as a visit of that user.
-const COLUMNS: &str = "user.id, user.email, user.name, user.image, COALESCE(user.role, 'user') AS roles, \
-    (user.banned IS TRUE AND (user.ban_expires IS NULL OR user.ban_expires >= NOW(3))) AS banned, user.ban_reason, user.ban_expires, user.timezone, user.storage_quota_bytes, \
-    (SELECT CAST(COALESCE(SUM(size_bytes), 0) AS SIGNED) FROM cloud_assets WHERE cloud_assets.user_id = user.id \
-        AND (upload_status = 'ready' OR (upload_status IN ('preparing', 'uploading') AND updated_at >= NOW(3) - INTERVAL 1 DAY)) \
-    ) AS storage_used_bytes, \
-    (SELECT MAX(updated_at) FROM session WHERE session.user_id = user.id AND impersonated_by IS NULL) AS last_session_at, \
-    user.created_at";
+static COLUMNS: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "user.id, user.email, user.name, user.image, COALESCE(user.role, 'user') AS roles, \
+         {ACTIVE_BAN} AS banned, user.ban_reason, user.ban_expires, user.timezone, user.storage_quota_bytes, \
+         (SELECT CAST(COALESCE(SUM(size_bytes), 0) AS SIGNED) FROM cloud_assets WHERE cloud_assets.user_id = user.id AND {COUNTED}) \
+             AS storage_used_bytes, \
+         (SELECT MAX(updated_at) FROM session WHERE session.user_id = user.id AND impersonated_by IS NULL) AS last_session_at, \
+         user.created_at"
+    )
+});
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -92,26 +97,20 @@ struct UserQuery {
     sort: Sort,
     #[serde(default)]
     order: Order,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 async fn users(
     _: Permitted<resource::User, action::List>,
     State(database): State<MySqlPool>,
-    ValidQuery(query): ValidQuery<UserQuery>,
+    ListQuery(query, paging): ListQuery<UserQuery>,
 ) -> Result<Page<UserSummary>> {
     let listing = Listing {
-        columns: COLUMNS,
+        columns: &COLUMNS,
         from: "user",
         order: &query.order.by(query.sort.column(), "user.id"),
     };
     let users = listing
-        .page(&database, Paging::new(query.page, query.limit), |users| {
+        .page(&database, paging, |users| {
             users.contains(&["user.email", "user.name"], query.q.as_deref());
             users.in_set("COALESCE(user.role, 'user')", query.role.as_deref());
             users.when(query.banned == Some(true), ACTIVE_BAN);
@@ -161,7 +160,7 @@ struct UserOverview {
 async fn find_user(database: &MySqlPool, id: &str) -> Result<UserDetail> {
     let mut query = QueryBuilder::new("SELECT ");
     query
-        .push(COLUMNS)
+        .push(&*COLUMNS)
         .push(", user.email_verified, user.updated_at FROM user WHERE user.id = ")
         .push_bind(id);
     query.build_query_as().fetch_optional(database).await?.ok_or(AppError::NotFound)
@@ -183,7 +182,7 @@ async fn user(
         r#"
         SELECT (SELECT COUNT(*) FROM mail_accounts WHERE user_id = user.id) AS "mail_accounts!",
                (SELECT COUNT(*) FROM calendar_event WHERE user_id = user.id) AS "events!",
-               (SELECT COUNT(*) FROM cloud_assets WHERE user_id = user.id) AS "assets!",
+               (SELECT COUNT(*) FROM cloud_assets WHERE user_id = user.id AND purpose IN ('drive', 'memo')) AS "assets!",
                (SELECT COUNT(*) FROM comments WHERE userId = user.id) AS "comments!"
         FROM user
         WHERE id = ?

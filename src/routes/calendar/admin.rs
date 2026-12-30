@@ -14,7 +14,8 @@ use crate::{
         SubscriptionOverview,
     },
     error::Result,
-    extract::{Id, Permitted, ValidJson, ValidQuery},
+    extract::{Id, ListQuery, Permitted, ValidJson},
+    listing::{DEFAULT_RECORDS, MAX_RECORDS},
     response::{Page, Success},
 };
 
@@ -44,25 +45,25 @@ struct SwitchedSubscription {
 async fn events(
     _: Permitted<resource::Calendar, action::Read>,
     State(calendar): State<Calendar>,
-    ValidQuery(filter): ValidQuery<EventFilter>,
+    ListQuery(filter, paging): ListQuery<EventFilter>,
 ) -> Result<Page<EventOverview>> {
-    Ok(calendar.events_of_everybody(filter).await?)
+    Ok(calendar.events_of_everybody(filter, paging).await?)
 }
 
 async fn groups(
     _: Permitted<resource::Calendar, action::Read>,
     State(calendar): State<Calendar>,
-    ValidQuery(filter): ValidQuery<GroupFilter>,
+    ListQuery(filter, paging): ListQuery<GroupFilter>,
 ) -> Result<Page<GroupOverview>> {
-    Ok(calendar.groups_of_everybody(filter).await?)
+    Ok(calendar.groups_of_everybody(filter, paging).await?)
 }
 
 async fn subscriptions(
     _: Permitted<resource::Calendar, action::Read>,
     State(calendar): State<Calendar>,
-    ValidQuery(filter): ValidQuery<SubscriptionFilter>,
+    ListQuery(filter, paging): ListQuery<SubscriptionFilter>,
 ) -> Result<Page<SubscriptionOverview>> {
-    Ok(calendar.subscriptions_of_everybody(filter).await?)
+    Ok(calendar.subscriptions_of_everybody(filter, paging).await?)
 }
 
 async fn change_subscription(
@@ -78,7 +79,7 @@ async fn change_subscription(
 async fn deleted_events(
     _: Permitted<resource::Calendar, action::Read>,
     State(calendar): State<Calendar>,
-    ValidQuery(filter): ValidQuery<DeletedEventFilter>,
+    ListQuery(filter, paging): ListQuery<DeletedEventFilter, MAX_RECORDS, DEFAULT_RECORDS>,
 ) -> Result<Page<DeletedEvent>> {
-    Ok(calendar.deleted_events(filter).await?)
+    Ok(calendar.deleted_events(filter, paging).await?)
 }

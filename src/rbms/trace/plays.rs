@@ -11,10 +11,10 @@ use crate::{
     rbms::{
         Rbms,
         analysis::{gauge::RunEnd, trace_analysis::TraceSummary},
-        course::catalog::push_list,
         error::Result,
         room::ListPlace,
     },
+    sql::push_list,
 };
 
 /// How many runs one read analyzes again. The rest is counted, and an administrator can catch up with it.
@@ -26,9 +26,7 @@ const SUMMARIES_AT_ONCE: usize = 10;
 
 const SELECT: &str = "
     SELECT trace.id AS trace_id, trace.score_id, trace.chart_sha256, trace.chart_md5, trace.played_at, score.clear, score.ex_score,
-           CAST(CASE WHEN score.max_ex_score > 0 THEN score.max_ex_score ELSE score.notes * 2 END AS SIGNED) AS max_ex_score,
-           score.minbp, score.gauge, score.random, score.scratch_auto, score.judge_rate, score.assist, score.autoplay, score.auto_offset,
-           score.constant, score.green_number,
+           score.minbp, score.gauge, score.random, score.scratch_auto,
            EXISTS (SELECT 1 FROM rbms_training_chart training
                    WHERE training.account_id = trace.account_id AND training.sha256 = trace.chart_sha256) AS is_training
     FROM rbms_play_trace trace
@@ -53,18 +51,11 @@ pub struct TracedPlay {
     /// The id of the lamp.
     pub clear: i8,
     pub ex_score: i32,
-    pub max_ex_score: i64,
     pub minbp: i32,
     /// The id of the gauge.
     pub gauge: i8,
     pub random: String,
     pub scratch_auto: bool,
-    pub judge_rate: i32,
-    pub assist: i32,
-    pub autoplay: bool,
-    pub auto_offset: bool,
-    pub constant: bool,
-    pub green_number: Option<i32>,
     /// Whether the chart is one of the training charts of the player.
     pub is_training: bool,
 }
@@ -170,8 +161,9 @@ impl Rbms {
     }
 
     async fn analyses_of(&self, plays: &[TracedPlay]) -> Result<HashMap<String, AnalysisRow>> {
-        let mut query =
-            QueryBuilder::new("SELECT trace_id, analysis_version, CAST(summary AS CHAR) AS summary FROM rbms_play_analysis WHERE trace_id");
+        let mut query = QueryBuilder::new(
+            "SELECT trace_id, analysis_version, CAST(summary AS CHAR) AS summary FROM rbms_play_analysis WHERE trace_id IN ",
+        );
         push_list(&mut query, plays.iter().map(|play| play.trace_id.as_str()));
         let analyses: Vec<AnalysisRow> = query.build_query_as().fetch_all(&self.services.database).await?;
         Ok(analyses.into_iter().map(|analysis| (analysis.trace_id.clone(), analysis)).collect())
@@ -264,7 +256,7 @@ impl Rbms {
             });
         }
         let mut query = select(account_id);
-        query.push(" AND trace.score_id");
+        query.push(" AND trace.score_id IN ");
         push_list(&mut query, score_ids.iter().copied());
         self.analyzed(account_id, query, Some(place)).await
     }

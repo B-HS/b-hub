@@ -14,19 +14,22 @@ use serde_json::{Value, json};
 use strum::VariantArray;
 use unicode_normalization::UnicodeNormalization;
 
-use super::{PERCENT, PERCENT_DECIMALS, compare_numbers, compare_texts, count_characters, float, line, progress::MIN_TAG_RATIO, round_to};
+use super::{PERCENT, PERCENT_DECIMALS, compare_texts, count_characters, progress::MIN_TAG_RATIO};
 use crate::{
     domain::Domain,
     extract::Reason,
     heavy::{self, Lane},
     javascript::{
         number::{deserialize_integer, to_string},
-        text::is_whitespace,
+        text::{deserialize_trimmed, is_whitespace},
     },
     rbms::{
         Rbms,
         ai::{Effort, Feature, Interpretation, Language, Output, Provider, Shape, Subject, hash_input, provider::Tokens},
-        analysis::pattern_tags::PatternTag,
+        analysis::{
+            number::{ascending, float, round_to_decimals},
+            pattern_tags::PatternTag,
+        },
         error::Result,
         rating::lamp_name,
         score::{
@@ -52,7 +55,7 @@ const SORT_FIELDS: [&str; 5] = ["played_at", "ex_rate", "bp", "level", "lamp"];
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct AskedQuestion {
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_question))]
     pub question: String,
 }
@@ -295,7 +298,7 @@ impl AnswerRow {
             lamp: lamp_name(row.clear),
             assist_grade: assist_grade(row.clear, row.gauge),
             ex_score: Some(row.ex_score),
-            ex_rate: (row.max_ex_score > 0).then(|| round_to(ex_rate * PERCENT, PERCENT_DECIMALS)),
+            ex_rate: (row.max_ex_score > 0).then(|| round_to_decimals(ex_rate * PERCENT, PERCENT_DECIMALS)),
             bp: Some(row.minbp),
             played_at: Some(row.played_at),
             random: Some(row.random),
@@ -369,8 +372,8 @@ fn arrange(
     let mut rows: Vec<_> = rows.collect();
     rows.sort_by(|(left_value, left, _), (right_value, right, _)| {
         let by_value = match (left_value, right_value) {
-            (Some(left), Some(right)) if direction == SortDirection::Asc => compare_numbers(*left, *right),
-            (Some(left), Some(right)) => compare_numbers(*right, *left),
+            (Some(left), Some(right)) if direction == SortDirection::Asc => ascending(left, right),
+            (Some(left), Some(right)) => ascending(right, left),
             (None, None) => Ordering::Equal,
             (None, Some(_)) => Ordering::Greater,
             (Some(_), None) => Ordering::Less,

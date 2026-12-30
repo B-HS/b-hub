@@ -10,7 +10,7 @@ use sqlx::{FromRow, MySqlPool, types::Json};
 
 use crate::{
     error::{AppError, Result},
-    listing::{Conditions, Listing, Paging, default_limit, first_page},
+    listing::{Conditions, Listing, Paging},
     response::Page,
     time::Timestamp,
 };
@@ -79,21 +79,11 @@ pub struct ResumeFilter {
     view: View,
     q: Option<String>,
     r#type: Option<ResumeType>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    pub page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = 50))]
-    pub limit: u32,
 }
 
 impl ResumeFilter {
     pub fn wants_summaries(&self) -> bool {
         self.view == View::Summary
-    }
-
-    fn paging(&self) -> Paging {
-        Paging::new(self.page, self.limit)
     }
 
     fn apply(&self, user_id: &str, resumes: &mut Conditions<'_>) {
@@ -142,16 +132,16 @@ impl Resumes {
     }
 
     /// Returns one page of the resumes of a user and how many there are in total.
-    pub async fn list(&self, user_id: &str, filter: &ResumeFilter) -> sqlx::Result<(Vec<Resume>, i64)> {
+    pub async fn list(&self, user_id: &str, filter: &ResumeFilter, paging: Paging) -> sqlx::Result<(Vec<Resume>, i64)> {
         list_own("id, user_id, type, title, data, is_public, created_at, updated_at")
-            .fetch(&self.database, filter.paging(), |resumes| filter.apply(user_id, resumes))
+            .fetch(&self.database, paging, |resumes| filter.apply(user_id, resumes))
             .await
     }
 
     /// Returns one page of the resumes of a user without reading their contents.
-    pub async fn list_summaries(&self, user_id: &str, filter: &ResumeFilter) -> sqlx::Result<Page<ResumeSummary>> {
+    pub async fn list_summaries(&self, user_id: &str, filter: &ResumeFilter, paging: Paging) -> sqlx::Result<Page<ResumeSummary>> {
         let listing = list_own("id, user_id, type, title, is_public, created_at, updated_at");
-        let page = listing.page(&self.database, filter.paging(), |resumes| filter.apply(user_id, resumes));
+        let page = listing.page(&self.database, paging, |resumes| filter.apply(user_id, resumes));
         let (mut page, shown): (Page<ResumeSummary>, _) = tokio::try_join!(page, web::shown_id(&self.database))?;
         for resume in &mut page.items {
             resume.is_shown_on_site = shown == Some(resume.id);

@@ -75,7 +75,7 @@ trip 은 자기 버킷(`TRIP_R2_*`)을 쓴다. 값 다섯 가운데 하나라도
 | `GET /sitemap` | 누구나 | `boards`, `trips`, `posts`, `profiles`. 2,000개씩. 정지된 사람과 그 글을 뺀다 |
 | `GET /boards?preview=`, `/boards/{key}` | 누구나 | `preview` 를 주면 게시판마다 `posts` 가 있다 |
 | `GET /posts?board=&q=&page=` | 누구나 | `{ data, pagination }`. 없는 게시판은 404 |
-| `GET /posts/{id}`, `/comments`, `/like`, `POST /view` | 누구나 | 쓴 사람이 열면 조회 수가 늘지 않는다 |
+| `GET /posts/{id}`, `/comments`, `/like`, `POST /view` | 누구나 | 쓴 사람이 열거나 같은 사람이 30분 안에 다시 열면 조회 수가 늘지 않는다 |
 | `POST /posts`, `PATCH /posts/{id}` | 프로필이 있는 사람, 쓴 사람 | 관리자도 남의 글을 고치지 못한다. `rating`(1~5)은 후기 게시판에서만 저장하고 다른 게시판에서는 버린다. 비면 지운다. 평점이 없는 글의 답에는 칸이 없다 |
 | `PATCH /comments/{id}` | 쓴 사람 | 관리자도 남의 댓글을 고치지 못한다. 글이 바뀌면 `updated_at` 을 적고 목록에 `editedAt` 이 생긴다. 다른 일은 `updated_at` 을 바꾸지 않는다 |
 | `DELETE /posts/{id}`, `/comments/{id}` | 쓴 사람, 관리자 | `deleted_at` 을 적는다. 글은 지운 사람도 `deleted_by` 에 적는다 |

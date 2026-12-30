@@ -3,7 +3,7 @@
 use std::{
     collections::BTreeMap,
     net::Ipv4Addr,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -21,7 +21,7 @@ use url::Url;
 
 pub use super::secret_box::tests::keys;
 use super::{Ai, Effort, Feature, Language, Output, Provider, Shape};
-use crate::{golden, javascript::json as javascript_json, outbound::Outbound, rbms::testing::GameServer};
+use crate::{background::lock, golden, javascript::json as javascript_json, outbound::Outbound, rbms::testing::GameServer};
 
 /// The headers that the services look at.
 const SENT_HEADERS: [&str; 4] = ["authorization", "x-api-key", "anthropic-version", "content-type"];
@@ -238,7 +238,7 @@ impl StandIn {
     }
 
     fn with<T>(&self, change: impl FnOnce(&mut Exchange) -> T) -> T {
-        change(&mut self.exchange.lock().unwrap_or_else(PoisonError::into_inner))
+        change(&mut lock(&self.exchange))
     }
 
     async fn answer(&self, method: &Method, uri: &Uri, headers: &HeaderMap, body: &Bytes) -> Response {

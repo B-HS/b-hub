@@ -247,6 +247,18 @@ describe('캘린더 관리', () => {
         const open = async ({ token, ics_token }: { token: string; ics_token: string }) =>
             Promise.all([`/caldav/${token}/`, `/api/calendar/${ics_token}`].map(async (path) => (await getHub().request(path)).status))
 
+        test('정지한 사용자의 주소는 정지가 끝날 때까지 열리지 않는다', async () => {
+            const { sql } = getHub()
+            const tokens = await readTokens()
+            await sql`UPDATE user SET banned = TRUE WHERE id = 'compare-user-normal'`
+            expect(await open(tokens)).toEqual([404, 404])
+            await sql`UPDATE user SET ban_expires = '2036-01-01' WHERE id = 'compare-user-normal'`
+            expect(await open(tokens)).toEqual([404, 404])
+            await sql`UPDATE user SET ban_expires = '2026-01-01' WHERE id = 'compare-user-normal'`
+            expect(await open(tokens)).toEqual([200, 200])
+            await sql`UPDATE user SET banned = FALSE, ban_expires = NULL WHERE id = 'compare-user-normal'`
+        })
+
         test('껐다 켜면 예전 주소가 열리지 않는다', async () => {
             const before = await readTokens()
             expect(await open(before)).toEqual([200, 200])

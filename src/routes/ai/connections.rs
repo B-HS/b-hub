@@ -1,11 +1,10 @@
 use axum::extract::State;
 
-use super::{DELETED, Deleted};
 use crate::{
     ai::{Ai, Connection, ConnectionChanges, Model, NewConnection, ProviderName},
     error::{AppError, Result},
     extract::{CurrentUser, Id, ValidJson},
-    response::Success,
+    response::{DELETED, Deleted, Success},
 };
 
 pub async fn list(CurrentUser(user): CurrentUser, State(ai): State<Ai>) -> Result<Success<Vec<Connection>>> {

@@ -3,12 +3,11 @@ use axum::{
     http::StatusCode,
 };
 
-use super::{DELETED, Deleted};
 use crate::{
     error::{AppError, Result},
     extract::{CurrentUser, FormData, Id, Reason, ValidQuery},
     mail::{Mail, OwnUpload, StoredUpload, UploadPage, UploadedFile},
-    response::{Page, Success},
+    response::{DELETED, Deleted, Page, Success},
 };
 
 async fn read_form(mut multipart: Multipart) -> Result<Option<UploadedFile>, MultipartError> {
@@ -50,7 +49,7 @@ pub async fn list(
     State(mail): State<Mail>,
     ValidQuery(page): ValidQuery<UploadPage>,
 ) -> Result<Page<OwnUpload>> {
-    Ok(mail.own_uploads(&user.id, page).await?)
+    mail.own_uploads(&user.id, page).await
 }
 
 pub async fn remove(CurrentUser(user): CurrentUser, State(mail): State<Mail>, Id(id): Id) -> Result<Success<Deleted>> {

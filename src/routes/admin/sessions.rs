@@ -11,8 +11,8 @@ use crate::{
     AppState,
     access::{action, resource},
     error::{AppError, Result},
-    extract::{CurrentSession, Id, Permitted, ValidQuery},
-    listing::{Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
+    extract::{CurrentSession, Id, ListQuery, Permitted},
+    listing::{Listing, Order},
     response::{Page, Success},
     time::Timestamp,
 };
@@ -83,19 +83,13 @@ struct SessionQuery {
     sort: Sort,
     #[serde(default)]
     order: Order,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 async fn sessions(
     _: Permitted<resource::Session, action::List>,
     CurrentSession(current): CurrentSession,
     State(database): State<MySqlPool>,
-    ValidQuery(query): ValidQuery<SessionQuery>,
+    ListQuery(query, paging): ListQuery<SessionQuery>,
 ) -> Result<Page<SessionSummary>> {
     let listing = Listing {
         columns: "session.id, session.user_id, user.email AS user_email, session.ip_address, session.user_agent, \
@@ -104,7 +98,7 @@ async fn sessions(
         order: &query.order.by(query.sort.column(), "session.id"),
     };
     let mut sessions: Page<SessionSummary> = listing
-        .page(&database, Paging::new(query.page, query.limit), |sessions| {
+        .page(&database, paging, |sessions| {
             sessions.contains(&["user.email"], query.q.as_deref());
             sessions.equals("session.user_id", query.user_id.clone());
             sessions.when(query.state == SessionState::Active, "session.expires_at >= NOW(3)");

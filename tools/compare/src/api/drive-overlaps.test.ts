@@ -45,6 +45,8 @@ const getHub = useHub({
         { match: /^DELETE .*files\/gd-slow/, body: '', delayMs: SLOW_MS },
         { match: /^DELETE \/r2\/compare-bucket\/slow/, body: '', delayMs: SLOW_MS, isCarriedOut: true },
         { match: /^PUT \/r2\/compare-bucket\/users\/compare-user-normal\/[0-9a-f-]+\/slow-copy/, body: '', delayMs: SLOW_MS, isCarriedOut: true },
+        // The address of an open file does not have its name.
+        { match: /^PUT \/r2\/compare-bucket\/files\/\S+\.svg/, body: '', delayMs: SLOW_MS, isCarriedOut: true },
         ...GOOGLE_DRIVE,
     ],
     environment: PUBLIC_STORAGE,
@@ -324,7 +326,7 @@ describe('기다리지 않고 끊은 요청', () => {
 
     test('여러 파일을 끝까지 비공개로 바꾼다', async () => {
         const ids = Array.from({ length: CONCURRENT_FILES + 2 }, (_, index) => 4100 + index)
-        for (const id of ids) await storeObject(await addFile(getHub(), { id, key: `open/${id}/slow-copy.txt`, isPublic: true }), 'secret')
+        for (const id of ids) await storeObject(await addFile(getHub(), { id, key: `open/${id}`, name: 'slow-copy.txt', isPublic: true }), 'secret')
         await giveUp('/api/drive/items/visibility', 'POST', { assetIds: ids, isPublic: false })
         const readOpen = async () => (await Promise.all(ids.map((id) => readFile(getHub(), id)))).filter((row) => row.is_public === 1)
         expect((await readOpen()).length).toBe(ids.length)

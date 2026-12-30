@@ -11,9 +11,9 @@ use crate::{
     auth::{Auth, AuthConfig},
     background::Background,
     badge::Badges,
-    blog::{Blog, ExpectedImages},
+    blog::Blog,
     calendar::Calendar,
-    config::AppConfigs,
+    config::{AppConfigs, FORMER_STORAGE_URLS},
     console::Console,
     database::{self, AppDatabases},
     domain::Domain,
@@ -59,45 +59,45 @@ pub struct AppState {
     pub background: Background,
     pub database: MySqlPool,
     /// Applications use these instead of `database`, so that none of them keeps the hub from working.
-    pub app_databases: AppDatabases,
-    pub switches: Switches,
-    pub jobs: Jobs,
-    pub apps: Apps,
-    pub auth: Auth,
-    pub sites: Sites,
-    pub site_sessions: SiteSessions,
-    pub user_cleanups: UserCleanups,
-    pub logs: Logs,
-    pub upload_server: Arc<UploadServer>,
-    pub spool: Spool,
-    pub limits: Arc<RateLimits>,
-    pub bodies: BodyRoom,
-    pub public_url: PublicUrl,
-    pub caldav_url: CaldavUrl,
-    pub console: Console,
-    pub badges: Badges,
-    pub blog: Blog,
-    pub calendar: Calendar,
-    pub drive: Drive,
-    pub trender: Trender,
-    pub ai: Ai,
-    pub mail: Mail,
+    pub(crate) app_databases: AppDatabases,
+    pub(crate) switches: Switches,
+    pub(crate) jobs: Jobs,
+    pub(crate) apps: Apps,
+    pub(crate) auth: Auth,
+    pub(crate) sites: Sites,
+    pub(crate) site_sessions: SiteSessions,
+    pub(crate) user_cleanups: UserCleanups,
+    pub(crate) logs: Logs,
+    pub(crate) upload_server: Arc<UploadServer>,
+    pub(crate) spool: Spool,
+    pub(crate) limits: Arc<RateLimits>,
+    pub(crate) bodies: BodyRoom,
+    pub(crate) public_url: PublicUrl,
+    pub(crate) caldav_url: CaldavUrl,
+    pub(crate) console: Console,
+    pub(crate) badges: Badges,
+    pub(crate) blog: Blog,
+    pub(crate) calendar: Calendar,
+    pub(crate) drive: Drive,
+    pub(crate) trender: Trender,
+    pub(crate) ai: Ai,
+    pub(crate) mail: Mail,
     pub memo: Memo,
-    pub api_tokens: ApiTokens,
-    pub api_limits: ApiLimits,
-    pub resumes: Resumes,
-    pub storage: Storage,
-    pub metrics: SharedMetrics,
+    pub(crate) api_tokens: ApiTokens,
+    pub(crate) api_limits: ApiLimits,
+    pub(crate) resumes: Resumes,
+    pub(crate) storage: Storage,
+    pub(crate) metrics: SharedMetrics,
 }
 
 /// The applications that share this server. Their handlers ask for theirs, as in `State<Rbms>`.
 #[derive(Clone)]
 pub struct Apps {
-    pub luck: Luck,
-    pub lazy: Lazy,
-    pub iidx: Iidx,
-    pub trip: Trip,
-    pub rbms: Rbms,
+    pub(crate) luck: Luck,
+    pub(crate) lazy: Lazy,
+    pub(crate) iidx: Iidx,
+    pub(crate) trip: Trip,
+    pub(crate) rbms: Rbms,
 }
 
 macro_rules! from_state {
@@ -114,15 +114,11 @@ from_state!(luck: Luck, lazy: Lazy, iidx: Iidx, trip: Trip, rbms: Rbms);
 
 /// What the addresses that take files from browsers need to know.
 pub struct UploadServer {
-    /// Where images for the blog go.
-    pub url: String,
-    /// Signs what permits to send a file.
-    pub secret: Option<String>,
-    pub expected_images: ExpectedImages,
+    /// Whether this server takes files. A copy of it for tests must not store any.
+    pub is_open: bool,
 }
 
 const UPLOAD_PATH: &str = "/upload";
-const IMAGE_UPLOAD_PATH: &str = "/upload-blog-image";
 
 impl AppState {
     #[allow(clippy::too_many_lines, reason = "every part of the server is made here, once")]
@@ -131,7 +127,8 @@ impl AppState {
         let app_databases = AppDatabases::new(&config.database_url)?;
         let background = Background::default();
         let outbound = Outbound::new(config.stand_in);
-        let storage = Storage::new(config.storage, config.storage_public_url, outbound.clone());
+        let storage =
+            Storage::new(config.storage, config.storage_public_url, outbound.clone()).formerly_at(FORMER_STORAGE_URLS.map(str::to_owned));
         let google_drive = GoogleDrive::new(
             database.clone(),
             outbound.clone(),
@@ -239,9 +236,7 @@ impl AppState {
                 config.ai_encryption_key.as_deref(),
             ),
             upload_server: Arc::new(UploadServer {
-                url: public_url.to(IMAGE_UPLOAD_PATH),
-                secret: config.upload_server_secret,
-                expected_images: ExpectedImages::default(),
+                is_open: config.upload_server_secret.is_some(),
             }),
             spool: Spool::new(config.upload_directory, config.upload_disk_bytes),
             limits: Arc::default(),

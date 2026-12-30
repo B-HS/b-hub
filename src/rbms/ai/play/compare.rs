@@ -7,15 +7,16 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::{Value, json};
 
 use super::{
-    ANALYSIS_VERSION, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, Notice, Shown, is_blank, is_shown, keep_sentence, micros_to_millis,
-    score::PlayScore, segment_key,
+    ANALYSIS_VERSION, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, is_blank, is_shown, keep_sentence, micros_to_millis, score::PlayScore,
+    segment_key,
 };
 use crate::{
-    extract::Reason,
+    extract::{Reason, present},
     rbms::{
-        Account, Rbms,
+        Account, Rbms, Shown,
+        account::input::is_login_id,
         ai::{
-            DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Output, Shape, Subject, cut_text,
+            DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Notice, Output, Shape, Subject, cut_text,
             not_enough_data,
         },
         analysis::{
@@ -31,8 +32,7 @@ use crate::{
 
 /// The AI is told of so many parts at most.
 const MAX_GAPS: usize = 5;
-const MAX_LOGIN_ID_LENGTH: usize = 64;
-const NO_TRACE: Notice = Notice { need: "play_trace" };
+const NO_TRACE: Notice = Notice::of("play_trace");
 /// There is no play whose parts could be compared.
 const NOTHING_TO_COMPARE: &str = "comparable_play";
 
@@ -67,7 +67,7 @@ pub struct CompareQuery {
     #[garde(skip)]
     pub(super) against: Opponent,
     /// The id with which the rival signs in.
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "present")]
     #[garde(inner(custom(check_login_id)))]
     pub(super) rival: Option<String>,
 }
@@ -278,14 +278,8 @@ fn deserialize_opponent<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Op
     String::deserialize(deserializer)?.parse().map_err(D::Error::custom)
 }
 
-/// Reads a text that may be missing, but is not `null`.
-fn deserialize_present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
-}
-
 fn check_login_id(id: &str, (): &()) -> garde::Result {
-    let is_known = |byte: u8| byte.is_ascii_alphanumeric() || b"-_".contains(&byte);
-    if (1..=MAX_LOGIN_ID_LENGTH).contains(&id.len()) && id.bytes().all(is_known) {
+    if is_login_id(id) {
         Ok(())
     } else {
         Err(Reason::InvalidFormat.into())

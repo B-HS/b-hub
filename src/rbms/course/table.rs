@@ -8,12 +8,16 @@ use super::definition::{
     Course, CourseChart, CourseDefinition, CourseGroup, CourseSource, SourceKind, Trophy, canonical_constraints, course_hash,
     long_note_type,
 };
-use crate::{javascript::number, rbms::dan::DanSystem};
+use crate::{
+    javascript::number,
+    rbms::{
+        check::{MD5_LENGTH, SHA256_LENGTH, is_hexadecimal},
+        dan::DanSystem,
+    },
+};
 
 const DEFAULT_NAME: &str = "No Course Title";
 const MAX_TEXT_LENGTH: usize = 255;
-const MD5_LENGTH: usize = 32;
-const SHA256_LENGTH: usize = 64;
 /// A medal has to ask for less than all points.
 const MAX_SCORE_RATE: f64 = 100.0;
 
@@ -148,7 +152,7 @@ fn hashes(value: Option<&Value>) -> Vec<String> {
 }
 
 fn is_hash(text: &str, length: usize) -> bool {
-    text.is_empty() || text.len() == length && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    text.is_empty() || text.len() == length && is_hexadecimal(text)
 }
 
 fn is_storable(chart: &CourseChart) -> bool {

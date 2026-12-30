@@ -1,9 +1,6 @@
 //! Where requests with a cookie may come from.
 
-use axum::http::{
-    HeaderMap, Method,
-    header::{CONTENT_TYPE, ORIGIN},
-};
+use axum::http::{HeaderMap, Method, header::ORIGIN};
 
 use super::{
     Rbms, bearer_token,
@@ -11,14 +8,18 @@ use super::{
 };
 use crate::{
     AppState,
+    extract::is_json,
     site::{SiteAddress, SiteApp},
 };
-
-const JSON: &str = "application/json";
 
 /// Where the pages of this application are.
 pub fn address(state: &AppState) -> Result<&SiteAddress> {
     state.sites.at(Rbms::SITE).ok_or_else(|| Code::ServiceNotConfigured.into())
+}
+
+/// The beginning of the addresses of the pages, which the game keeps as a part of what it downloads.
+pub fn page_origin(state: &AppState) -> Result<String> {
+    Ok(address(state)?.page(None).origin().ascii_serialization())
 }
 
 /// Keeps other sites from changing something with the cookie of a visitor, whatever else the request has. The game sends neither a
@@ -47,9 +48,7 @@ pub fn require_own_page(address: &SiteAddress, headers: &HeaderMap) -> Result<()
 
 /// Refuses passwords from forms, which every page can send anywhere without asking.
 pub fn require_json(headers: &HeaderMap) -> Result<()> {
-    let content_type = headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or_default();
-    let (essence, _) = content_type.split_once(';').unwrap_or((content_type, ""));
-    if essence.trim().eq_ignore_ascii_case(JSON) {
+    if is_json(headers) {
         Ok(())
     } else {
         Err(RbmsError::invalid("body", "the body must be sent as application/json"))

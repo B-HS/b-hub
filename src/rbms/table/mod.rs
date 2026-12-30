@@ -11,7 +11,7 @@ mod view;
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use axum::body::Bytes;
@@ -23,6 +23,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::{Rbms, error::Result};
 use crate::{
+    background::lock,
     domain::Domain,
     heavy::{self, Lane},
     javascript::{json, text},
@@ -200,7 +201,7 @@ impl Rbms {
 
     async fn copy_of(&self, source: &'static RemoteTable, version: &CopyVersion) -> Result<Option<Arc<Table>>> {
         let recall = || {
-            let copies = self.tables.0.copies.lock().unwrap_or_else(PoisonError::into_inner);
+            let copies = lock(&self.tables.0.copies);
             let known = copies.get(source.id).filter(|known| known.version == *version);
             known.map(|known| known.table.clone())
         };
@@ -224,14 +225,14 @@ impl Rbms {
             version,
             table: table.clone(),
         };
-        let mut copies = self.tables.0.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut copies = lock(&self.tables.0.copies);
         copies.insert(source.id, remembered);
         Ok(table)
     }
 
     async fn blocked_table(&self, version: BlockedVersion) -> Result<Option<Arc<Table>>> {
         let recall = || {
-            let blocked = self.tables.0.blocked.lock().unwrap_or_else(PoisonError::into_inner);
+            let blocked = lock(&self.tables.0.blocked);
             let known = blocked.as_ref().filter(|known| known.version == version);
             known.map(|known| known.table.clone())
         };
@@ -249,7 +250,7 @@ impl Rbms {
             version,
             table: table.clone(),
         };
-        *self.tables.0.blocked.lock().unwrap_or_else(PoisonError::into_inner) = Some(remembered);
+        *lock(&self.tables.0.blocked) = Some(remembered);
         Ok(table)
     }
 }

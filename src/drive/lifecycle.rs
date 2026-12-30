@@ -11,7 +11,7 @@ use super::{
     folder::CONCURRENT_FILES,
     push_list,
     status::ABANDONED,
-    tiers::{MAX_OBJECT_BYTES, StoredFile, Tiers},
+    tiers::{MAX_OBJECT_BYTES, StoredFile, Tiers, select_stored},
 };
 use crate::{
     error::{AppError, Result},
@@ -134,17 +134,11 @@ impl Drive {
 
     /// Finds files with a higher number than `after`.
     async fn unused_files(&self, unused_since: Timestamp, after: i32, limit: u32) -> sqlx::Result<Vec<StoredFile>> {
-        sqlx::query_as!(
-            StoredFile,
-            r#"
-            SELECT id, user_id, s3_key, mime_type, size_bytes, is_public AS "is_public: bool", storage_tiers,
-                   gdrive_file_id AS google_drive_id, upload_token, updated_at
-            FROM cloud_assets
-            WHERE storage_tiers LIKE '%L1%' AND storage_tiers LIKE '%L3%' AND gdrive_file_id IS NOT NULL AND COALESCE(last_viewed_at, created_at) < ?
+        select_stored!(
+            r#"storage_tiers LIKE '%L1%' AND storage_tiers LIKE '%L3%' AND gdrive_file_id IS NOT NULL AND COALESCE(last_viewed_at, created_at) < ?
               AND is_public = FALSE AND id > ?
             ORDER BY id
-            LIMIT ?
-            "#,
+            LIMIT ?"#,
             unused_since,
             after,
             limit
@@ -234,16 +228,10 @@ impl Drive {
 
     async fn popular_files(&self, limit: u32) -> sqlx::Result<Vec<StoredFile>> {
         let viewed_since = Timestamp::now() - UNUSED_AFTER;
-        sqlx::query_as!(
-            StoredFile,
-            r#"
-            SELECT id, user_id, s3_key, mime_type, size_bytes, is_public AS "is_public: bool", storage_tiers,
-                   gdrive_file_id AS google_drive_id, upload_token, updated_at
-            FROM cloud_assets
-            WHERE storage_tiers NOT LIKE '%L1%' AND gdrive_file_id IS NOT NULL AND access_count >= ? AND size_bytes <= ?
+        select_stored!(
+            r#"storage_tiers NOT LIKE '%L1%' AND gdrive_file_id IS NOT NULL AND access_count >= ? AND size_bytes <= ?
               AND last_viewed_at >= ? AND upload_status = 'ready'
-            LIMIT ?
-            "#,
+            LIMIT ?"#,
             POPULAR_ACCESSES,
             MAX_OBJECT_BYTES,
             viewed_since,

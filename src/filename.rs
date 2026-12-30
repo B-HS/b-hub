@@ -84,14 +84,17 @@ fn join(last: char, next: char) -> Option<char> {
     None
 }
 
-/// Creates a `Content-Disposition` value that makes browsers save a file under its name.
-pub fn attachment(name: &str) -> HeaderValue {
-    let name = utf8_percent_encode(name, COMPONENT);
-    HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")).expect("escaped names are valid")
+/// Creates a `Content-Disposition` value that makes browsers save a file under its name, also those that read nothing but ASCII.
+pub fn international_attachment(name: &str) -> HeaderValue {
+    international("attachment", name)
 }
 
-/// Like [`attachment`], but also names the file for browsers that read nothing but ASCII.
-pub fn international_attachment(name: &str) -> HeaderValue {
+/// Lets browsers show a file, and tells them its name for when somebody saves it.
+pub fn international_inline(name: &str) -> HeaderValue {
+    international("inline", name)
+}
+
+fn international(disposition: &str, name: &str) -> HeaderValue {
     const EXTENDED: &AsciiSet = &COMPONENT.add(b'\'').add(b'(').add(b')').add(b'*');
     let ascii: String = name
         .chars()
@@ -104,7 +107,7 @@ pub fn international_attachment(name: &str) -> HeaderValue {
         })
         .collect();
     let extended = utf8_percent_encode(name, EXTENDED);
-    HeaderValue::from_str(&format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{extended}")).expect("escaped names are valid")
+    HeaderValue::from_str(&format!("{disposition}; filename=\"{ascii}\"; filename*=UTF-8''{extended}")).expect("escaped names are valid")
 }
 
 #[cfg(test)]
@@ -166,7 +169,6 @@ mod tests {
 
     #[test]
     fn escapes_names_in_headers() {
-        assert_eq!(attachment("a 가\".txt"), "attachment; filename=\"a%20%EA%B0%80%22.txt\"");
         assert_eq!(
             international_attachment("a(1) 가\".txt"),
             "attachment; filename=\"a(1) __.txt\"; filename*=UTF-8''a%281%29%20%EA%B0%80%22.txt"

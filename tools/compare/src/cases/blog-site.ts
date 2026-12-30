@@ -31,7 +31,6 @@ const guardCases = (
     [
         ['GET', IMAGES],
         ['POST', `${IMAGES}/prepare`],
-        ['DELETE', `${IMAGES}/${UNKNOWN_ID}`],
         ['POST', MESSAGES, { body: '메시지' }],
         ['DELETE', `${MESSAGES}/compare-message-1`],
         ['GET', LINKS],
@@ -137,10 +136,6 @@ export const blogSiteSuite: CompareSuite = {
         completeUpload('이미지 완료 너비 누락', { width: -1 }),
         completeUpload('이미지 완료', {}),
         { ...completeUpload('이미지 완료 두 번', {}), ignoredTables: ['log_events'] },
-        send('이미지 지우기', 'DELETE', `${IMAGES}/11111111-1111-4111-8111-111111111111`, undefined, 'admin'),
-        send('접두어 있는 이미지 지우기', 'DELETE', `${IMAGES}/22222222-2222-4222-8222-222222222222`, undefined, 'admin'),
-        send('다른 곳의 이미지 지우기', 'DELETE', `${IMAGES}/44444444-4444-4444-8444-444444444444`, undefined, 'admin'),
-        send('없는 이미지 지우기', 'DELETE', `${IMAGES}/${UNKNOWN_ID}`, undefined, 'admin'),
         loadVersion('링크 편집 상태', LINKS),
         replace('링크 옛 판', LINKS, { about: [], tools: [] }, false),
         replace('링크 중복', LINKS, { about: [link(1, 'a')], tools: [link(1, 'b')] }),

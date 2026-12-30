@@ -1,5 +1,7 @@
 use std::{
+    collections::HashMap,
     convert::Infallible,
+    hash::Hash,
     net::{IpAddr, Ipv6Addr},
     sync::{
         Arc,
@@ -16,8 +18,9 @@ use axum::{
 };
 use chrono::TimeDelta;
 use moka::sync::Cache;
+use strum::IntoEnumIterator;
 
-use crate::{api_limit::DEFAULT_PER_MINUTE, error::AppError, time::Timestamp};
+use crate::{api_limit::DEFAULT_PER_MINUTE, error::AppError, extract::ForwardedFor, time::Timestamp};
 
 const MAX_TRACKED_CLIENTS: u64 = 100_000;
 const MINUTE: Duration = Duration::from_mins(1);
@@ -145,6 +148,75 @@ impl RateLimiter {
         if let Some(window) = self.windows.get(client).filter(|window| window.resets_at == usage.resets_at) {
             window.requests.fetch_sub(1, Ordering::Relaxed);
         }
+    }
+}
+
+/// What an application counts together, with a quota for each.
+pub trait Quota: Copy + Eq + Hash + IntoEnumIterator {
+    /// Wrong passwords for an account.
+    const WRONG_PASSWORD: Self;
+    /// The same from a single address, which runs out long before the other one does.
+    const WRONG_PASSWORD_OF_CLIENT: Self;
+
+    /// How many requests are allowed in a window, and how long that is.
+    fn quota(self) -> (u32, Duration);
+}
+
+/// The quotas of an application.
+pub struct Quotas<Q>(HashMap<Q, RateLimiter>);
+
+/// A password that counts as a wrong one until it turns out not to be. Requests that arrive together could not be told apart otherwise.
+pub struct PasswordAttempt<'a, Q> {
+    quotas: &'a Quotas<Q>,
+    counted: Vec<(Q, String, Usage)>,
+}
+
+impl<Q: Quota> PasswordAttempt<'_, Q> {
+    pub fn forget(self) {
+        for (quota, key, usage) in self.counted {
+            self.quotas.0[&quota].give_back(&key, usage);
+        }
+    }
+}
+
+impl<Q: Quota> Default for Quotas<Q> {
+    fn default() -> Self {
+        let limiters = Q::iter().map(|quota| {
+            let (requests, window) = quota.quota();
+            (quota, RateLimiter::new(requests, window))
+        });
+        Self(limiters.collect())
+    }
+}
+
+impl<Q: Quota> Quotas<Q> {
+    /// Counts something of whatever the key stands for. If it was too much, it returns how many seconds are left.
+    pub fn use_up(&self, quota: Q, key: &str) -> Result<Usage, u64> {
+        let usage = self.0[&quota].count(key);
+        if usage.is_exceeded() {
+            Err(usage.seconds_left(Timestamp::now()).unsigned_abs())
+        } else {
+            Ok(usage)
+        }
+    }
+
+    /// Counts a password for an account before it is checked. If there were too many wrong ones, it returns how many seconds are left.
+    pub fn use_up_password(&self, account: &str, client: &ForwardedFor) -> Result<PasswordAttempt<'_, Q>, u64> {
+        let mut attempt = PasswordAttempt {
+            quotas: self,
+            counted: Vec::new(),
+        };
+        let of_client = format!("{account} {}", client_key(client.address()));
+        for (quota, key) in [(Q::WRONG_PASSWORD_OF_CLIENT, of_client), (Q::WRONG_PASSWORD, account.to_owned())] {
+            match self.use_up(quota, &key) {
+                Ok(usage) => attempt.counted.push((quota, key, usage)),
+                Err(seconds) => {
+                    attempt.forget();
+                    return Err(seconds);
+                }
+            }
+        }
+        Ok(attempt)
     }
 }
 

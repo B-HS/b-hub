@@ -12,10 +12,6 @@ mod tests;
 
 use std::collections::BTreeSet;
 
-use axum::{
-    http::header::CONTENT_TYPE,
-    response::{IntoResponse, Response},
-};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -33,7 +29,6 @@ use crate::{
             play_metrics::{PlayMetrics, SideCounts, Tally},
             record::Record,
             sample::TagPlay,
-            to_json,
         },
         error::{RbmsError, Result},
         score::play::Arrangement,
@@ -100,34 +95,6 @@ pub struct Insight {
     title: String,
     body: String,
     tone: String,
-}
-
-/// What is missing before an AI is asked.
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Notice {
-    need: &'static str,
-}
-
-/// An answer in the usual envelope, with numbers as JavaScript writes them.
-pub struct Shown<T>(pub T);
-
-#[derive(Serialize)]
-struct Envelope<T> {
-    success: bool,
-    data: T,
-}
-
-impl<T: Serialize> IntoResponse for Shown<T> {
-    fn into_response(self) -> Response {
-        let envelope = Envelope {
-            success: true,
-            data: self.0,
-        };
-        match to_json(&envelope) {
-            Ok(text) => ([(CONTENT_TYPE, "application/json")], text).into_response(),
-            Err(error) => RbmsError::internal(error.to_string()).into_response(),
-        }
-    }
 }
 
 /// The judgements of some notes in several plays.

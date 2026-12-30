@@ -9,10 +9,8 @@ use sqlx::MySqlConnection;
 use strum::{EnumString, IntoStaticStr};
 
 use super::{
-    ANALYSIS_VERSION, DAY_MS, MAX_OUTPUT_TOKENS, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, Notice, check_md5, check_table_id, compare_numbers,
-    compare_texts, count_characters, float, hash, line,
+    ANALYSIS_VERSION, DAY_MS, MAX_OUTPUT_TOKENS, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, check_md5, check_table_id, compare_texts, hash,
     progress::{Candidate, ChartProgress, FeaturesOfCharts, TableProgress, charts_for_weakness},
-    round_to,
 };
 use crate::{
     error::retry_locked,
@@ -20,20 +18,22 @@ use crate::{
     javascript::{
         json,
         number::{deserialize_integer, to_string},
-        text::trim,
+        text::{deserialize_trimmed, trim},
     },
     rbms::{
         Rbms,
         ai::{
-            ASSIST_GRADE_RULE, CurrentProfile, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Output,
-            Shape, Subject, cut_text, digest_keys, fits_line, not_enough_data,
+            ASSIST_GRADE_RULE, CurrentProfile, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Notice,
+            Output, Shape, Subject, cut_text, digest_keys, fits_line, not_enough_data,
         },
         analysis::{
             constants::RATIO_DECIMALS,
+            number::{ascending, float, round_to_decimals},
             weakness_key::{DensityPart, WeaknessKey, WeaknessKind},
             weakness_profile::WeaknessProfile,
         },
         browse::FIRST_CLEAR,
+        check::{check_length, is_random_id},
         error::{Code, RbmsError, Result},
         extract::parse,
         new_id,
@@ -84,7 +84,7 @@ struct KindOfGoal {
 pub struct LampCount {
     #[garde(custom(check_table_id))]
     table: String,
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_level))]
     level: String,
     #[garde(skip)]
@@ -99,7 +99,7 @@ pub struct LampCount {
 pub struct ClearAll {
     #[garde(custom(check_table_id))]
     table: String,
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_level))]
     level: String,
 }
@@ -258,11 +258,7 @@ pub(super) struct BuiltPlan {
 }
 
 fn check_level(level: &str, (): &()) -> garde::Result {
-    match count_characters(level) {
-        0 => Err(Reason::TooShort.with_limit(1)),
-        1..=MAX_LEVEL_LENGTH => Ok(()),
-        _ => Err(Reason::TooLong.with_limit(MAX_LEVEL_LENGTH)),
-    }
+    check_length(level, 1, MAX_LEVEL_LENGTH)
 }
 
 fn check_ex_rate(ex_rate: &f64, (): &()) -> garde::Result {
@@ -275,9 +271,7 @@ fn check_ex_rate(ex_rate: &f64, (): &()) -> garde::Result {
 
 /// Whether a goal can have this id.
 pub fn is_goal_id(id: &str) -> bool {
-    let is_digit = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-    id.strip_prefix(ID_PREFIX)
-        .is_some_and(|digits| digits.len() == ID_LENGTH && digits.bytes().all(is_digit))
+    is_random_id(id, ID_PREFIX, ID_LENGTH)
 }
 
 fn not_found() -> RbmsError {
@@ -467,7 +461,7 @@ fn sort_remaining(charts: &mut [ChartProgress<'_>]) {
     charts.sort_by(|left, right| {
         (right.lamp, right.assist_grade)
             .cmp(&(left.lamp, left.assist_grade))
-            .then_with(|| compare_numbers(ex_rate(right), ex_rate(left)))
+            .then_with(|| ascending(&ex_rate(right), &ex_rate(left)))
             .then_with(|| left.level_index.cmp(&right.level_index))
             .then_with(|| compare_texts(&left.entry.title, &right.entry.title))
             .then_with(|| compare_texts(&left.entry.md5, &right.entry.md5))
@@ -583,7 +577,7 @@ impl<'a> GoalContext<'a> {
         let ratio = || {
             let (current, baseline) = current.zip(baseline)?;
             let way = target - baseline;
-            (way > 0.0).then(|| round_to(((current - baseline) / way).clamp(0.0, 1.0), RATIO_DECIMALS))
+            (way > 0.0).then(|| round_to_decimals(((current - baseline) / way).clamp(0.0, 1.0), RATIO_DECIMALS))
         };
         let progress = GoalProgress {
             label,
@@ -615,7 +609,7 @@ impl<'a> GoalContext<'a> {
         });
         let mut charts: Vec<_> = charts.collect();
         charts.sort_by(|(left, left_distance), (right, right_distance)| {
-            compare_numbers(*left_distance, *right_distance)
+            ascending(left_distance, right_distance)
                 .then_with(|| left.level_index.cmp(&right.level_index))
                 .then_with(|| compare_texts(&left.entry.md5, &right.entry.md5))
         });
@@ -895,9 +889,7 @@ impl Rbms {
         let goal = self.stored_goal(account_id, goal_id).await?;
         let (progress, remaining) = self.progress_of_goal(account_id, &goal, MAX_REMAINING).await?;
         let BuiltPlan { digest, notice, .. } = BuiltPlan::of(&goal.params, progress.as_ref(), remaining);
-        if let Some(Notice { need }) = notice {
-            return Err(not_enough_data(need));
-        }
+        Notice::refuse(notice)?;
         let key = subject_key(&goal.id);
         let subject = Subject { account_id, key: &key };
         let known = digest.clone();

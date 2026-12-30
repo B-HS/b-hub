@@ -20,7 +20,7 @@ use crate::{
     extract::{Id, Permitted, Reason, Requester, ValidJson, ValidQuery, bearer_token, header},
     jobs::{DAILY, Job, to_result},
     metrics::{Device, LogFilter, LogRecord, MetricsToken, NewMetricsToken, Point, Report, Scope, SeriesQuery, TokenSummary},
-    response::{Page, Success},
+    response::{Page, REVOKED, Revoked, Success},
     state::SharedMetrics,
     time::Timestamp,
 };
@@ -291,16 +291,11 @@ async fn create_token(
     Ok(Success(CreatedToken { id, token }))
 }
 
-#[derive(Serialize)]
-struct Revoked {
-    revoked: bool,
-}
-
 async fn revoke_token(Operator { metrics, .. }: Operator<action::Delete>, Id(id): Id) -> Result<Success<Revoked>> {
     if !metrics.revoke_token(id).await? {
         return Err(AppError::MetricsTokenNotFound);
     }
-    Ok(Success(Revoked { revoked: true }))
+    Ok(Success(REVOKED))
 }
 
 #[cfg(test)]

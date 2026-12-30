@@ -1,11 +1,10 @@
 use axum::extract::State;
 
-use super::{DELETED, Deleted};
 use crate::{
     error::Result,
     extract::{CurrentUser, Id, ValidJson},
     mail::{Draft, DraftChanges, Mail, NewDraft},
-    response::Success,
+    response::{DELETED, Deleted, Success},
 };
 
 pub async fn create(

@@ -17,6 +17,7 @@ mod domain;
 mod drive;
 mod error;
 mod extract;
+mod file_move;
 mod filename;
 mod fingerprint;
 #[cfg(test)]
@@ -59,17 +60,20 @@ mod signed_state;
 mod site;
 mod site_session;
 mod spool;
+mod sql;
 mod state;
 mod storage;
 mod switch;
 #[cfg(test)]
 mod testing;
+mod text;
 mod time;
 mod token;
 mod trender;
 mod trip;
 mod uri;
 mod user_cleanup;
+mod visits;
 mod web_page;
 mod web_push;
 

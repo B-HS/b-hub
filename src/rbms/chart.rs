@@ -2,15 +2,13 @@
 
 use super::{
     Rbms,
+    check::{MD5_LENGTH, SHA256_LENGTH, is_hexadecimal},
     error::{Code, Result},
 };
 use crate::{
     error::{is_duplicate, retry_locked},
     time::Timestamp,
 };
-
-const MD5_LENGTH: usize = 32;
-const SHA256_LENGTH: usize = 64;
 
 /// The two hashes that charts are known by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,14 +25,12 @@ pub struct Chart {
     pub title: String,
     pub artist: String,
     pub level: Option<i32>,
-    pub mode: String,
-    pub notes: i32,
 }
 
 impl<'a> ChartHashes<'a> {
     /// Tells by the length which hash a path or a body has. Everything else is no hash, and neither are capital letters.
     pub fn of(hash: &'a str) -> Self {
-        let is_hexadecimal = hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        let is_hexadecimal = is_hexadecimal(hash);
         Self {
             md5: (is_hexadecimal && hash.len() == MD5_LENGTH).then_some(hash),
             sha256: (is_hexadecimal && hash.len() == SHA256_LENGTH).then_some(hash),
@@ -82,19 +78,15 @@ impl Rbms {
         let chart = if let Some(sha256) = hashes.sha256 {
             sqlx::query_as!(
                 Chart,
-                "SELECT sha256, md5, title, artist, level, mode, notes FROM rbms_chart WHERE sha256 = ?",
+                "SELECT sha256, md5, title, artist, level FROM rbms_chart WHERE sha256 = ?",
                 sha256
             )
             .fetch_optional(database)
             .await?
         } else if let Some(md5) = hashes.md5 {
-            sqlx::query_as!(
-                Chart,
-                "SELECT sha256, md5, title, artist, level, mode, notes FROM rbms_chart WHERE md5 = ?",
-                md5
-            )
-            .fetch_optional(database)
-            .await?
+            sqlx::query_as!(Chart, "SELECT sha256, md5, title, artist, level FROM rbms_chart WHERE md5 = ?", md5)
+                .fetch_optional(database)
+                .await?
         } else {
             None
         };

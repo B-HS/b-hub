@@ -1,8 +1,14 @@
 use axum::{
     Json,
+    http::HeaderValue,
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
+
+/// For answers that only whoever asked may see.
+pub const PRIVATE: HeaderValue = HeaderValue::from_static("private, no-store");
+/// For addresses that always show the same.
+pub const FOREVER: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
 
 /// The `{ "success": true, "data": ... }` envelope.
 pub struct Success<T>(pub T);
@@ -14,6 +20,36 @@ pub struct Page<T> {
     pub limit: u32,
     pub total: i64,
 }
+
+/// Says that something was deleted.
+#[derive(Serialize)]
+pub struct Deleted {
+    deleted: bool,
+}
+
+pub const DELETED: Deleted = Deleted { deleted: true };
+
+/// Names what was deleted.
+#[derive(Serialize)]
+pub struct DeletedId<T = i32> {
+    pub id: T,
+}
+
+/// Says that something was changed.
+#[derive(Serialize)]
+pub struct Updated {
+    updated: bool,
+}
+
+pub const UPDATED: Updated = Updated { updated: true };
+
+/// Says that a token no longer works.
+#[derive(Serialize)]
+pub struct Revoked {
+    revoked: bool,
+}
+
+pub const REVOKED: Revoked = Revoked { revoked: true };
 
 #[derive(Serialize)]
 struct SuccessBody<T> {
@@ -30,6 +66,18 @@ struct Pagination {
     limit: u32,
     total: i64,
     total_pages: i64,
+}
+
+impl<T> Page<T> {
+    /// Shows every item of the page in another way.
+    pub fn map<U>(self, show: impl FnMut(T) -> U) -> Page<U> {
+        Page {
+            items: self.items.into_iter().map(show).collect(),
+            page: self.page,
+            limit: self.limit,
+            total: self.total,
+        }
+    }
 }
 
 impl<T: Serialize> IntoResponse for Success<T> {

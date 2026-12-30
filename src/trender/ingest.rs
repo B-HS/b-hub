@@ -9,6 +9,7 @@ use url::Url;
 use super::{Lang, Trender, filter::STORABLE_YEARS};
 use crate::{
     error::{AppError, Result},
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -183,12 +184,8 @@ impl Trender {
 
     /// Picks the addresses that are not stored yet. They keep their order, and none is repeated.
     pub async fn missing_urls(&self, urls: &[String]) -> sqlx::Result<Vec<String>> {
-        let mut query = QueryBuilder::new("SELECT url FROM trender_articles WHERE url IN (");
-        let mut list = query.separated(", ");
-        for url in urls {
-            list.push_bind(url.trim());
-        }
-        query.push(")");
+        let mut query = QueryBuilder::new("SELECT url FROM trender_articles WHERE url IN ");
+        push_list(&mut query, urls.iter().map(|url| url.trim()));
         let stored: Vec<String> = query.build_query_scalar().fetch_all(&self.database).await?;
         let mut seen: HashSet<_> = stored.iter().map(String::as_str).collect();
         let missing = urls.iter().map(|url| url.trim()).filter(|url| seen.insert(url));

@@ -2,10 +2,10 @@ use serde::Serialize;
 
 use super::{Person, default_handle, ensure_profile, is_handle};
 use crate::{
-    error::retry_locked,
+    error::{is_missing_parent, retry_locked},
     iidx::{
         Iidx,
-        account::{is_gone, lock_account},
+        account::lock_account,
         error::{IidxError, Result},
         import::NotesRadar,
         record::{Lamp, ScoreGrade},
@@ -187,7 +187,7 @@ impl Iidx {
             Timestamp::now()
         );
         match followed.execute(&mut *transaction).await {
-            Err(error) if is_gone(&error) => return Ok(Err(IidxError::ProfileNotFound)),
+            Err(error) if is_missing_parent(&error) => return Ok(Err(IidxError::ProfileNotFound)),
             outcome => outcome?,
         };
         transaction.commit().await?;

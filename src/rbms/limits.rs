@@ -2,15 +2,14 @@
 //!
 //! The game waits exactly as long between the records that it sends as these numbers need. With lower ones it could not catch up.
 
-use std::{collections::HashMap, time::Duration};
+use std::time::Duration;
 
-use strum::{EnumIter, IntoEnumIterator};
+use strum::EnumIter;
 
 use super::error::{Code, RbmsError, Result};
 use crate::{
     extract::ForwardedFor,
-    rate_limit::{RateLimiter, Usage, client_key},
-    time::Timestamp,
+    rate_limit::{PasswordAttempt, Quota, Quotas, client_key},
 };
 
 const MINUTE: Duration = Duration::from_mins(1);
@@ -100,8 +99,11 @@ pub mod body {
     pub const TABLE: usize = 5 * MIB;
 }
 
-impl Limit {
-    const fn quota(self) -> (u32, Duration) {
+impl Quota for Limit {
+    const WRONG_PASSWORD: Self = Self::WrongPassword;
+    const WRONG_PASSWORD_OF_CLIENT: Self = Self::WrongPasswordOfClient;
+
+    fn quota(self) -> (u32, Duration) {
         match self {
             Self::SignIn | Self::Register | Self::RevokeCurrentToken | Self::LinkAccount | Self::AiCredential | Self::AiModels => {
                 (5, MINUTE)
@@ -130,67 +132,24 @@ impl Limit {
     }
 }
 
-pub struct Limits(HashMap<Limit, RateLimiter>);
-
-/// A password that counts as a wrong one until it turns out not to be. Requests that arrive together could not be told apart otherwise.
-pub struct PasswordAttempt<'a> {
-    limits: &'a Limits,
-    counted: Vec<(Limit, String, Usage)>,
+fn too_many(seconds: u64) -> RbmsError {
+    RbmsError::from(Code::RateLimited).retry_after(seconds)
 }
 
-impl PasswordAttempt<'_> {
-    pub fn forget(self) {
-        for (limit, key, usage) in self.counted {
-            self.limits.0[&limit].give_back(&key, usage);
-        }
-    }
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        let limiters = Limit::iter().map(|limit| {
-            let (requests, window) = limit.quota();
-            (limit, RateLimiter::new(requests, window))
-        });
-        Self(limiters.collect())
-    }
-}
+#[derive(Default)]
+pub struct Limits(Quotas<Limit>);
 
 impl Limits {
     /// Counts a request of an account, or of whatever else the key stands for, and refuses it if there were too many.
     pub fn count(&self, limit: Limit, key: &str) -> Result<()> {
-        self.use_up(limit, key).map(drop)
-    }
-
-    fn use_up(&self, limit: Limit, key: &str) -> Result<Usage> {
-        let usage = self.0[&limit].count(key);
-        if usage.is_exceeded() {
-            let seconds = usage.seconds_left(Timestamp::now());
-            return Err(RbmsError::from(Code::RateLimited).retry_after(seconds.unsigned_abs()));
-        }
-        Ok(usage)
+        self.0.use_up(limit, key).map(drop).map_err(too_many)
     }
 
     /// Counts a password for an account before it is checked, and refuses it if there were too many wrong ones.
-    pub fn count_password(&self, account: &str, client: &ForwardedFor) -> Result<PasswordAttempt<'_>> {
-        let mut attempt = PasswordAttempt {
-            limits: self,
-            counted: Vec::new(),
-        };
-        let of_client = format!("{account} {}", client_key(client.address()));
-        for (limit, key) in [
-            (Limit::WrongPasswordOfClient, of_client),
-            (Limit::WrongPassword, account.to_owned()),
-        ] {
-            match self.use_up(limit, &key) {
-                Ok(usage) => attempt.counted.push((limit, key, usage)),
-                Err(error) => {
-                    attempt.forget();
-                    return Err(error.with_reason(TOO_MANY_WRONG_PASSWORDS));
-                }
-            }
-        }
-        Ok(attempt)
+    pub fn count_password(&self, account: &str, client: &ForwardedFor) -> Result<PasswordAttempt<'_, Limit>> {
+        self.0
+            .use_up_password(account, client)
+            .map_err(|seconds| too_many(seconds).with_reason(TOO_MANY_WRONG_PASSWORDS))
     }
 
     /// Counts a request by the address that it came from.

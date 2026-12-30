@@ -9,7 +9,7 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, MySqlPool};
 
-use super::super::images::{DeletedImage, Image, ImageRow, delete_image, posts_with_images};
+use super::super::images::{DeletedImage, Image, ImageKeys, ImageRow, delete_image, posts_with_images};
 use crate::{
     AppState,
     access::{action, resource},
@@ -107,7 +107,7 @@ struct ImageItem {
 /// Finds the keys of all images that a post shows.
 async fn keys_in_posts(database: &MySqlPool) -> sqlx::Result<Vec<String>> {
     let mut connection = database.acquire().await?;
-    let keys = sqlx::query_scalar!("SELECT r2_key FROM image_assets")
+    let keys = sqlx::query_as!(ImageKeys, "SELECT r2_key, former_key FROM image_assets")
         .fetch_all(&mut *connection)
         .await?;
     let uses = posts_with_images(&mut connection, &keys).await?;
@@ -121,7 +121,7 @@ async fn images(
     ValidQuery(filter): ValidQuery<ImageFilter>,
 ) -> Result<Page<ImageItem>> {
     let listing = Listing {
-        columns: "image_assets.id, image_assets.r2_key, image_assets.bucket, image_assets.mime_type, image_assets.size_bytes, \
+        columns: "image_assets.id, image_assets.r2_key, image_assets.former_key, image_assets.bucket, image_assets.mime_type, image_assets.size_bytes, \
                   image_assets.width, image_assets.height, image_assets.uploaded_by, user.email AS uploader_email, \
                   image_assets.created_at, \
                   (SELECT COUNT(*) FROM message_images WHERE message_images.imageId = image_assets.id) AS message_count",
@@ -135,7 +135,7 @@ async fn images(
         Usage::Unused => Some((keys_in_posts(&database).await?, false)),
     };
     let page = listing.page::<StoredImage>(&database, Paging::new(filter.page, filter.limit), |conditions| {
-        conditions.contains(&["image_assets.r2_key"], filter.q.as_deref());
+        conditions.contains(&["image_assets.r2_key", "image_assets.former_key"], filter.q.as_deref());
         if let Some((keys, is_in_post)) = &in_posts {
             conditions.among("image_assets.r2_key", keys, *is_in_post);
         }
@@ -145,7 +145,7 @@ async fn images(
     let page = page.await?;
 
     let mut posts = HashMap::<String, Vec<PostUse>>::new();
-    let keys: Vec<_> = page.items.iter().map(|item| item.image.r2_key.as_str()).collect();
+    let keys: Vec<_> = page.items.iter().map(|item| item.image.keys()).collect();
     for found in posts_with_images(&mut *database.acquire().await?, &keys).await? {
         posts.entry(found.r2_key).or_default().push(PostUse {
             post_id: found.post_id,
@@ -153,7 +153,7 @@ async fn images(
             is_draft: found.is_draft,
         });
     }
-    let items = page.items.into_iter().map(|item| ImageItem {
+    Ok(page.map(|item| ImageItem {
         used_by: Uses {
             posts: posts.remove(&item.image.r2_key).unwrap_or_default(),
             message_count: item.message_count,
@@ -164,13 +164,7 @@ async fn images(
             id,
             email: item.uploader_email,
         }),
-    });
-    Ok(Page {
-        items: items.collect(),
-        page: page.page,
-        limit: page.limit,
-        total: page.total,
-    })
+    }))
 }
 
 async fn remove_image(

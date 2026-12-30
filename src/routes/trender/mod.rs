@@ -6,15 +6,13 @@ mod sources;
 
 use axum::{
     Router,
-    http::{HeaderValue, header::CACHE_CONTROL},
+    http::header::CACHE_CONTROL,
     middleware::from_fn_with_state,
     routing::{get, post, put},
 };
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use crate::AppState;
-
-const PRIVATE: HeaderValue = HeaderValue::from_static("private, no-store");
+use crate::{AppState, response::PRIVATE};
 
 pub fn router(state: AppState) -> Router<AppState> {
     let private = Router::new()

@@ -9,7 +9,7 @@ use super::{
     Result, Trip, TripError,
     board::BoardKind,
     error::retry,
-    input::{Checked, Fields, Input, Issue},
+    input::{Checked, Fields, Input, Issue, is_plain_name},
     mark::Likes,
     page::{PAGE_SIZE, Paged, Place},
     profile::Author,
@@ -17,10 +17,7 @@ use super::{
 };
 use crate::{
     error::AppError,
-    javascript::{
-        json,
-        text::{is_whitespace, trim},
-    },
+    javascript::{json, text},
     like,
     rich_text::{self, MarkKind, NodeKind, RichTextError, Rules},
     time::Timestamp,
@@ -274,8 +271,7 @@ impl Input for NewPost {
             Issue("validation.boardRequired"),
             Issue("validation.boardKeyTooLong"),
         )?;
-        let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-        if !board_key.bytes().all(is_plain) {
+        if !is_plain_name(&board_key) {
             return Err(Issue("validation.boardKeyPattern"));
         }
         Ok(Self {
@@ -287,11 +283,7 @@ impl Input for NewPost {
 
 /// The beginning of a text without its form.
 pub fn excerpt(body: &Value) -> String {
-    let text = plain_text(body);
-    let words: Vec<_> = text.split(is_whitespace).filter(|word| !word.is_empty()).collect();
-    let line = words.join(" ");
-    let end = line.char_indices().nth(MAX_EXCERPT_LENGTH).map_or(line.len(), |(end, _)| end);
-    trim(&line[..end]).to_owned()
+    text::excerpt(&plain_text(body), MAX_EXCERPT_LENGTH)
 }
 
 /// The letters of a node and of everything in it. Paragraphs become lines.
@@ -384,10 +376,10 @@ impl Trip {
         })
     }
 
-    /// Counts that somebody has opened a post, unless they wrote it.
-    pub async fn count_view(&self, post_id: &str, viewer_id: Option<&str>) -> Result<()> {
+    /// Counts that somebody has opened a post, unless they wrote it or have just been there. Visitors are told apart by their address.
+    pub async fn count_view(&self, post_id: &str, viewer_id: Option<&str>, address: &str) -> Result<()> {
         let post = self.visible_post(post_id, viewer_id).await?;
-        if viewer_id != Some(post.author_id.as_str()) {
+        if viewer_id != Some(post.author_id.as_str()) && self.visits.is_new(&post.id, viewer_id.unwrap_or(address)) {
             query!("UPDATE trip_post SET view_count = view_count + 1 WHERE id = ?", post.id)
                 .execute(self.database())
                 .await?;

@@ -14,12 +14,13 @@ pub use award::{all_dan_courses, award_for_courses};
 
 use super::{
     Rbms,
-    course::{catalog::push_list, definition::CourseDan},
+    course::definition::CourseDan,
     error::{Code, RbmsError, Result},
 };
 use crate::{
     error::retry_locked,
     javascript::text::{WHITESPACE, length},
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -224,12 +225,12 @@ impl Dans {
         let mut held: QueryBuilder<MySql> = QueryBuilder::new(
             "SELECT dan.account_id, dan.`system`, dan.label, dan.assisted, dan.`rank`, dan.course_hash, course.name AS course_name,
                     dan.course_gauge, dan.acquired_at
-             FROM rbms_user_dan dan LEFT JOIN rbms_course course ON course.course_hash = dan.course_hash WHERE dan.account_id",
+             FROM rbms_user_dan dan LEFT JOIN rbms_course course ON course.course_hash = dan.course_hash WHERE dan.account_id IN ",
         );
         push_list(&mut held, account_ids.iter().copied());
         held.push(" ORDER BY dan.`rank`, dan.assisted");
         let mut choices: QueryBuilder<MySql> =
-            QueryBuilder::new("SELECT account_id, `system`, label, assisted FROM rbms_user_dan_display WHERE account_id");
+            QueryBuilder::new("SELECT account_id, `system`, label, assisted FROM rbms_user_dan_display WHERE account_id IN ");
         push_list(&mut choices, account_ids.iter().copied());
         Ok(Self {
             held: held.build_query_as().fetch_all(database).await?,

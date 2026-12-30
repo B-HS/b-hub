@@ -6,6 +6,7 @@ mod analysis;
 pub mod browse;
 pub mod build;
 pub mod chart;
+pub mod check;
 mod config;
 pub mod course;
 pub mod dan;
@@ -50,9 +51,9 @@ pub use account::{Account, Accounts, Caller, IssuedToken, LinkedAccount, NewAcco
 pub use config::RbmsConfig;
 pub use course::{award_dans_again, store_bundled_courses};
 pub use error::{Code, RbmsError, Result, answer};
-pub use origin::{address, check_origin, require_json, require_own_page};
+pub use origin::{address, check_origin, page_origin, require_json, require_own_page};
 pub use player::PlayerProfile;
-pub use response::Paged;
+pub use response::{Paged, Shown};
 pub use table::{RefreshOptions, TableInput, TableRecords, TableSummary, copy_large_changes};
 pub use ticket::{Ticket, TicketSigner, Unavailable};
 

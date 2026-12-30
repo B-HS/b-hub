@@ -572,6 +572,16 @@ impl Invalid {
             fields,
         }
     }
+
+    /// Adds the mistakes in another part of the same request. One that both found is named once.
+    pub fn and(mut self, other: Self) -> Self {
+        if other.reason != self.reason {
+            self.reason = format!("{}, {}", self.reason, other.reason);
+        }
+        let new: Vec<_> = other.fields.into_iter().filter(|field| !self.fields.contains(field)).collect();
+        self.fields.extend(new);
+        self
+    }
 }
 
 impl Display for InvalidField {
@@ -715,9 +725,7 @@ impl AppError {
     }
 
     fn status(&self) -> StatusCode {
-        self.get_int("status")
-            .and_then(|status| StatusCode::from_u16(status.try_into().ok()?).ok())
-            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+        status_of(self)
     }
 
     /// The code that clients branch on.
@@ -774,6 +782,9 @@ impl AppError {
             && !source.is::<Logged>()
         {
             tracing::error!(error = source.as_ref() as &dyn Error, "unhandled error");
+            // The answer does not say what went wrong, and tests collect no logs.
+            #[cfg(test)]
+            println!("unhandled error: {source:?}");
         }
         let report = ErrorReport {
             code: error.code,
@@ -814,6 +825,19 @@ impl IntoResponse for AppError {
 /// Whether something was not stored because the same is there already, maybe since another request has just added it.
 pub fn is_duplicate(error: &sqlx::Error) -> bool {
     error.as_database_error().is_some_and(DatabaseError::is_unique_violation)
+}
+
+/// Whether something was not stored because what it refers to is not there, maybe since another request has just deleted it.
+pub fn is_missing_parent(error: &sqlx::Error) -> bool {
+    error.as_database_error().is_some_and(DatabaseError::is_foreign_key_violation)
+}
+
+/// The status that the variants of an error name in their `status` property.
+pub fn status_of(error: &impl EnumProperty) -> StatusCode {
+    error
+        .get_int("status")
+        .and_then(|status| StatusCode::from_u16(status.try_into().ok()?).ok())
+        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 /// Runs a transaction, and runs it again when another one was in its way. Either both were waiting for each other, which happens

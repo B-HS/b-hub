@@ -8,7 +8,7 @@ use serde_json::Value;
 use sqlx::FromRow;
 
 use super::{
-    input::{Checked, Fields, Input, Issue},
+    input::{Checked, Fields, Input, Issue, is_plain_name},
     place::{AIRPORT_CODES, COUNTRY_CODES},
     record::{Edited, Row, Statement, row},
 };
@@ -452,8 +452,7 @@ impl Input for ScheduleKind {
     fn read(value: &Value) -> Checked<Self> {
         let fields = Fields::of(value)?;
         let key = fields.text("key", 1..=MAX_KIND_KEY_LENGTH)?;
-        let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-        if !key.bytes().all(is_plain) {
+        if !is_plain_name(&key) {
             return Err(Issue("validation.scheduleKindKeyPattern"));
         }
         Ok(Self {

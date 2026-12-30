@@ -3,7 +3,7 @@ use serde::Serialize;
 use sqlx::{MySqlPool, QueryBuilder};
 
 use super::AuthError;
-use crate::time::Timestamp;
+use crate::{sql::push_list, time::Timestamp};
 
 /// How long rows are kept after they stopped counting, so that somebody can still find out why.
 pub const GRACE: TimeDelta = TimeDelta::days(1);
@@ -61,12 +61,8 @@ async fn delete(database: &MySqlPool, table: &'static str) -> sqlx::Result<u64> 
             .push(table)
             .push(" WHERE expires_at < ")
             .push_bind(expired_before)
-            .push(" AND id IN (");
-        let mut list = query.separated(", ");
-        for id in batch {
-            list.push_bind(id);
-        }
-        query.push(")");
+            .push(" AND id IN ");
+        push_list(&mut query, batch);
         deleted += query.build().persistent(false).execute(database).await?.rows_affected();
     }
     Ok(deleted)

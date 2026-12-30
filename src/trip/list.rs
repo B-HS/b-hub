@@ -4,13 +4,8 @@ use chrono::NaiveDate;
 use serde::Serialize;
 use sqlx::{FromRow, MySql, MySqlConnection, QueryBuilder, query, query_as};
 
-use super::{
-    Result, Trip,
-    access::Role,
-    content::Destination,
-    record::{comparable, push_list},
-};
-use crate::time::Timestamp;
+use super::{Result, Trip, access::Role, content::Destination, record::comparable};
+use crate::{sql::push_list, time::Timestamp};
 
 /// Where somebody flies from and to.
 #[derive(Clone, Debug, Serialize, FromRow)]

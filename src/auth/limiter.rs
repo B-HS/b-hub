@@ -1,6 +1,7 @@
+use crate::background::lock;
 use std::{
     collections::HashMap,
-    sync::{Mutex, PoisonError},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -39,7 +40,7 @@ impl Limiter {
         } else {
             (path, MAX_REQUESTS)
         };
-        let mut clients = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut clients = lock(&self.0);
         clients.retain(|_, usage| now.duration_since(usage.started_at) < WINDOW);
 
         let usage = clients
