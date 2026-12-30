@@ -29,12 +29,12 @@ use crate::{
             to_json,
         },
         chart::ChartHashes,
-        course::catalog::push_list,
         error::{RbmsError, Result},
         extract::parse,
         score::value::{Object, deserialize_object},
         table::decompress,
     },
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -519,7 +519,7 @@ impl Rbms {
         let mut rows: Vec<FeatureRow> = Vec::new();
         for part in md5s.chunks(LOOKUP_SIZE) {
             let mut query: QueryBuilder<MySql> =
-                QueryBuilder::new("SELECT md5, CAST(features AS CHAR) AS features, features_version FROM rbms_chart_pattern WHERE md5");
+                QueryBuilder::new("SELECT md5, CAST(features AS CHAR) AS features, features_version FROM rbms_chart_pattern WHERE md5 IN ");
             push_list(&mut query, part.iter().copied());
             rows.extend(query.build_query_as::<FeatureRow>().fetch_all(&self.services.database).await?);
         }
@@ -558,7 +558,7 @@ impl Rbms {
         let md5s: Vec<&str> = md5s.filter(|md5| known.insert(*md5)).collect();
         let mut present: HashSet<String> = HashSet::new();
         for part in md5s.chunks(LOOKUP_SIZE) {
-            let mut query: QueryBuilder<MySql> = QueryBuilder::new("SELECT md5 FROM rbms_chart_pattern WHERE md5");
+            let mut query: QueryBuilder<MySql> = QueryBuilder::new("SELECT md5 FROM rbms_chart_pattern WHERE md5 IN ");
             push_list(&mut query, part.iter().copied());
             let found: Vec<String> = query.build_query_scalar().fetch_all(&self.services.database).await?;
             present.extend(found);

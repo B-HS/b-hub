@@ -16,13 +16,13 @@ use crate::{
         Rbms,
         course::{
             CourseRun, StoredStage,
-            catalog::push_list,
             definition::{CourseChart, canonical_constraints},
             stored_flags, stored_ranked_without_assist,
         },
         error::Result,
         score::play::{Gauge, Lamp},
     },
+    sql::push_list,
 };
 
 /// How many stored runs are read at once.
@@ -159,7 +159,7 @@ pub async fn award_for_courses(database: &MySqlPool, course_hashes: &[String], i
             "SELECT score.id, account.id AS account_id, score.course_hash, score.clear, score.ranked, score.scratch_auto, score.gauge,
                     score.course_gauge, score.gauge_value, score.stages, score.played_at, score.extra
              FROM rbms_course_score score JOIN rbms_account account ON account.id = score.account_id
-             WHERE score.stages IS NOT NULL AND score.course_hash",
+             WHERE score.stages IS NOT NULL AND score.course_hash IN ",
         );
         push_list(&mut query, courses.keys().copied());
         if let Some((played_at, id)) = last {

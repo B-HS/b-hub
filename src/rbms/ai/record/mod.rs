@@ -18,7 +18,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
     extract::Reason,
-    javascript::{number::round, text::trim},
+    javascript::number::round,
     rbms::{
         Rbms,
         chart::ChartHashes,
@@ -54,11 +54,6 @@ impl Notice {
 /// Reads a value that may be missing, but not `null`.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
-}
-
-/// Reads a text without the white space around it.
-fn line<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    String::deserialize(deserializer).map(|text| trim(&text).to_owned())
 }
 
 fn hash<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {

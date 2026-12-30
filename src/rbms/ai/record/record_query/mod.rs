@@ -14,14 +14,14 @@ use serde_json::{Value, json};
 use strum::VariantArray;
 use unicode_normalization::UnicodeNormalization;
 
-use super::{PERCENT, PERCENT_DECIMALS, compare_numbers, compare_texts, count_characters, float, line, progress::MIN_TAG_RATIO, round_to};
+use super::{PERCENT, PERCENT_DECIMALS, compare_numbers, compare_texts, count_characters, float, progress::MIN_TAG_RATIO, round_to};
 use crate::{
     domain::Domain,
     extract::Reason,
     heavy::{self, Lane},
     javascript::{
         number::{deserialize_integer, to_string},
-        text::is_whitespace,
+        text::{deserialize_trimmed, is_whitespace},
     },
     rbms::{
         Rbms,
@@ -52,7 +52,7 @@ const SORT_FIELDS: [&str; 5] = ["played_at", "ex_rate", "bp", "level", "lamp"];
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct AskedQuestion {
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_question))]
     pub question: String,
 }

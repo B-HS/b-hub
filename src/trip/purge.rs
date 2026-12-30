@@ -4,8 +4,8 @@ use chrono::TimeDelta;
 use serde::Serialize;
 use sqlx::{AssertSqlSafe, MySql, MySqlPool, QueryBuilder, query_scalar};
 
-use super::{Result, Trip, picture::PictureStorage, record::push_list};
-use crate::time::Timestamp;
+use super::{Result, Trip, picture::PictureStorage};
+use crate::{sql::push_list, time::Timestamp};
 
 /// How long a new picture may wait until something shows it.
 const GRACE: TimeDelta = TimeDelta::hours(24);

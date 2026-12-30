@@ -14,6 +14,8 @@ use super::{
 };
 use crate::{
     error::{AppError, Result, retry_locked},
+    sql::{self, push_list},
+    text::truncated,
     time::Timestamp,
 };
 
@@ -173,12 +175,12 @@ fn identity(access: &Access) -> Identity {
 
 /// What the record of a synchronization says about its failure.
 fn describe(error: &MailboxError) -> String {
-    text::truncated(&error.explanation(), MAX_ERROR_CHARS)
+    truncated(&error.explanation(), MAX_ERROR_CHARS)
 }
 
 /// Clients are not told the reason, so that the log of the hub can have all of it.
 fn provider_error(error: &MailboxError) -> AppError {
-    AppError::MailProviderError(text::without_hosts(&text::truncated(&error.to_string(), MAX_ERROR_CHARS)))
+    AppError::MailProviderError(text::without_hosts(&truncated(&error.to_string(), MAX_ERROR_CHARS)))
 }
 
 /// Whether older messages are still being fetched, judging by when that happened last.
@@ -457,7 +459,7 @@ impl Mail {
             Timestamp::now()
         );
         let (_, log) = tokio::try_join!(interrupted.execute(&self.database), log.execute(&self.database))?;
-        Ok(i32::try_from(log.last_insert_id()).expect("id is an INT column"))
+        Ok(sql::new_id(&log))
     }
 
     async fn finish_log(&self, id: i32, status: &str, summary: &SyncSummary, error: Option<&MailboxError>) -> sqlx::Result<()> {
@@ -585,7 +587,7 @@ impl Mail {
         .execute(&self.database)
         .await?;
         Ok(Session {
-            id: i32::try_from(inserted.last_insert_id()).expect("id is an INT column"),
+            id: sql::new_id(&inserted),
             folder_id: Some(folder_id),
             is_running: true,
             total_estimate: None,
@@ -767,13 +769,10 @@ async fn known_messages<'a>(
     if identity == Identity::Folder {
         query.push(" AND folder_id = ").push_bind(folder_id);
     }
-    query.push(" AND remote_message_id IN (");
-    let mut list = query.separated(", ");
-    for id in ids {
-        list.push_bind(id);
-    }
+    query.push(" AND remote_message_id IN ");
+    push_list(&mut query, ids);
     // The oldest of several copies is the one that is kept up to date.
-    query.push(") ORDER BY id DESC");
+    query.push(" ORDER BY id DESC");
     let rows: Vec<(String, i32, i32)> = query.build_query_as().fetch_all(&mut **transaction).await?;
     Ok(rows
         .into_iter()
@@ -831,7 +830,7 @@ async fn insert_messages(
     folder_id: i32,
     messages: &[&RemoteMessage],
 ) -> sqlx::Result<()> {
-    let header = |value: &Option<String>| value.as_deref().map(|value| text::truncated(value, MAX_HEADER_CHARS));
+    let header = |value: &Option<String>| value.as_deref().map(|value| truncated(value, MAX_HEADER_CHARS));
     let mut query = QueryBuilder::new(
         "INSERT INTO mail_messages (account_id, folder_id, remote_message_id, message_id_header, thread_id, in_reply_to, \
          references_header, from_address, to_addresses, cc_addresses, bcc_addresses, subject, body_html, body_text, snippet, is_read, \
@@ -883,7 +882,7 @@ async fn insert_attachments(
             .iter()
             .filter_map(move |attachment| Some((message_id?, attachment)))
     });
-    let cut = |value: &Option<String>, max_chars| value.as_deref().map(|value| text::truncated(value, max_chars));
+    let cut = |value: &Option<String>, max_chars| value.as_deref().map(|value| truncated(value, max_chars));
     let mut query = QueryBuilder::new(
         "INSERT IGNORE INTO mail_attachments (message_id, remote_attachment_id, filename, mime_type, size_bytes, content_id, is_inline) ",
     );
@@ -912,12 +911,9 @@ async fn delete_messages(
     if identity == Identity::Folder {
         query.push(" AND folder_id = ").push_bind(folder_id);
     }
-    query.push(" AND remote_message_id IN (");
-    let mut list = query.separated(", ");
-    for id in ids {
-        list.push_bind(id);
-    }
-    query.push(")").build().execute(&mut **transaction).await?;
+    query.push(" AND remote_message_id IN ");
+    push_list(&mut query, ids);
+    query.build().execute(&mut **transaction).await?;
     Ok(())
 }
 

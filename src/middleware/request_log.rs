@@ -13,6 +13,7 @@ use crate::{
     error::ErrorReport,
     extract::{Actor, ForwardedFor, header},
     logs::{Logs, NewRequest},
+    text::truncated,
     time::Timestamp,
 };
 
@@ -33,8 +34,8 @@ pub async fn request_log(
     }
     let (started_at, created_at) = (Instant::now(), Timestamp::now());
     let actor = Actor::follow(&mut request);
-    let method = shorten(request.method().as_str(), MAX_METHOD_LENGTH);
-    let user_agent = header(request.headers(), USER_AGENT.as_str()).map(|agent| shorten(agent, MAX_USER_AGENT_LENGTH));
+    let method = truncated(request.method().as_str(), MAX_METHOD_LENGTH);
+    let user_agent = header(request.headers(), USER_AGENT.as_str()).map(|agent| truncated(agent, MAX_USER_AGENT_LENGTH));
 
     let response = next.run(request).await;
     let status = response.status();
@@ -49,7 +50,7 @@ pub async fn request_log(
     logs.record_request(NewRequest {
         service: Domain::of(uri.path()).service(),
         method,
-        path: shorten(&mask_token(uri.path()), MAX_PATH_LENGTH),
+        path: truncated(&mask_token(uri.path()), MAX_PATH_LENGTH),
         status: status.as_u16(),
         user_id: actor.user_id().map(str::to_owned),
         ip: client.0.is_some().then(|| client.address().to_owned()),
@@ -76,11 +77,6 @@ fn is_recorded(method: &Method, path: &str) -> bool {
         ["api", "logs"] => *method != Method::POST,
         _ => true,
     }
-}
-
-/// Clients choose these texts. One that does not fit would keep all others from being stored with it.
-fn shorten(text: &str, length: usize) -> String {
-    text.chars().take(length).collect()
 }
 
 #[cfg(test)]
@@ -127,9 +123,9 @@ mod tests {
 
     #[test]
     fn keeps_as_much_as_can_be_stored() {
-        assert_eq!(shorten("PROPFIND", MAX_METHOD_LENGTH), "PROPFIND");
-        assert_eq!(shorten(&"가".repeat(501), MAX_PATH_LENGTH).chars().count(), MAX_PATH_LENGTH);
+        assert_eq!(truncated("PROPFIND", MAX_METHOD_LENGTH), "PROPFIND");
+        assert_eq!(truncated(&"가".repeat(501), MAX_PATH_LENGTH).chars().count(), MAX_PATH_LENGTH);
         let path = mask_token(&format!("/api/calendar/{}.ics", "secret".repeat(100)));
-        assert_eq!(shorten(&path, MAX_PATH_LENGTH), "/api/calendar/[REDACTED]");
+        assert_eq!(truncated(&path, MAX_PATH_LENGTH), "/api/calendar/[REDACTED]");
     }
 }

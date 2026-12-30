@@ -5,6 +5,7 @@ use sqlx::{FromRow, MySql, QueryBuilder};
 use super::Logs;
 use crate::{
     error::{AppError, Result},
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -235,12 +236,8 @@ impl Logs {
     /// Resolves events and returns how many of them were not resolved before.
     pub async fn resolve_all(&self, ids: &[i64]) -> sqlx::Result<u64> {
         let mut query = QueryBuilder::new("UPDATE log_events SET resolved_at = ");
-        query.push_bind(Timestamp::now()).push(" WHERE resolved_at IS NULL AND id IN (");
-        let mut list = query.separated(", ");
-        for id in ids {
-            list.push_bind(id);
-        }
-        query.push(")");
+        query.push_bind(Timestamp::now()).push(" WHERE resolved_at IS NULL AND id IN ");
+        push_list(&mut query, ids);
         Ok(query.build().execute(&self.database).await?.rows_affected())
     }
 

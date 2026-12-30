@@ -1,9 +1,10 @@
 //! A server that stands in for the services that answer questions.
 
+use crate::background::lock;
 use std::{
     collections::{BTreeMap, VecDeque},
     net::Ipv4Addr,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
 };
 
 use axum::{
@@ -67,13 +68,13 @@ impl StandIn {
 
     /// Says what the next question gets. Without this, every question gets the usual answer.
     pub fn answer_next(&self, status: u16, body: impl Into<String>) {
-        let mut answers = self.shared.answers.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut answers = lock(&self.shared.answers);
         answers.push_back((status, body.into()));
     }
 
     /// Like [`Self::answer_next`] for the next request for the models.
     pub fn list_next(&self, status: u16, body: impl Into<String>) {
-        let mut lists = self.shared.lists.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut lists = lock(&self.shared.lists);
         lists.push_back((status, body.into()));
     }
 
@@ -93,11 +94,11 @@ impl StandIn {
 
     /// The requests since the last time.
     pub fn take_asked(&self) -> Vec<Asked> {
-        std::mem::take(&mut *self.shared.asked.lock().unwrap_or_else(PoisonError::into_inner))
+        std::mem::take(&mut *lock(&self.shared.asked))
     }
 
     pub fn count_questions(&self) -> usize {
-        let asked = self.shared.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        let asked = lock(&self.shared.asked);
         asked.iter().filter(|asked| asked.method == "POST").count()
     }
 }
@@ -114,13 +115,13 @@ impl Shared {
             headers: sent.collect(),
             body: String::from_utf8(body.to_vec()).unwrap(),
         };
-        self.asked.lock().unwrap_or_else(PoisonError::into_inner).push(asked);
+        lock(&self.asked).push(asked);
         if method == Method::POST {
             self.gate.acquire().await.unwrap().forget();
             self.gate.add_permits(1);
         }
         let answers = if method == Method::POST { &self.answers } else { &self.lists };
-        let next = answers.lock().unwrap_or_else(PoisonError::into_inner).pop_front();
+        let next = lock(answers).pop_front();
         let (status, body) = next.unwrap_or_else(|| {
             let models = json!({ "data": [{ "id": "gpt-5" }, { "id": "gpt-4o" }] });
             (

@@ -7,13 +7,14 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder};
 
-use super::{Mail, folder::push_ids, outgoing::OutgoingFile};
+use super::{Mail, outgoing::OutgoingFile};
 use crate::{
     drive::{ListedFile, Purpose, URL_LIFETIME, add_to_list, new_key, new_public_key, take_off_list},
     error::{AppError, Result},
     filename, image_type,
     listing::{Conditions, Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
     response::Page,
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -247,9 +248,9 @@ impl Mail {
             return Ok(Vec::new());
         }
         let mut query = QueryBuilder::new("SELECT filename, mime_type, r2_key FROM mail_uploads WHERE user_id = ");
-        query.push_bind(user_id).push(" AND id IN (");
-        push_ids(&mut query, &ids);
-        query.push(") ORDER BY id");
+        query.push_bind(user_id).push(" AND id IN ");
+        push_list(&mut query, &ids);
+        query.push(" ORDER BY id");
         let uploads: Vec<(String, String, String)> = query.build_query_as().fetch_all(&self.database).await?;
         if uploads.len() != ids.len() {
             return Err(AppError::MailUploadNotFound);

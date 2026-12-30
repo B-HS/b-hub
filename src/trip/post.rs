@@ -17,10 +17,7 @@ use super::{
 };
 use crate::{
     error::AppError,
-    javascript::{
-        json,
-        text::{is_whitespace, trim},
-    },
+    javascript::{json, text},
     like,
     rich_text::{self, MarkKind, NodeKind, RichTextError, Rules},
     time::Timestamp,
@@ -287,11 +284,7 @@ impl Input for NewPost {
 
 /// The beginning of a text without its form.
 pub fn excerpt(body: &Value) -> String {
-    let text = plain_text(body);
-    let words: Vec<_> = text.split(is_whitespace).filter(|word| !word.is_empty()).collect();
-    let line = words.join(" ");
-    let end = line.char_indices().nth(MAX_EXCERPT_LENGTH).map_or(line.len(), |(end, _)| end);
-    trim(&line[..end]).to_owned()
+    text::excerpt(&plain_text(body), MAX_EXCERPT_LENGTH)
 }
 
 /// The letters of a node and of everything in it. Paragraphs become lines.

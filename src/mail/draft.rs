@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
     error::{AppError, Result},
+    sql,
     time::Timestamp,
 };
 
@@ -165,7 +166,7 @@ impl Mail {
         )
         .execute(&self.database)
         .await?;
-        Ok(i32::try_from(inserted.last_insert_id()).expect("id is an INT column"))
+        Ok(sql::new_id(&inserted))
     }
 
     async fn conversation(&self, user_id: &str, message_id: i32) -> Result<Conversation> {
@@ -248,7 +249,7 @@ impl Mail {
         .await?;
         recount(&mut transaction, &[draft.folder_id]).await?;
         transaction.commit().await?;
-        draft.id = i32::try_from(inserted.last_insert_id()).expect("id is an INT column");
+        draft.id = sql::new_id(&inserted);
         Ok(draft)
     }
 

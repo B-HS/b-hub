@@ -11,6 +11,7 @@ use crate::{
     error::{AppError, Result, retry_locked},
     heavy::{self, Lane},
     javascript::json,
+    sql::begin_for_user,
     time::Timestamp,
 };
 
@@ -250,13 +251,10 @@ impl Lazy {
 
     /// Finds nothing if the user has just been deleted. Other requests of the same user wait until this one is done.
     async fn try_to_replace(&self, user_id: &str, new: &Replacement) -> sqlx::Result<Option<Rows>> {
-        let mut transaction = self.services.database.begin().await?;
-        let user = sqlx::query!("SELECT id FROM user WHERE id = ? FOR UPDATE", user_id)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        if user.is_none() {
-            return Ok(None);
-        }
+        let mut transaction = match begin_for_user(&self.services.database, user_id).await {
+            Err(sqlx::Error::RowNotFound) => return Ok(None),
+            begun => begun?,
+        };
         let stored = Rows::read(&mut transaction, user_id).await?;
         let now = Timestamp::now();
         sqlx::query!("DELETE FROM lazy_environments WHERE user_id = ?", user_id)

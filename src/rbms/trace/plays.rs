@@ -11,10 +11,10 @@ use crate::{
     rbms::{
         Rbms,
         analysis::{gauge::RunEnd, trace_analysis::TraceSummary},
-        course::catalog::push_list,
         error::Result,
         room::ListPlace,
     },
+    sql::push_list,
 };
 
 /// How many runs one read analyzes again. The rest is counted, and an administrator can catch up with it.
@@ -161,8 +161,9 @@ impl Rbms {
     }
 
     async fn analyses_of(&self, plays: &[TracedPlay]) -> Result<HashMap<String, AnalysisRow>> {
-        let mut query =
-            QueryBuilder::new("SELECT trace_id, analysis_version, CAST(summary AS CHAR) AS summary FROM rbms_play_analysis WHERE trace_id");
+        let mut query = QueryBuilder::new(
+            "SELECT trace_id, analysis_version, CAST(summary AS CHAR) AS summary FROM rbms_play_analysis WHERE trace_id IN ",
+        );
         push_list(&mut query, plays.iter().map(|play| play.trace_id.as_str()));
         let analyses: Vec<AnalysisRow> = query.build_query_as().fetch_all(&self.services.database).await?;
         Ok(analyses.into_iter().map(|analysis| (analysis.trace_id.clone(), analysis)).collect())
@@ -255,7 +256,7 @@ impl Rbms {
             });
         }
         let mut query = select(account_id);
-        query.push(" AND trace.score_id");
+        query.push(" AND trace.score_id IN ");
         push_list(&mut query, score_ids.iter().copied());
         self.analyzed(account_id, query, Some(place)).await
     }

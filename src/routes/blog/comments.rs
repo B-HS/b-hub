@@ -18,6 +18,7 @@ use crate::{
     extract::{Id, Requester, ValidJson, ValidQuery},
     rate_limit::RateLimits,
     response::Success,
+    sql,
     time::Timestamp,
 };
 
@@ -243,7 +244,7 @@ pub async fn create(
     )
     .execute(&database)
     .await?;
-    let comment_id = i32::try_from(inserted.last_insert_id()).expect("commentId is an INT column");
+    let comment_id = sql::new_id(&inserted);
     let (comment, comment_count) = tokio::try_join!(read_comment(&database, new.post_id, comment_id, &user), async {
         let count = sqlx::query_scalar!("SELECT COUNT(*) FROM comments WHERE postId = ?", new.post_id);
         Ok(count.fetch_one(&database).await?)

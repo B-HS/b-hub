@@ -11,14 +11,14 @@ use unicode_normalization::UnicodeNormalization;
 use super::{
     ANALYSIS_VERSION, MAX_OUTPUT_TOKENS, Notice, check_md5, check_table_id, count_characters,
     goal::is_goal_id,
-    hash, line, present,
+    hash, present,
     progress::{Candidate, ChartProgress, FeaturesOfCharts, charts_for_weakness},
     require,
 };
 use crate::{
     error::{is_duplicate, retry_locked},
     extract::Reason,
-    javascript::text::trim,
+    javascript::text::{deserialize_trimmed, trim},
     rbms::{
         Rbms,
         ai::{
@@ -84,10 +84,10 @@ pub struct PracticeSource {
 #[derive(Debug, Deserialize, Validate)]
 #[cfg_attr(test, derive(Serialize))]
 pub struct NewPracticeFolder {
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_name))]
     name_suffix: String,
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_line::<MAX_DESCRIPTION_LENGTH>))]
     description: String,
     #[serde(deserialize_with = "deserialize_objects")]
@@ -101,7 +101,7 @@ struct NewItem {
     #[serde(deserialize_with = "hash")]
     #[garde(custom(check_md5))]
     md5: String,
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_line::<MAX_MEMO_LENGTH>))]
     memo: String,
 }

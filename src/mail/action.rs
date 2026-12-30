@@ -5,16 +5,11 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder};
 
-use super::{
-    Mail, draft, folder,
-    folder::{push_ids, recount},
-    mailbox::MailboxError,
-    remote::Flag,
-    server::Provider,
-};
+use super::{Mail, draft, folder, folder::recount, mailbox::MailboxError, remote::Flag, server::Provider};
 use crate::{
     error::{AppError, Result},
     extract::Reason,
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -165,9 +160,9 @@ impl Mail {
              JOIN mail_folders folder ON folder.id = message.folder_id \
              WHERE account.user_id = ",
         );
-        query.push_bind(user_id).push(" AND message.id IN (");
-        push_ids(&mut query, ids);
-        query.push(") ORDER BY message.id");
+        query.push_bind(user_id).push(" AND message.id IN ");
+        push_list(&mut query, ids);
+        query.push(" ORDER BY message.id");
         let messages: Vec<Location> = query.build_query_as().fetch_all(&self.database).await?;
         if messages.is_empty() {
             return Err(AppError::MailMessageNotFound);
@@ -198,9 +193,9 @@ impl Mail {
                 .push_bind(change.is_set)
                 .push(", updated_at = ")
                 .push_bind(Timestamp::now())
-                .push(" WHERE id IN (");
-            push_ids(&mut query, ids);
-            query.push(")").build().execute(&mut *connection).await?;
+                .push(" WHERE id IN ");
+            push_list(&mut query, ids);
+            query.build().execute(&mut *connection).await?;
         }
         match change.flag {
             Flag::Read => recount(&mut connection, &folder_ids(messages)).await,
@@ -424,18 +419,17 @@ impl Mail {
             .partition(|(message, new_id)| seen.insert(new_id.unwrap_or(&message.remote_message_id)));
         let mut transaction = self.database.begin().await?;
         let mut query = QueryBuilder::new("DELETE FROM mail_messages WHERE (folder_id = ");
-        query.push_bind(target_folder_id).push(" AND remote_message_id IN (");
-        let mut list = query.separated(", ");
-        for (message, new_id) in &kept {
-            list.push_bind(new_id.unwrap_or(&message.remote_message_id));
-        }
-        query.push(") AND id NOT IN (");
-        push_ids(&mut query, &message_ids(messages));
-        query.push("))");
+        query.push_bind(target_folder_id).push(" AND remote_message_id IN ");
+        push_list(
+            &mut query,
+            kept.iter().map(|(message, new_id)| new_id.unwrap_or(&message.remote_message_id)),
+        );
+        query.push(" AND id NOT IN ");
+        push_list(&mut query, message_ids(messages));
+        query.push(")");
         if !duplicates.is_empty() {
-            query.push(" OR id IN (");
-            push_ids(&mut query, &duplicates.iter().map(|(message, _)| message.id).collect::<Vec<_>>());
-            query.push(")");
+            query.push(" OR id IN ");
+            push_list(&mut query, duplicates.iter().map(|(message, _)| message.id));
         }
         query.build().execute(&mut *transaction).await?;
 
@@ -454,9 +448,9 @@ impl Mail {
                 query.push(" ELSE ").push(column).push(" END");
             }
         }
-        query.push(" WHERE id IN (");
-        push_ids(&mut query, &kept.iter().map(|(message, _)| message.id).collect::<Vec<_>>());
-        query.push(")").build().execute(&mut *transaction).await?;
+        query.push(" WHERE id IN ");
+        push_list(&mut query, kept.iter().map(|(message, _)| message.id));
+        query.build().execute(&mut *transaction).await?;
 
         let mut folders = folder_ids(messages);
         if !folders.contains(&target_folder_id) {
@@ -494,12 +488,12 @@ impl Mail {
     async fn forget_messages(&self, messages: &[Location]) -> sqlx::Result<()> {
         let ids = message_ids(messages);
         let mut connection = self.database.acquire().await?;
-        let mut query = QueryBuilder::new("SELECT r2_key FROM mail_attachments WHERE r2_key IS NOT NULL AND message_id IN (");
-        push_ids(&mut query, &ids);
-        let keys: Vec<String> = query.push(")").build_query_scalar().fetch_all(&mut *connection).await?;
-        let mut query = QueryBuilder::new("DELETE FROM mail_messages WHERE id IN (");
-        push_ids(&mut query, &ids);
-        query.push(")").build().execute(&mut *connection).await?;
+        let mut query = QueryBuilder::new("SELECT r2_key FROM mail_attachments WHERE r2_key IS NOT NULL AND message_id IN ");
+        push_list(&mut query, &ids);
+        let keys: Vec<String> = query.build_query_scalar().fetch_all(&mut *connection).await?;
+        let mut query = QueryBuilder::new("DELETE FROM mail_messages WHERE id IN ");
+        push_list(&mut query, &ids);
+        query.build().execute(&mut *connection).await?;
         recount(&mut connection, &folder_ids(messages)).await?;
         self.discard_copies(keys);
         Ok(())

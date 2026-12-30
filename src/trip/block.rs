@@ -1,7 +1,7 @@
 use sqlx::{query, query_as};
 
 use super::{Result, Trip, TripError, profile::Author};
-use crate::time::Timestamp;
+use crate::{error::is_missing_parent, time::Timestamp};
 
 impl Trip {
     /// Lists whom a user has blocked, from the latest.
@@ -27,7 +27,7 @@ impl Trip {
             Timestamp::now()
         );
         match added.execute(self.database()).await {
-            Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => Err(TripError::not_found("error.profileNotFound")),
+            Err(error) if is_missing_parent(&error) => Err(TripError::not_found("error.profileNotFound")),
             added => Ok(added.map(|_| ())?),
         }
     }

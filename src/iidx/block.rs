@@ -4,12 +4,15 @@ use serde::Serialize;
 
 use super::{
     Iidx,
-    account::{is_gone, lock_account},
+    account::lock_account,
     error::{IidxError, Result},
     file::file_url,
     profile::is_handle,
 };
-use crate::{error::retry_locked, time::Timestamp};
+use crate::{
+    error::{is_missing_parent, retry_locked},
+    time::Timestamp,
+};
 
 #[derive(Debug, Serialize)]
 pub struct BlockList {
@@ -81,7 +84,7 @@ impl Iidx {
             Timestamp::now()
         );
         match blocked.execute(&mut *transaction).await {
-            Err(error) if is_gone(&error) => return Ok(Err(IidxError::UserNotFound)),
+            Err(error) if is_missing_parent(&error) => return Ok(Err(IidxError::UserNotFound)),
             outcome => outcome?,
         };
         transaction.commit().await?;

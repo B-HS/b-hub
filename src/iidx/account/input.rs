@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 
 use crate::{
     extract::Reason,
-    iidx::{sign_in::SignInError, text::deserialize_trimmed},
-    javascript::text::length,
+    iidx::sign_in::SignInError,
+    javascript::text::{deserialize_trimmed, length},
 };
 
 const MIN_PASSWORD_LENGTH: usize = 8;

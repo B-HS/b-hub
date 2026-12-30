@@ -1,8 +1,11 @@
 use futures_util::{FutureExt, future::BoxFuture};
 use sqlx::{MySql, MySqlConnection, QueryBuilder, query, query_scalar};
 
-use super::{Trip, record::push_list};
-use crate::user_cleanup::{AfterDeletion, UserCleanup};
+use super::Trip;
+use crate::{
+    sql::push_list,
+    user_cleanup::{AfterDeletion, UserCleanup},
+};
 
 impl UserCleanup for Trip {
     /// Deletes what a user has here before the hub deletes the user. The days of trips go first, because their entries hold on to the kinds of

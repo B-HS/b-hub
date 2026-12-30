@@ -5,7 +5,7 @@ use chrono::TimeDelta;
 use serde::Serialize;
 
 use super::{Auth, AuthError, User, random};
-use crate::{error::retry_locked, time::Timestamp};
+use crate::{error::retry_locked, extract::first_address, time::Timestamp};
 
 pub const SESSION_COOKIE: &str = "session_token";
 /// Holds the same session as [`SESSION_COOKIE`], for handing users over to sites on other domains.
@@ -423,14 +423,6 @@ fn own_session_token(cookie: &str) -> (&str, &str) {
     cookie.split_once(':').unwrap_or((cookie, ""))
 }
 
-/// The client is the first address a chain of proxies reports.
 pub fn client_ip(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get("x-forwarded-for")?
-        .to_str()
-        .ok()?
-        .split(',')
-        .next()
-        .map(str::trim)
-        .filter(|address| !address.is_empty())
+    first_address(headers.get("x-forwarded-for")?.to_str().ok()?)
 }

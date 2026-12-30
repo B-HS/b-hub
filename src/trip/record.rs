@@ -8,7 +8,7 @@ use sqlx::{AssertSqlSafe, FromRow, MySql, MySqlConnection, QueryBuilder, query::
 use uuid::Uuid;
 
 use super::input::{Checked, Fields, Input};
-use crate::time::Timestamp;
+use crate::{sql::push_list, time::Timestamp};
 
 pub type Statement<'q> = Query<'q, MySql, <MySql as sqlx::Database>::Arguments>;
 
@@ -177,16 +177,6 @@ pub async fn remove<T: Row>(connection: &mut MySqlConnection, ids: &[String]) ->
     push_list(&mut query, ids);
     query.build().execute(connection).await?;
     Ok(())
-}
-
-/// Adds values between brackets. There has to be one at least.
-pub fn push_list(query: &mut QueryBuilder<MySql>, values: &[String]) {
-    query.push("(");
-    let mut list = query.separated(", ");
-    for value in values {
-        list.push_bind(value.clone());
-    }
-    query.push(")");
 }
 
 /// Adds a row under a new identifier and returns that.

@@ -16,10 +16,9 @@ use uuid::Uuid;
 
 use super::{
     Iidx,
-    account::is_gone,
     error::{IidxError, Result},
 };
-use crate::{heavy::Busy, image_header::ImageFormat, storage::StorageError, time::Timestamp};
+use crate::{error::is_missing_parent, heavy::Busy, image_header::ImageFormat, storage::StorageError, time::Timestamp};
 
 /// Where the pages find a file, in front of its key.
 pub const FILE_PATH: &str = "/api/files/";
@@ -219,7 +218,11 @@ impl Iidx {
             if let Err(error) = self.delete_stored(&key).await {
                 tracing::warn!(%error, key, "a file without a record could not be deleted");
             }
-            return Err(if is_gone(&error) { IidxError::AuthRequired } else { error.into() });
+            return Err(if is_missing_parent(&error) {
+                IidxError::AuthRequired
+            } else {
+                error.into()
+            });
         }
         Ok(UploadedFile {
             url: file_url(&key),

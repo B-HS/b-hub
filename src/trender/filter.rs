@@ -1,7 +1,6 @@
 use std::{fmt, ops::RangeInclusive, str::FromStr};
 
 use chrono::{Datelike, NaiveTime, TimeDelta};
-use chrono_tz::Asia::Seoul;
 use garde::Validate;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use sqlx::{MySql, QueryBuilder};
@@ -10,6 +9,7 @@ use super::{Lang, Vendor};
 use crate::{
     extract::{comma_separated, optional},
     like,
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -102,7 +102,7 @@ impl ArticleFilter {
     pub fn push_to(&self, query: &mut QueryBuilder<MySql>, company_sources: Option<&[i64]>, now: Timestamp) {
         if let Some(sources) = company_sources {
             query.push(" WHERE a.source_id IN ");
-            push_ids(query, sources);
+            push_list(query, sources);
         } else {
             query.push(" WHERE s.vendor IS NULL");
         }
@@ -111,7 +111,7 @@ impl ArticleFilter {
         }
         if !self.source_ids.is_empty() {
             query.push(" AND a.source_id IN ");
-            push_ids(query, &self.source_ids);
+            push_list(query, &self.source_ids);
         }
         if let Some(period) = self.period {
             let (start, end) = period.bounds(now);
@@ -156,21 +156,12 @@ impl Paging {
     }
 }
 
-pub fn push_ids(query: &mut QueryBuilder<MySql>, ids: &[i64]) {
-    query.push("(");
-    let mut list = query.separated(", ");
-    for id in ids {
-        list.push_bind(*id);
-    }
-    query.push(")");
-}
-
 impl Period {
     /// The instant a period starts at, and the one it has ended at. Days are those of Korea.
     fn bounds(self, now: Timestamp) -> (Timestamp, Option<Timestamp>) {
         match self {
             Self::Today => {
-                let time = now.utc().with_timezone(&Seoul).time();
+                let time = now.in_seoul().time();
                 let midnight = now - (time - NaiveTime::MIN);
                 (midnight, Some(midnight + TimeDelta::days(1)))
             }

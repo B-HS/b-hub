@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 
@@ -17,7 +17,7 @@ use tokio::{
 };
 
 use super::{Rbms, error::Result, extract::read_body, limits::body};
-use crate::error::AppError;
+use crate::{background::lock, error::AppError};
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * KIB;
@@ -143,7 +143,7 @@ impl Turns {
     }
 
     fn of(&self, account_id: &str) -> Arc<Semaphore> {
-        let mut accounts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut accounts = lock(&self.0);
         if let Some(turns) = accounts.get(account_id).and_then(Weak::upgrade) {
             return turns;
         }

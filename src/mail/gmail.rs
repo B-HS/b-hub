@@ -25,7 +25,7 @@ use super::{
     },
     text, upload,
 };
-use crate::{auth::ProviderCredentials, google, outbound::Outbound, time::Timestamp};
+use crate::{auth::ProviderCredentials, google, outbound::Outbound, text::truncated, time::Timestamp};
 
 const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 const RENEWAL_MARGIN: TimeDelta = TimeDelta::minutes(5);
@@ -298,7 +298,7 @@ impl GmailMessage {
             is_read: !self.has_label(UNREAD),
             is_starred: self.has_label(STARRED),
             is_draft: self.has_label(DRAFT),
-            snippet: self.snippet.map(|snippet| text::truncated(&snippet, MAX_SNIPPET_CHARS)),
+            snippet: self.snippet.map(|snippet| truncated(&snippet, MAX_SNIPPET_CHARS)),
             received_at: self
                 .internal_date
                 .and_then(|millis| millis.parse().ok())

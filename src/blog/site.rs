@@ -12,6 +12,7 @@ use super::Blog;
 use crate::{
     error::{AppError, InvalidField, Result},
     extract::Reason,
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -409,12 +410,9 @@ async fn replace_links(
     }
     let removed = removed_links(current, &kept, options)?;
     if !removed.is_empty() {
-        let mut query = QueryBuilder::new("DELETE FROM site_tools WHERE id IN (");
-        let mut ids = query.separated(", ");
-        for id in removed {
-            ids.push_bind(id);
-        }
-        query.push(")").build().execute(&mut *connection).await?;
+        let mut query = QueryBuilder::new("DELETE FROM site_tools WHERE id IN ");
+        push_list(&mut query, removed);
+        query.build().execute(&mut *connection).await?;
     }
 
     let now = Timestamp::now();

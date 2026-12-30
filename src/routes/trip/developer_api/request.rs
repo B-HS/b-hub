@@ -16,7 +16,7 @@ use url::Url;
 use crate::{
     AppState,
     error::{AppError, ErrorReport},
-    extract::Actor,
+    extract::{Actor, BYTE_ORDER_MARK},
     javascript::text,
     response::Success,
     trip::{Action, Authorized, Conditions, Mutation, Rate, Result, Scope, Trip, TripError, fingerprint},
@@ -24,7 +24,6 @@ use crate::{
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const MAX_KEY_LENGTH: usize = 255;
-const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 /// Where the hub has what the site shows below its root.
 const HUB_PREFIX: &str = "/api/trip/";
 const PUBLIC_PREFIX: &str = "/api/";

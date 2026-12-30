@@ -7,10 +7,9 @@ use axum::{
 };
 use serde::Serialize;
 use sqlx::error::DatabaseError;
-use strum::EnumProperty;
 
 use crate::{
-    error::{AppError, ErrorReport, Invalid, error_number},
+    error::{AppError, ErrorReport, Invalid, error_number, status_of},
     heavy::Busy,
 };
 
@@ -211,9 +210,7 @@ struct Failure {
 
 impl Code {
     fn status(self) -> StatusCode {
-        self.get_int("status")
-            .and_then(|status| StatusCode::from_u16(status.try_into().ok()?).ok())
-            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+        status_of(&self)
     }
 }
 

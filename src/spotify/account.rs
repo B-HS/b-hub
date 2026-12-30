@@ -6,6 +6,7 @@ use super::{Spotify, connect::PROVIDER};
 use crate::{
     error::{AppError, Result},
     extract::Patch,
+    sql::begin_for_user,
     time::Timestamp,
 };
 
@@ -94,7 +95,7 @@ impl Spotify {
 
     /// Deletes an account with everything that was created for it. Its tokens go as well, unless another account uses them too.
     pub async fn delete_account(&self, id: i32, user_id: &str) -> Result<()> {
-        let mut transaction = self.begin_for(user_id).await?;
+        let mut transaction = begin_for_user(&self.database, user_id).await?;
         let oauth_account_id = sqlx::query_scalar!(
             "SELECT better_auth_account_id FROM spotify_accounts WHERE id = ? AND user_id = ?",
             id,

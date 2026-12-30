@@ -26,6 +26,11 @@ pub struct Background {
     closed_at: Arc<SetOnce<Instant>>,
 }
 
+/// Locks something that stays right whatever happened to those who had locked it before.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// How often each kind of work is running.
 #[derive(Clone, Default)]
 struct Running(Arc<Mutex<BTreeMap<&'static str, usize>>>);
@@ -38,7 +43,7 @@ struct Counted {
 
 impl Running {
     fn counts(&self) -> MutexGuard<'_, BTreeMap<&'static str, usize>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0)
     }
 
     fn begin(&self, name: &'static str) -> Counted {

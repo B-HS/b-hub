@@ -6,6 +6,7 @@ use sqlx::FromRow;
 use super::Spotify;
 use crate::{
     error::{AppError, Result},
+    sql::{begin_for_user, new_id},
     time::Timestamp,
     token,
 };
@@ -104,7 +105,7 @@ impl Spotify {
     }
 
     pub async fn create_key(&self, user_id: &str, new: NewKey) -> Result<CreatedKey> {
-        let mut transaction = self.begin_for(user_id).await?;
+        let mut transaction = begin_for_user(&self.database, user_id).await?;
         let count = sqlx::query_scalar!("SELECT COUNT(*) FROM spotify_api_keys WHERE user_id = ?", user_id);
         if count.fetch_one(&mut *transaction).await? >= MAX_KEYS {
             return Err(AppError::CredentialLimitExceeded);
@@ -132,7 +133,7 @@ impl Spotify {
         transaction.commit().await?;
         Ok(CreatedKey {
             key,
-            id: i32::try_from(inserted.last_insert_id()).expect("id is an INT column"),
+            id: new_id(&inserted),
             name: new.name,
             expires_at,
             created_at,
@@ -165,7 +166,7 @@ impl Spotify {
     }
 
     pub async fn create_widget_token(&self, user_id: &str, new: NewWidgetToken) -> Result<CreatedWidgetToken> {
-        let mut transaction = self.begin_for(user_id).await?;
+        let mut transaction = begin_for_user(&self.database, user_id).await?;
         let count = sqlx::query_scalar!("SELECT COUNT(*) FROM spotify_widget_tokens WHERE user_id = ?", user_id);
         if count.fetch_one(&mut *transaction).await? >= MAX_WIDGET_TOKENS {
             return Err(AppError::CredentialLimitExceeded);
@@ -197,7 +198,7 @@ impl Spotify {
                 data: self.widget_address(&token, "/data"),
             },
             token,
-            id: i32::try_from(inserted.last_insert_id()).expect("id is an INT column"),
+            id: new_id(&inserted),
             name: new.name,
             created_at,
         })

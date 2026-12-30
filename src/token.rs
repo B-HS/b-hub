@@ -1,3 +1,5 @@
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -14,14 +16,30 @@ pub fn generate_short() -> String {
     random_hex::<SHORT_TOKEN_BYTES>()
 }
 
+/// Creates a random token that says by its beginning what it is for.
+pub fn generate_with(prefix: &str) -> String {
+    format!("{prefix}{}", BASE64_URL_SAFE_NO_PAD.encode(random_bytes::<TOKEN_BYTES>()))
+}
+
 fn random_hex<const LENGTH: usize>() -> String {
+    hex::encode(random_bytes::<LENGTH>())
+}
+
+pub fn random_bytes<const LENGTH: usize>() -> [u8; LENGTH] {
     let mut bytes = [0; LENGTH];
     getrandom::fill(&mut bytes).expect("the operating system provides randomness");
-    hex::encode(bytes)
+    bytes
 }
 
 pub fn hash(token: &str) -> String {
     hex::encode(Sha256::digest(token))
+}
+
+/// Signs a text. Whoever knows the secret can check with it that the text is still the same.
+pub fn mac(text: &str, secret: &str) -> Hmac<Sha256> {
+    let mut mac = Hmac::new_from_slice(secret.as_bytes()).expect("keys of any length are valid");
+    mac.update(text.as_bytes());
+    mac
 }
 
 /// Compares secrets without revealing through timing where they differ.
@@ -42,6 +60,8 @@ mod tests {
     fn generates_distinct_tokens() {
         assert_eq!(generate().len(), TOKEN_BYTES * 2);
         assert_ne!(generate(), generate());
+        assert_eq!(generate_with("rbms_").len(), "rbms_".len() + 43);
+        assert!(generate_with("rbms_").starts_with("rbms_"));
     }
 
     #[test]

@@ -11,6 +11,7 @@ use crate::{
     extract::comma_separated,
     like,
     listing::Order,
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -217,13 +218,10 @@ impl PostFilter {
             return;
         }
         let required = if self.tag_match == TagMatch::All { tag_ids.len() } else { 1 };
-        query.push(" AND (SELECT COUNT(*) FROM post_tags WHERE post_tags.postId = posts.postId AND post_tags.tagId IN (");
-        let mut list = query.separated(", ");
-        for tag_id in tag_ids {
-            list.push_bind(tag_id);
-        }
+        query.push(" AND (SELECT COUNT(*) FROM post_tags WHERE post_tags.postId = posts.postId AND post_tags.tagId IN ");
+        push_list(query, tag_ids);
         query
-            .push(")) >= ")
+            .push(") >= ")
             .push_bind(i64::try_from(required).expect("the number of tags is limited"));
     }
 

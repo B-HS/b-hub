@@ -7,7 +7,7 @@ use super::{
     Access, Spotify,
     player::{NowPlaying, Track},
 };
-use crate::error::Result;
+use crate::{error::Result, text::escape_markup};
 
 const IDLE: &str = include_str!("idle.svg");
 const PLAYING: &str = include_str!("playing.svg");
@@ -82,14 +82,6 @@ impl Theme {
     }
 }
 
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
 fn shorten(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((end, _)) => format!("{}...", &text[..end]),
@@ -113,9 +105,9 @@ impl Spotify {
             PLAYING,
             &[
                 ("cover", cover.as_deref().unwrap_or(NO_COVER)),
-                ("track", &escape(&shorten(&track.name, MAX_TITLE_CHARS))),
-                ("artist", &escape(&shorten(&track.artist, MAX_ARTIST_CHARS))),
-                ("album", &escape(&shorten(&track.album, MAX_ALBUM_CHARS))),
+                ("track", &escape_markup(&shorten(&track.name, MAX_TITLE_CHARS))),
+                ("artist", &escape_markup(&shorten(&track.artist, MAX_ARTIST_CHARS))),
+                ("album", &escape_markup(&shorten(&track.album, MAX_ALBUM_CHARS))),
             ],
         ))
     }
@@ -146,7 +138,7 @@ impl Spotify {
         let cover = cover
             .inspect_err(|error| tracing::warn!(%error, "an album cover could not be loaded"))
             .ok()?;
-        let image = escape(std::str::from_utf8(&cover).ok()?);
+        let image = escape_markup(std::str::from_utf8(&cover).ok()?);
         Some(format!(
             r#"<clipPath id="art-clip"><rect x="20" y="20" width="100" height="100" rx="8"/></clipPath>
     <image href="{image}" x="20" y="20" width="100" height="100" clip-path="url(#art-clip)" preserveAspectRatio="xMidYMid slice"/>"#

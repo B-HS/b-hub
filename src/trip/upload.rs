@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use sqlx::{MySql, MySqlConnection, QueryBuilder, query};
 
-use super::{Result, TripError, content::EditedBooking, record::push_list};
+use super::{Result, TripError, content::EditedBooking};
+use crate::sql::push_list;
 
 /// The pictures that the bookings of a trip show: the upload and its key in the storage, by attachment.
 pub type AttachedUploads = HashMap<String, (String, String)>;

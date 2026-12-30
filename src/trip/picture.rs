@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use axum::{body::Bytes, http::StatusCode};
 use chrono::{Datelike, TimeDelta};
-use chrono_tz::Asia::Seoul;
 use serde::Serialize;
 use sqlx::{query, query_scalar};
 use strum::{EnumString, IntoStaticStr};
@@ -159,7 +158,7 @@ impl NewPicture {
 
 /// Names a file. The year is that of Korea.
 fn create_key(kind: PictureKind, format: ImageFormat, now: Timestamp) -> String {
-    let (kind, year): (&str, _) = (kind.into(), now.utc().with_timezone(&Seoul).year());
+    let (kind, year): (&str, _) = (kind.into(), now.in_seoul().year());
     format!("uploads/{kind}/{year}/{}.{}", Uuid::new_v4(), format.extension())
 }
 

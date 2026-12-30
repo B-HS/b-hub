@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use sqlx::{FromRow, MySql, MySqlPool, QueryBuilder, types::Json};
+use sqlx::{FromRow, MySqlPool, QueryBuilder, types::Json};
 
 use super::definition::{Course, CourseChart, CourseDan, CourseDefinition, CourseGroup, CourseSource, SourceKind};
 use crate::{
@@ -15,6 +15,7 @@ use crate::{
         dan::DanSystem,
         error::{RbmsError, Result},
     },
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -305,16 +306,6 @@ struct StoredChart {
     title: String,
 }
 
-/// Adds a list of values that a column may have. An empty list would be no statement.
-pub fn push_list<'a>(query: &mut QueryBuilder<MySql>, values: impl IntoIterator<Item = &'a str>) {
-    query.push(" IN (");
-    let mut list = query.separated(", ");
-    for value in values {
-        list.push_bind(value.to_owned());
-    }
-    query.push(")");
-}
-
 /// Writes something like the original has stored it, for comparing it whatever order the names are in.
 fn sorted(value: &impl Serialize) -> Result<String> {
     let value = serde_json::to_value(value).map_err(|error| RbmsError::internal(error.to_string()))?;
@@ -343,11 +334,11 @@ async fn stored_courses(database: &MySqlPool, group: &CourseGroup) -> Result<(Ha
     let hashes = || group.courses.iter().map(|course| course.course_hash.as_str());
     let mut query = QueryBuilder::new(
         "SELECT course.course_hash, course.name, course.lntype, course.`constraint`, course.trophy, dan.`system`, dan.label, dan.`rank`
-         FROM rbms_course course LEFT JOIN rbms_dan_course dan ON dan.course_hash = course.course_hash WHERE course.course_hash",
+         FROM rbms_course course LEFT JOIN rbms_dan_course dan ON dan.course_hash = course.course_hash WHERE course.course_hash IN ",
     );
     push_list(&mut query, hashes());
     let courses: Vec<StoredCourse> = query.build_query_as().fetch_all(database).await?;
-    let mut query = QueryBuilder::new("SELECT course_hash, chart_sha256, md5, title FROM rbms_course_chart WHERE course_hash");
+    let mut query = QueryBuilder::new("SELECT course_hash, chart_sha256, md5, title FROM rbms_course_chart WHERE course_hash IN ");
     push_list(&mut query, hashes());
     let charts = query.push(" ORDER BY position").build_query_as().fetch_all(database).await?;
     Ok((

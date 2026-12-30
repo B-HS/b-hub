@@ -61,11 +61,13 @@ mod site;
 mod site_session;
 mod spool;
 mod spotify;
+mod sql;
 mod state;
 mod storage;
 mod switch;
 #[cfg(test)]
 mod testing;
+mod text;
 mod time;
 mod token;
 mod trender;

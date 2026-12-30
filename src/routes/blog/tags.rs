@@ -11,6 +11,7 @@ use crate::{
     error::{Result, is_duplicate},
     extract::{Permitted, Requester, ValidJson},
     response::Success,
+    sql,
 };
 
 pub fn router() -> Router<AppState> {
@@ -93,6 +94,6 @@ pub async fn create(
         }
         inserted => inserted?,
     };
-    let tag_id = i32::try_from(inserted.last_insert_id()).expect("tagId is an INT column");
+    let tag_id = sql::new_id(&inserted);
     Ok(Success(Tag { tag_id, tag }))
 }

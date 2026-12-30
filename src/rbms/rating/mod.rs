@@ -6,7 +6,7 @@ mod formula;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -18,8 +18,10 @@ use sqlx::{MySqlPool, QueryBuilder};
 
 use super::{Rbms, error::Result, number::serialize_plain, table::Table};
 use crate::{
+    background::lock,
     domain::Domain,
     heavy::{self, Lane},
+    sql::push_list,
     time::Timestamp,
 };
 use formula::{Best, Candidate, Charts, Entry, Points, RATING_CHARTS, Rating, Step, candidates, index, pick, rate};
@@ -194,7 +196,7 @@ impl Ratings {
 
     /// Finds out what the charts are worth, unless that is known of exactly these tables.
     fn charts(&self, tables: Vec<Arc<Table>>) -> Arc<Charts> {
-        let mut known = self.charts.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut known = lock(&self.charts);
         let is_same = |known: &&IndexedTables| {
             let pairs = known.tables.iter().zip(&tables);
             known.tables.len() == tables.len() && pairs.into_iter().all(|(known, table)| Arc::ptr_eq(known, table))
@@ -409,12 +411,8 @@ async fn read_bests(database: &MySqlPool, account_ids: Option<&[&str]>) -> sqlx:
     );
     let push_accounts = |select: &mut QueryBuilder<_>| {
         if let Some(account_ids) = account_ids {
-            select.push("IN (");
-            let mut ids = select.separated(", ");
-            for id in account_ids {
-                ids.push_bind((*id).to_owned());
-            }
-            ids.push_unseparated(")");
+            select.push("IN ");
+            push_list(select, account_ids.iter().copied());
         } else {
             select.push("IS NOT NULL");
         }

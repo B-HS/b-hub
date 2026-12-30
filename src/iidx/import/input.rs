@@ -1,7 +1,4 @@
-use std::sync::LazyLock;
-
 use garde::Validate;
-use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 
 use crate::{
@@ -10,7 +7,10 @@ use crate::{
         record::{Lamp, ScoreGrade, check_chart_id},
         text::{deserialize_name, deserialize_optional_name},
     },
-    javascript::number::{deserialize_integer, deserialize_optional_integer},
+    javascript::{
+        is_utc_instant,
+        number::{deserialize_integer, deserialize_optional_integer},
+    },
     time::Timestamp,
 };
 
@@ -22,11 +22,6 @@ const MAX_PLAYER_TEXT_LENGTH: usize = 64;
 const DOUBLE_PLAY: i8 = 1;
 /// The database does not take the year 0 for a leap year, unlike everybody else.
 const UNKNOWN_DAY: &str = "0000-02-29";
-
-/// The original takes no other notation, not even another offset.
-static INSTANT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?Z$").expect("the pattern is valid")
-});
 
 /// What the browser extension writes, as a file or for the page that sends it. Nothing may be missing, and nothing else may be there.
 #[derive(Debug, Deserialize, Validate)]
@@ -159,7 +154,7 @@ impl Import {
 
 fn instant<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error> {
     let text = String::deserialize(deserializer)?;
-    if !INSTANT.is_match(&text) || text.starts_with(UNKNOWN_DAY) {
+    if !is_utc_instant(&text) || text.starts_with(UNKNOWN_DAY) {
         return Err(D::Error::custom("expected an instant in UTC"));
     }
     text.parse().map_err(D::Error::custom)

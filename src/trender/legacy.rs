@@ -1,6 +1,6 @@
 use sqlx::{MySqlConnection, MySqlPool, QueryBuilder};
 
-use crate::like;
+use crate::{error::is_missing_parent, like};
 
 /// A kind of mark, and where the marks of hub accounts are stored.
 pub struct Kind {
@@ -200,9 +200,12 @@ impl LegacyUsers {
         )
         .execute(&mut *transaction)
         .await
-        .map_err(|error| match &error {
-            sqlx::Error::Database(cause) if cause.is_foreign_key_violation() => LinkError::AccountMissing,
-            _ => error.into(),
+        .map_err(|error| {
+            if is_missing_parent(&error) {
+                LinkError::AccountMissing
+            } else {
+                error.into()
+            }
         })?;
         if claimed.rows_affected() != 1 {
             return Err(LinkError::Changed);

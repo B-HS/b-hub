@@ -14,6 +14,8 @@ use super::reason::{self, Reason};
 use crate::error::{AppError, Invalid, InvalidField, Result};
 
 const JSON: &str = "application/json";
+/// Some programs begin a text with this, which is not part of it.
+pub const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 
 /// A JSON object body that has been deserialized and passed its `Validate` rules.
 pub struct ValidJson<T>(pub T);
@@ -132,7 +134,8 @@ pub async fn read_body<S: Send + Sync>(request: Request, state: &S) -> Result<By
     })
 }
 
-fn is_json(headers: &HeaderMap) -> bool {
+/// Whether a request says that its body is JSON.
+pub fn is_json(headers: &HeaderMap) -> bool {
     let content_type = headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or_default();
     let (essence, _) = content_type.split_once(';').unwrap_or((content_type, ""));
     essence.trim().eq_ignore_ascii_case(JSON)
