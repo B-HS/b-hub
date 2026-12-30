@@ -36,7 +36,7 @@ pub use origin::is_separate_site;
 pub use provider::{ProviderId, merged_scopes};
 pub use router::router;
 pub use router::set_cookies;
-pub use session::{Lookup, SESSION_LIFETIME, SESSION_LIFETIME_DELTA, SESSION_UPDATE_AGE, Session, SessionWithUser};
+pub use session::{Lookup, SESSION_LIFETIME, SESSION_LIFETIME_DELTA, SESSION_UPDATE_AGE, Session, SessionWithUser, is_fresh};
 pub use sso::{Departure, HandedOver, INTERNAL_ERROR, Return, STATE_MISMATCH, SsoFailure, TOO_MANY_REQUESTS, redirect, with_error};
 pub use user::User;
 

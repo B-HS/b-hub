@@ -426,7 +426,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::golden;
+    use crate::{golden, testing::assert_agreed};
 
     fn row(value: &Value, blocked: &Value) -> CommentRow {
         let text = |value: &Value| value.as_str().map(str::to_owned);
@@ -458,5 +458,10 @@ mod tests {
             let rows = rows.map(|value| row(value, &input["blocked"])).collect();
             assert_eq!(json!(project(rows)), expected, "{input}");
         }
+    }
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("trip.commentLength", MAX_LENGTH);
     }
 }

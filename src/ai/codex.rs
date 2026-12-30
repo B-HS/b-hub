@@ -11,6 +11,7 @@ use super::{
     Ai,
     provider::{ChatMessage, ModelInfo, Question, Role, accepted, with_body},
     stream::{self, EventStream},
+    vendor::OPENAI_URL,
 };
 use crate::{
     error::{AppError, Result},
@@ -20,7 +21,6 @@ use crate::{
 
 const CODEX_URL: &str = "https://chatgpt.com/backend-api/codex";
 /// Where the same models answer with a key that is paid for by use.
-const API_URL: &str = "https://api.openai.com/v1";
 const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const WHOAMI_URL: &str = "https://auth.openai.com/api/accounts/v1/user-auth-credential/whoami";
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -223,7 +223,7 @@ impl CodexClient {
 
     /// Lists the models that write texts, the latest first. The provider names all of its models without telling what they do.
     async fn key_models(&self) -> Result<Vec<ModelInfo>> {
-        let request = self.outbound.get(format!("{API_URL}/models"));
+        let request = self.outbound.get(format!("{OPENAI_URL}/models"));
         let response = self.send(request, AppError::AiModelFetchFailed).await?;
         let list: ApiModels = response
             .json()
@@ -298,7 +298,7 @@ impl CodexClient {
                 if let Some(max_tokens) = question.max_tokens {
                     body["max_output_tokens"] = json!(max_tokens);
                 }
-                self.outbound.request_patiently(Method::POST, format!("{API_URL}/responses"))
+                self.outbound.request_patiently(Method::POST, format!("{OPENAI_URL}/responses"))
             }
         };
         let response = self.send(with_body(request, &body, question), AppError::AiCompletionFailed).await?;

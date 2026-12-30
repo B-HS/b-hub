@@ -99,7 +99,11 @@ mod tests {
     use base64::{Engine, prelude::BASE64_STANDARD};
     use futures_util::{TryStreamExt, future::join_all, stream};
     use serde_json::{Value, json};
-    use tokio::{net::TcpListener, sync::Notify, time::timeout};
+    use tokio::{
+        net::TcpListener,
+        sync::Notify,
+        time::{sleep, timeout},
+    };
 
     use super::*;
     use crate::{
@@ -231,6 +235,15 @@ mod tests {
         let answers = join_all((0..MESSAGES).map(|_| ask(&server, &[]))).await;
         let statuses: Vec<_> = answers.iter().map(|answer| answer.status.as_u16()).collect();
         assert_eq!(statuses, [200; MESSAGES]);
+        // They are counted after the answers were sent.
+        let count =
+            "SELECT CAST(COALESCE(SUM(calls), 0) AS SIGNED) FROM ai_usage WHERE user_id = 'compare-user-normal' AND consumer = 'hub'";
+        let counted = async {
+            while sqlx::query_scalar::<_, i64>(count).fetch_one(&server.database).await.unwrap() < 8 {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(Duration::from_secs(10), counted).await.expect("every answer is counted");
         server.stop().await;
     }
 

@@ -9,6 +9,7 @@ use super::{
     key::hint,
     model::replace_models,
     provider::{Client, ModelInfo},
+    usage::{self, Consumer, Tokens, day_of},
 };
 use crate::{
     error::{AppError, Result, retry_locked},
@@ -116,6 +117,7 @@ pub struct ConnectionChanges {
 /// A connection that may be used, with its credentials still encrypted.
 pub struct UsableConnection {
     pub id: i32,
+    pub user_id: String,
     pub provider: ProviderName,
     pub models_fetched_at: Option<Timestamp>,
     /// Changes with every new key.
@@ -304,6 +306,7 @@ impl Ai {
         }
         Ok(UsableConnection {
             id: row.id,
+            user_id: user_id.to_owned(),
             provider,
             models_fetched_at: row.models_fetched_at,
             checked_at: row.checked_at,
@@ -358,10 +361,14 @@ impl Ai {
         }
     }
 
-    pub(super) fn record_usage(&self, connection_id: i32) {
+    /// Remembers an answer, which the user has paid for.
+    pub(super) fn record_usage(&self, connection: &UsableConnection, tokens: Tokens) {
         let database = self.database.clone();
+        let (connection_id, user_id) = (connection.id, connection.user_id.clone());
         let now = Timestamp::now();
         self.background.write("ai connection usage", async move {
+            let day = day_of(now);
+            retry_locked(|| usage::add(&database, &user_id, Consumer::Hub, &day, 1, tokens)).await?;
             sqlx::query!(
                 "UPDATE ai_providers SET last_used_at = ?, updated_at = ? WHERE id = ?",
                 now,

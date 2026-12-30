@@ -11,7 +11,6 @@ use serde::Serialize;
 use crate::{
     AppState,
     extract::{ForwardedFor, SiteAccount},
-    mask::masked,
     rbms::{
         Caller, Code, LinkedAccount, NewAccount, Rbms, Result, Verified, address,
         extract::{HubSession, read_json},
@@ -21,7 +20,7 @@ use crate::{
     },
     response::Success,
     site::Site,
-    site_session::SignedIn,
+    site_session::HubIdentity,
 };
 
 pub fn router() -> Router<AppState> {
@@ -40,23 +39,8 @@ struct Connection {
     account: Option<LinkedAccount>,
 }
 
-#[derive(Serialize)]
-struct HubIdentity {
-    name: String,
-    email: String,
-    /// What the page sends back with a change, so that nobody changes the account of somebody else who has signed in since.
-    mark: String,
-}
-
 async fn show(State(rbms): State<Rbms>, visitor: SiteAccount<Rbms>) -> Result<Success<Connection>> {
-    let hub = match visitor.signed_in {
-        SignedIn::Hub(visitor) => Some(HubIdentity {
-            mark: visitor.mark(Site::Rbms),
-            email: masked(&visitor.user.email),
-            name: visitor.user.name,
-        }),
-        SignedIn::Account(_) => None,
-    };
+    let hub = visitor.signed_in.identity(Site::Rbms);
     let account = match visitor.account {
         Some(account) => rbms.accounts.describe(&account.id).await?,
         None => None,

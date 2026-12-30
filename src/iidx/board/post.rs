@@ -324,7 +324,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{extract::parse_json, golden};
+    use crate::{extract::parse_json, golden, testing::assert_agreed};
 
     #[test]
     fn accepts_what_the_original_accepts() {
@@ -334,5 +334,10 @@ mod tests {
             let edit = parse_json::<Edit>(body.as_bytes()).ok().map(|edit| edit.title);
             assert_eq!(output, json!([new, edit]), "{input}");
         }
+    }
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("iidx.postTitleLength", MAX_TITLE_LENGTH);
     }
 }

@@ -199,3 +199,16 @@ impl FolderText {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_agreed;
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("rbms.folderNameLength", MAX_NAME_LENGTH);
+        assert_agreed("rbms.folderDescriptionLength", MAX_DESCRIPTION_LENGTH);
+        assert_agreed("rbms.folderNoteLength", MAX_NOTE_LENGTH);
+    }
+}

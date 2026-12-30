@@ -255,6 +255,7 @@ impl Mail {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::assert_agreed;
 
     fn file(name: &str, mime_type: &str, is_inline: bool) -> Result<()> {
         let file = UploadedFile {
@@ -293,5 +294,10 @@ mod tests {
             file("a.pdf", "application/pdf", true),
             Err(AppError::MailUploadInvalidType)
         ));
+    }
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("mail.attachmentBytes", MAX_FILE_BYTES);
     }
 }

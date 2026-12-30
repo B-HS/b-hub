@@ -294,6 +294,7 @@ let answer = server.send(&Request::post("/fe/tokens").session("hub-owner").on_pa
 - 부르기 시작한 답은 사람이 떠나도 끝까지 받아 저장한다. 키의 등록과 확인, 모델 목록도 같다. 서버가 끝나면 끊기고, 그때 잡은 자리는 5분 뒤에 풀린다.
 - 입력의 해시는 원본과 같다. 원본이 저장한 답도 지금 결과로 보인다. digest 의 칸 이름과 값이 원본과 같아야 한다. 칸의 순서는 해시에 들지 않지만 공급자에게 보내는 글자에는 들어간다.
 - 키의 주인은 게임 계정이 아니라 hub 사용자다. 이은 hub 사용자가 없는 게임 계정은 키를 등록할 수 없고 409 `HUB_ACCOUNT_REQUIRED` 를 받는다. 목록은 빈 채로 보인다.
+- 횟수와 토큰은 hub 의 `ai_usage` 에 이은 사용자의 것으로 적는다(`src/ai/usage.rs`). 메일과 메모, 여행이 쓴 것도 같은 표에 있지만 `consumer` 가 달라 이 한도에는 들지 않는다. 옛 표 `rbms_ai_usage` 는 이제 쓰지 않는다.
 - 키를 지우면 다른 앱에서도 없어진다. 키를 바꾸면 이 게임 계정이 고른 모델은 비운다. 모델은 `rbms_ai_model` 에 있다.
 - 예전에 저장한 키는 서버가 시작할 때 `ai_providers` 로 옮기고 `moved_at` 을 적는다(`hand_over_keys`). 같은 공급자의 키가 이미 있으면 그것을 두고, 한 번 옮긴 것은 다시 옮기지 않는다. 이은 사용자가 없는 계정의 키는 웹에서 이을 때 옮긴다. 행은 지우지 않는다. `RBMS_AI_CREDENTIAL_KEKS` 와 `RBMS_AI_CREDENTIAL_KEK_CURRENT` 는 `moved_at` 이 빈 행이 없어질 때까지 둔다.
 

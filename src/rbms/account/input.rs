@@ -1,14 +1,11 @@
 //! What the game and the pages send about accounts. The original server decides what is accepted.
 
-use std::sync::LazyLock;
-
 use garde::Validate;
-use regex::Regex;
 use serde::Deserialize;
 
 use crate::{
     extract::Reason,
-    javascript::number::deserialize_integer,
+    javascript::{is_email, number::deserialize_integer},
     rbms::check::{check_length, first_version},
 };
 
@@ -19,10 +16,6 @@ const MAX_EMAIL_LENGTH: usize = 255;
 const MAX_NAME_LENGTH: usize = 64;
 const MAX_LABEL_LENGTH: usize = 64;
 const RESERVED_LOGIN_ID: &str = "guest";
-
-static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[A-Za-z0-9_'+\-.]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$").expect("the expression is valid")
-});
 
 /// How somebody registers from the game, or on the page for it.
 #[derive(Deserialize, Validate)]
@@ -130,10 +123,6 @@ fn new_password(password: &str, (): &()) -> garde::Result {
 
 fn any_password(password: &str, (): &()) -> garde::Result {
     check_length(password, 1, MAX_PASSWORD_LENGTH)
-}
-
-fn is_email(email: &str) -> bool {
-    !email.starts_with('.') && !email.contains("..") && EMAIL.is_match(email)
 }
 
 fn check_email(email: &str, (): &()) -> garde::Result {

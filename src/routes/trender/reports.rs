@@ -8,13 +8,7 @@ use crate::{
 };
 
 pub async fn list(State(trender): State<Trender>, ValidQuery(filter): ValidQuery<ReportFilter>) -> Result<Page<ReportItem>> {
-    let (items, total) = trender.reports(&filter).await?;
-    Ok(Page {
-        items,
-        page: filter.page(),
-        limit: filter.limit(),
-        total,
-    })
+    Ok(trender.reports(&filter).await?)
 }
 
 pub async fn show(State(trender): State<Trender>, Id(id): Id<i64>) -> Result<Success<ReportDetail>> {
