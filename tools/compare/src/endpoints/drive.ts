@@ -35,6 +35,4 @@ export const DRIVE_ENDPOINTS: HubEndpoint[] = [
     { method: 'DELETE', path: '/api/drive/admin/assets/:assetId', access: ['admin'] },
     { method: 'GET', path: '/api/drive/admin/folders', access: ['admin'] },
     { method: 'GET', path: '/api/drive/admin/lifecycle-logs', access: ['admin'] },
-    { method: 'POST', path: '/api/drive/admin/files/move', access: ['admin'] },
-    { method: 'GET', path: '/api/drive/admin/files/addresses', access: ['admin'] },
 ]

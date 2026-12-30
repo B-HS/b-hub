@@ -175,10 +175,10 @@ export const mailSuite: BrowserSuite = {
                 const dialog = page.getByRole('dialog')
                 await dialog.locator('input[type=file]').last().setInputFiles({ name: '메모장.txt', mimeType: 'text/plain', buffer: ATTACHMENT })
                 await expect(dialog.getByText('메모장.txt')).toBeVisible()
-                expect(await select("SELECT mime_type FROM mail_uploads WHERE filename = '메모장.txt'")).toEqual([{ mime_type: 'text/plain' }])
+                expect(await select("SELECT mime_type FROM cloud_assets WHERE original_name = '메모장.txt' AND purpose = 'mail'")).toEqual([{ mime_type: 'text/plain' }])
                 await dialog.locator('[data-slot=attachment]').getByRole('button').click()
                 await expect(dialog.getByText('메모장.txt')).toHaveCount(0)
-                await expect.poll(() => select("SELECT id FROM mail_uploads WHERE filename = '메모장.txt'")).toEqual([])
+                await expect.poll(() => select("SELECT id FROM cloud_assets WHERE original_name = '메모장.txt'")).toEqual([])
             },
         },
         {

@@ -257,6 +257,43 @@ async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        iidx::testing::FakeStorage,
+        testing::{Actor, TestServer},
+    };
+
+    /// Pictures that have moved are still known where they were, at the former domain as well as at the present one.
+    #[tokio::test]
+    async fn knows_pictures_at_their_former_address() {
+        let storage = FakeStorage::default();
+        let config = storage.start().await;
+        let server = TestServer::start_configured("former_pictures", |hub| {
+            hub.storage = Some(config);
+            hub.storage_public_url = "https://files.example.test".to_owned();
+        })
+        .await;
+        let database = &server.state.database;
+        sqlx::raw_sql(
+            "INSERT INTO image_assets (id, r2_key, former_key, mime_type, size_bytes, width, height, created_at, updated_at) VALUES
+                 ('former-1', 'files/1.webp', 'old/1.webp', 'image/webp', 5, 40, 20, NOW(), NOW());
+             INSERT INTO posts (postId, title, description, created_at, updated_at) VALUES
+                 (900, '글', '![](https://blogimg.gumyo.net/old/1.webp) ![](https://files.example.test/files/1.webp)', NOW(), NOW())",
+        )
+        .execute(database)
+        .await
+        .unwrap();
+        for key in ["old/1.webp", "files/1.webp"] {
+            storage.put(key, "image/webp", "image");
+        }
+
+        let post = server.get(Actor::Admin, "/api/blog/admin/posts/900").await;
+        assert_eq!(post.body["data"]["post"]["images"].as_array().unwrap().len(), 2, "{}", post.body);
+        let image = "/api/blog/admin/images/former-1";
+        assert_eq!(server.delete(Actor::Admin, image).await.status, 409);
+        assert_eq!(server.delete(Actor::Admin, &format!("{image}?force=true")).await.status, 200);
+        assert_eq!(storage.stored(), []);
+        server.stop().await;
+    }
 
     #[test]
     fn spells_ordinary_keys_only_one_way() {

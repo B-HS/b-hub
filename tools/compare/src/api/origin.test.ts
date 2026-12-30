@@ -72,8 +72,8 @@ describe('블로그가 직접 부르는 관리 기능', () => {
 
     test('그림을 지우는 것도 같다', async () => {
         await getHub().sql`
-            INSERT INTO image_assets (id, r2_key, bucket, mime_type, size_bytes, created_at, updated_at)
-            VALUES ('origin-image', 'origin-image.webp', 'compare-bucket', 'image/webp', 1, NOW(), NOW())`
+            INSERT INTO image_assets (id, r2_key, mime_type, size_bytes, created_at, updated_at)
+            VALUES ('origin-image', 'origin-image.webp', 'image/webp', 1, NOW(), NOW())`
         const remove = async (origin: string) =>
             getHub().request('/api/blog/admin/images/origin-image', { method: 'DELETE', actor: 'editor', origin })
         expect((await remove('https://mail.gumyo.net')).status).toBe(403)

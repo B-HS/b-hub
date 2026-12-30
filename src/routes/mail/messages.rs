@@ -294,8 +294,9 @@ mod tests {
         let add = format!(
             "INSERT INTO mail_attachments (id, message_id, remote_attachment_id, filename, size_bytes) VALUES
                  (100, 1, 'large-1', 'a.pdf', {LARGE}), (101, 1, 'large-2', 'b.pdf', {LARGE}), (102, 1, 'small', 'c.txt', 5);
-             INSERT INTO mail_uploads (id, user_id, filename, mime_type, size_bytes, r2_key) VALUES
-                 (10, 'compare-user-normal', 'd.pdf', 'application/pdf', {LARGE}, 'upload')"
+             INSERT INTO mail_uploads (id, user_id, r2_key) VALUES (10, 'compare-user-normal', 'upload');
+             INSERT INTO cloud_assets (user_id, s3_key, original_name, mime_type, size_bytes, file_hash, purpose) VALUES
+                 ('compare-user-normal', 'upload', 'd.pdf', 'application/pdf', {LARGE}, 'mail_10', 'mail')"
         );
         sqlx::raw_sql(sqlx::AssertSqlSafe(add)).execute(&server.database).await.unwrap();
         (server, services)
