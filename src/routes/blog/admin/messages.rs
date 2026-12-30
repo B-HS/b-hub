@@ -12,15 +12,13 @@ use crate::{
     AppState,
     access::{action, resource},
     error::{AppError, Result},
-    extract::{Id, Permitted, ValidQuery},
-    listing::{Listing, Paging, first_page},
+    extract::{Id, ListQuery, Permitted},
+    listing::{DEFAULT_RECORDS, Listing, MAX_RECORDS},
     response::{Page, Success},
     storage::Storage,
     time::Timestamp,
 };
 
-const MAX_LIMIT: u32 = 200;
-const DEFAULT_LIMIT: u32 = 30;
 const MAX_REACTIONS: u32 = 100;
 const MESSAGES: &str = "messages LEFT JOIN user ON user.id = messages.userId";
 const MESSAGE_COLUMNS: &str = "messages.id, messages.userId AS user_id, COALESCE(user.name, '') AS user_name, user.email AS user_email, \
@@ -65,10 +63,6 @@ impl Kind {
     }
 }
 
-const fn default_limit() -> u32 {
-    DEFAULT_LIMIT
-}
-
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
@@ -78,12 +72,6 @@ struct MessageFilter {
     #[serde(default)]
     deleted: Deleted,
     kind: Option<Kind>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 #[derive(FromRow, Serialize)]
@@ -147,14 +135,14 @@ struct ChangedMessage {
 async fn messages(
     _: Permitted<resource::Message, action::Read>,
     State(database): State<MySqlPool>,
-    ValidQuery(filter): ValidQuery<MessageFilter>,
+    ListQuery(filter, paging): ListQuery<MessageFilter, MAX_RECORDS, DEFAULT_RECORDS>,
 ) -> Result<Page<MessageItem>> {
     let listing = Listing {
         columns: MESSAGE_COLUMNS,
         from: MESSAGES,
         order: "messages.created_at DESC, messages.id DESC",
     };
-    let messages = listing.page(&database, Paging::new(filter.page, filter.limit), |conditions| {
+    let messages = listing.page(&database, paging, |conditions| {
         conditions.contains(&["messages.body"], filter.q.as_deref());
         conditions.equals("messages.userId", filter.user_id.clone());
         conditions.when(filter.deleted == Deleted::Exclude, "messages.deleted_at IS NULL");

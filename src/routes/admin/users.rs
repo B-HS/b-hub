@@ -10,8 +10,8 @@ use crate::{
     access::{Role, action, resource},
     drive::COUNTED,
     error::{AppError, Result},
-    extract::{Id, Permitted, Reason, ValidJson, ValidQuery},
-    listing::{Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
+    extract::{Id, ListQuery, Permitted, Reason, ValidJson},
+    listing::{Listing, Order},
     response::{Page, Success},
     time::Timestamp,
 };
@@ -97,18 +97,12 @@ struct UserQuery {
     sort: Sort,
     #[serde(default)]
     order: Order,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 async fn users(
     _: Permitted<resource::User, action::List>,
     State(database): State<MySqlPool>,
-    ValidQuery(query): ValidQuery<UserQuery>,
+    ListQuery(query, paging): ListQuery<UserQuery>,
 ) -> Result<Page<UserSummary>> {
     let listing = Listing {
         columns: &COLUMNS,
@@ -116,7 +110,7 @@ async fn users(
         order: &query.order.by(query.sort.column(), "user.id"),
     };
     let users = listing
-        .page(&database, Paging::new(query.page, query.limit), |users| {
+        .page(&database, paging, |users| {
             users.contains(&["user.email", "user.name"], query.q.as_deref());
             users.in_set("COALESCE(user.role, 'user')", query.role.as_deref());
             users.when(query.banned == Some(true), ACTIVE_BAN);

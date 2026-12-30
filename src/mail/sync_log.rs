@@ -7,7 +7,7 @@ use sqlx::FromRow;
 use super::{Mail, text};
 use crate::{
     error::Result,
-    listing::{Listing, Order, Paging, first_page},
+    listing::{Listing, Order, Paging},
     response::Page,
     time::Timestamp,
 };
@@ -18,13 +18,6 @@ pub const LOG_COLUMNS: &str = "log.id, log.account_id, account.email AS account_
      log.started_at, log.completed_at, log.created_at";
 /// The latest records come first.
 pub const LOG_ORDER: (&str, &str) = ("log.created_at", "log.id");
-/// Records are read in bulk, so there are more on a page than of other things.
-pub const MAX_RECORDS: u32 = 200;
-const DEFAULT_RECORDS: u32 = 30;
-
-pub fn default_records() -> u32 {
-    DEFAULT_RECORDS
-}
 
 /// How far a synchronization has got.
 #[derive(Clone, Copy, Deserialize, strum::IntoStaticStr)]
@@ -65,17 +58,11 @@ pub struct OwnLogFilter {
     #[garde(inner(range(min = 1)))]
     account_id: Option<i32>,
     status: Option<LogStatus>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_records")]
-    #[garde(range(min = 1, max = MAX_RECORDS))]
-    limit: u32,
 }
 
 impl Mail {
     /// Lists how the accounts of a user were synchronized.
-    pub async fn sync_logs(&self, user_id: &str, filter: OwnLogFilter) -> Result<Page<SyncLog>> {
+    pub async fn sync_logs(&self, user_id: &str, filter: OwnLogFilter, paging: Paging) -> Result<Page<SyncLog>> {
         if let Some(id) = filter.account_id {
             self.require_account(id, user_id).await?;
         }
@@ -86,7 +73,6 @@ impl Mail {
                    LEFT JOIN mail_folders folder ON folder.id = log.folder_id AND folder.account_id = log.account_id",
             order: &Order::Desc.by(column, id),
         };
-        let paging = Paging::new(filter.page, filter.limit);
         let mut found: Page<SyncLog> = listing
             .page(&self.database, paging, |logs| {
                 logs.equals("account.user_id", Some(user_id.to_owned()));

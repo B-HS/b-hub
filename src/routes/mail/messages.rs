@@ -9,7 +9,7 @@ use axum::{
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 
-use super::{DELETED, Deleted, Reported, UPDATED, Updated};
+use super::Reported;
 use crate::{
     error::{AppError, Result},
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
@@ -18,7 +18,7 @@ use crate::{
         FlagChange, Folder, Forwarding, Mail, Message, MessageFilter, MessageSelection, MessageSummary, Move, NewMail, ReadScope, Reply,
         Sender, Sent,
     },
-    response::{Page, Success},
+    response::{DELETED, Deleted, Page, Success, UPDATED, Updated},
 };
 
 #[derive(Deserialize, Validate)]

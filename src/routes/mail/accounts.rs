@@ -1,12 +1,11 @@
 use axum::{extract::State, response::Response};
 use serde::Serialize;
 
-use super::{DELETED, Deleted, UPDATED, Updated};
 use crate::{
     error::{AppError, Result},
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
     mail::{AccountChanges, AccountDetail, AccountOrder, ConnectionChanges, Mail, MailAccount, NewAccount, ProviderOption, TestResult},
-    response::Success,
+    response::{DELETED, Deleted, Success, UPDATED, Updated},
     routes::connection::{CallbackQuery, ConnectQuery, redirect_to},
     signed_state::requested_redirect,
 };

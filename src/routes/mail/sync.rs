@@ -7,7 +7,8 @@ use serde::Deserialize;
 
 use crate::{
     error::Result,
-    extract::{CurrentUser, ValidJson, ValidQuery},
+    extract::{CurrentUser, ListQuery, ValidJson, ValidQuery},
+    listing::{DEFAULT_RECORDS, MAX_RECORDS},
     mail::{HistoricalSync, HistoricalSyncRequest, Mail, OwnLogFilter, SyncLog, SyncRequest, SyncSummary},
     response::{Page, Success},
 };
@@ -50,7 +51,7 @@ pub async fn status(
 pub async fn logs(
     CurrentUser(user): CurrentUser,
     State(mail): State<Mail>,
-    ValidQuery(filter): ValidQuery<OwnLogFilter>,
+    ListQuery(filter, paging): ListQuery<OwnLogFilter, MAX_RECORDS, DEFAULT_RECORDS>,
 ) -> Result<Page<SyncLog>> {
-    mail.sync_logs(&user.id, filter).await
+    mail.sync_logs(&user.id, filter, paging).await
 }

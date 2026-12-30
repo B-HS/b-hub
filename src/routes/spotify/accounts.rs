@@ -1,24 +1,13 @@
 use axum::{extract::State, response::Response};
-use serde::Serialize;
 
 use crate::{
     error::{AppError, Result},
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
-    response::Success,
+    response::{DELETED, Deleted, Success, UPDATED, Updated},
     routes::connection::{CallbackQuery, ConnectQuery, redirect_to},
     signed_state::requested_redirect,
     spotify::{AccountChanges, Spotify, SpotifyAccount},
 };
-
-#[derive(Serialize)]
-pub struct Updated {
-    updated: bool,
-}
-
-#[derive(Serialize)]
-pub struct Deleted {
-    pub deleted: bool,
-}
 
 pub async fn list(CurrentUser(user): CurrentUser, State(spotify): State<Spotify>) -> Result<Success<Vec<SpotifyAccount>>> {
     Ok(Success(spotify.accounts(&user.id).await?))
@@ -63,10 +52,10 @@ pub async fn update(
     ValidJson(changes): ValidJson<AccountChanges>,
 ) -> Result<Success<Updated>> {
     spotify.change_account(id, &user.id, changes).await?;
-    Ok(Success(Updated { updated: true }))
+    Ok(Success(UPDATED))
 }
 
 pub async fn remove(CurrentUser(user): CurrentUser, State(spotify): State<Spotify>, Id(id): Id) -> Result<Success<Deleted>> {
     spotify.delete_account(id, &user.id).await?;
-    Ok(Success(Deleted { deleted: true }))
+    Ok(Success(DELETED))
 }

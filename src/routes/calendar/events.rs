@@ -9,11 +9,13 @@ use crate::{
         is_storable_date,
     },
     error::{AppError, Result},
-    extract::{CurrentUser, Id, Patch, Reason, ValidJson, ValidQuery},
+    extract::{CurrentUser, Id, ListQuery, Patch, Reason, ValidJson, ValidQuery},
     response::{Page, Success},
     time::Timestamp,
 };
 
+/// Applications that need all events of a user ask for many at once.
+const MAX_FOUND: u32 = 500;
 const MAX_RANGE: TimeDelta = TimeDelta::days(366);
 const LAST_SECOND: TimeDelta = TimeDelta::seconds(24 * 60 * 60 - 1);
 const TIME_FORMAT: &str = "%H:%M";
@@ -484,15 +486,10 @@ pub async fn range(
 pub async fn search(
     CurrentUser(user): CurrentUser,
     State(calendar): State<Calendar>,
-    ValidQuery(search): ValidQuery<EventSearch>,
+    ListQuery(search, paging): ListQuery<EventSearch, MAX_FOUND>,
 ) -> Result<Page<EventMatch>> {
-    let found = calendar.search_events(&user.id, search).await?;
-    Ok(Page {
-        items: found.items.into_iter().map(EventMatch::from).collect(),
-        page: found.page,
-        limit: found.limit,
-        total: found.total,
-    })
+    let found = calendar.search_events(&user.id, search, paging).await?;
+    Ok(found.map(EventMatch::from))
 }
 
 pub async fn show(CurrentUser(user): CurrentUser, State(calendar): State<Calendar>, Id(uid): Id<String>) -> Result<Success<EventView>> {

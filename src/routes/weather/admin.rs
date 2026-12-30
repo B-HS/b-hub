@@ -9,8 +9,9 @@ use crate::{
     AppState,
     access::{Action, Resource, action, resource},
     error::Result,
-    extract::{Id, Permitted, Requester, ValidQuery},
-    response::{Page, Success},
+    extract::{Id, ListQuery, Permitted, Requester, ValidQuery},
+    listing::{DEFAULT_RECORDS, MAX_RECORDS},
+    response::{DeletedId, Page, Success},
     state::SharedKma,
     weather::{CacheQuery, ForecastCache, KeyQuery, OwnedWeatherKey, RecordedRequest, RequestQuery, WeatherKeys},
 };
@@ -24,11 +25,6 @@ pub fn router() -> Router<AppState> {
 }
 
 #[derive(Serialize)]
-struct DeletedKey {
-    id: i32,
-}
-
-#[derive(Serialize)]
 struct ClearedCache {
     removed: usize,
 }
@@ -36,27 +32,27 @@ struct ClearedCache {
 async fn list_keys(
     _: Permitted<resource::Weather, action::Read>,
     State(keys): State<WeatherKeys>,
-    ValidQuery(query): ValidQuery<KeyQuery>,
+    ListQuery(query, paging): ListQuery<KeyQuery>,
 ) -> Result<Page<OwnedWeatherKey>> {
-    Ok(keys.all_keys(&query).await?)
+    Ok(keys.all_keys(&query, paging).await?)
 }
 
 async fn delete_key(
     _: Permitted<resource::Weather, action::Delete>,
     State(keys): State<WeatherKeys>,
     Id(id): Id,
-) -> Result<Success<DeletedKey>> {
+) -> Result<Success<DeletedId>> {
     keys.delete_any(id).await?;
-    Ok(Success(DeletedKey { id }))
+    Ok(Success(DeletedId { id }))
 }
 
 async fn list_requests(
     _: Permitted<resource::Weather, action::Read>,
     user: Requester,
     State(keys): State<WeatherKeys>,
-    ValidQuery(query): ValidQuery<RequestQuery>,
+    ListQuery(query, paging): ListQuery<RequestQuery, MAX_RECORDS, DEFAULT_RECORDS>,
 ) -> Result<Page<RecordedRequest>> {
-    Ok(keys.requests(&query, user.can(Resource::User, Action::Get)).await?)
+    Ok(keys.requests(&query, paging, user.can(Resource::User, Action::Get)).await?)
 }
 
 async fn show_cache(_: Permitted<resource::Weather, action::Read>, State(kma): State<SharedKma>) -> Success<ForecastCache> {

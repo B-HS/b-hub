@@ -1,10 +1,9 @@
 use axum::extract::State;
 
-use super::accounts::Deleted;
 use crate::{
     error::Result,
     extract::{CurrentUser, Id, ValidJson},
-    response::Success,
+    response::{DELETED, Deleted, Success},
     spotify::{CreatedKey, KeySummary, NewKey, Spotify},
 };
 
@@ -22,5 +21,5 @@ pub async fn create(
 
 pub async fn remove(CurrentUser(user): CurrentUser, State(spotify): State<Spotify>, Id(id): Id) -> Result<Success<Deleted>> {
     spotify.delete_key(id, &user.id).await?;
-    Ok(Success(Deleted { deleted: true }))
+    Ok(Success(DELETED))
 }

@@ -604,6 +604,16 @@ impl Invalid {
             fields,
         }
     }
+
+    /// Adds the mistakes in another part of the same request. One that both found is named once.
+    pub fn and(mut self, other: Self) -> Self {
+        if other.reason != self.reason {
+            self.reason = format!("{}, {}", self.reason, other.reason);
+        }
+        let new: Vec<_> = other.fields.into_iter().filter(|field| !self.fields.contains(field)).collect();
+        self.fields.extend(new);
+        self
+    }
 }
 
 impl Display for InvalidField {

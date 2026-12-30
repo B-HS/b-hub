@@ -1,11 +1,10 @@
 use axum::extract::State;
 
-use super::{DELETED, Deleted};
 use crate::{
     ai::{Ai, NewPrompt, Prompt, PromptChanges, PromptFilter},
     error::Result,
     extract::{CurrentUser, Id, ValidJson, ValidQuery},
-    response::Success,
+    response::{DELETED, Deleted, Success},
 };
 
 pub async fn list(

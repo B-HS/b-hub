@@ -13,18 +13,13 @@ use super::{
 };
 use crate::{
     extract::may_read_json,
-    response::Success,
+    response::{REVOKED, Revoked, Success},
     trip::{ApiToken, INVALID, Input, IssuedToken, NewToken, Result, Trip},
 };
 
 #[derive(Serialize)]
 pub struct Tokens {
     items: Vec<ApiToken>,
-}
-
-#[derive(Serialize)]
-pub struct Revoked {
-    revoked: bool,
 }
 
 pub async fn list(State(trip): State<Trip>, visitor: Visitor) -> Result<Success<Tokens>> {
@@ -43,5 +38,5 @@ pub async fn create(State(trip): State<Trip>, user: TripUser, request: Request) 
 
 pub async fn revoke(State(trip): State<Trip>, user: TripUser, Ids(id): Ids<String>) -> Result<Success<Revoked>> {
     trip.revoke_api_token(&user.id, &id).await?;
-    Ok(Success(Revoked { revoked: true }))
+    Ok(Success(REVOKED))
 }

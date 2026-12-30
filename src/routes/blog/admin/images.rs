@@ -153,7 +153,7 @@ async fn images(
             is_draft: found.is_draft,
         });
     }
-    let items = page.items.into_iter().map(|item| ImageItem {
+    Ok(page.map(|item| ImageItem {
         used_by: Uses {
             posts: posts.remove(&item.image.r2_key).unwrap_or_default(),
             message_count: item.message_count,
@@ -164,13 +164,7 @@ async fn images(
             id,
             email: item.uploader_email,
         }),
-    });
-    Ok(Page {
-        items: items.collect(),
-        page: page.page,
-        limit: page.limit,
-        total: page.total,
-    })
+    }))
 }
 
 async fn remove_image(

@@ -2,11 +2,10 @@ use axum::extract::State;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 
-use super::accounts::Deleted;
 use crate::{
     error::Result,
     extract::{CurrentUser, Id, ValidJson},
-    response::Success,
+    response::{DELETED, Deleted, Success},
     spotify::{CreatedWidgetToken, NewWidgetToken, Spotify, WidgetTokenSummary},
 };
 
@@ -48,5 +47,5 @@ pub async fn activate(
 
 pub async fn remove(CurrentUser(user): CurrentUser, State(spotify): State<Spotify>, Id(id): Id) -> Result<Success<Deleted>> {
     spotify.delete_widget_token(id, &user.id).await?;
-    Ok(Success(Deleted { deleted: true }))
+    Ok(Success(DELETED))
 }

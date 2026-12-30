@@ -9,10 +9,9 @@ use super::{
 };
 use crate::{
     error::{AppError, Result},
+    listing::Paging,
     time::Timestamp,
 };
-
-const DEFAULT_LIMIT: u32 = 20;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,20 +47,6 @@ pub struct Message {
 pub struct SessionFilter {
     #[garde(inner(length(chars, max = 50)))]
     feature_key: Option<String>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    pub page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = 100))]
-    pub limit: u32,
-}
-
-fn first_page() -> u32 {
-    1
-}
-
-fn default_limit() -> u32 {
-    DEFAULT_LIMIT
 }
 
 #[derive(Deserialize, Validate)]
@@ -103,15 +88,15 @@ macro_rules! select_sessions {
 }
 
 impl Ai {
-    pub async fn sessions(&self, user_id: &str, filter: &SessionFilter) -> sqlx::Result<(Vec<Session>, i64)> {
+    pub async fn sessions(&self, user_id: &str, filter: &SessionFilter, paging: Paging) -> sqlx::Result<(Vec<Session>, i64)> {
         let feature_key = filter.feature_key.as_deref().filter(|key| !key.is_empty());
         let rows = select_sessions!(
             "user_id = ? AND (? IS NULL OR feature_key = ?) ORDER BY last_message_at DESC, created_at DESC LIMIT ? OFFSET ?",
             user_id,
             feature_key,
             feature_key,
-            filter.limit,
-            u64::from(filter.page - 1) * u64::from(filter.limit)
+            paging.size,
+            paging.offset()
         );
         let total = sqlx::query_scalar!(
             "SELECT COUNT(*) FROM ai_sessions WHERE user_id = ? AND (? IS NULL OR feature_key = ?)",
@@ -181,7 +166,7 @@ impl Ai {
         Ok(())
     }
 
-    pub async fn messages(&self, user_id: &str, session_id: &str, page: u32, limit: u32) -> Result<(Vec<Message>, i64)> {
+    pub async fn messages(&self, user_id: &str, session_id: &str, paging: Paging) -> Result<(Vec<Message>, i64)> {
         let total = sqlx::query_scalar!(
             r#"
             SELECT (SELECT COUNT(*) FROM ai_messages WHERE session_id = ai_sessions.id) AS "total!"
@@ -204,8 +189,8 @@ impl Ai {
             ",
             session_id,
             user_id,
-            limit,
-            u64::from(page - 1) * u64::from(limit)
+            paging.size,
+            paging.offset()
         );
         let (total, rows) = tokio::try_join!(total.fetch_optional(&self.database), rows.fetch_all(&self.database))?;
         Ok((rows, total.ok_or(AppError::AiSessionNotFound)?))
