@@ -327,7 +327,7 @@ impl Reader<'_> {
 pub fn caption(node: &Node) -> &str {
     let name = match &*node.kind {
         "image" | "video" | "audio" => "caption",
-        "file" => "name",
+        "file" | "map" => "name",
         "bookmark" => "title",
         _ => return "",
     };

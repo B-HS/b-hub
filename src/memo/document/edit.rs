@@ -397,6 +397,7 @@ fn is_atom(kind: &str) -> bool {
             | "drawing"
             | "bookmark"
             | "embed"
+            | "map"
             | "inlineMath"
             | "pageMention"
             | "dateMention"

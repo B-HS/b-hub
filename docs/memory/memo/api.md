@@ -29,10 +29,10 @@
 
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
-| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`(만료일이 지나지 않은 것). `archived`(보관한 것), `shared`(공유한 것과 공유받은 것) | read | H1 |
-| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`, 행의 `sourceId` 와 `values` 와 `isTemplate`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
-| `GET /pages/{id}` | 하나. 경로(`path`)와 바로 아래의 수(`childCount`)까지. 남의 것이면 `share`(내 역할과 주인)도 | read | H1 |
-| `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건 | write | H1 |
+| `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`(만료일이 지나지 않은 것). `archived`(보관한 것), `templates`(데이터베이스 밖의 템플릿), `shared`(공유한 것과 공유받은 것) | read | H1 |
+| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`, 행의 `sourceId` 와 `values`, 템플릿의 `isTemplate`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
+| `GET /pages/{id}` | 하나. 경로(`path`), 바로 아래의 수(`childCount`), 페이지에 적힌 사람들(`people`)까지. 남의 것이면 `share`(내 역할과 주인)도 | read | H1 |
+| `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건, 템플릿인지(`isTemplate`), 담당(`ownerId`), 확인(`verification`) | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
 | `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2-2 |
 | `POST /pages/{id}/trash`, `/restore` | 휴지통으로, 되돌리기 | delete, write | H1 |
@@ -44,6 +44,19 @@
 | `POST /pages/query` | 글, 조건, 정렬로 찾기. `text`, `filter`, `sorts`, `timeZone`, `limit`, `cursor`. 스마트 폴더의 미리 보기도 이것이다 | read | H5 |
 | `POST /quick-notes` | 빠른 메모. 설정이나 `isContinued` 에 따라 마지막 것을 이어 쓰거나 새로 만든다. `text`(마크다운), `url`, `title`. 답은 `{ "page", "isNew" }` | write | H5 |
 | `GET /quick-notes/lookup?url=` | 이 주소를 담은 빠른 메모 | read | H5 |
+
+#### 만든 사람, 담당, 확인
+
+페이지마다 `createdBy` 와 `updatedBy` 가 있다. 만든 사람과 마지막으로 고친 사람의 id 이고, 계정이 없어졌으면 `null` 이다. `ownerId` 는 이 페이지를 맡은 사람, `verification` 은 `{ "until", "by", "at" }` 이다. 처음에는 둘 다 `null` 이다. 이름과 사진은 `GET /pages/{id}` 의 `people`(`[{ "id", "name", "image" }]`)에 있다.
+
+```json
+{ "ownerId": "user-1", "verification": { "until": "2027-06-01" } }
+```
+
+- `PATCH /pages/{id}` 나 `/mutations` 의 `page.update` 로 보낸다. `null` 이면 비운다. 고친 시각(`updatedAt`)은 그대로다.
+- 담당은 공간의 주인이나 그 페이지를 함께 보는 사람만 된다. 아니면 404 `MEMO_MEMBER_NOT_FOUND` 다.
+- 확인은 보낸 사람(`by`)과 시각(`at`)을 hub 가 적는다. 기한은 날(`2027-06-01`)이나 시각이고, 없으면 `null` 이다. 지난 기한은 화면이 견준다.
+- 복제한 페이지에는 담당과 확인이 따라가지 않는다.
 
 ### 연결
 
@@ -158,10 +171,19 @@
 | `GET /link-preview?url=` | 북마크의 제목, 설명, 사이트 이름, 그림과 아이콘의 주소 | 없음 | H4 |
 
 ```json
-{ "id": "0d6b...", "schemaVersion": 2, "update": "AQHKq..." }
+{ "id": "0d6b...", "schemaVersion": 3, "update": "AQHKq..." }
 ```
 
 답은 문서의 새 번호 `revision` 과 공간의 번호 `seq` 다. 같은 `id` 를 다시 보내면 지금의 번호를 준다. 이미 문서에 있는 것이면 `id` 가 달라도 저장하지 않고 지금의 번호를 준다. `GET document` 의 답은 `revision`, `schemaVersion`, `update`, `stateVector`(둘 다 base64)다. 아직 아무도 쓰지 않은 페이지는 `revision` 이 0인 빈 문서다.
+
+`schemaVersion` 은 그 편집기가 아는 `contract/memo/schema.json` 의 버전이다. 문서의 것보다 낮으면 409 `MEMO_CLIENT_OUTDATED` 다. 버전 3은 지도 블록과 글의 방향을 더했다.
+
+| 더한 것 | 속성 |
+| --- | --- |
+| `map` 블록 | `latitude`, `longitude`(숫자), `zoom`, `name`, `height`. `name` 이 블록의 글이라 찾기에 나온다. 마크다운으로는 `[오사카성](geo:34.6873,135.5262)` 이다 |
+| `paragraph`, `heading` 의 `dir` | `ltr`, `rtl`. 없으면 글을 보고 화면이 정한다 |
+
+hub 가 쓰는 글은 지도나 방향이 들어 있을 때만 문서를 3으로 올린다. 그래서 버전 2의 편집기도 그런 것이 없는 메모는 계속 고친다.
 
 #### 프로그램이 본문을 고치기
 
@@ -363,11 +385,14 @@
 
 롤업과 수식의 값은 저장하지 않는다. `GET /pages/{id}`, 값을 바꾼 답, `POST /sources/{id}/query` 에만 있고 `/changes` 에는 없다. 다른 행이나 시각이 바뀌면 저절로 달라지기 때문이다. 화면은 보이는 행을 조회해서 채운다.
 
-템플릿은 행을 만들 때 베끼는 페이지다.
+템플릿은 페이지를 만들 때 베끼는 페이지다. 데이터베이스의 템플릿은 행을, 밖의 템플릿은 보통 메모를 만든다.
 
 - `POST /pages` 에 `sourceId` 와 `isTemplate: true` 를 주면 템플릿이다. 값, 본문, 하위 페이지, 안에 있는 데이터베이스까지 보통 페이지처럼 고친다. 행의 조회, 검색, 번호 매기기에는 들어가지 않는다.
 - `POST /pages` 에 `templateId` 를 주면 템플릿과 그 아래의 모든 것을 베껴 행을 만든다. 요청에 있는 `title`, `icon`, `cover`, `values` 가 템플릿의 것보다 앞선다. `markdown` 은 함께 쓸 수 없다(409 `MEMO_NO_TEMPLATE`). 같은 `id` 로 다시 보내면 만든 것을 그대로 돌려준다.
 - 만들 때 정해지는 값은 소스의 `settings.templates` 에 `{ "<템플릿 id>": { "<속성 id>": "today" } }` 로 둔다. `today`, `now`, `me`(만드는 사람)가 있다. 본문에서는 `from` 이 `today` 나 `now` 인 `dateMention` 이 그날로 바뀐다.
+- `sourceId` 없이 `isTemplate: true` 면 데이터베이스 밖의 템플릿이다. 폴더에 두어도 되고, 목록은 `GET /pages?view=templates` 다. `view=all` 과 `recent`, 검색, 메모의 수, 배포한 페이지에는 나오지 않는다. `parentId` 로 여는 목록과 `/changes` 에는 `isTemplate` 과 함께 나온다.
+- 데이터베이스 밖의 템플릿으로 만들 때는 `parentId` 와 `position` 이 새 메모의 자리다. 없으면 기본 폴더다. 데이터베이스를 주면 첫 소스의 행이 된다. 남의 공간의 템플릿으로 내 공간에 만들 수는 없다(409 `MEMO_OTHER_SPACE`).
+- `PATCH /pages/{id}` 의 `isTemplate` 으로 있는 메모를 템플릿으로 바꾸고 되돌린다. 행, 폴더, 잠그거나 공유하거나 배포한 메모는 409 `MEMO_NO_TEMPLATE` 다.
 - 템플릿 안에 끼운 보기의 조건이 템플릿을 가리키면, 만든 행에서는 그 행을 가리킨다.
 - 화면이 처음 고르는 템플릿은 `settings.defaultTemplateId` 다. hub 는 저절로 쓰지 않는다.
 
@@ -1031,11 +1056,11 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 404 | `MEMO_ASK_NOT_FOUND` | 없는 대화다 |
 | 409 | `MEMO_OTHER_MODEL` | hub 의 모델이 아닌 모델로 일을 받거나 벡터를 올린다 |
 | 409 | `MEMO_INDEXED_ELSEWHERE` | 이 사용자는 기기가 색인하도록 정하지 않았다 |
-| 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더나 스마트 폴더를 배포하려 한다 |
+| 409 | `MEMO_CANNOT_PUBLISH` | 기본 폴더, 스마트 폴더, 템플릿을 배포하려 한다 |
 | 404 | `MEMO_SOURCE_NOT_FOUND`, `MEMO_PROPERTY_NOT_FOUND`, `MEMO_OPTION_NOT_FOUND`, `MEMO_VIEW_NOT_FOUND` | 없는 소스, 속성, 선택지, 보기 |
 | 400 | `MEMO_FILTER_INVALID` | 속성의 종류에 없는 연산자나 맞지 않는 값, 소스에 없는 속성의 조건 |
 | 404 | `MEMO_SCHEDULE_NOT_FOUND`, `MEMO_DEVICE_NOT_FOUND` | 없는 예약이나 기기 |
-| 409 | `MEMO_NO_TEMPLATE` | 그 소스의 템플릿이 아니거나, 템플릿과 함께 쓸 수 없는 것이 있다 |
+| 409 | `MEMO_NO_TEMPLATE` | 템플릿이 아니거나, 템플릿으로 바꿀 수 없거나, 템플릿과 함께 쓸 수 없는 것이 있다 |
 | 409 | `MEMO_LAST_VIEW` | 데이터베이스의 마지막 보기를 지우려 한다 |
 | 400 | `MEMO_VALUE_INVALID`, `MEMO_PROPERTY_CONFIG` | 속성과 맞지 않는 값, 종류와 맞지 않는 설정 |
 | 409 | `MEMO_NO_DATABASE`, `MEMO_NO_ROW` | 데이터베이스가 아닌 페이지, 행이 아닌 페이지 |

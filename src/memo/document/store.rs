@@ -11,7 +11,7 @@ use uuid::Uuid;
 use yrs::StateVector;
 
 use super::{
-    MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES, SCHEMA_VERSION,
+    BASIC_VERSION, MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES, SCHEMA_VERSION,
     block::{Block, Outline, Titles, mentioned_pages},
     content::{Document, check_update, decode_state_vector},
     lock::{Encryption, LOCKED},
@@ -112,6 +112,9 @@ pub struct Receipt {
     pub revision: u32,
     /// The number of the last change in the space.
     pub seq: u64,
+    /// What an editor has to know to go on with it.
+    #[serde(skip)]
+    pub schema_version: u16,
 }
 
 impl Stored {
@@ -143,7 +146,7 @@ impl Stored {
     fn empty() -> Self {
         Self {
             state: EMPTY.into(),
-            schema_version: SCHEMA_VERSION,
+            schema_version: BASIC_VERSION,
             revision: 0,
             size: 0,
             projected_update_id: 0,
@@ -198,6 +201,8 @@ impl Stored {
 pub struct CheckedUpdate {
     pub id: String,
     pub schema_version: u16,
+    /// Whether an editor has written it, which would lose what it does not know. The hub leaves that as it is.
+    pub is_from_editor: bool,
     pub content: Vec<u8>,
 }
 
@@ -215,8 +220,10 @@ impl CheckedUpdate {
         )
         .fetch_optional(&mut *connection)
         .await?;
+        let known_version = known.as_ref().map_or(0, |known| known.schema_version);
+        let schema_version = self.schema_version.max(known_version);
         if let Some(known) = &known {
-            if known.schema_version > self.schema_version {
+            if self.is_from_editor && known_version > self.schema_version {
                 return Err(AppError::MemoClientOutdated);
             }
             let is_stored = sqlx::query_scalar!(
@@ -228,6 +235,7 @@ impl CheckedUpdate {
                 return Ok(Receipt {
                     revision: known.revision,
                     seq: space.seq,
+                    schema_version,
                 });
             }
         }
@@ -237,7 +245,7 @@ impl CheckedUpdate {
                                      revision = memo_document.revision + 1",
             page_id,
             &EMPTY[..],
-            self.schema_version,
+            schema_version,
             u32::try_from(self.content.len()).unwrap_or(u32::MAX)
         )
         .execute(&mut *connection)
@@ -264,6 +272,7 @@ impl CheckedUpdate {
         Ok(Receipt {
             revision: known.map_or(1, |known| known.revision + 1),
             seq: space.seq,
+            schema_version,
         })
     }
 }
@@ -332,16 +341,21 @@ impl Memo {
         if stored.schema_version > new.schema_version {
             return Err(AppError::MemoClientOutdated);
         }
-        let revision = stored.revision;
+        let (revision, schema_version) = (stored.revision, stored.schema_version);
         let content = stored
             .with(move |state, updates| Ok(check_update(state, updates, &update)?.then_some(update)))
             .await?;
         let Some(content) = content else {
-            return Ok(Receipt { revision, seq: space.seq });
+            return Ok(Receipt {
+                revision,
+                seq: space.seq,
+                schema_version,
+            });
         };
         let checked = CheckedUpdate {
             id: new.id.to_string(),
             schema_version: new.schema_version,
+            is_from_editor: true,
             content,
         };
         let receipt = retry_locked(|| self.try_add_update(user_id, &space.user_id, page_id, &checked)).await??;
@@ -357,7 +371,7 @@ impl Memo {
                 space.save(&mut transaction).await?;
                 transaction.commit().await?;
                 self.live
-                    .written(page_id, (receipt.revision, checked.schema_version), &checked.content);
+                    .written(page_id, (receipt.revision, receipt.schema_version), &checked.content);
                 self.tell(&space);
                 Ok(Ok(receipt))
             }

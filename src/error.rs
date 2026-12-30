@@ -318,7 +318,7 @@ pub enum AppError {
     #[error("이미 쓰고 있는 주소입니다")]
     #[strum(props(status = 409))]
     MemoSlugTaken,
-    #[error("기본 폴더와 스마트 폴더는 배포할 수 없습니다")]
+    #[error("기본 폴더, 스마트 폴더, 템플릿은 배포할 수 없습니다")]
     #[strum(props(status = 409))]
     MemoCannotPublish,
     #[error("복제를 허용하지 않은 페이지입니다")]
@@ -375,7 +375,7 @@ pub enum AppError {
     #[error("속성에 맞지 않는 조건입니다")]
     #[strum(props(status = 400))]
     MemoFilterInvalid,
-    #[error("이 소스의 템플릿이 아니거나, 템플릿과 함께 쓸 수 없는 것이 있습니다")]
+    #[error("템플릿이 아니거나, 템플릿으로 쓸 수 없거나, 템플릿과 함께 쓸 수 없는 것이 있습니다")]
     #[strum(props(status = 409))]
     MemoNoTemplate,
     #[error("수식에 틀린 곳이 있거나, 스스로를 읽습니다")]

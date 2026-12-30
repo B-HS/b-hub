@@ -311,7 +311,7 @@ mod tests {
             );
         }
         assert_eq!(
-            send(with("schemaVersion", json!(3))).await,
+            send(with("schemaVersion", json!(4))).await,
             refused(400, "VALIDATION_ERROR"),
             "the hub is older"
         );
@@ -324,12 +324,12 @@ mod tests {
             refused(400, "MEMO_INVALID_UPDATE")
         );
 
-        sqlx::query("UPDATE memo_document SET schema_version = 3")
+        sqlx::query("UPDATE memo_document SET schema_version = 4")
             .execute(&server.state.database)
             .await
             .unwrap();
         assert_eq!(send(editor.paragraph("c", "셋")).await, refused(409, "MEMO_CLIENT_OUTDATED"));
-        assert_eq!(read(&server, &format!("/pages/{page}/document")).await["schemaVersion"], 3);
+        assert_eq!(read(&server, &format!("/pages/{page}/document")).await["schemaVersion"], 4);
 
         let folder = create(&server, json!({ "kind": "folder", "title": "폴더" })).await;
         let update = || Editor::new().paragraph("a", "글");
@@ -345,6 +345,47 @@ mod tests {
         refusal(&server, Method::PATCH, &format!("/pages/{locked}"), json!({ "isReadOnly": true })).await;
         assert_eq!(send(&locked).await, refused(409, "MEMO_PAGE_READ_ONLY"));
         server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn asks_for_a_newer_editor_only_where_it_is_needed() {
+        let server = start("memo_document_versions").await;
+        let page = create(&server, json!({ "title": "모임" })).await;
+        let document = format!("/pages/{page}/document");
+        let updates = format!("{document}/updates");
+        let version = async || read(&server, &document).await["schemaVersion"].clone();
+        assert_eq!(version().await, 2, "nobody has written on it");
+        let editor = Editor::new();
+        post(&server, &updates, editor.paragraph("a", "하나")).await;
+        let blocks = format!("/pages/{page}/blocks");
+        post(&server, &blocks, json!({ "id": id(), "markdown": "둘", "position": "end" })).await;
+        assert_eq!(version().await, 2, "what the hub writes is nothing new");
+
+        // An editor that knows maps.
+        let mut update = editor.write(|transaction, body| {
+            let map = body.push_back(transaction, XmlElementPrelim::empty("map"));
+            map.insert_attribute(transaction, "id", "m");
+            map.insert_attribute(transaction, "name", "오사카성");
+            for (name, value) in [("latitude", 34.6873), ("longitude", 135.5262)] {
+                map.insert_attribute(transaction, name, Any::from(value));
+            }
+        });
+        update["schemaVersion"] = json!(3);
+        post(&server, &updates, update).await;
+        assert_eq!(version().await, 3);
+        let late = refusal(&server, Method::POST, &updates, editor.paragraph("b", "셋")).await;
+        assert_eq!(late, refused(409, "MEMO_CLIENT_OUTDATED"));
+        post(&server, &blocks, json!({ "id": id(), "markdown": "넷", "position": "end" })).await;
+        assert_eq!(version().await, 3, "the hub does not take anything back");
+        let text = markdown_of(&server, &page).await;
+        assert!(text.contains("[오사카성](geo:34.6873,135.5262)"), "{text}");
+        let found = post(&server, "/pages/query", json!({ "text": "모임" })).await;
+        assert_eq!(found["items"].as_array().unwrap().len(), 1);
+
+        // Copies need what they are made of.
+        let copy = post(&server, &format!("/pages/{page}/duplicate"), json!({ "id": id() })).await;
+        let copy = copy["id"].as_str().unwrap();
+        assert_eq!(read(&server, &format!("/pages/{copy}/document")).await["schemaVersion"], 3);
     }
 
     #[tokio::test]

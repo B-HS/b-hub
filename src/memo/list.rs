@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     MAX_DEPTH, Memo,
-    access::{Opened, Role, Share, roles, show_to},
+    access::{Opened, Person, Role, Share, roles, show_to},
     page::{Icon, Page, PageKind, select_pages},
     publication::Publication,
     settings::Settings,
@@ -62,6 +62,8 @@ pub enum View {
     Recent,
     /// What was put away, without what went there together with it.
     Archived,
+    /// Pages that others are made of, those edited last first. Those of databases are with their source.
+    Templates,
     /// What others were invited to, and what the user was invited to by others.
     Shared,
     /// What was put into the trash, without what went there together with it.
@@ -109,6 +111,8 @@ pub struct PageDetail {
     /// How many pages are directly below it.
     child_count: i64,
     publication: Option<Publication>,
+    /// Those whom the page names: who has made it, last changed it, looks after it, or has said that it is right.
+    people: Vec<Person>,
     /// What it has in the properties of its source, if it is a row.
     #[serde(skip_serializing_if = "Option::is_none")]
     values: Option<Values>,
@@ -189,14 +193,15 @@ impl Memo {
             space.id
         );
         let recent_pages = select_pages!(
-            "page.kind = 'page' AND page.source_id IS NULL AND page.trashed_at IS NULL AND page.archived_at IS NULL ORDER BY page.updated_at DESC, page.id DESC LIMIT ?",
+            "page.kind = 'page' AND page.source_id IS NULL AND page.is_template = FALSE AND page.trashed_at IS NULL AND page.archived_at IS NULL
+             ORDER BY page.updated_at DESC, page.id DESC LIMIT ?",
             space.id,
             RECENT_PAGES
         );
         let expired = Timestamp::now() - TRASH_SHOWN;
         let counts = sqlx::query_as!(
             Counts,
-            r#"SELECT COUNT(IF(trashed_at IS NULL AND archived_at IS NULL AND kind = 'page' AND source_id IS NULL, 1, NULL)) AS "pages!",
+            r#"SELECT COUNT(IF(trashed_at IS NULL AND archived_at IS NULL AND kind = 'page' AND source_id IS NULL AND NOT is_template, 1, NULL)) AS "pages!",
                       COUNT(IF(trash_root_id = id AND trashed_at > ?, 1, NULL)) AS "trash!", COUNT(IF(trash_root_id = id AND trashed_at <= ?, 1, NULL)) AS "expired!"
                FROM memo_page WHERE space_id = ?"#,
             expired,
@@ -251,11 +256,13 @@ impl Memo {
             .cursor
             .map_or((None, None), |cursor| (cursor.time(), Some(cursor.id.to_string())));
         let (pages, key): (_, fn(&Page) -> Timestamp) = match query.view {
-            View::All => (
+            View::All | View::Templates => (
                 select_pages!(
-                    "page.kind = 'page' AND page.source_id IS NULL AND page.trashed_at IS NULL AND page.archived_at IS NULL AND (? IS NULL OR (page.updated_at, page.id) < (?, ?))
+                    "page.kind = 'page' AND page.source_id IS NULL AND page.is_template = ? AND page.trashed_at IS NULL AND page.archived_at IS NULL
+                     AND (? IS NULL OR (page.updated_at, page.id) < (?, ?))
                      ORDER BY page.updated_at DESC, page.id DESC LIMIT ?",
                     space.id,
+                    query.view == View::Templates,
                     time,
                     time,
                     id,
@@ -267,7 +274,7 @@ impl Memo {
             ),
             View::Favorite | View::Shared | View::Recent => (
                 select_pages!(
-                    "memo_page_state.visited_at IS NOT NULL AND page.trashed_at IS NULL
+                    "memo_page_state.visited_at IS NOT NULL AND page.is_template = FALSE AND page.trashed_at IS NULL
                      AND (? IS NULL OR (memo_page_state.visited_at, page.id) < (?, ?))
                      ORDER BY memo_page_state.visited_at DESC, page.id DESC LIMIT ?",
                     space.id,
@@ -426,12 +433,25 @@ impl Memo {
         };
         Ok(PageDetail {
             publication: self.publication(user_id, &page.id).await?,
+            people: self.people_of(&page).await?,
             values,
             path,
             page,
             child_count,
             share: None,
         })
+    }
+
+    async fn people_of(&self, page: &Page) -> sqlx::Result<Vec<Person>> {
+        let verified_by = page.verification.as_ref().and_then(|verification| verification.by.as_ref());
+        let ids = [&page.created_by, &page.updated_by, &page.owner_id].into_iter().flatten();
+        let ids: Vec<_> = ids.chain(verified_by).collect();
+        let people = sqlx::query_as!(
+            Person,
+            "SELECT id, name, image FROM user WHERE id IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id varchar(36) PATH '$')) AS wanted)",
+            Json(ids)
+        );
+        people.fetch_all(&self.database).await
     }
 
     /// The same for somebody who was let in. They see neither what is above that nor what was kept from them.
@@ -458,6 +478,7 @@ impl Memo {
         };
         Ok(PageDetail {
             publication: None,
+            people: self.people_of(&page).await?,
             values,
             path,
             page,

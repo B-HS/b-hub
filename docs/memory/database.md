@@ -88,6 +88,8 @@
 | `20261230010000_memo_document_digest` | 목록에 보일 할 일과 첨부의 수 `memo_document.digest` | 없음 |
 | `20261230010001_memo_ask_message_vectors` | 답의 출처를 벡터로 찾았는지 `memo_ask_message.used_vectors` | 없음 |
 | `20261230020000_memo_automation` | 버튼과 자동화 | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
+| `20261230080000_memo_connection` | 메모와 다른 앱의 것을 잇는 `memo_connection` | 없음 |
+| `20261230090000_memo_page_owner` | 페이지의 담당과 확인 `memo_page.owner_id`, `memo_page.verification` | `user.id` 의 정렬 규칙이 DB 의 기본값과 같은지 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 

@@ -7,7 +7,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::{
-    MAX_DOCUMENT_BYTES, SCHEMA_VERSION,
+    BASIC_VERSION, MAX_DOCUMENT_BYTES,
     block::{Outline, Titles},
     content::{Document, check_update},
     copy::compose,
@@ -137,7 +137,11 @@ impl Memo {
                 text: compose(row_id, line.body).await?.map(Into::into),
             });
         }
-        let update = PageUpdate { page_id, content };
+        let update = PageUpdate {
+            page_id,
+            schema_version: BASIC_VERSION,
+            content,
+        };
         let database = NewPage::database(id, page_id, conversion.title);
         let store = || self.try_convert_block((user_id, &owner_id), &update, &database, &table, &rows, &new_block_id);
         let converted = retry_locked(store).await??;
@@ -181,12 +185,12 @@ impl Memo {
                     text.write(&mut transaction, &mut space, user_id, Uuid::new_v4()).await?;
                 }
             }
-            let revision = update.write(&mut transaction, &mut space, user_id, id).await?;
-            let written = Written::new(revision, space.seq, vec![block_id.to_owned()]);
+            let receipt = update.write(&mut transaction, &mut space, user_id, id).await?;
+            let written = Written::new(receipt.revision, space.seq, vec![block_id.to_owned()]);
             let page = Page::find(&mut transaction, &space.id, &page.id).await?;
-            Ok((ConvertedBlock { page, written }, revision))
+            Ok((ConvertedBlock { page, written }, receipt))
         };
-        let (converted, revision) = match split(work.await)? {
+        let (converted, receipt) = match split(work.await)? {
             Ok(converted) => converted,
             Err(refusal) => return Ok(Err(refusal)),
         };
@@ -200,7 +204,8 @@ impl Memo {
         .await?;
         space.save(&mut transaction).await?;
         transaction.commit().await?;
-        self.live.written(update.page_id, (revision, SCHEMA_VERSION), &update.content);
+        self.live
+            .written(update.page_id, (receipt.revision, receipt.schema_version), &update.content);
         self.tell(&space);
         Ok(Ok(converted))
     }

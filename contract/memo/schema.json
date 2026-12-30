@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "root": "body",
   "nodes": {
     "doc": {
@@ -11,7 +11,7 @@
     "paragraph": {
       "content": "inline*",
       "group": "block",
-      "attributes": ["id", "color", "background", "textAlign"]
+      "attributes": ["id", "color", "background", "textAlign", "dir"]
     },
     "heading": {
       "content": "inline*",
@@ -22,7 +22,8 @@
         "isCollapsible",
         "color",
         "background",
-        "textAlign"
+        "textAlign",
+        "dir"
       ]
     },
     "blockquote": {
@@ -164,6 +165,10 @@
     "embed": {
       "group": "block",
       "attributes": ["id", "url", "height"]
+    },
+    "map": {
+      "group": "block",
+      "attributes": ["id", "latitude", "longitude", "zoom", "name", "height"]
     },
     "unsupported": {
       "group": "block",

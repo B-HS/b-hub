@@ -10,6 +10,7 @@ use super::{
     filter::Filter,
     page::{NewPage, Page, PageChanges, PageKind, SystemName, is_place, select_pages},
     position, search,
+    sharing::members_of,
     source::{NewSource, Source},
     space::Space,
 };
@@ -79,6 +80,9 @@ impl Editor<'_> {
         if (new.kind == PageKind::SmartFolder) != new.filter.is_some() {
             return Err(AppError::MemoNoSmartFolder);
         }
+        if new.is_template && new.kind != PageKind::Page {
+            return Err(AppError::MemoNoTemplate);
+        }
         let source = self.source_for(&new).await?;
         let parent_id = match (&source, new.parent_id, new.kind) {
             (Some(source), ..) => Some(source.database_id.clone()),
@@ -105,12 +109,13 @@ impl Editor<'_> {
             None => self.end_of(parent_id.as_deref()).await?,
         };
         sqlx::query!(
-            "INSERT INTO memo_page (id, space_id, parent_id, kind, position, title, icon, cover, style, filter, created_by, updated_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO memo_page (id, space_id, parent_id, kind, is_template, position, title, icon, cover, style, filter, created_by, updated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             id,
             self.space.id,
             parent_id,
             new.kind,
+            new.is_template,
             position,
             new.title,
             new.icon.map(Json),
@@ -157,12 +162,18 @@ impl Editor<'_> {
 
     pub async fn update(&mut self, id: Uuid, changes: PageChanges) -> Result<Page> {
         let page = self.find(&id.to_string()).await?;
-        let Some(changed) = page.changed(changes)? else {
+        let Some(changed) = page.changed(changes, self.user_id)? else {
             return Ok(page);
         };
+        if let Some(owner_id) = changed.owner_id.as_ref().filter(|_| changed.owner_id != page.owner_id) {
+            let is_near = owner_id == self.user_id || *owner_id == self.space.user_id;
+            if !is_near && !members_of(self.connection, &page.id).await?.contains(owner_id) {
+                return Err(AppError::MemoMemberNotFound);
+            }
+        }
         sqlx::query!(
-            "UPDATE memo_page SET title = ?, icon = ?, cover = ?, style = ?, filter = ?, is_pinned = ?, is_read_only = ?, updated_at = ?,
-                                  updated_by = ?, revision = revision + 1
+            "UPDATE memo_page SET title = ?, icon = ?, cover = ?, style = ?, filter = ?, is_pinned = ?, is_read_only = ?,
+                                  is_template = ?, owner_id = ?, verification = ?, updated_at = ?, updated_by = ?, revision = revision + 1
              WHERE id = ?",
             changed.title,
             changed.icon,
@@ -171,6 +182,9 @@ impl Editor<'_> {
             changed.filter,
             changed.is_pinned,
             changed.is_read_only,
+            changed.is_template,
+            changed.owner_id,
+            changed.verification,
             changed.updated_at,
             self.user_id,
             page.id
