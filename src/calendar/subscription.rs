@@ -59,7 +59,7 @@ impl Subscription {
 }
 
 macro_rules! select_subscription {
-    ($condition:literal, $argument:expr) => {
+    ($condition:literal $(+ $more:literal)*, $($argument:expr),+) => {
         sqlx::query_as!(
             Subscription,
             "SELECT subscription.user_id, subscription.token, subscription.ics_token, subscription.name, subscription.ctag, user.timezone,
@@ -68,8 +68,22 @@ macro_rules! select_subscription {
              FROM calendar_subscription AS subscription
              JOIN user ON user.id = subscription.user_id
              WHERE "
+                + $condition
+                $(+ $more)*,
+            $($argument),+
+        )
+    };
+}
+
+/// Finds the calendar that an address opens, unless it was turned off or its user is banned.
+macro_rules! select_open_subscription {
+    ($condition:literal, $token:expr) => {
+        select_subscription!(
+            "subscription.is_active
+               AND NOT (COALESCE(user.banned, FALSE) AND (user.ban_expires IS NULL OR user.ban_expires >= ?)) AND "
                 + $condition,
-            $argument
+            Timestamp::now(),
+            $token
         )
     };
 }
@@ -124,7 +138,7 @@ impl Calendar {
 
     /// Finds the calendar that a calendar application has access to.
     pub async fn authenticate(&self, token: &str) -> Result<Subscription> {
-        let subscription = select_subscription!("subscription.token = ? AND subscription.is_active", token)
+        let subscription = select_open_subscription!("subscription.token = ?", token)
             .fetch_optional(&self.database)
             .await?
             .ok_or(AppError::CalendarSubscriptionNotFound)?;
@@ -139,7 +153,7 @@ impl Calendar {
     }
 
     pub async fn authenticate_reader(&self, ics_token: &str) -> Result<Subscription> {
-        select_subscription!("subscription.ics_token = ? AND subscription.is_active", ics_token)
+        select_open_subscription!("subscription.ics_token = ?", ics_token)
             .fetch_optional(&self.database)
             .await?
             .ok_or(AppError::CalendarSubscriptionNotFound)
