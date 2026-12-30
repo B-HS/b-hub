@@ -7,9 +7,8 @@ use super::{
     kind::KIND,
     status::{COUNTED, LISTED},
     tiers::MAX_OBJECT_BYTES,
-    upload::BLOCKED_EXTENSIONS,
 };
-use crate::error::Result;
+use crate::{error::Result, program_file};
 
 #[derive(Serialize)]
 pub struct Quota {
@@ -24,7 +23,7 @@ pub struct Quota {
 #[serde(rename_all = "camelCase")]
 pub struct UploadLimits {
     max_file_bytes: i64,
-    blocked_extensions: [&'static str; BLOCKED_EXTENSIONS.len()],
+    blocked_extensions: [&'static str; program_file::EXTENSIONS.len()],
 }
 
 #[derive(FromRow, Serialize)]
@@ -59,7 +58,7 @@ impl Drive {
             remaining: total - used,
             limits: UploadLimits {
                 max_file_bytes,
-                blocked_extensions: BLOCKED_EXTENSIONS,
+                blocked_extensions: program_file::EXTENSIONS,
             },
         })
     }

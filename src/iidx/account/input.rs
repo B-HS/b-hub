@@ -1,16 +1,16 @@
 //! What the pages send about accounts. For signing in, the original server decides what is accepted and what is wrong with the rest.
 
-use std::sync::LazyLock;
-
 use garde::Validate;
-use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::{
     extract::Reason,
     iidx::sign_in::SignInError,
-    javascript::text::{deserialize_trimmed, length},
+    javascript::{
+        is_email,
+        text::{deserialize_trimmed, length},
+    },
 };
 
 const MIN_PASSWORD_LENGTH: usize = 8;
@@ -18,10 +18,6 @@ const MAX_PASSWORD_LENGTH: usize = 128;
 const MAX_NAME_LENGTH: usize = 40;
 /// As much as the columns for names and addresses hold.
 pub const MAX_STORED_LENGTH: usize = 255;
-
-static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[A-Za-z0-9_'+\-.]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$").expect("the expression is valid")
-});
 
 #[derive(Debug)]
 pub struct SignIn {
@@ -68,10 +64,6 @@ pub struct NewPassword {
 
 const fn yes() -> bool {
     true
-}
-
-fn is_email(email: &str) -> bool {
-    !email.starts_with('.') && !email.contains("..") && EMAIL.is_match(email)
 }
 
 fn check_length(text: &str, min: usize, max: usize) -> garde::Result {

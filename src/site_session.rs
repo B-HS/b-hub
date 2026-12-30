@@ -1,10 +1,12 @@
 use axum::http::{HeaderMap, HeaderValue};
+use serde::Serialize;
 use sqlx::{MySqlConnection, MySqlPool};
 
 use crate::{
     access::{self, Action, Resource, Role},
-    auth::{Auth, HandedOver, Lookup, SESSION_LIFETIME, SESSION_LIFETIME_DELTA, SESSION_UPDATE_AGE, SessionWithUser, User},
+    auth::{Auth, HandedOver, Lookup, SESSION_LIFETIME, SESSION_LIFETIME_DELTA, SESSION_UPDATE_AGE, SessionWithUser, User, is_fresh},
     error::{Result, retry_locked},
+    mask::masked,
     site::{Site, SiteAddress},
     time::Timestamp,
     token,
@@ -57,7 +59,39 @@ impl From<SessionWithUser> for Visitor {
     }
 }
 
+/// What a page shows somebody about the user of the hub that they are, before they link an account to it.
+#[derive(Serialize)]
+pub struct HubIdentity {
+    name: String,
+    email: String,
+    /// What the page sends back with a change, so that nobody changes the account of somebody else who has signed in since.
+    mark: String,
+}
+
+impl SignedIn {
+    /// Missing for those who signed in with an account of the application itself.
+    pub fn identity(&self, site: Site) -> Option<HubIdentity> {
+        match self {
+            Self::Hub(visitor) => Some(visitor.identity(site)),
+            Self::Account(_) => None,
+        }
+    }
+}
+
 impl Visitor {
+    pub fn identity(&self, site: Site) -> HubIdentity {
+        HubIdentity {
+            name: self.user.name.clone(),
+            email: masked(&self.user.email),
+            mark: self.mark(site),
+        }
+    }
+
+    /// Only somebody who has just proved who they are may change who gets into an account.
+    pub fn is_fresh(&self) -> bool {
+        is_fresh(self.signed_in_at)
+    }
+
     pub fn can(&self, resource: Resource, action: Action) -> bool {
         access::allows(self.user.role.as_deref(), resource, action)
     }

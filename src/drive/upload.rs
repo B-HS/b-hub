@@ -14,27 +14,10 @@ use super::{
 };
 use crate::{
     error::{AppError, ExistingFile, Result, is_duplicate},
-    filename, image_type, picture,
+    filename, image_type, picture, program_file,
     time::Timestamp,
     token,
 };
-
-const BLOCKED_MIME_TYPES: [&str; 11] = [
-    "application/x-msdownload",
-    "application/x-executable",
-    "application/x-msdos-program",
-    "application/x-sh",
-    "application/x-bat",
-    "application/x-csh",
-    "text/html",
-    "application/javascript",
-    "application/x-msi",
-    "application/hta",
-    "application/x-ms-shortcut",
-];
-pub(super) const BLOCKED_EXTENSIONS: [&str; 17] = [
-    "exe", "bat", "cmd", "scr", "msi", "pif", "vbs", "js", "ps1", "sh", "com", "jar", "dll", "wsf", "hta", "cpl", "reg",
-];
 
 pub(super) const PUBLIC_FILES: &str = "files/";
 const MAX_ENDING: usize = 10;
@@ -156,9 +139,7 @@ fn check_type(name: &str, mime_type: &str) -> Result<()> {
     let is_mime_type = mime_type
         .split_once('/')
         .is_some_and(|(kind, subtype)| is_token(kind) && is_token(subtype));
-    let extension = name.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase());
-    let is_blocked = BLOCKED_MIME_TYPES.contains(&mime_type.as_str())
-        || extension.is_some_and(|extension| BLOCKED_EXTENSIONS.contains(&extension.as_str()));
+    let is_blocked = program_file::has_type(&mime_type) || program_file::has_name(name);
     if !is_header || !is_mime_type || is_blocked {
         return Err(AppError::DriveInvalidMimeType);
     }
