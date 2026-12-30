@@ -1,12 +1,8 @@
 //! How the pages see training charts.
 
-use axum::{
-    http::header::CONTENT_TYPE,
-    response::{IntoResponse, Response},
-};
 use serde::Serialize;
 
-use super::store::{PlayStats, ScoreRow, StoredChart, Target, write};
+use super::store::{PlayStats, ScoreRow, StoredChart, Target};
 use crate::rbms::{
     analysis::{
         constants::MICROS_PER_MILLI,
@@ -21,15 +17,6 @@ use crate::rbms::{
 const COOLDOWN: &str = "cooldown";
 const EX_PER_NOTE: i64 = 2;
 const TIMING_DECIMALS: i32 = 1;
-
-/// An answer in the usual envelope, in which whole numbers have no point.
-pub struct Shown<T>(pub T);
-
-#[derive(Serialize)]
-struct Envelope<T> {
-    success: bool,
-    data: T,
-}
 
 #[derive(Debug, Serialize)]
 pub struct Chart {
@@ -154,19 +141,6 @@ pub struct CompletedRemoval {
     #[serde(flatten)]
     pub removal: Removal,
     pub removed: bool,
-}
-
-impl<T: Serialize> IntoResponse for Shown<T> {
-    fn into_response(self) -> Response {
-        let body = write(&Envelope {
-            success: true,
-            data: self.0,
-        });
-        match body {
-            Ok(body) => ([(CONTENT_TYPE, "application/json")], body).into_response(),
-            Err(error) => error.into_response(),
-        }
-    }
 }
 
 /// The share of the highest possible score.

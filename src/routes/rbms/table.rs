@@ -17,9 +17,11 @@ use crate::{
     extract::ForwardedFor,
     javascript::json,
     rbms::{
-        Code, Rbms, RbmsError, Result, TableInput, TableRecords, TableSummary, address,
+        Code, Rbms, RbmsError, Result, TableInput, TableRecords, TableSummary,
+        check::is_table_id,
         extract::{AdminSession, RbmsJson, RbmsPath, SiteAccount},
         limits::{Limit, body},
+        page_origin,
     },
     response::Success,
 };
@@ -29,7 +31,6 @@ const STANDARD_JSON: HeaderValue = HeaderValue::from_static("application/json; c
 const PAGE_CACHE: HeaderValue = HeaderValue::from_static("public, max-age=300, s-maxage=3600, stale-while-revalidate=86400");
 const STANDARD_CACHE: HeaderValue = HeaderValue::from_static("public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400");
 const EVERY_ORIGIN: HeaderValue = HeaderValue::from_static("*");
-const MAX_ID_LENGTH: usize = 64;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -45,10 +46,11 @@ pub fn router() -> Router<AppState> {
 
 /// Refuses what cannot be the id of a table that the server shows.
 fn table_id(id: &str) -> Result<&str> {
-    let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-    let is_id =
-        id.len() <= MAX_ID_LENGTH && id.bytes().next().is_some_and(is_plain) && id.bytes().all(|byte| byte == b'-' || is_plain(byte));
-    if is_id { Ok(id) } else { Err(Code::IrTableNotFound.into()) }
+    if is_table_id(id) {
+        Ok(id)
+    } else {
+        Err(Code::IrTableNotFound.into())
+    }
 }
 
 async fn list(State(rbms): State<Rbms>, client: ForwardedFor) -> Result<impl IntoResponse> {
@@ -83,7 +85,7 @@ fn standard_headers() -> [(axum::http::HeaderName, HeaderValue); 3] {
 
 async fn show_standard_header(State(state): State<AppState>, RbmsPath(id): RbmsPath<String>) -> Result<Response> {
     let table = state.apps.rbms.table(table_id(&id)?).await?.ok_or(Code::IrTableNotFound)?;
-    let header = table.standard_header(&address(&state)?.page(None).origin().ascii_serialization());
+    let header = table.standard_header(&page_origin(&state)?);
     Ok((standard_headers(), header).into_response())
 }
 

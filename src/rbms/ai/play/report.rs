@@ -7,14 +7,14 @@ use serde_json::{Value, json};
 use strum::VariantArray;
 
 use super::{
-    ANALYSIS_VERSION, INSIGHT, Insight, LANE_BIAS_TOP, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, MIN_ANALYZED_PLAYS, Notice, Pool,
-    RECENT_PLAYS, Shown, from_plays, is_blank, is_shown, keep_insights, keep_sentence, measured, micros_to_millis, pool_groups, tag_play,
+    ANALYSIS_VERSION, INSIGHT, Insight, LANE_BIAS_TOP, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, MIN_ANALYZED_PLAYS, Pool, RECENT_PLAYS,
+    from_plays, is_blank, is_shown, keep_insights, keep_sentence, measured, micros_to_millis, pool_groups, tag_play,
 };
 use crate::rbms::{
-    Rbms,
+    Rbms, Shown,
     ai::{
-        ChartTags, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, LevelProgress, LevelSummary, Output,
-        Shape, Subject, cut_text, digest_keys, not_enough_data, weakness_profile::profile_digest,
+        ChartTags, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, LevelProgress, LevelSummary, Notice,
+        Output, Shape, Subject, cut_text, digest_keys, weakness_profile::profile_digest,
     },
     analysis::{
         constants::LANE_NAMES,
@@ -38,7 +38,7 @@ const MIN_PREFERENCE: f64 = 0.01;
 /// How many levels to either side of the next one the AI is told of.
 const LEVELS_AROUND: usize = 2;
 const TAG_PREFIX: &str = "tag.";
-const NOT_ENOUGH_PLAYS: Notice = Notice { need: "traced_plays" };
+const NOT_ENOUGH_PLAYS: Notice = Notice::of("traced_plays");
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Reading {
@@ -553,9 +553,7 @@ impl Rbms {
     /// Lets the AI of the player write the report.
     pub async fn interpret_play_report(&self, account_id: &str, language: Language) -> Result<Shown<Interpretation<Reading>>> {
         let Built { view, digest } = self.build_report(account_id).await?;
-        if let Some(Notice { need }) = view.notice {
-            return Err(not_enough_data(need));
-        }
+        Notice::refuse(view.notice)?;
         let subject = Subject { account_id, key: SUBJECT };
         let known = Known::of(&digest);
         let refine = move |reading| refine(reading, &known);

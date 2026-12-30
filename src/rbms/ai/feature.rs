@@ -117,6 +117,23 @@ pub fn hash_input(value: Value) -> String {
     hex::encode(Sha256::digest(json::to_string(&json::sort_keys(value))))
 }
 
+/// What is missing before a model is asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Notice {
+    pub need: &'static str,
+}
+
+impl Notice {
+    pub const fn of(need: &'static str) -> Self {
+        Self { need }
+    }
+
+    /// Refuses to ask a model as long as something is missing.
+    pub fn refuse(notice: Option<Self>) -> Result<()> {
+        notice.map_or(Ok(()), |Self { need }| Err(not_enough_data(need)))
+    }
+}
+
 /// There are too few records to ask about. What is missing is only for the log.
 pub fn not_enough_data(need: &str) -> RbmsError {
     RbmsError::from(Code::AiNotEnoughData).with_reason(NOT_ENOUGH_DATA).with_cause(need)

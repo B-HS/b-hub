@@ -13,22 +13,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::FromRow;
 
-use super::{
-    ANALYSIS_VERSION, DAY_MS, MAX_OUTPUT_TOKENS, MAX_SUMMARY_LENGTH, Notice, PERCENT, PERCENT_DECIMALS, compare_numbers, compare_texts,
-    float, present, require, round_to,
-};
+use super::{ANALYSIS_VERSION, DAY_MS, MAX_OUTPUT_TOKENS, MAX_SUMMARY_LENGTH, PERCENT, PERCENT_DECIMALS, compare_texts, require};
 use crate::{
     domain::Domain,
+    extract::present,
     heavy::{self, Lane},
     javascript::text::trim,
     rbms::{
         Rbms,
         ai::{
-            ASSIST_GRADE_RULE, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Output, Shape, Subject,
-            cut_text, digest_keys, fits_line, not_enough_data,
+            ASSIST_GRADE_RULE, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Notice, Output, Shape,
+            Subject, cut_text, digest_keys, fits_line,
         },
         analysis::{
             constants::RATIO_DECIMALS,
+            number::{ascending, float, round_to_decimals},
             record::Record,
             weakness_key::{WeaknessKey, WeaknessKind},
             weakness_profile::{Measurement, ProfileItem, ProfilePlay, ProfileWindow, Unit, measure_profile_keys},
@@ -298,7 +297,7 @@ pub(super) fn start_of(date: NaiveDate) -> i64 {
 }
 
 fn ex_rate_of(ex_score: i32, max_ex_score: i64) -> Option<f64> {
-    (max_ex_score > 0).then(|| round_to(f64::from(ex_score) / float(max_ex_score) * PERCENT, PERCENT_DECIMALS))
+    (max_ex_score > 0).then(|| round_to_decimals(f64::from(ex_score) / float(max_ex_score) * PERCENT, PERCENT_DECIMALS))
 }
 
 /// Finds the best of every chart, in the order in which they come, with the place of each.
@@ -383,7 +382,7 @@ fn mean_offset_ms(rows: &[PlayRow]) -> Option<f64> {
     let (sum, notes) = timed.fold((0.0, 0), |(sum, notes), (offset, judged)| {
         (sum + offset * float(judged), notes + judged)
     });
-    (notes > 0).then(|| round_to(sum / float(notes) / MICROS_PER_MILLI, MILLIS_DECIMALS))
+    (notes > 0).then(|| round_to_decimals(sum / float(notes) / MICROS_PER_MILLI, MILLIS_DECIMALS))
 }
 
 /// Counts the plays of each level and the lamps that went up there.
@@ -437,7 +436,7 @@ pub(super) fn summarize(rows: &[PlayRow], priors: &[PriorRow], levels: &HashMap<
         ex_ups: count(|chart| chart.is_ex_up),
         fast,
         slow,
-        fast_share: (fast + slow > 0).then(|| round_to(float(fast) / float(fast + slow), RATIO_DECIMALS)),
+        fast_share: (fast + slow > 0).then(|| round_to_decimals(float(fast) / float(fast + slow), RATIO_DECIMALS)),
         mean_offset_ms: mean_offset_ms(rows),
     };
     let levels = plays_by_level(rows, &compared, levels);
@@ -449,7 +448,7 @@ pub(super) fn summarize(rows: &[PlayRow], priors: &[PriorRow], levels: &HashMap<
         ex_changes: list_charts(
             &compared,
             |chart| chart.is_ex_up,
-            |left, right| compare_numbers(gain(right), gain(left)),
+            |left, right| ascending(&gain(right), &gain(left)),
         ),
         levels,
     }
@@ -748,9 +747,7 @@ impl Rbms {
 
     pub async fn review_week(&self, account_id: &str, date: Option<&str>, language: Language) -> Result<Interpretation<Review>> {
         let (monday, built) = self.build_week(account_id, date, Timestamp::now()).await?;
-        if let Some(Notice { need }) = built.notice() {
-            return Err(not_enough_data(need));
-        }
+        Notice::refuse(built.notice())?;
         let digest = built.digest();
         let key = subject_key(monday);
         let subject = Subject { account_id, key: &key };

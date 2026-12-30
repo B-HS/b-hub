@@ -12,8 +12,8 @@ use super::{
     },
 };
 use crate::{
-    extract::Reason,
     javascript::number::{deserialize_integer, integer},
+    rbms::check::{self, first_version},
 };
 
 const MAX_LEVEL: i64 = 1000;
@@ -189,10 +189,6 @@ pub struct HistoryQuery {
     pub page: u64,
 }
 
-pub const fn first_version() -> i64 {
-    1
-}
-
 const fn first_page() -> u64 {
     1
 }
@@ -213,13 +209,9 @@ fn deserialize_level<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Optio
     Ok(level.and_then(|level| level.try_into().ok()))
 }
 
-/// Refuses a text with more characters than this. Like the original server, this counts an emoji once.
+/// Refuses a text with more characters than this.
 pub fn check_length(text: Option<&str>, max: usize) -> garde::Result {
-    if text.is_some_and(|text| text.chars().count() > max) {
-        Err(Reason::TooLong.with_limit(max))
-    } else {
-        Ok(())
-    }
+    check::check_length(text.unwrap_or_default(), 0, max)
 }
 
 #[allow(clippy::ref_option, reason = "garde passes fields like this")]

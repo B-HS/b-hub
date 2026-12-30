@@ -13,6 +13,7 @@ use crate::{
     },
     rbms::{
         chart::ChartHashes,
+        check::is_random_id,
         error::{Code, RbmsError, Result},
         score::value::deserialize_objects,
     },
@@ -184,8 +185,7 @@ fn check_id(id: &str, (): &()) -> garde::Result {
 
 /// Whether a folder of a player can have this id.
 pub fn is_folder_id(id: &str) -> bool {
-    id.strip_prefix(FOLDER_ID_PREFIX)
-        .is_some_and(|digits| digits.len() == ID_LENGTH && digits.bytes().all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f')))
+    is_random_id(id, FOLDER_ID_PREFIX, ID_LENGTH)
 }
 
 impl FolderText {

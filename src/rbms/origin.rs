@@ -17,6 +17,11 @@ pub fn address(state: &AppState) -> Result<&SiteAddress> {
     state.sites.at(Rbms::SITE).ok_or_else(|| Code::ServiceNotConfigured.into())
 }
 
+/// The beginning of the addresses of the pages, which the game keeps as a part of what it downloads.
+pub fn page_origin(state: &AppState) -> Result<String> {
+    Ok(address(state)?.page(None).origin().ascii_serialization())
+}
+
 /// Keeps other sites from changing something with the cookie of a visitor, whatever else the request has. The game sends neither a
 /// cookie nor an origin.
 pub fn check_origin(address: &SiteAddress, method: &Method, headers: &HeaderMap) -> Result<()> {

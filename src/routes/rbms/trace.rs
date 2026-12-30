@@ -10,6 +10,7 @@ use axum::{
     routing::{get, post, put},
 };
 
+use super::play::status_of;
 use crate::{
     AppState,
     domain::Domain,
@@ -74,8 +75,7 @@ async fn upload(
         rbms.store_trace(&account, &hash, upload).await
     });
     let stored = stored.await?;
-    let status = if stored.is_new { StatusCode::CREATED } else { StatusCode::OK };
-    Ok((status, Json(stored)))
+    Ok((status_of(stored.is_new), Json(stored)))
 }
 
 async fn sharing(State(rbms): State<Rbms>, SiteAccount(account): SiteAccount) -> Result<Success<Sharing>> {
@@ -123,12 +123,7 @@ async fn store_pattern(
         rbms.store_pattern(pattern, uploaded_by).await
     });
     let stored = stored.await?;
-    let status = if stored.outcome == PatternOutcome::Created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    Ok((status, Success(stored)))
+    Ok((status_of(stored.outcome == PatternOutcome::Created), Success(stored)))
 }
 
 async fn coverage(State(rbms): State<Rbms>, _: AdminToken) -> Result<Success<PatternCoverage>> {

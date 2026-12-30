@@ -6,7 +6,11 @@ use garde::Validate;
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::{extract::Reason, javascript::number::deserialize_integer};
+use crate::{
+    extract::Reason,
+    javascript::number::deserialize_integer,
+    rbms::check::{check_length, first_version},
+};
 
 const MAX_LOGIN_ID_LENGTH: usize = 64;
 const MIN_PASSWORD_LENGTH: usize = 8;
@@ -93,10 +97,6 @@ pub struct TokenLabel {
     pub label: String,
 }
 
-const fn first_version() -> i64 {
-    1
-}
-
 const fn yes() -> bool {
     true
 }
@@ -104,17 +104,6 @@ const fn yes() -> bool {
 /// Whether an account can have this id. All others are the id of nobody.
 pub fn is_login_id(id: &str) -> bool {
     (1..=MAX_LOGIN_ID_LENGTH).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-}
-
-fn check_length(text: &str, min: usize, max: usize) -> garde::Result {
-    let length = text.chars().count();
-    if length < min {
-        Err(Reason::TooShort.with_limit(min))
-    } else if length > max {
-        Err(Reason::TooLong.with_limit(max))
-    } else {
-        Ok(())
-    }
 }
 
 fn new_login_id(id: &str, (): &()) -> garde::Result {

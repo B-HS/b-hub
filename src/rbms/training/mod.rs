@@ -16,6 +16,7 @@ use super::{
         weakness_key::{DensityPart, WeaknessKey},
         weakness_profile::{Unit, WeaknessProfile},
     },
+    check::is_random_id,
     error::{Code, RbmsError, Result},
     folder::{
         MAX_FOLDERS, NewFolderItem,
@@ -36,7 +37,7 @@ use plan::{ChartRequest, MAX_PREVIOUS, PlanInput, PreviousChart, can_train, feat
 use store::{MAX_CHARTS, Origin, Snapshot, StoredChart, Target, Texts, write};
 use view::{Kept, Progress, Removed, ShownPlay, focus_keys, is_focus, kinds};
 
-pub use view::{ChartDetail, ChartList, CompletedRemoval, ListedChart, Removal, Shown};
+pub use view::{ChartDetail, ChartList, CompletedRemoval, ListedChart, Removal};
 
 const CREATION: &str = "rbms training chart";
 const REMOVAL: &str = "rbms training chart removal";
@@ -77,8 +78,7 @@ struct Laid {
 
 /// Whether a chart can have this id. It is the only secret of the address of a download.
 pub fn is_chart_id(id: &str) -> bool {
-    id.strip_prefix(ID_PREFIX)
-        .is_some_and(|digits| digits.len() == ID_DIGITS && digits.bytes().all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f')))
+    is_random_id(id, ID_PREFIX, ID_DIGITS)
 }
 
 pub fn missing() -> RbmsError {

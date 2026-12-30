@@ -14,7 +14,7 @@ pub use client_ip::{ForwardedFor, first_address};
 pub use guard::{CurrentSession, CurrentUser, Permitted, Requester, WithoutRole};
 pub use list::{ListQuery, PageQuery};
 pub use patch::Patch;
-pub use query::{comma_separated, optional};
+pub use query::{comma_separated, optional, present};
 pub use reason::{Reason, check, read_part};
 pub use service_guard::{DeviceKey, Scheduler, bearer_token, header};
 pub use site_visitor::{SiteAccount, SiteVisitor};

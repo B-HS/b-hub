@@ -6,16 +6,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    INSIGHT, Insight, LANE_BIAS_TOP, MAX_SUMMARY_LENGTH, MILLIS_DECIMALS, Notice, RECENT_PLAYS, Shown, from_plays, is_blank, keep_insights,
+    INSIGHT, Insight, LANE_BIAS_TOP, MAX_SUMMARY_LENGTH, MILLIS_DECIMALS, RECENT_PLAYS, from_plays, is_blank, keep_insights,
     micros_to_millis, with_key,
 };
 use crate::{
     javascript::number::round,
     rbms::{
-        Rbms,
+        Rbms, Shown,
         ai::{
-            DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Output, Shape, Subject, cut_text, digest_keys,
-            not_enough_data,
+            DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, Notice, Output, Shape, Subject, cut_text,
+            digest_keys,
         },
         analysis::{
             constants::{GREEN_DISPLAY_FACTOR, MIN_TIMING_PLAYS, WILSON_Z_95},
@@ -49,7 +49,7 @@ const GREEN_BUCKET_WIDTH: i64 = 50;
 const PERCENT: f64 = 100.0;
 const PERCENT_DECIMALS: i32 = 2;
 const EVEN_SHARE: f64 = 0.5;
-const NOT_ENOUGH_PLAYS: Notice = Notice { need: "recent_plays" };
+const NOT_ENOUGH_PLAYS: Notice = Notice::of("recent_plays");
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct HabitReading {
@@ -835,9 +835,7 @@ impl Rbms {
     /// Lets the AI of the player explain the habits.
     pub async fn interpret_judge_habit(&self, account_id: &str, language: Language) -> Result<Shown<Interpretation<HabitReading>>> {
         let Built { view, digest } = self.build_habit(account_id).await?;
-        if let Some(Notice { need }) = view.notice {
-            return Err(not_enough_data(need));
-        }
+        Notice::refuse(view.notice)?;
         let subject = Subject { account_id, key: SUBJECT };
         let (keys, direction) = (digest_keys(&digest), view.habit.direction());
         let refine = move |reading| refine(reading, &keys, direction);

@@ -7,16 +7,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    ANALYSIS_VERSION, MAX_OUTPUT_TOKENS, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, Notice, check_table_id, present,
+    ANALYSIS_VERSION, MAX_OUTPUT_TOKENS, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, check_table_id,
     progress::{Candidate, DENSITY_OVER_RATIO, FeaturesOfCharts, MIN_WEAKNESS_SHARE, Ranking, TableProgress, weakness_share},
 };
 use crate::{
+    extract::present,
     javascript::text::trim,
     rbms::{
         Rbms,
         ai::{
-            ASSIST_GRADE_RULE, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, LevelProgress, Output,
-            Shape, Subject, cut_text, digest_keys, fits_line, not_enough_data,
+            ASSIST_GRADE_RULE, DIGEST_IS_DATA_RULE, DIGEST_KEY_RULE, Effort, Feature, Interpretation, Language, LevelProgress, Notice,
+            Output, Shape, Subject, cut_text, digest_keys, fits_line,
         },
         analysis::{
             sample::Evidence,
@@ -336,9 +337,7 @@ impl Rbms {
     ) -> Result<Interpretation<Recommendation>> {
         let table = self.table_for_ai(table_id)?;
         let Built { digest, view } = self.build_recommendations(account_id, &table, MAX_CANDIDATES).await?;
-        if let Some(Notice { need }) = view.notice {
-            return Err(not_enough_data(need));
-        }
+        Notice::refuse(view.notice)?;
         let digest = to_value(&digest)?;
         let key = subject_key(&table);
         let subject = Subject { account_id, key: &key };
