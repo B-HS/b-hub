@@ -24,7 +24,6 @@ const COMMENT_ADDITIONS = {
 }
 /** The original also changes the time when the text stays the same, and hides comments as if their author had asked for it. */
 const KEEPS_CHOICES = { ignoredTables: ['comments'] }
-const KEEPS_ADMINISTRATORS = { extraStatements: { count: 2, reason: '지울 사용자와 남는 관리자를 확인한다' } }
 
 const send = (name: string, method: string, path: string, json?: unknown, actor?: Actor, extra: Partial<RequestSpec> = {}): CompareCase => ({
     name,
@@ -126,7 +125,6 @@ const guardCases = (
         ['PATCH', `${ADMIN_POSTS}/1`],
         ['DELETE', `${ADMIN_POSTS}/1`],
         ['GET', '/api/blog/admin/users'],
-        ['DELETE', '/api/blog/admin/users/compare-user-other'],
         ['GET', '/api/blog/admin/comments'],
         ['PATCH', '/api/blog/admin/comments/1'],
         ['DELETE', '/api/blog/admin/comments/1'],
@@ -267,8 +265,6 @@ export const blogPostsSuite: CompareSuite = {
         send('글 지우기', 'DELETE', `${ADMIN_POSTS}/7`, undefined, 'admin'),
         send('없는 글 지우기', 'DELETE', `${ADMIN_POSTS}/7`, undefined, 'admin'),
         get('관리자 사용자 목록', '/api/blog/admin/users', 'admin'),
-        { ...send('사용자 지우기', 'DELETE', '/api/blog/admin/users/compare-user-other', undefined, 'admin'), ...KEEPS_ADMINISTRATORS },
-        { ...send('없는 사용자 지우기', 'DELETE', '/api/blog/admin/users/unknown', undefined, 'admin'), ...KEEPS_ADMINISTRATORS },
         ...Array.from({ length: SEARCH_LIMIT + 1 }, (_, index) => ({
             ...send(`검색 ${index + 1}번째`, 'GET', `${POSTS}?keyword=rust&view=summary&limit=1`, undefined, undefined, {
                 headers: { 'x-forwarded-for': '203.0.113.77, 10.0.0.1' },

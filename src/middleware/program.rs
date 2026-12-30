@@ -168,7 +168,7 @@ mod tests {
             (Method::GET, "/api/admin/users"),
             (Method::PATCH, "/api/admin/users/compare-user-normal"),
             (Method::GET, "/api/admin/sessions"),
-            (Method::DELETE, "/api/blog/admin/users/compare-user-normal"),
+            (Method::GET, "/api/blog/admin/users"),
             (Method::GET, "/api/mail/admin/accounts"),
             (Method::POST, "/api/mail/accounts"),
             (Method::PATCH, "/api/mail/accounts/1/connection"),

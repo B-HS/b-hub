@@ -1779,10 +1779,10 @@ async fn applications_clean_up_before_a_user_is_deleted() {
     assert!(first > 0 && second > 0);
     assert_eq!(remove(USER).await, StatusCode::OK);
     assert_eq!(deleted.try_recv(), Ok(first));
-    let response = client
-        .delete(format!("{address}/api/blog/admin/users/compare-user-other"))
-        .header(header::COOKIE, &cookie);
-    assert_eq!(response.send().await.unwrap().status(), StatusCode::OK);
+    assert_eq!(remove("COMPARE-USER-OTHER").await, StatusCode::OK);
     assert_eq!(deleted.try_recv(), Ok(second));
+    // Whoever writes the own id in capitals means the same user.
+    assert_eq!(remove("COMPARE-USER-ADMIN").await, StatusCode::BAD_REQUEST);
+    assert!(deleted.try_recv().is_err());
     server.stop().await;
 }

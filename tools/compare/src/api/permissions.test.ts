@@ -13,7 +13,6 @@ const KNOWN_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: '/api/calendar/groups', access: 'login' },
     { method: 'POST', path: '/api/calendar/groups', access: 'login' },
     { method: 'GET', path: '/api/blog/admin/users', access: ['admin'] },
-    { method: 'DELETE', path: '/api/blog/admin/users/:id', access: ['admin'] },
     { method: 'DELETE', path: '/api/blog/admin/posts/:id', access: ['admin', 'editor'], sites: ['blog'] },
     { method: 'POST', path: '/api/blog/posts', access: ['admin', 'editor'], sites: ['blog'] },
     { method: 'GET', path: '/api/blog/images', access: ['admin', 'editor'], sites: ['blog'] },
