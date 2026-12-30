@@ -105,7 +105,7 @@ CREATE TABLE `memo_mutation` (
 - `kind = 'database'` 인 페이지의 행은 `parent_id` 가 그 페이지이고 `source_id` 가 소스다. 사이드바의 나무는 `source_id IS NULL` 인 것만 읽는다.
 - `system_name` 은 지우거나 이름을 바꿀 수 없는 폴더다. `NULL` 은 유일 제약에 걸리지 않으므로 공간마다 이름별로 하나만 생긴다.
 - `position` 은 ASCII 이진 순서로 견준다. 라이브러리가 만드는 글자의 순서와 같아야 하기 때문이다.
-- `icon`, `cover`, `style`, `filter`, `encryption` 은 화면이 통째로 읽고 쓰는 값이라 JSON 이다. 들어올 때 `garde` 로 모양을 검사한다.
+- `icon`, `cover`, `style`, `filter`, `encryption` 은 화면이 통째로 읽고 쓰는 값이라 JSON 이다. 들어올 때 `garde` 로 모양을 검사한다. 그림 아이콘은 8 KiB 까지이고 `icon` 안에 내용째로 있다.
 - `memo_change` 는 항목마다 한 행이다. 같은 페이지를 백 번 고쳐도 한 행의 `seq` 만 바뀐다.
 - `memo_mutation` 은 같은 요청이 다시 왔을 때 줄 답이다. 30일이 지난 것은 새 버전을 남길 때 지운다.
 
