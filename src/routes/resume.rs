@@ -11,7 +11,7 @@ use crate::{
     AppState,
     access::{action, resource},
     error::Result,
-    extract::{CurrentUser, Id, Permitted, ValidJson, ValidParts, ValidQuery},
+    extract::{CurrentUser, Id, ListQuery, Permitted, ValidJson, ValidParts, ValidQuery},
     response::{DeletedId, Page, Success},
     resume::{
         BasedOn, NewResume, PublicWebResume, Resume, ResumeChanges, ResumeFilter, Resumes, Revision, UserResume, UserResumeFilter,
@@ -21,6 +21,9 @@ use crate::{
 };
 
 const DONE: Done = Done { success: true };
+
+/// How many resumes a page has at most, since each comes with its content.
+const MAX_RESUMES: u32 = 50;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -83,18 +86,13 @@ struct Deletion {
 async fn list(
     CurrentUser(user): CurrentUser,
     State(resumes): State<Resumes>,
-    ValidQuery(filter): ValidQuery<ResumeFilter>,
+    ListQuery(filter, paging): ListQuery<ResumeFilter, MAX_RESUMES>,
 ) -> Result<Response> {
     if filter.wants_summaries() {
-        return Ok(resumes.list_summaries(&user.id, &filter).await?.into_response());
+        return Ok(resumes.list_summaries(&user.id, &filter, paging).await?.into_response());
     }
-    let (items, total) = resumes.list(&user.id, &filter).await?;
-    let page = Page {
-        items,
-        page: filter.page,
-        limit: filter.limit,
-        total,
-    };
+    let (items, total) = resumes.list(&user.id, &filter, paging).await?;
+    let page = paging.page_of(items, total);
     Ok(page.into_response())
 }
 
@@ -151,9 +149,9 @@ async fn update_web(
 async fn list_of_everyone(
     _: Permitted<resource::Resume, action::Read>,
     State(resumes): State<Resumes>,
-    ValidQuery(filter): ValidQuery<UserResumeFilter>,
+    ListQuery(filter, paging): ListQuery<UserResumeFilter>,
 ) -> Result<Page<UserResume>> {
-    Ok(resumes.list_of_everyone(&filter).await?)
+    Ok(resumes.list_of_everyone(&filter, paging).await?)
 }
 
 async fn show_of_anyone(

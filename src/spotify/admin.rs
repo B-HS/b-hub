@@ -7,7 +7,7 @@ use sqlx::FromRow;
 use super::{KeySummary, Spotify, SpotifyAccount, WidgetTokenSummary};
 use crate::{
     error::{AppError, Result},
-    listing::{Listing, MAX_LIMIT, Paging, default_limit, first_page},
+    listing::{Listing, Paging},
     response::Page,
     time::Timestamp,
 };
@@ -50,12 +50,6 @@ pub struct AccountQuery {
     q: Option<String>,
     user_id: Option<String>,
     is_active: Option<bool>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 #[derive(Deserialize, Validate)]
@@ -65,12 +59,6 @@ pub struct KeyQuery {
     q: Option<String>,
     user_id: Option<String>,
     account_id: Option<i32>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 #[derive(Deserialize, Validate)]
@@ -81,12 +69,6 @@ pub struct WidgetTokenQuery {
     user_id: Option<String>,
     account_id: Option<i32>,
     is_active: Option<bool>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 /// An account with the user it belongs to.
@@ -126,9 +108,9 @@ pub struct OwnedWidgetToken {
 }
 
 impl Spotify {
-    pub async fn all_accounts(&self, query: &AccountQuery) -> sqlx::Result<Page<OwnedAccount>> {
+    pub async fn all_accounts(&self, query: &AccountQuery, paging: Paging) -> sqlx::Result<Page<OwnedAccount>> {
         ACCOUNTS
-            .page(&self.database, Paging::new(query.page, query.limit), |rows| {
+            .page(&self.database, paging, |rows| {
                 rows.contains(
                     &["user.email", "spotify_accounts.email", "spotify_accounts.display_name"],
                     query.q.as_deref(),
@@ -139,8 +121,8 @@ impl Spotify {
             .await
     }
 
-    pub async fn all_keys(&self, query: &KeyQuery) -> sqlx::Result<Page<OwnedKey>> {
-        KEYS.page(&self.database, Paging::new(query.page, query.limit), |rows| {
+    pub async fn all_keys(&self, query: &KeyQuery, paging: Paging) -> sqlx::Result<Page<OwnedKey>> {
+        KEYS.page(&self.database, paging, |rows| {
             rows.contains(&["user.email", "spotify_api_keys.name"], query.q.as_deref());
             rows.equals("spotify_api_keys.user_id", query.user_id.clone());
             rows.equals("spotify_api_keys.spotify_account_id", query.account_id);
@@ -148,9 +130,9 @@ impl Spotify {
         .await
     }
 
-    pub async fn all_widget_tokens(&self, query: &WidgetTokenQuery) -> sqlx::Result<Page<OwnedWidgetToken>> {
+    pub async fn all_widget_tokens(&self, query: &WidgetTokenQuery, paging: Paging) -> sqlx::Result<Page<OwnedWidgetToken>> {
         WIDGET_TOKENS
-            .page(&self.database, Paging::new(query.page, query.limit), |rows| {
+            .page(&self.database, paging, |rows| {
                 rows.contains(&["user.email", "spotify_widget_tokens.name"], query.q.as_deref());
                 rows.equals("spotify_widget_tokens.user_id", query.user_id.clone());
                 rows.equals("spotify_widget_tokens.spotify_account_id", query.account_id);

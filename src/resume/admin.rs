@@ -8,7 +8,7 @@ use sqlx::FromRow;
 use super::{ResumeType, Resumes, require_one, web::shown_id};
 use crate::{
     error::{AppError, Result},
-    listing::{Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
+    listing::{Listing, Order, Paging},
     response::Page,
     time::Timestamp,
 };
@@ -21,12 +21,6 @@ pub struct UserResumeFilter {
     r#type: Option<ResumeType>,
     is_public: Option<bool>,
     user_id: Option<String>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 /// The resume of any user, without its content.
@@ -54,14 +48,14 @@ pub struct UserResumeWithContent {
 
 impl Resumes {
     /// Returns one page of the resumes of all users.
-    pub async fn list_of_everyone(&self, filter: &UserResumeFilter) -> sqlx::Result<Page<UserResume>> {
+    pub async fn list_of_everyone(&self, filter: &UserResumeFilter, paging: Paging) -> sqlx::Result<Page<UserResume>> {
         let listing = Listing {
             columns: "resumes.id, resumes.user_id, user.email AS user_email, resumes.type, resumes.title, resumes.is_public, \
                       resumes.created_at, resumes.updated_at",
             from: "resumes JOIN user ON user.id = resumes.user_id",
             order: &Order::Desc.by("resumes.created_at", "resumes.id"),
         };
-        let page = listing.page(&self.database, Paging::new(filter.page, filter.limit), |resumes| {
+        let page = listing.page(&self.database, paging, |resumes| {
             resumes.contains(&["resumes.title"], filter.q.as_deref());
             resumes.equals("resumes.type", filter.r#type);
             resumes.equals("resumes.is_public", filter.is_public);

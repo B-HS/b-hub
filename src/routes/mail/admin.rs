@@ -11,7 +11,8 @@ use crate::{
     AppState,
     access::{action, resource},
     error::Result,
-    extract::{Id, Permitted, ValidJson, ValidQuery},
+    extract::{Id, ListQuery, Permitted, ValidJson, ValidQuery},
+    listing::{DEFAULT_RECORDS, MAX_RECORDS},
     mail::{
         AccountFilter, AccountOverview, AccountWithFolders, LogStatus, Mail, RecordFilter, SessionStatus, SyncSession, SyncStart,
         UploadFilter, UploadOrder, UploadSummary, UserSyncLog, UserUpload,
@@ -56,8 +57,12 @@ pub struct Synchronization {
     state: SyncStart,
 }
 
-async fn accounts(_: MayRead, State(mail): State<Mail>, ValidQuery(filter): ValidQuery<AccountFilter>) -> Result<Page<AccountOverview>> {
-    Ok(mail.all_accounts(filter).await?)
+async fn accounts(
+    _: MayRead,
+    State(mail): State<Mail>,
+    ListQuery(filter, paging): ListQuery<AccountFilter>,
+) -> Result<Page<AccountOverview>> {
+    Ok(mail.all_accounts(filter, paging).await?)
 }
 
 async fn account(_: MayRead, State(mail): State<Mail>, Id(id): Id) -> Result<Success<AccountWithFolders>> {
@@ -83,26 +88,26 @@ pub async fn synchronize(_: MayWrite, State(mail): State<Mail>, Id(account_id): 
 async fn sync_logs(
     _: MayRead,
     State(mail): State<Mail>,
-    ValidQuery(filter): ValidQuery<RecordFilter<LogStatus>>,
+    ListQuery(filter, paging): ListQuery<RecordFilter<LogStatus>, MAX_RECORDS, DEFAULT_RECORDS>,
 ) -> Result<Page<UserSyncLog>> {
-    Ok(mail.all_sync_logs(filter).await?)
+    Ok(mail.all_sync_logs(filter, paging).await?)
 }
 
 async fn sync_sessions(
     _: MayRead,
     State(mail): State<Mail>,
-    ValidQuery(filter): ValidQuery<RecordFilter<SessionStatus>>,
+    ListQuery(filter, paging): ListQuery<RecordFilter<SessionStatus>, MAX_RECORDS, DEFAULT_RECORDS>,
 ) -> Result<Page<SyncSession>> {
-    Ok(mail.all_sync_sessions(filter).await?)
+    Ok(mail.all_sync_sessions(filter, paging).await?)
 }
 
 async fn uploads(
     _: MayRead,
     State(mail): State<Mail>,
     ValidQuery(filter): ValidQuery<UploadFilter>,
-    ValidQuery(order): ValidQuery<UploadOrder>,
+    ListQuery(order, paging): ListQuery<UploadOrder>,
 ) -> Result<Page<UserUpload>> {
-    Ok(mail.all_uploads(filter, order).await?)
+    Ok(mail.all_uploads(filter, order, paging).await?)
 }
 
 async fn summarize_uploads(

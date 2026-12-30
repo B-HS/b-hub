@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     error::{AppError, Result},
-    listing::{Listing, MAX_LIMIT, Paging, default_limit, first_page},
+    listing::{Listing, Paging},
     response::Page,
     time::Timestamp,
 };
@@ -50,12 +50,6 @@ pub struct ConnectionQuery {
     user_id: Option<String>,
     provider: Option<ProviderName>,
     status: Option<ConnectionStatus>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 #[derive(Deserialize, Validate)]
@@ -66,12 +60,6 @@ pub struct SessionQuery {
     user_id: Option<String>,
     provider: Option<ProviderName>,
     feature_key: Option<String>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 #[derive(Deserialize, Validate)]
@@ -83,12 +71,6 @@ pub struct PromptQuery {
     stage: Option<Stage>,
     feature_key: Option<String>,
     is_active: Option<bool>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 /// A connection with the user it belongs to.
@@ -136,9 +118,9 @@ pub struct PromptOverview {
 }
 
 impl Ai {
-    pub async fn all_connections(&self, query: &ConnectionQuery) -> sqlx::Result<Page<OwnedConnection>> {
+    pub async fn all_connections(&self, query: &ConnectionQuery, paging: Paging) -> sqlx::Result<Page<OwnedConnection>> {
         CONNECTIONS
-            .page(&self.database, Paging::new(query.page, query.limit), |rows| {
+            .page(&self.database, paging, |rows| {
                 rows.contains(&["user.email", "ai_providers.display_name"], query.q.as_deref());
                 rows.equals("ai_providers.user_id", query.user_id.clone());
                 rows.equals("ai_providers.provider", query.provider.map(ProviderName::as_str));
@@ -147,9 +129,9 @@ impl Ai {
             .await
     }
 
-    pub async fn all_sessions(&self, query: &SessionQuery) -> sqlx::Result<Page<SessionOverview>> {
+    pub async fn all_sessions(&self, query: &SessionQuery, paging: Paging) -> sqlx::Result<Page<SessionOverview>> {
         SESSIONS
-            .page(&self.database, Paging::new(query.page, query.limit), |rows| {
+            .page(&self.database, paging, |rows| {
                 rows.contains(&["user.email", "ai_sessions.title"], query.q.as_deref());
                 rows.equals("ai_sessions.user_id", query.user_id.clone());
                 rows.equals("ai_sessions.provider", query.provider.map(ProviderName::as_str));
@@ -158,9 +140,9 @@ impl Ai {
             .await
     }
 
-    pub async fn all_prompts(&self, query: &PromptQuery) -> sqlx::Result<Page<PromptOverview>> {
+    pub async fn all_prompts(&self, query: &PromptQuery, paging: Paging) -> sqlx::Result<Page<PromptOverview>> {
         PROMPTS
-            .page(&self.database, Paging::new(query.page, query.limit), |rows| {
+            .page(&self.database, paging, |rows| {
                 rows.contains(&["user.email", "ai_prompts.name"], query.q.as_deref());
                 rows.equals("ai_prompts.user_id", query.user_id.clone());
                 rows.equals("ai_prompts.stage", query.stage.map(Stage::name));

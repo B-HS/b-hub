@@ -9,7 +9,7 @@ use crate::{
     AppState,
     access::{action, resource},
     error::Result,
-    extract::{Id, Permitted, ValidJson, ValidQuery},
+    extract::{Id, ListQuery, Permitted, ValidJson},
     response::{DeletedId, Page, Success},
     spotify::{AccountQuery, KeyQuery, OwnedAccount, OwnedKey, OwnedWidgetToken, Spotify, WidgetTokenQuery},
 };
@@ -26,17 +26,17 @@ pub fn router() -> Router<AppState> {
 async fn accounts(
     _: Permitted<resource::Spotify, action::Read>,
     State(spotify): State<Spotify>,
-    ValidQuery(query): ValidQuery<AccountQuery>,
+    ListQuery(query, paging): ListQuery<AccountQuery>,
 ) -> Result<Page<OwnedAccount>> {
-    Ok(spotify.all_accounts(&query).await?)
+    Ok(spotify.all_accounts(&query, paging).await?)
 }
 
 async fn keys(
     _: Permitted<resource::Spotify, action::Read>,
     State(spotify): State<Spotify>,
-    ValidQuery(query): ValidQuery<KeyQuery>,
+    ListQuery(query, paging): ListQuery<KeyQuery>,
 ) -> Result<Page<OwnedKey>> {
-    Ok(spotify.all_keys(&query).await?)
+    Ok(spotify.all_keys(&query, paging).await?)
 }
 
 async fn remove_key(
@@ -51,9 +51,9 @@ async fn remove_key(
 async fn widget_tokens(
     _: Permitted<resource::Spotify, action::Read>,
     State(spotify): State<Spotify>,
-    ValidQuery(query): ValidQuery<WidgetTokenQuery>,
+    ListQuery(query, paging): ListQuery<WidgetTokenQuery>,
 ) -> Result<Page<OwnedWidgetToken>> {
-    Ok(spotify.all_widget_tokens(&query).await?)
+    Ok(spotify.all_widget_tokens(&query, paging).await?)
 }
 
 async fn activate_widget_token(

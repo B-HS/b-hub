@@ -7,18 +7,11 @@ use crate::{
     AppState,
     access::{Action, Resource, action, resource},
     error::{AppError, Result},
-    extract::{Permitted, Requester, ValidQuery},
-    listing::{Listing, Order, Paging, Until, first_page},
+    extract::{ListQuery, Permitted, Requester},
+    listing::{DEFAULT_RECORDS, Listing, MAX_RECORDS, Order, Until},
     response::Page,
     time::Timestamp,
 };
-
-const MAX_LIMIT: u32 = 200;
-const DEFAULT_LIMIT: u32 = 30;
-
-const fn default_limit() -> u32 {
-    DEFAULT_LIMIT
-}
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/requests", get(requests))
@@ -53,19 +46,13 @@ struct RequestQuery {
     user_id: Option<String>,
     from: Option<Timestamp>,
     to: Option<Until>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 async fn requests(
     _: Permitted<resource::Log, action::Read>,
     user: Requester,
     State(database): State<MySqlPool>,
-    ValidQuery(query): ValidQuery<RequestQuery>,
+    ListQuery(query, paging): ListQuery<RequestQuery, MAX_RECORDS, DEFAULT_RECORDS>,
 ) -> Result<Page<RequestSummary>> {
     let may_see_users = user.can(Resource::User, Action::Get);
     if query.user_id.is_some() && !may_see_users {
@@ -83,7 +70,7 @@ async fn requests(
         order: &Order::Desc.by("log.created_at", "log.id"),
     };
     let requests = listing
-        .page(&database, Paging::new(query.page, query.limit), |requests| {
+        .page(&database, paging, |requests| {
             requests.contains(&["log.path"], query.path.as_deref());
             requests.equals("log.status_code", query.status);
             requests.when(query.failed_only, "log.status_code >= 400");

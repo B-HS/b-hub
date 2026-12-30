@@ -50,12 +50,7 @@ pub async fn list(
 ) -> Result<Page<Asset>> {
     let (items, total) = drive.assets(&user.id, &filter).await?;
     let paging = filter.paging();
-    Ok(Page {
-        items,
-        page: paging.page,
-        limit: paging.size,
-        total,
-    })
+    Ok(paging.page_of(items, total))
 }
 
 pub async fn show(

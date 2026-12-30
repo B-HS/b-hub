@@ -11,7 +11,7 @@ use crate::{
     access::{action, resource},
     ai::{Ai, ConnectionQuery, NewStatus, OwnedConnection, PromptOverview, PromptQuery, SessionOverview, SessionQuery},
     error::Result,
-    extract::{Id, Permitted, ValidJson, ValidQuery},
+    extract::{Id, ListQuery, Permitted, ValidJson},
     response::{DELETED, Deleted, Page, Success},
 };
 
@@ -32,9 +32,9 @@ struct Switch {
 async fn connections(
     _: Permitted<resource::Ai, action::Read>,
     State(ai): State<Ai>,
-    ValidQuery(query): ValidQuery<ConnectionQuery>,
+    ListQuery(query, paging): ListQuery<ConnectionQuery>,
 ) -> Result<Page<OwnedConnection>> {
-    Ok(ai.all_connections(&query).await?)
+    Ok(ai.all_connections(&query, paging).await?)
 }
 
 async fn switch_connection(
@@ -54,15 +54,15 @@ async fn remove_connection(_: Permitted<resource::Ai, action::Delete>, State(ai)
 async fn sessions(
     _: Permitted<resource::Ai, action::Read>,
     State(ai): State<Ai>,
-    ValidQuery(query): ValidQuery<SessionQuery>,
+    ListQuery(query, paging): ListQuery<SessionQuery>,
 ) -> Result<Page<SessionOverview>> {
-    Ok(ai.all_sessions(&query).await?)
+    Ok(ai.all_sessions(&query, paging).await?)
 }
 
 async fn prompts(
     _: Permitted<resource::Ai, action::Read>,
     State(ai): State<Ai>,
-    ValidQuery(query): ValidQuery<PromptQuery>,
+    ListQuery(query, paging): ListQuery<PromptQuery>,
 ) -> Result<Page<PromptOverview>> {
-    Ok(ai.all_prompts(&query).await?)
+    Ok(ai.all_prompts(&query, paging).await?)
 }

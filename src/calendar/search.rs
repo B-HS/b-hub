@@ -11,13 +11,11 @@ use super::{
 };
 use crate::{
     error::{AppError, Result},
-    listing::{Listing, Order, Paging, Until, default_limit, first_page},
+    listing::{Listing, Order, Paging, Until, first_page},
     response::Page,
     time::Timestamp,
 };
 
-/// Applications that need all events of a user ask for many at once.
-const MAX_LIMIT: u32 = 500;
 /// Repeating events have no end that the database could compare with.
 const LAST_END: &str = "IF(rrule IS NULL, dtend, TIMESTAMP '9999-12-31 23:59:59')";
 
@@ -58,12 +56,6 @@ pub struct EventSearch {
     sort: EventSort,
     #[serde(default)]
     order: Order,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 /// An event as it is stored, with all of its repetitions.
@@ -83,7 +75,7 @@ impl EventContent {
 }
 
 impl Calendar {
-    pub async fn search_events(&self, user_id: &str, search: EventSearch) -> Result<Page<FoundEvent>> {
+    pub async fn search_events(&self, user_id: &str, search: EventSearch, paging: Paging) -> Result<Page<FoundEvent>> {
         let (from, to) = (search.from, search.to.map(Timestamp::from));
         if from.zip(to).is_some_and(|(from, to)| from > to) {
             return Err(AppError::CalendarInvalidDateRange);
@@ -95,7 +87,6 @@ impl Calendar {
         let zone = self.zone(user_id).await?;
 
         // Only the rule of an event tells whether it takes place in a period, so then the page is taken from all events that might.
-        let paging = Paging::new(search.page, search.limit);
         let has_period = from.is_some() || to.is_some();
         let fetched = if has_period { Paging::new(first_page(), u32::MAX) } else { paging };
         let listing = Listing {
@@ -129,11 +120,6 @@ impl Calendar {
             next_occurrence: event.content.next_day(now, zone),
             event,
         };
-        Ok(Page {
-            items: events.into_iter().map(describe).collect(),
-            page: paging.page,
-            limit: paging.size,
-            total,
-        })
+        Ok(paging.page_of(events.into_iter().map(describe).collect(), total))
     }
 }

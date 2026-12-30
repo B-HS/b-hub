@@ -9,14 +9,14 @@ use super::{
     Mail,
     server::Provider,
     sync::is_active,
-    sync_log::{LOG_COLUMNS, LOG_ORDER, LogStatus, MAX_RECORDS, SyncLog, default_records},
+    sync_log::{LOG_COLUMNS, LOG_ORDER, LogStatus, SyncLog},
     text,
     upload::{UPLOAD_COLUMNS, Upload},
 };
 use crate::{
     error::{AppError, Result},
     extract::Reason,
-    listing::{Conditions, Listing, MAX_LIMIT, Order, Paging, Until, default_limit, first_page},
+    listing::{Conditions, Listing, Order, Paging, Until, first_page},
     response::Page,
     time::Timestamp,
 };
@@ -69,12 +69,6 @@ pub struct AccountFilter {
     provider: Option<Provider>,
     is_active: Option<bool>,
     last_sync_status: Option<AccountStatus>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 /// Which records of synchronizations to list, whose states are named by `S`.
@@ -92,12 +86,6 @@ pub struct RecordFilter<S> {
     from: Option<Timestamp>,
     #[garde(inner(custom(known_to_database)))]
     to: Option<Until>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_records")]
-    #[garde(range(min = 1, max = MAX_RECORDS))]
-    limit: u32,
 }
 
 fn known_to_database<T: Copy + Into<Timestamp>>(time: &T, (): &()) -> garde::Result {
@@ -135,12 +123,6 @@ pub struct UploadOrder {
     sort: UploadSort,
     #[serde(default)]
     order: Order,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 /// The servers of an account, which may be part of what they said. They are left out of every answer.
@@ -309,8 +291,8 @@ impl Mail {
         Ok(found)
     }
 
-    pub async fn all_accounts(&self, filter: AccountFilter) -> sqlx::Result<Page<AccountOverview>> {
-        self.overviews(Paging::new(filter.page, filter.limit), |accounts| {
+    pub async fn all_accounts(&self, filter: AccountFilter, paging: Paging) -> sqlx::Result<Page<AccountOverview>> {
+        self.overviews(paging, |accounts| {
             accounts.contains(&["account.email", "user.email"], filter.q.as_deref());
             accounts.equals("account.user_id", filter.user_id.clone());
             accounts.equals("account.provider", filter.provider.map(<&'static str>::from));
@@ -377,7 +359,7 @@ impl Mail {
         Ok(())
     }
 
-    pub async fn all_sync_logs(&self, filter: RecordFilter<LogStatus>) -> sqlx::Result<Page<UserSyncLog>> {
+    pub async fn all_sync_logs(&self, filter: RecordFilter<LogStatus>, paging: Paging) -> sqlx::Result<Page<UserSyncLog>> {
         let (column, id) = LOG_ORDER;
         let listing = Listing {
             columns: &format!(
@@ -387,7 +369,6 @@ impl Mail {
                    LEFT JOIN mail_folders folder ON folder.id = log.folder_id AND folder.account_id = log.account_id",
             order: &Order::Desc.by(column, id),
         };
-        let paging = Paging::new(filter.page, filter.limit);
         let filter = |logs: &mut Conditions<'_>| filter.apply(logs, "log", column);
         let mut found: Page<UserSyncLog> = listing.page(&self.database, paging, filter).await?;
         for UserSyncLog { log, servers, .. } in &mut found.items {
@@ -396,7 +377,7 @@ impl Mail {
         Ok(found)
     }
 
-    pub async fn all_sync_sessions(&self, filter: RecordFilter<SessionStatus>) -> sqlx::Result<Page<SyncSession>> {
+    pub async fn all_sync_sessions(&self, filter: RecordFilter<SessionStatus>, paging: Paging) -> sqlx::Result<Page<SyncSession>> {
         const TIME: &str = "COALESCE(session.started_at, session.created_at)";
         let listing = Listing {
             columns: "session.id, session.account_id, account.email AS account_email, account.user_id, user.email AS user_email, \
@@ -408,7 +389,6 @@ impl Mail {
                    LEFT JOIN mail_folders folder ON folder.id = session.folder_id AND folder.account_id = session.account_id",
             order: &Order::Desc.by(TIME, "session.id"),
         };
-        let paging = Paging::new(filter.page, filter.limit);
         let filter = |sessions: &mut Conditions<'_>| filter.apply(sessions, "session", TIME);
         let mut found: Page<SyncSession> = listing.page(&self.database, paging, filter).await?;
         let now = Timestamp::now();
@@ -418,7 +398,7 @@ impl Mail {
         Ok(found)
     }
 
-    pub async fn all_uploads(&self, filter: UploadFilter, order: UploadOrder) -> sqlx::Result<Page<UserUpload>> {
+    pub async fn all_uploads(&self, filter: UploadFilter, order: UploadOrder, paging: Paging) -> sqlx::Result<Page<UserUpload>> {
         let column = match order.sort {
             UploadSort::CreatedAt => "upload.created_at",
             UploadSort::Size => "upload.size_bytes",
@@ -428,7 +408,6 @@ impl Mail {
             from: "mail_uploads upload JOIN user ON user.id = upload.user_id",
             order: &order.order.by(column, "upload.id"),
         };
-        let paging = Paging::new(order.page, order.limit);
         listing.page(&self.database, paging, |uploads| filter.apply(uploads)).await
     }
 

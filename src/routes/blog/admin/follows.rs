@@ -7,8 +7,7 @@ use crate::{
     AppState,
     access::{Action, Resource, action, resource},
     error::Result,
-    extract::{Permitted, Requester, ValidQuery},
-    listing::{MAX_LIMIT, Paging, default_limit, first_page},
+    extract::{ListQuery, Permitted, Requester},
     response::Page,
     time::Timestamp,
 };
@@ -23,12 +22,6 @@ pub fn router() -> Router<AppState> {
 struct FollowQuery {
     /// Finds whom somebody follows as well as who follows them.
     user_id: Option<String>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 #[derive(Serialize)]
@@ -46,7 +39,7 @@ async fn follows(
     _: Permitted<resource::Message, action::Read>,
     user: Requester,
     State(database): State<MySqlPool>,
-    ValidQuery(FollowQuery { user_id, page, limit }): ValidQuery<FollowQuery>,
+    ListQuery(FollowQuery { user_id }, paging): ListQuery<FollowQuery>,
 ) -> Result<Page<Follow>> {
     let may_see_users = user.can(Resource::User, Action::Get);
     let rows = sqlx::query_as!(
@@ -66,8 +59,8 @@ async fn follows(
         user_id,
         user_id,
         user_id,
-        limit,
-        Paging::new(page, limit).offset()
+        paging.size,
+        paging.offset()
     );
     let total = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM follows WHERE ? IS NULL OR followerId = ? OR followingId = ?",
@@ -76,5 +69,5 @@ async fn follows(
         user_id
     );
     let (items, total) = tokio::try_join!(rows.fetch_all(&database), total.fetch_one(&database))?;
-    Ok(Page { items, page, limit, total })
+    Ok(paging.page_of(items, total))
 }

@@ -7,19 +7,12 @@ use sqlx::FromRow;
 use super::{WeatherKeySummary, WeatherKeys};
 use crate::{
     error::{AppError, Result},
-    listing::{Listing, MAX_LIMIT, Order, Paging, Until, default_limit, first_page},
+    listing::{Listing, Order, Paging, Until},
     response::Page,
     time::Timestamp,
 };
 
-/// Records of requests are read in bulk.
-const MAX_REQUESTS: u32 = 200;
-const DEFAULT_REQUESTS: u32 = 30;
 const FIRST_FAILURE: i64 = 400;
-
-fn default_requests() -> u32 {
-    DEFAULT_REQUESTS
-}
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,12 +43,6 @@ pub struct KeyQuery {
     sort: KeySort,
     #[serde(default)]
     order: Order,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 #[derive(Deserialize, Validate)]
@@ -70,12 +57,6 @@ pub struct RequestQuery {
     user_id: Option<String>,
     from: Option<Timestamp>,
     to: Option<Until>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_requests")]
-    #[garde(range(min = 1, max = MAX_REQUESTS))]
-    limit: u32,
 }
 
 /// A key with the user it belongs to.
@@ -109,7 +90,7 @@ pub struct RecordedRequest {
 }
 
 impl WeatherKeys {
-    pub async fn all_keys(&self, query: &KeyQuery) -> sqlx::Result<Page<OwnedWeatherKey>> {
+    pub async fn all_keys(&self, query: &KeyQuery, paging: Paging) -> sqlx::Result<Page<OwnedWeatherKey>> {
         let listing = Listing {
             // Usage is counted over the same time as the quota of a key.
             columns: "weather_api_key.id, weather_api_key.user_id, user.email AS user_email, weather_api_key.name, \
@@ -121,7 +102,7 @@ impl WeatherKeys {
             order: &query.order.by(query.sort.column(), "weather_api_key.id"),
         };
         listing
-            .page(&self.database, Paging::new(query.page, query.limit), |rows| {
+            .page(&self.database, paging, |rows| {
                 rows.contains(&["user.email", "weather_api_key.name"], query.q.as_deref());
                 rows.equals("weather_api_key.user_id", query.user_id.clone());
             })
@@ -140,7 +121,7 @@ impl WeatherKeys {
     }
 
     /// Lists requests. Who made them and from where is only for those who may look at users.
-    pub async fn requests(&self, query: &RequestQuery, may_see_users: bool) -> sqlx::Result<Page<RecordedRequest>> {
+    pub async fn requests(&self, query: &RequestQuery, paging: Paging, may_see_users: bool) -> sqlx::Result<Page<RecordedRequest>> {
         let listing = Listing {
             // With joins, the database would sort all requests instead of reading the latest ones from the index.
             columns: "weather_api_log.id, weather_api_log.key_id, \
@@ -152,7 +133,7 @@ impl WeatherKeys {
             order: "weather_api_log.created_at DESC, weather_api_log.id DESC",
         };
         let mut requests: Page<RecordedRequest> = listing
-            .page(&self.database, Paging::new(query.page, query.limit), |rows| {
+            .page(&self.database, paging, |rows| {
                 rows.contains(&["weather_api_log.endpoint"], query.q.as_deref());
                 rows.equals("weather_api_log.status_code", query.status);
                 rows.at_least("weather_api_log.status_code", query.failed_only.then_some(FIRST_FAILURE));

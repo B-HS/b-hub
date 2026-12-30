@@ -13,8 +13,8 @@ use crate::{
     api_limit::effective,
     api_token::StoredPermissions,
     error::{AppError, Result},
-    extract::{Id, Permitted, ValidQuery},
-    listing::{Listing, MAX_LIMIT, Order, Paging, default_limit, first_page},
+    extract::{Id, ListQuery, Permitted},
+    listing::{Listing, Order},
     response::{DeletedId, Page, Success},
     time::Timestamp,
 };
@@ -89,18 +89,12 @@ struct TokenQuery {
     q: Option<String>,
     user_id: Option<String>,
     state: Option<TokenState>,
-    #[serde(default = "first_page")]
-    #[garde(range(min = 1))]
-    page: u32,
-    #[serde(default = "default_limit")]
-    #[garde(range(min = 1, max = MAX_LIMIT))]
-    limit: u32,
 }
 
 async fn tokens(
     _: Permitted<resource::ApiToken, action::Read>,
     State(database): State<MySqlPool>,
-    ValidQuery(query): ValidQuery<TokenQuery>,
+    ListQuery(query, paging): ListQuery<TokenQuery>,
 ) -> Result<Page<TokenSummary>> {
     let listing = Listing {
         columns: "api_token.id, api_token.user_id, user.email AS user_email, user.role AS user_role, api_token.name, api_token.last4, \
@@ -111,7 +105,7 @@ async fn tokens(
         order: &Order::Desc.by("api_token.created_at", "api_token.id"),
     };
     let tokens = listing
-        .page::<TokenRow>(&database, Paging::new(query.page, query.limit), |tokens| {
+        .page::<TokenRow>(&database, paging, |tokens| {
             tokens.contains(&["user.email", "api_token.name"], query.q.as_deref());
             tokens.equals("api_token.user_id", query.user_id.clone());
             tokens.when(

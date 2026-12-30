@@ -165,15 +165,7 @@ where
     match (parse(body), parse(body)) {
         (Ok(a), Ok(b)) => Ok((a, b)),
         (Ok(_), Err(invalid)) | (Err(invalid), Ok(_)) => Err(invalid),
-        (Err(mut invalid), Err(other)) => {
-            if other.reason != invalid.reason {
-                invalid.reason = format!("{}, {}", invalid.reason, other.reason);
-            }
-            let new = other.fields.into_iter().filter(|field| !invalid.fields.contains(field));
-            let new: Vec<_> = new.collect();
-            invalid.fields.extend(new);
-            Err(invalid)
-        }
+        (Err(invalid), Err(other)) => Err(invalid.and(other)),
     }
 }
 
