@@ -1,5 +1,4 @@
 use axum::http::{HeaderMap, header::AUTHORIZATION};
-use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use serde::Serialize;
 use sqlx::MySqlConnection;
 
@@ -7,11 +6,10 @@ use super::{Account, Accounts, Verified};
 use crate::{
     rbms::{error::Result, new_id},
     time::Timestamp,
-    token::hash,
+    token::{generate_with, hash},
 };
 
 const PREFIX: &str = "rbms_";
-const TOKEN_BYTES: usize = 32;
 const SCHEME: &str = "bearer";
 /// When a token was used is written down this often.
 const LAST_USED_REFRESH_MILLIS: i64 = 60_000;
@@ -34,14 +32,8 @@ pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
     (scheme.eq_ignore_ascii_case(SCHEME) && !token.is_empty()).then(|| token.to_owned())
 }
 
-fn generate() -> String {
-    let mut bytes = [0; TOKEN_BYTES];
-    getrandom::fill(&mut bytes).expect("the operating system provides randomness");
-    format!("{PREFIX}{}", BASE64_URL_SAFE_NO_PAD.encode(bytes))
-}
-
 async fn insert(connection: &mut MySqlConnection, account_id: &str, label: &str) -> sqlx::Result<String> {
-    let token = generate();
+    let token = generate_with(PREFIX);
     sqlx::query!(
         "INSERT INTO rbms_api_token (id, account_id, token_hash, label) VALUES (?, ?, ?, ?)",
         new_id("tk_"),
@@ -153,7 +145,7 @@ mod tests {
 
     #[test]
     fn looks_like_the_tokens_of_the_original() {
-        let token = generate();
+        let token = generate_with(PREFIX);
         assert_eq!(token.len(), 48);
         assert!(token.starts_with("rbms_"));
         // What the original server stores for this token.

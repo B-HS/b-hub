@@ -5,11 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Iidx,
-    account::is_gone,
     error::{IidxError, Result},
     text::deserialize_name,
 };
-use crate::{javascript::number::deserialize_integer, time::Timestamp};
+use crate::{error::is_missing_parent, javascript::number::deserialize_integer, time::Timestamp};
 
 const MAX_LOGO_OPACITY: u8 = 100;
 
@@ -73,7 +72,7 @@ impl Iidx {
             Timestamp::now()
         );
         match saved.execute(&self.services.database).await {
-            Err(error) if is_gone(&error) => Err(IidxError::AuthRequired),
+            Err(error) if is_missing_parent(&error) => Err(IidxError::AuthRequired),
             Err(error) => Err(error.into()),
             Ok(_) => Ok(Preferences {
                 user_id: account_id.to_owned(),

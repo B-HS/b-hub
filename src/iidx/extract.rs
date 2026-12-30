@@ -4,11 +4,7 @@ use axum::{
     RequestExt,
     body::Bytes,
     extract::{FromRef, FromRequest, FromRequestParts, OptionalFromRequestParts, Request},
-    http::{
-        HeaderMap, StatusCode,
-        header::{CONTENT_TYPE, ORIGIN},
-        request::Parts,
-    },
+    http::{HeaderMap, StatusCode, header::ORIGIN, request::Parts},
     response::{IntoResponse, Response},
 };
 use chrono::TimeDelta;
@@ -24,15 +20,13 @@ use crate::{
     AppState,
     access::{Action, Resource},
     domain::Domain,
-    extract::{SiteAccount, parse_json},
+    extract::{BYTE_ORDER_MARK, SiteAccount, is_json, parse_json},
     heavy::{self, Lane},
     site::Site,
     site_session::{SignedIn, Visitor},
     time::Timestamp,
 };
 
-const JSON: &str = "application/json";
-const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 /// Whose page a request comes from. Another tab may have signed in as somebody else meanwhile.
 const VIEWER_HEADER: &str = "x-viewer-id";
 /// Set by a page that got the records from the extension and not from a file.
@@ -222,12 +216,6 @@ impl<T: DeserializeOwned + Validate<Context = ()> + Send + 'static> FromRequest<
     }
 }
 
-pub fn is_json(headers: &HeaderMap) -> bool {
-    let content_type = headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or_default();
-    let (essence, _) = content_type.split_once(';').unwrap_or((content_type, ""));
-    essence.trim().eq_ignore_ascii_case(JSON)
-}
-
 /// Reads a body up to the limit of its route.
 pub async fn read_bytes(request: Request) -> Result<Bytes> {
     request.extract::<Bytes, _>().await.map_err(|rejection| {
@@ -254,7 +242,7 @@ fn parse<T: DeserializeOwned + Validate<Context = ()>>(body: &[u8]) -> Result<T>
 
 #[cfg(test)]
 mod tests {
-    use axum::{body::Body, extract::DefaultBodyLimit};
+    use axum::{body::Body, extract::DefaultBodyLimit, http::header::CONTENT_TYPE};
 
     use super::*;
     use crate::iidx::{

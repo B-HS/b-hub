@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    sync::{Mutex, PoisonError},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -8,7 +8,7 @@ use serde_json::json;
 use url::Url;
 
 use super::NewLogEvent;
-use crate::outbound::Outbound;
+use crate::{background::lock, outbound::Outbound};
 
 const WINDOW: Duration = Duration::from_secs(60);
 const MAX_ALERTS_PER_WINDOW: usize = 20;
@@ -45,7 +45,7 @@ impl Alerter {
     }
 
     fn reserve(&self, event: &NewLogEvent, now: Instant) -> bool {
-        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut sent = lock(&self.sent);
         sent.retain(|_, sent_at| now.duration_since(*sent_at) < WINDOW);
         let kind = (event.service.clone(), event.error_code.clone());
         let of_service = sent.keys().filter(|(service, _)| *service == event.service).count();

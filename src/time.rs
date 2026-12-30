@@ -1,6 +1,7 @@
 use std::{ops::RangeInclusive, str::FromStr};
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SecondsFormat, SubsecRound, TimeDelta, Timelike, Utc};
+use chrono_tz::{Asia::Seoul, Tz};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 const MILLISECOND_DIGITS: u16 = 3;
@@ -48,6 +49,11 @@ impl Timestamp {
 
     pub fn utc(self) -> DateTime<Utc> {
         self.0
+    }
+
+    /// The same instant on the clocks of Korea.
+    pub fn in_seoul(self) -> DateTime<Tz> {
+        self.0.with_timezone(&Seoul)
     }
 }
 

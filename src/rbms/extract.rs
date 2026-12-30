@@ -21,7 +21,7 @@ use crate::{
     access::{Action, Resource, allows},
     api_grant,
     auth::User,
-    extract::{Actor, Requester, SiteAccount as SignedInAccount, ValidQuery, parse_json},
+    extract::{Actor, BYTE_ORDER_MARK, Requester, SiteAccount as SignedInAccount, ValidQuery, parse_json},
     site::Site,
     site_session::Visitor,
     time::Timestamp,
@@ -29,7 +29,6 @@ use crate::{
 
 /// How long after signing in somebody may change what keeps others out.
 const FRESH_FOR: TimeDelta = TimeDelta::days(1);
-const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 
 /// A player whose game sent a token.
 pub struct GameToken(pub Account);

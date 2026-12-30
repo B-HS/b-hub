@@ -14,7 +14,7 @@ use super::{
     error::{Code, Result},
     score::input::check_length,
 };
-use crate::{error::retry_locked, extract::Reason, time::Timestamp};
+use crate::{error::retry_locked, extract::Reason, sql::push_list, time::Timestamp};
 
 const MAX_ID_LENGTH: usize = 64;
 /// How long ago somebody may have been overtaken.
@@ -162,7 +162,7 @@ impl Rbms {
         let mut rivals: Vec<String> = Vec::new();
         if !login_ids.is_empty() {
             let mut query = QueryBuilder::new("SELECT id FROM rbms_account WHERE id <> ");
-            query.push_bind(account_id).push(" AND login_id IN (");
+            query.push_bind(account_id).push(" AND login_id IN ");
             push_list(&mut query, login_ids);
             rivals = query.build_query_scalar().fetch_all(&self.services.database).await?;
         }
@@ -214,10 +214,10 @@ impl Rbms {
         let accounts: BTreeSet<_> = charts.iter().map(|chart| chart.rival_id.as_str()).chain([account_id]).collect();
         let hashes: BTreeSet<_> = charts.iter().map(|chart| chart.chart_sha256.as_str()).collect();
         let mut query = QueryBuilder::new(
-            "SELECT account_id, chart_sha256, scratch_auto, ex_score, played_at FROM rbms_score WHERE ranked = TRUE AND account_id IN (",
+            "SELECT account_id, chart_sha256, scratch_auto, ex_score, played_at FROM rbms_score WHERE ranked = TRUE AND account_id IN ",
         );
         push_list(&mut query, accounts);
-        query.push(" AND chart_sha256 IN (");
+        query.push(" AND chart_sha256 IN ");
         push_list(&mut query, hashes);
         let rows: Vec<RankedPlay> = query.build_query_as().fetch_all(&self.services.database).await?;
         let mut plays: HashMap<_, Vec<Play>> = HashMap::new();
@@ -268,15 +268,6 @@ impl Rbms {
 fn plays_of<'a>(plays: &'a HashMap<(&str, &str, bool), Vec<Play>>, chart: &'a SharedChart, account_id: &'a str) -> &'a [Play] {
     let key = (account_id, chart.chart_sha256.as_str(), chart.scratch_auto);
     plays.get(&key).map_or_default(Vec::as_slice)
-}
-
-/// Adds the values of a list and closes its parenthesis.
-fn push_list<T: AsRef<str>>(query: &mut QueryBuilder<sqlx::MySql>, values: impl IntoIterator<Item = T>) {
-    let mut list = query.separated(", ");
-    for value in values {
-        list.push_bind(value.as_ref().to_owned());
-    }
-    list.push_unseparated(")");
 }
 
 #[cfg(test)]

@@ -1,6 +1,4 @@
 use axum::extract::State;
-use chrono::Utc;
-use chrono_tz::Asia::Seoul;
 use serde::Serialize;
 
 use super::{
@@ -10,6 +8,7 @@ use super::{
 use crate::{
     javascript::text::trim,
     response::Success,
+    time::Timestamp,
     trip::{
         Board, Comment, CommentId, CommentPlace, CommentText, Fields, Home, Likes, ListedBoard, NewComment, NewPost, PAGE_SIZE, Paged,
         PostContent, PostDetail, PostFilter, PostItem, PostPlace, Result, Sitemap, Trip,
@@ -31,7 +30,7 @@ fn id_of(visitor: Option<&Visitor>) -> Option<&str> {
 
 /// The day of the visitors decides what begins this week, and they are in Korea.
 pub async fn home(State(trip): State<Trip>, visitor: Option<Visitor>) -> Answer<Home> {
-    let today = Utc::now().with_timezone(&Seoul).date_naive();
+    let today = Timestamp::now().in_seoul().date_naive();
     trip.home(id_of(visitor.as_ref()), today).await.map(Success)
 }
 

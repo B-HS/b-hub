@@ -5,10 +5,6 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
-use aes_gcm::{
-    Aes256Gcm, KeyInit,
-    aead::{Aead, Payload},
-};
 use base64::{
     Engine,
     alphabet::STANDARD,
@@ -18,10 +14,11 @@ use base64::{
 use regex::Regex;
 
 use super::Provider;
+use crate::{
+    cipher::{self, Key, TAG_LENGTH},
+    token::random_bytes,
+};
 
-const KEY_LENGTH: usize = 32;
-const NONCE_LENGTH: usize = 12;
-const TAG_LENGTH: usize = 16;
 const SECRET_LABEL: &str = "rbms-ai-credential|1";
 const WRAPPED_KEY_LABEL: &str = "rbms-ai-dek";
 
@@ -29,8 +26,6 @@ static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_-]{1,
 static ENCODED_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9+/]{43}=$").expect("the expression is valid"));
 /// The last letter of a key has bits that mean nothing. The original does not care what they are.
 const KEY_ENCODING: GeneralPurpose = GeneralPurpose::new(&STANDARD, GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true));
-
-type Key = [u8; KEY_LENGTH];
 
 /// Why nobody can keep a key. The names are shown on the pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
@@ -119,7 +114,7 @@ impl SecretBox {
     }
 
     pub fn seal(&self, secret: &str, binding: Binding<'_>) -> Sealed {
-        let key: Key = random();
+        let key: Key = random_bytes();
         let encrypted = encrypt(&key, secret.as_bytes(), &secret_label(binding));
         Sealed {
             ciphertext: encrypted.data,
@@ -169,22 +164,8 @@ fn wrapped_key_label(version: &str, Binding { account_id, provider }: Binding<'_
     format!("{WRAPPED_KEY_LABEL}|{version}|{account_id}|{}", provider.name())
 }
 
-fn random<const LENGTH: usize>() -> [u8; LENGTH] {
-    let mut bytes = [0; LENGTH];
-    getrandom::fill(&mut bytes).expect("the operating system provides randomness");
-    bytes
-}
-
 fn encrypt(key: &Key, data: &[u8], label: &str) -> Encrypted {
-    let nonce: [u8; NONCE_LENGTH] = random();
-    let payload = Payload {
-        msg: data,
-        aad: label.as_bytes(),
-    };
-    let mut encrypted = Aes256Gcm::new(&(*key).into())
-        .encrypt(&nonce.into(), payload)
-        .expect("keys are shorter than the limit of the cipher");
-    let tag = encrypted.split_off(encrypted.len() - TAG_LENGTH);
+    let cipher::Sealed { nonce, tag, encrypted } = cipher::seal(key, data, label.as_bytes());
     Encrypted {
         data: BASE64_STANDARD.encode(encrypted),
         iv: BASE64_STANDARD.encode(nonce),
@@ -194,14 +175,8 @@ fn encrypt(key: &Key, data: &[u8], label: &str) -> Encrypted {
 
 fn decrypt(key: &Key, [data, iv, tag]: [&String; 3], label: &str) -> Option<Vec<u8>> {
     let [data, iv, tag] = [data, iv, tag].map(|text| BASE64_STANDARD.decode(text).ok());
-    let nonce: [u8; NONCE_LENGTH] = iv?.try_into().ok()?;
     let tag = tag.filter(|tag| tag.len() == TAG_LENGTH)?;
-    let encrypted = [data?, tag].concat();
-    let payload = Payload {
-        msg: &encrypted,
-        aad: label.as_bytes(),
-    };
-    Aes256Gcm::new(&(*key).into()).decrypt(&nonce.into(), payload).ok()
+    cipher::open(key, &iv?.try_into().ok()?, &[data?, tag].concat(), label.as_bytes())
 }
 
 #[cfg(test)]
@@ -209,7 +184,7 @@ pub mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::golden;
+    use crate::{cipher::KEY_LENGTH, golden};
 
     const OWNER: Binding<'_> = Binding {
         account_id: "rbms-user-owner",

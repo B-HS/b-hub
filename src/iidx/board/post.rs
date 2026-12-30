@@ -13,8 +13,9 @@ use crate::{
         extract::IidxViewer,
         page::{Pagination, offset},
         profile::{Person, ensure_profile},
-        text::{deserialize_name, deserialize_trimmed},
+        text::deserialize_name,
     },
+    javascript::text::deserialize_trimmed,
     time::Timestamp,
 };
 

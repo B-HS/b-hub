@@ -14,8 +14,7 @@ pub struct ForwardedFor(pub Option<String>);
 impl ForwardedFor {
     /// The address of the client itself, which comes first in the chain.
     pub fn address(&self) -> &str {
-        let first = self.0.as_deref().and_then(|chain| chain.split(',').next()).map(str::trim);
-        first.filter(|address| !address.is_empty()).unwrap_or("unknown")
+        self.0.as_deref().and_then(first_address).unwrap_or("unknown")
     }
 
     pub fn from_headers(headers: &HeaderMap) -> Self {
@@ -25,6 +24,11 @@ impl ForwardedFor {
         };
         Self(read("x-forwarded-for").or_else(|| read("x-real-ip")))
     }
+}
+
+/// The client is the first address that a chain of proxies reports.
+pub fn first_address(chain: &str) -> Option<&str> {
+    chain.split(',').next().map(str::trim).filter(|address| !address.is_empty())
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ForwardedFor {
@@ -40,6 +44,12 @@ mod tests {
     use axum::http::HeaderValue;
 
     use super::*;
+
+    #[test]
+    fn takes_the_client_from_a_proxy_chain() {
+        assert_eq!(first_address("203.0.113.1, 10.0.0.1"), Some("203.0.113.1"));
+        assert_eq!(first_address(""), None);
+    }
 
     #[test]
     fn keeps_as_much_of_the_chain_as_can_be_stored() {

@@ -6,6 +6,7 @@ use sqlx::{FromRow, MySqlExecutor, QueryBuilder, types::Json};
 use super::{Calendar, Recurrence, change_tag, closest_storable, group::find_group};
 use crate::{
     error::{AppError, Result},
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -350,12 +351,11 @@ impl Calendar {
             return Ok(Vec::new());
         }
         let mut query = QueryBuilder::new("SELECT * FROM calendar_event WHERE user_id = ");
-        query.push_bind(user_id).push(" AND uid IN (");
-        let mut list = query.separated(", ");
-        for uid in uids {
-            list.push_bind(*uid).push_bind(format!("{uid}{UID_SUFFIX}"));
-        }
-        query.push(")");
+        query.push_bind(user_id).push(" AND uid IN ");
+        push_list(
+            &mut query,
+            uids.iter().flat_map(|uid| [(*uid).to_owned(), format!("{uid}{UID_SUFFIX}")]),
+        );
         query.build_query_as().fetch_all(&self.database).await.map(into_events)
     }
 

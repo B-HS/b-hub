@@ -1,11 +1,12 @@
 use chrono::TimeDelta;
-use hmac::{Hmac, KeyInit, Mac};
+use hmac::Mac;
 use sha2::{Digest, Sha256};
 
 use super::Trender;
 use crate::{
     error::{AppError, Result},
     time::Timestamp,
+    token,
 };
 
 /// How far the clock of the collector may be off. A request that somebody copied works no longer than this.
@@ -40,9 +41,8 @@ impl SignedHeaders<'_> {
         }
         let content_hash = read_digest(self.content_hash)?;
         let signature = read_digest(self.signature)?;
-        let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("keys of any length are valid");
-        mac.update(format!("{}.{}", self.timestamp, self.content_hash).as_bytes());
-        mac.verify_slice(&signature).ok()?;
+        let signed = format!("{}.{}", self.timestamp, self.content_hash);
+        token::mac(&signed, secret).verify_slice(&signature).ok()?;
         Some(ContentHash(content_hash))
     }
 }

@@ -1,14 +1,10 @@
-use std::{
-    mem,
-    sync::{Mutex, PoisonError},
-    time::Duration,
-};
+use std::{mem, sync::Mutex, time::Duration};
 
 use serde::Serialize;
 use sqlx::{FromRow, QueryBuilder};
 
 use super::{Logs, event::HOUR};
-use crate::time::Timestamp;
+use crate::{background::lock, time::Timestamp};
 
 /// How long requests wait for others, so that all of them are stored at once.
 const DELAY: Duration = Duration::from_secs(1);
@@ -46,7 +42,7 @@ enum Joined {
 
 impl WaitingRequests {
     fn join(&self, request: NewRequest) -> Joined {
-        let mut waiting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = lock(&self.0);
         waiting.push(request);
         match waiting.len() {
             1 => Joined::First,
@@ -56,7 +52,7 @@ impl WaitingRequests {
     }
 
     fn take(&self) -> Vec<NewRequest> {
-        mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        mem::take(&mut lock(&self.0))
     }
 }
 

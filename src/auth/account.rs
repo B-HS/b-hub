@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use super::{Auth, AuthError, ProviderId, User};
-use crate::{error::retry_locked, time::Timestamp};
+use crate::{error::retry_locked, sql::begin_for_user, time::Timestamp};
 
 /// An identity at a provider that signs in to a user of this server.
 #[derive(Debug, Serialize)]
@@ -74,10 +74,10 @@ impl Auth {
 
     /// Other requests to unlink an account of the same user wait until this one is done.
     async fn try_to_unlink(&self, user_id: &str, id: &str) -> sqlx::Result<Result<(), AuthError>> {
-        let mut transaction = self.pool.begin().await?;
-        sqlx::query!("SELECT id FROM user WHERE id = ? FOR UPDATE", user_id)
-            .fetch_optional(&mut *transaction)
-            .await?;
+        let mut transaction = match begin_for_user(&self.pool, user_id).await {
+            Err(sqlx::Error::RowNotFound) => return Ok(Err(AuthError::AccountNotFound)),
+            begun => begun?,
+        };
         let accounts = sqlx::query!("SELECT id, provider_id FROM account WHERE user_id = ?", user_id)
             .fetch_all(&mut *transaction)
             .await?;

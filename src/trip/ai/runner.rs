@@ -17,8 +17,9 @@ use super::{
 };
 use crate::{
     error::AppError,
+    sql::push_list,
     time::Timestamp,
-    trip::{Level, Result, Trip, TripError, error::retry, input::uuid, record::push_list},
+    trip::{Level, Result, Trip, TripError, error::retry, input::uuid},
 };
 
 /// Longer than an answer may take.

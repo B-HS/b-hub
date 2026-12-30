@@ -1,5 +1,6 @@
 use std::{cmp::Reverse, collections::HashSet, net::Ipv6Addr, sync::LazyLock};
 
+use crate::text::{escape_markup, truncated};
 use percent_encoding::percent_decode_str;
 use regex::{Captures, Regex, Replacer};
 
@@ -86,21 +87,9 @@ pub fn snippet(text: Option<&str>, html: Option<&str>) -> Option<String> {
     (!trimmed.is_empty()).then(|| truncated(trimmed, SNIPPET_CHARS))
 }
 
-pub fn truncated(text: &str, max_chars: usize) -> String {
-    text.chars().take(max_chars).collect()
-}
-
-pub fn escape_html(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 /// Turns text that somebody typed into markup, which would otherwise show it in one line.
 pub fn to_html(text: &str) -> String {
-    escape_html(text).replace("\r\n", "<br/>").replace('\n', "<br/>")
+    escape_markup(text).replace("\r\n", "<br/>").replace('\n', "<br/>")
 }
 
 /// Whether markup shows nothing. Editors also write some when nothing was typed.

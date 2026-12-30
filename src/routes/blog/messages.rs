@@ -20,6 +20,7 @@ use crate::{
     extract::{CurrentUser, Id, Permitted, Reason, ValidJson, ValidQuery},
     listing::{MAX_LIMIT, default_limit},
     response::Success,
+    sql::push_list,
     storage::Storage,
     time::Timestamp,
 };
@@ -344,13 +345,10 @@ pub async fn message_images(
                 image_assets.width, image_assets.height \
          FROM message_images \
          JOIN image_assets ON image_assets.id = message_images.imageId \
-         WHERE message_images.messageId IN (",
+         WHERE message_images.messageId IN ",
     );
-    let mut ids = query.separated(", ");
-    for id in message_ids {
-        ids.push_bind(id);
-    }
-    query.push(") ORDER BY message_images.`order` IS NULL, message_images.`order`, message_images.imageId");
+    push_list(&mut query, message_ids);
+    query.push(" ORDER BY message_images.`order` IS NULL, message_images.`order`, message_images.imageId");
     let rows: Vec<ImageRow> = query.build_query_as().fetch_all(database).await?;
     for row in rows {
         images.entry(row.message_id).or_default().push(MessageImage {

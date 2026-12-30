@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
 use base64::{
     Engine,
     alphabet::STANDARD,
@@ -19,6 +18,7 @@ use super::{
     provider::{self, Model},
 };
 use crate::{
+    cipher::{self, Key, TAG_LENGTH},
     error::AppError,
     javascript::text,
     time::Timestamp,
@@ -28,9 +28,6 @@ use crate::{
     },
 };
 
-const KEY_LENGTH: usize = 32;
-const NONCE_LENGTH: usize = 12;
-const TAG_LENGTH: usize = 16;
 const HINT_LENGTH: usize = 4;
 /// The original does not mind whether a key ends with `=`, nor what the bits after its last byte are.
 const KEY_ENCODING: GeneralPurpose = GeneralPurpose::new(
@@ -64,7 +61,7 @@ pub struct KnownModels {
     models: Arc<[Model]>,
 }
 
-pub struct KeyCipher(Aes256Gcm);
+pub struct KeyCipher(Key);
 
 impl KeyCipher {
     /// Reads the setting with the key of the server. One that is wrong keeps users from asking anything, but nothing else.
@@ -78,18 +75,12 @@ impl KeyCipher {
                 char => char,
             })
             .collect();
-        let key: [u8; KEY_LENGTH] = KEY_ENCODING.decode(letters).ok()?.try_into().ok()?;
-        Some(Self(Aes256Gcm::new(&key.into())))
+        let key = KEY_ENCODING.decode(letters).ok()?.try_into().ok()?;
+        Some(Self(key))
     }
 
     pub fn seal(&self, secret: &str) -> Sealed {
-        let mut nonce = [0; NONCE_LENGTH];
-        getrandom::fill(&mut nonce).expect("the operating system provides randomness");
-        let mut encrypted = self
-            .0
-            .encrypt(&nonce.into(), secret.as_bytes())
-            .expect("keys are shorter than the limit of the cipher");
-        let tag = encrypted.split_off(encrypted.len() - TAG_LENGTH);
+        let cipher::Sealed { nonce, tag, encrypted } = cipher::seal(&self.0, secret.as_bytes(), &[]);
         Sealed {
             ciphertext: BASE64_STANDARD.encode(encrypted),
             iv: BASE64_STANDARD.encode(nonce),
@@ -99,10 +90,10 @@ impl KeyCipher {
 
     /// Returns nothing for a key that was changed or stored by a server with another key.
     pub fn open(&self, sealed: &Sealed) -> Option<String> {
-        let nonce: [u8; NONCE_LENGTH] = BASE64_STANDARD.decode(&sealed.iv).ok()?.try_into().ok()?;
+        let nonce = BASE64_STANDARD.decode(&sealed.iv).ok()?.try_into().ok()?;
         let tag: [u8; TAG_LENGTH] = BASE64_STANDARD.decode(&sealed.tag).ok()?.try_into().ok()?;
         let encrypted = [BASE64_STANDARD.decode(&sealed.ciphertext).ok()?.as_slice(), &tag].concat();
-        String::from_utf8(self.0.decrypt(&nonce.into(), encrypted.as_slice()).ok()?).ok()
+        String::from_utf8(cipher::open(&self.0, &nonce, &encrypted, &[])?).ok()
     }
 }
 
@@ -219,7 +210,7 @@ impl Trip {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::golden;
+    use crate::{cipher::KEY_LENGTH, golden};
 
     const SECRET: &str = "sk-local-옮기기-1234";
 

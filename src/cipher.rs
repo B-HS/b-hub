@@ -1,18 +1,48 @@
 use std::sync::Arc;
 
-use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
+use crate::token::random_bytes;
+use aes_gcm::{
+    Aes256Gcm, KeyInit,
+    aead::{Aead, Payload},
+};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use moka::future::Cache;
 use scrypt::Params;
 
 const VERSION_PREFIX: &str = "v2:";
 const SALT_LENGTH: usize = 16;
-const NONCE_LENGTH: usize = 12;
-const TAG_LENGTH: usize = 16;
-const KEY_LENGTH: usize = 32;
+pub const NONCE_LENGTH: usize = 12;
+pub const TAG_LENGTH: usize = 16;
+pub const KEY_LENGTH: usize = 32;
 const MAX_CACHED_KEYS: u64 = 500;
 
-type Key = [u8; KEY_LENGTH];
+pub type Key = [u8; KEY_LENGTH];
+
+/// A text that AES-256-GCM has encrypted, in the parts that are stored.
+pub struct Sealed {
+    pub nonce: [u8; NONCE_LENGTH],
+    pub tag: Vec<u8>,
+    pub encrypted: Vec<u8>,
+}
+
+/// Encrypts something short under a nonce that nobody has used. It can only be opened together with the same `bound` text.
+pub fn seal(key: &Key, data: &[u8], bound: &[u8]) -> Sealed {
+    let nonce = random_bytes();
+    let mut encrypted = Aes256Gcm::new(&(*key).into())
+        .encrypt(&nonce.into(), Payload { msg: data, aad: bound })
+        .expect("credentials are shorter than the limit of the cipher");
+    let tag = encrypted.split_off(encrypted.len() - TAG_LENGTH);
+    Sealed { nonce, tag, encrypted }
+}
+
+/// Decrypts what [`seal`] has made, with the tag at its end. Returns nothing if any part of it was changed.
+pub fn open(key: &Key, nonce: &[u8; NONCE_LENGTH], encrypted_and_tag: &[u8], bound: &[u8]) -> Option<Vec<u8>> {
+    let payload = Payload {
+        msg: encrypted_and_tag,
+        aad: bound,
+    };
+    Aes256Gcm::new(&(*key).into()).decrypt(&(*nonce).into(), payload).ok()
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum CipherError {
@@ -38,14 +68,8 @@ impl Cipher {
     }
 
     pub async fn encrypt(&self, text: &str) -> String {
-        let mut salt = [0; SALT_LENGTH];
-        let mut nonce = [0; NONCE_LENGTH];
-        getrandom::fill(&mut salt).expect("the operating system provides randomness");
-        getrandom::fill(&mut nonce).expect("the operating system provides randomness");
-        let mut encrypted = aes(&self.key(salt).await)
-            .encrypt(&nonce.into(), text.as_bytes())
-            .expect("credentials are shorter than the limit of the cipher");
-        let tag = encrypted.split_off(encrypted.len() - TAG_LENGTH);
+        let salt = random_bytes();
+        let Sealed { nonce, tag, encrypted } = seal(&self.key(salt).await, text.as_bytes(), &[]);
         let payload = [&salt[..], &nonce, &tag, &encrypted].concat();
         format!("{VERSION_PREFIX}{}", BASE64_STANDARD.encode(payload))
     }
@@ -61,9 +85,7 @@ impl Cipher {
         };
         let (nonce, rest) = payload.split_first_chunk::<NONCE_LENGTH>().ok_or(CipherError::Unreadable)?;
         let (tag, encrypted) = rest.split_at_checked(TAG_LENGTH).ok_or(CipherError::Unreadable)?;
-        let decrypted = aes(&key)
-            .decrypt(&(*nonce).into(), [encrypted, tag].concat().as_slice())
-            .map_err(|_| CipherError::Unreadable)?;
+        let decrypted = open(&key, nonce, &[encrypted, tag].concat(), &[]).ok_or(CipherError::Unreadable)?;
         String::from_utf8(decrypted).map_err(|_| CipherError::Unreadable)
     }
 
@@ -90,10 +112,6 @@ impl Cipher {
         }
         key
     }
-}
-
-fn aes(key: &Key) -> Aes256Gcm {
-    Aes256Gcm::new(&(*key).into())
 }
 
 fn decode(text: &str) -> Result<Vec<u8>, CipherError> {

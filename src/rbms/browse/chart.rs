@@ -24,6 +24,7 @@ use crate::{
         },
         table::Table,
     },
+    sql::push_list,
 };
 
 const DEFAULT_LIMIT: u32 = 50;
@@ -167,12 +168,8 @@ impl SearchQuery {
                 select.push(separator).push(column).push(" LIKE ").push_bind(pattern.clone());
             }
             if !listed.is_empty() {
-                select.push(" OR md5 IN (");
-                let mut hashes = select.separated(", ");
-                for md5 in listed {
-                    hashes.push_bind((*md5).to_owned());
-                }
-                hashes.push_unseparated(")");
+                select.push(" OR md5 IN ");
+                push_list(select, listed.iter().copied());
             }
             select.push(")");
         }

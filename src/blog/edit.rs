@@ -11,6 +11,7 @@ use super::{
 use crate::{
     error::{AppError, InvalidField, Result, is_duplicate},
     extract::{Patch, Reason},
+    sql,
     time::Timestamp,
 };
 
@@ -562,7 +563,7 @@ impl Blog {
             }
             inserted => inserted?,
         };
-        let post_id = i32::try_from(inserted.last_insert_id()).expect("postId is an INT column");
+        let post_id = sql::new_id(&inserted);
         if !post.tag_ids.is_empty() {
             add_tags(&mut transaction, post_id, &serde_json::to_string(&post.tag_ids)?).await?;
         }

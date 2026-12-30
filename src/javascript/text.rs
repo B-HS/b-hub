@@ -1,3 +1,5 @@
+use serde::{Deserialize, Deserializer};
+
 /// What JavaScript takes for white space, for use between the brackets of a regular expression. `\s` stands for other characters here.
 pub const WHITESPACE: &str = r"\t-\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
 
@@ -29,6 +31,20 @@ pub fn prefix(text: &str, max_length: usize) -> &str {
     end.map_or(text, |(end, _)| &text[..end])
 }
 
+/// Reads a text without the white space around it, which does not count towards its length either.
+pub fn deserialize_trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    Ok(trim(&text).to_owned())
+}
+
+/// Puts the beginning of a text into a single line.
+pub fn excerpt(text: &str, max_length: usize) -> String {
+    let words: Vec<_> = text.split(is_whitespace).filter(|word| !word.is_empty()).collect();
+    let line = words.join(" ");
+    let end = line.char_indices().nth(max_length).map_or(line.len(), |(end, _)| end);
+    trim(&line[..end]).to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use regex::Regex;
@@ -50,6 +66,13 @@ mod tests {
         let pattern = Regex::new(&format!("^[{WHITESPACE}]$")).unwrap();
         for char in char::MIN..=char::MAX {
             assert_eq!(pattern.is_match(char.encode_utf8(&mut [0; 4])), is_whitespace(char), "{char:?}");
+        }
+    }
+
+    #[test]
+    fn takes_the_same_beginning_as_the_original() {
+        for (input, output) in golden::cases(include_str!("../../tools/compare/golden/iidx/comment-excerpt.json")) {
+            assert_eq!(output, excerpt(input.as_str().unwrap(), 80), "{input}");
         }
     }
 

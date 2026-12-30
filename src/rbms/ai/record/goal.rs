@@ -10,7 +10,7 @@ use strum::{EnumString, IntoStaticStr};
 
 use super::{
     ANALYSIS_VERSION, DAY_MS, MAX_OUTPUT_TOKENS, MAX_REASON_LENGTH, MAX_SUMMARY_LENGTH, Notice, check_md5, check_table_id, compare_numbers,
-    compare_texts, count_characters, float, hash, line,
+    compare_texts, count_characters, float, hash,
     progress::{Candidate, ChartProgress, FeaturesOfCharts, TableProgress, charts_for_weakness},
     round_to,
 };
@@ -20,7 +20,7 @@ use crate::{
     javascript::{
         json,
         number::{deserialize_integer, to_string},
-        text::trim,
+        text::{deserialize_trimmed, trim},
     },
     rbms::{
         Rbms,
@@ -84,7 +84,7 @@ struct KindOfGoal {
 pub struct LampCount {
     #[garde(custom(check_table_id))]
     table: String,
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_level))]
     level: String,
     #[garde(skip)]
@@ -99,7 +99,7 @@ pub struct LampCount {
 pub struct ClearAll {
     #[garde(custom(check_table_id))]
     table: String,
-    #[serde(deserialize_with = "line")]
+    #[serde(deserialize_with = "deserialize_trimmed")]
     #[garde(custom(check_level))]
     level: String,
 }

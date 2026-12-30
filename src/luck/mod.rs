@@ -5,11 +5,12 @@ mod store;
 #[cfg(test)]
 pub mod testing;
 
+use crate::background::lock;
 use std::{
     collections::{BTreeSet, HashMap},
     future::Future,
     ops::RangeInclusive,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 
@@ -93,10 +94,6 @@ impl Drop for Searching {
     fn drop(&mut self) {
         self.luck.searches().remove(&self.episode);
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn failed(error: Arc<sqlx::Error>) -> AppError {

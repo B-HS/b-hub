@@ -12,6 +12,7 @@ use crate::{
     extract::comma_separated,
     like,
     listing::Order,
+    sql::push_list,
     time::Timestamp,
 };
 
@@ -218,13 +219,10 @@ impl PostFilter {
             return;
         }
         let required = if self.tag_match == TagMatch::All { tag_ids.len() } else { 1 };
-        query.push(" AND (SELECT COUNT(*) FROM post_tags WHERE post_tags.postId = posts.postId AND post_tags.tagId IN (");
-        let mut list = query.separated(", ");
-        for tag_id in tag_ids {
-            list.push_bind(tag_id);
-        }
+        query.push(" AND (SELECT COUNT(*) FROM post_tags WHERE post_tags.postId = posts.postId AND post_tags.tagId IN ");
+        push_list(query, tag_ids);
         query
-            .push(")) >= ")
+            .push(") >= ")
             .push_bind(i64::try_from(required).expect("the number of tags is limited"));
     }
 
@@ -859,13 +857,9 @@ impl Blog {
         }
 
         let mut query = QueryBuilder::new(
-            "SELECT r2_key, width, height FROM image_assets WHERE width IS NOT NULL AND height IS NOT NULL AND r2_key IN (",
+            "SELECT r2_key, width, height FROM image_assets WHERE width IS NOT NULL AND height IS NOT NULL AND r2_key IN ",
         );
-        let mut keys = query.separated(", ");
-        for (key, _) in &images {
-            keys.push_bind(key);
-        }
-        query.push(")");
+        push_list(&mut query, images.iter().map(|(key, _)| key));
         let sizes: Vec<(String, i32, i32)> = query.build_query_as().fetch_all(&self.database).await?;
         let sizes: HashMap<_, _> = sizes.into_iter().map(|(key, width, height)| (key, (width, height))).collect();
 

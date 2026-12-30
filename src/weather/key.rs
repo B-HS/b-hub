@@ -6,6 +6,9 @@ use super::Grid;
 use crate::{
     background::Background,
     error::{AppError, Result},
+    extract::first_address,
+    sql,
+    text::truncated,
     time::Timestamp,
     token,
 };
@@ -110,18 +113,22 @@ impl WeatherKeys {
     pub fn record(&self, key: WeatherKey, request: WeatherRequest) {
         let database = self.database.clone();
         self.background.write("weather request", async move {
-            let client_ip = request.client_ip.as_deref().and_then(first_address);
+            let client_ip = request
+                .client_ip
+                .as_deref()
+                .and_then(first_address)
+                .map(|address| truncated(address, MAX_IP_LENGTH));
             sqlx::query!(
                 "INSERT INTO weather_api_log (key_id, user_id, endpoint, nx, ny, status_code, ip, user_agent, duration_ms, error_code)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 key.id,
                 key.user_id,
-                shorten(&request.endpoint, MAX_ENDPOINT_LENGTH),
+                truncated(&request.endpoint, MAX_ENDPOINT_LENGTH),
                 request.grid.map(|grid| grid.x),
                 request.grid.map(|grid| grid.y),
                 request.status,
                 client_ip,
-                request.user_agent.as_deref().map(|agent| shorten(agent, MAX_USER_AGENT_LENGTH)),
+                request.user_agent.as_deref().map(|agent| truncated(agent, MAX_USER_AGENT_LENGTH)),
                 request.duration_ms,
                 request.error_code
             )
@@ -152,11 +159,7 @@ impl WeatherKeys {
 
     /// Creates a key, which works forever unless it is given a lifetime.
     pub async fn create(&self, user_id: &str, name: Option<&str>, lifetime: Option<TimeDelta>) -> Result<CreatedWeatherKey> {
-        let mut transaction = self.database.begin().await?;
-        // Requests of the same user wait for each other, so that every one of them counts the keys of the others.
-        sqlx::query!("SELECT id FROM user WHERE id = ? FOR UPDATE", user_id)
-            .fetch_one(&mut *transaction)
-            .await?;
+        let mut transaction = sql::begin_for_user(&self.database, user_id).await?;
         let count = sqlx::query_scalar!("SELECT COUNT(*) FROM weather_api_key WHERE user_id = ?", user_id);
         if count.fetch_one(&mut *transaction).await? >= MAX_KEYS {
             return Err(AppError::CredentialLimitExceeded);
@@ -175,7 +178,7 @@ impl WeatherKeys {
         )
         .execute(&mut *transaction)
         .await?;
-        let id = i32::try_from(inserted.last_insert_id()).expect("id is an INT column");
+        let id = sql::new_id(&inserted);
         let daily_limit = sqlx::query_scalar!("SELECT daily_limit FROM weather_api_key WHERE id = ?", id)
             .fetch_one(&mut *transaction)
             .await?;
@@ -218,26 +221,5 @@ impl WeatherKeys {
                 .await?;
             Ok(())
         });
-    }
-}
-
-fn shorten(text: &str, length: usize) -> String {
-    text.chars().take(length).collect()
-}
-
-/// The client is the first address a chain of proxies reports.
-fn first_address(chain: &str) -> Option<String> {
-    let first = chain.split(',').next()?.trim();
-    (!first.is_empty()).then(|| shorten(first, MAX_IP_LENGTH))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn takes_the_client_from_a_proxy_chain() {
-        assert_eq!(first_address("203.0.113.1, 10.0.0.1").as_deref(), Some("203.0.113.1"));
-        assert_eq!(first_address(""), None);
     }
 }

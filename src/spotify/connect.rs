@@ -7,6 +7,7 @@ use super::Spotify;
 use crate::{
     error::{AppError, Result, is_duplicate, retry_locked},
     signed_state::{self, with_parameter},
+    sql::begin_for_user,
     time::Timestamp,
 };
 
@@ -156,7 +157,7 @@ impl Spotify {
     async fn store_connection(&self, user_id: &str, tokens: &Tokens, profile: &Profile) -> sqlx::Result<bool> {
         let now = Timestamp::now();
         let expires_at = now + TimeDelta::seconds(tokens.expires_in);
-        let mut transaction = self.begin_for(user_id).await?;
+        let mut transaction = begin_for_user(&self.database, user_id).await?;
         let existing = sqlx::query!(
             "SELECT id, user_id FROM account WHERE provider_id = ? AND account_id = ? ORDER BY user_id = ? DESC LIMIT 1 FOR UPDATE",
             PROVIDER,

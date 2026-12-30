@@ -7,7 +7,7 @@ use super::{
     error::retry,
     input::{Checked, Fields, INVALID, Input},
 };
-use crate::{error::is_duplicate, time::Timestamp};
+use crate::{error::is_duplicate, time::Timestamp, token::random_bytes};
 
 const MAX_SLUG_LENGTH: usize = 64;
 const SUFFIX_LENGTH: usize = 8;
@@ -122,10 +122,8 @@ fn base(destination: &str) -> String {
 }
 
 fn suffix() -> String {
-    let mut bytes = [0; SUFFIX_LENGTH];
-    getrandom::fill(&mut bytes).expect("the operating system provides randomness");
     let character = |byte: u8| char::from(SUFFIX_CHARACTERS[usize::from(byte) % SUFFIX_CHARACTERS.len()]);
-    bytes.into_iter().map(character).collect()
+    random_bytes::<SUFFIX_LENGTH>().into_iter().map(character).collect()
 }
 
 #[cfg(test)]

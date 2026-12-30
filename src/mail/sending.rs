@@ -11,12 +11,13 @@ use super::{
     message::Message,
     outgoing::{OutgoingFile, OutgoingMessage},
     remote::EmailAddress,
-    text::{self, escape_html},
+    text,
 };
 use crate::{
     error::{AppError, Result},
     extract::Reason,
     storage,
+    text::escape_markup,
 };
 
 #[derive(Deserialize, Validate)]
@@ -172,8 +173,8 @@ fn forwarded_body(comment: &str, original: &Message) -> String {
     };
     format!(
         "{comment}<br/><br/>---------- Forwarded message ----------<br/>From: {}<br/>Subject: {}<br/><br/>{body}",
-        escape_html(sender),
-        escape_html(original.summary.subject.as_deref().unwrap_or_default()),
+        escape_markup(sender),
+        escape_markup(original.summary.subject.as_deref().unwrap_or_default()),
     )
 }
 

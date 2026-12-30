@@ -5,10 +5,11 @@ use super::{
     Mail, draft,
     mailbox::{Access, Mailbox, MailboxError},
     remote::{FolderCounts, RemoteFolder},
-    text,
 };
 use crate::{
     error::{AppError, Result},
+    sql::push_list,
+    text::truncated,
     time::Timestamp,
 };
 
@@ -65,7 +66,7 @@ pub fn is_local(remote_folder_id: &str) -> bool {
 
 /// The part of a remote identifier that is stored.
 pub fn stored_id(remote_folder_id: &str) -> String {
-    text::truncated(remote_folder_id, MAX_REMOTE_ID_CHARS)
+    truncated(remote_folder_id, MAX_REMOTE_ID_CHARS)
 }
 
 impl Mail {
@@ -136,7 +137,7 @@ impl Mail {
                 let kind: &str = folder.kind.into();
                 row.push_bind(account_id)
                     .push_bind(stored_id(&folder.id))
-                    .push_bind(text::truncated(&folder.name, MAX_NAME_CHARS))
+                    .push_bind(truncated(&folder.name, MAX_NAME_CHARS))
                     .push_bind(kind)
                     .push_bind(messages)
                     .push_bind(unread)
@@ -210,23 +211,16 @@ pub async fn recount(connection: &mut MySqlConnection, folder_ids: &[i32]) -> sq
         "
         UPDATE mail_folders folder
         LEFT JOIN (
-            SELECT folder_id, COUNT(*) AS total, SUM(is_read = 0) AS unread FROM mail_messages WHERE folder_id IN (",
+            SELECT folder_id, COUNT(*) AS total, SUM(is_read = 0) AS unread FROM mail_messages WHERE folder_id IN ",
     );
-    push_ids(&mut query, folder_ids);
+    push_list(&mut query, folder_ids);
     query.push(
-        ") GROUP BY folder_id
+        " GROUP BY folder_id
         ) counted ON counted.folder_id = folder.id
         SET folder.message_count = COALESCE(counted.total, 0), folder.unread_count = COALESCE(counted.unread, 0), folder.updated_at = ",
     );
-    query.push_bind(Timestamp::now()).push(" WHERE folder.id IN (");
-    push_ids(&mut query, folder_ids);
-    query.push(")").build().execute(connection).await?;
+    query.push_bind(Timestamp::now()).push(" WHERE folder.id IN ");
+    push_list(&mut query, folder_ids);
+    query.build().execute(connection).await?;
     Ok(())
-}
-
-pub fn push_ids(query: &mut QueryBuilder<sqlx::MySql>, ids: &[i32]) {
-    let mut list = query.separated(", ");
-    for id in ids {
-        list.push_bind(*id);
-    }
 }

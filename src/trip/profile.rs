@@ -7,10 +7,9 @@ use super::{
     error::retry,
     input::{Checked, Fields, INVALID, Input, Issue},
     picture::PictureKind,
-    record::push_list,
     welcome::{PRIVACY_VERSION, TERMS_VERSION},
 };
-use crate::{error::is_duplicate, javascript::text::trim, time::Timestamp};
+use crate::{error::is_duplicate, javascript::text::trim, sql::push_list, time::Timestamp};
 
 const MIN_USERNAME_LENGTH: usize = 3;
 const MAX_USERNAME_LENGTH: usize = 30;

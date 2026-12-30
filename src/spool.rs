@@ -7,7 +7,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -25,7 +25,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::error::{AppError, Result};
+use crate::{
+    background::lock,
+    error::{AppError, Result},
+};
 
 const KIB: usize = 1024;
 const MIB: u64 = 1024 * 1024;
@@ -387,13 +390,13 @@ impl SpooledFile {
 
 impl Progress {
     fn note(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        *lock(&self.0) = Instant::now();
     }
 
     /// Ends when nothing was taken for too long. The answer to the last part has as much time.
     pub async fn stalled(&self) {
         loop {
-            let deadline = *self.0.lock().unwrap_or_else(PoisonError::into_inner) + SILENCE;
+            let deadline = *lock(&self.0) + SILENCE;
             if deadline <= Instant::now() {
                 return;
             }

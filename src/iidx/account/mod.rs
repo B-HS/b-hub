@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     domain::Domain,
-    error::{error_number, is_duplicate},
+    error::is_duplicate,
     extract::ForwardedFor,
     heavy::{self, Lane},
     password,
@@ -32,8 +32,6 @@ pub use link::LinkedAccount;
 /// The indexes that keep accounts apart, as the database names them in an error.
 const ONE_PER_USER: &str = "uq_iidx_account_user";
 const ONE_PER_ADDRESS: &str = "uq_iidx_account_email";
-/// The number of the error for rows that refer to something that is not there.
-const MISSING_PARENT: u16 = 1452;
 
 #[derive(Clone)]
 pub struct Accounts {
@@ -247,11 +245,6 @@ impl Accounts {
 pub async fn lock_account(connection: &mut MySqlConnection, account_id: &str) -> sqlx::Result<bool> {
     let account = sqlx::query_scalar!("SELECT id FROM iidx_account WHERE id = ? FOR UPDATE", account_id);
     Ok(account.fetch_optional(connection).await?.is_some())
-}
-
-/// Whether something was not stored because an account that it refers to has been deleted in the meantime.
-pub fn is_gone(error: &sqlx::Error) -> bool {
-    error_number(error) == Some(MISSING_PARENT)
 }
 
 /// Prepares a password for storage, which takes long and much memory on purpose. No connection to the database may be held meanwhile.
