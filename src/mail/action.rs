@@ -67,13 +67,6 @@ pub struct Outcome {
     remote_failed_ids: Vec<i32>,
 }
 
-impl Outcome {
-    /// Whether all messages are still as they were here.
-    pub fn is_nothing(&self) -> bool {
-        self.updated_ids.is_empty()
-    }
-}
-
 /// Where a message is on its mail server.
 #[derive(FromRow)]
 pub struct Location {

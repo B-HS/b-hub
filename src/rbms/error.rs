@@ -240,6 +240,7 @@ impl RbmsError {
     }
 
     /// The value that is refused.
+    #[cfg(test)]
     pub fn field(&self) -> Option<&str> {
         self.details.as_ref()?.field.as_deref()
     }

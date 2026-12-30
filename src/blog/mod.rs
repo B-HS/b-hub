@@ -4,7 +4,6 @@ mod facets;
 mod post;
 mod site;
 mod text;
-mod tool;
 mod upload_token;
 
 use std::time::Duration;
