@@ -33,18 +33,24 @@
 - 5분 동안 열리는 주소에도 키가 보인다. 받은 사람이 그 키를 공개 도메인 뒤에 붙이면 5분이 지나도 열린다. 막으려면 Cloudflare 에서 공개 도메인의 `/users/` 를 막는다. 이 저장소의 코드로는 막을 수 없다.
 - **`mail/uploads/` 의 그림은 옮기거나 지우지 않는다.** 이미 보낸 메일의 본문이 그 주소를 쓴다.
 
-도메인은 `R2_CUSTOM_DOMAIN` 이 정하고, 비어 있으면 `https://blogimg.gumyo.net` 이다. 예전 도메인(`config.rs` 의 `FORMER_STORAGE_URLS`)으로 적힌 주소도 알아본다. 글의 그림 크기를 찾을 때와 옮길 주소의 목록에 쓴다.
+도메인은 `R2_CUSTOM_DOMAIN` 이 정하고, 비어 있으면 `https://blogimg.gumyo.net` 이다. 예전 도메인(`config.rs` 의 `FORMER_STORAGE_URLS`)으로 적힌 주소도 알아본다. 글의 그림 크기와 쓰인 곳을 찾을 때 쓴다.
 
-## 3. 예전 파일 옮기기
+## 3. 예전 주소
 
-관리자가 부른다. 정기 작업이 아니다.
+2026-12-30에 블로그의 예전 그림을 `files/` 로 복사하고 글, 로그, 댓글, 프로필의 주소를 새 주소로 바꿨다. 옮기는 데 쓴 관리 주소와 화면은 일이 끝나 지웠다.
 
-| 주소 | 하는 일 |
-| --- | --- |
-| `POST /api/drive/admin/files/move` | 목록에 없는 블로그, 메일, AI 의 파일을 적고, 블로그의 예전 그림을 `files/` 로 복사한다. 답은 `{ listed, moved, missing, left }` 다. 40초까지 하고 멈추므로 `moved` 가 0 이 될 때까지 다시 부른다 |
-| `GET /api/drive/admin/files/addresses` | 글, 고치던 글, 로그, 댓글, 프로필에 적힌 주소 가운데 지금과 다른 것을 준다 |
-
-- 복사는 저장소 안에서 한다. 파일이 서버를 지나지 않는다.
 - 예전 키는 `image_assets.former_key` 에 남고 파일도 그대로 있어 예전 주소가 계속 열린다. 그림을 지우면 둘 다 지운다.
-- 주소 목록의 `state` 는 `moved`(새 키가 있다), `renamed`(도메인만 다르다), `unknown`(아는 파일이 아니다. `new` 가 비어 있다)이다.
-- 메모와 메일의 본문은 주인만 볼 수 있어 목록에 넣지 않는다.
+- 이미 보낸 메일이 예전 주소를 쓰므로 예전 파일과 `blogimg.gumyo.net` 은 지우지 않는다.
+
+## 4. 겹치는 칸
+
+파일의 이름, 종류, 크기는 목록에만 적는다. `mail_uploads` 와 `ai_attachments` 는 키로 목록을 찾는다.
+
+| 표 | 이제 읽지도 쓰지도 않는 칸 |
+| --- | --- |
+| `mail_uploads` | `filename`, `mime_type`, `size_bytes` |
+| `ai_attachments` | `filename`, `mime_type`, `size_bytes` |
+| `image_assets` | `bucket` |
+
+- 이 칸들은 기본값만 두고 남겨 두었다. 앞 버전의 서버로 되돌려도 쓸 수 있게 하기 위해서다. 없애는 변경은 따로 한다.
+- `image_assets` 의 `mime_type` 과 `size_bytes` 는 남긴다. 올린 사람의 계정을 지우면 목록의 줄은 함께 지워지지만 글에 있는 그림은 남기 때문이다.

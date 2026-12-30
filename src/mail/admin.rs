@@ -11,7 +11,7 @@ use super::{
     sync::is_active,
     sync_log::{LOG_COLUMNS, LOG_ORDER, LogStatus, SyncLog},
     text,
-    upload::{UPLOAD_COLUMNS, Upload},
+    upload::{UPLOAD_COLUMNS, UPLOAD_TABLES, Upload},
 };
 use crate::{
     error::{AppError, Result},
@@ -263,7 +263,7 @@ impl<S: Copy + Into<&'static str>> RecordFilter<S> {
 impl UploadFilter {
     fn apply(&self, uploads: &mut Conditions<'_>) {
         let days = self.older_than_days.map(|days| TimeDelta::days(days.into()));
-        uploads.contains(&["upload.filename"], self.q.as_deref());
+        uploads.contains(&["file.original_name"], self.q.as_deref());
         uploads.equals("upload.user_id", self.user_id.clone());
         uploads.between("upload.created_at", None, days.map(|days| Timestamp::now() - days));
     }
@@ -401,11 +401,11 @@ impl Mail {
     pub async fn all_uploads(&self, filter: UploadFilter, order: UploadOrder, paging: Paging) -> sqlx::Result<Page<UserUpload>> {
         let column = match order.sort {
             UploadSort::CreatedAt => "upload.created_at",
-            UploadSort::Size => "upload.size_bytes",
+            UploadSort::Size => "file.size_bytes",
         };
         let listing = Listing {
             columns: &format!("{UPLOAD_COLUMNS}, upload.user_id, user.email AS user_email"),
-            from: "mail_uploads upload JOIN user ON user.id = upload.user_id",
+            from: &format!("{UPLOAD_TABLES} JOIN user ON user.id = upload.user_id"),
             order: &order.order.by(column, "upload.id"),
         };
         listing.page(&self.database, paging, |uploads| filter.apply(uploads)).await
@@ -413,8 +413,8 @@ impl Mail {
 
     pub async fn summarize_uploads(&self, filter: UploadFilter) -> sqlx::Result<UploadSummary> {
         let listing = Listing {
-            columns: "CAST(COALESCE(SUM(upload.size_bytes), 0) AS SIGNED)",
-            from: "mail_uploads upload",
+            columns: "CAST(COALESCE(SUM(file.size_bytes), 0) AS SIGNED)",
+            from: UPLOAD_TABLES,
             order: "NULL",
         };
         let only = Paging::new(first_page(), 1);

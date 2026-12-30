@@ -281,8 +281,8 @@ const usePurge = (options?: Parameters<typeof useHub>[0]) => {
         )
         for (const image of images) {
             await sql`
-                INSERT IGNORE INTO image_assets (id, r2_key, bucket, mime_type, size_bytes, created_at, updated_at)
-                VALUES (${image}, ${`${image}.webp`}, 'compare-bucket', 'image/webp', 1, NOW(), NOW())`
+                INSERT IGNORE INTO image_assets (id, r2_key, mime_type, size_bytes, created_at, updated_at)
+                VALUES (${image}, ${`${image}.webp`}, 'image/webp', 1, NOW(), NOW())`
             await sql`INSERT INTO message_images (messageId, imageId, created_at) VALUES (${id}, ${image}, NOW())`
         }
     }

@@ -157,11 +157,6 @@ impl Storage {
         urls.filter_map(|url| Url::parse(url).ok())
     }
 
-    /// The hosts at which everybody can open objects.
-    pub fn public_hosts(&self) -> impl Iterator<Item = String> {
-        self.public_urls().filter_map(|url| url.host_str().map(str::to_owned))
-    }
-
     /// The key of the object that an address leads to, whether that is a current address or a former one.
     pub fn key_of(&self, address: &str) -> Option<String> {
         let address = Url::parse(address).ok()?;
@@ -436,7 +431,6 @@ mod tests {
         for address in ["https://cdn.example.test/", "https://other.example.test/a.webp", "/a.webp", ""] {
             assert_eq!(storage.key_of(address), None, "{address}");
         }
-        assert_eq!(storage.public_hosts().collect::<Vec<_>>(), ["cdn.example.test", "old.example.test"]);
         assert_eq!(storage.public_url("a.webp"), "https://cdn.example.test/a.webp");
     }
 

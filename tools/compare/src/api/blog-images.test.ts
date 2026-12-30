@@ -20,8 +20,8 @@ const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 
 const addImage = async ({ sql }: Hub, id: string, key = `${id}.webp`) => {
     await sql`
-        INSERT INTO image_assets (id, r2_key, bucket, mime_type, size_bytes, uploaded_by, created_at, updated_at)
-        VALUES (${id}, ${key}, 'compare-bucket', 'image/webp', 10, 'compare-user-editor', '2026-03-01', '2026-03-01')`
+        INSERT INTO image_assets (id, r2_key, mime_type, size_bytes, uploaded_by, created_at, updated_at)
+        VALUES (${id}, ${key}, 'image/webp', 10, 'compare-user-editor', '2026-03-01', '2026-03-01')`
     return id
 }
 

@@ -177,9 +177,11 @@ mod tests {
             config.stand_in = Some(address.parse().unwrap());
         })
         .await;
-        let add = "INSERT INTO ai_attachments (id, user_id, filename, mime_type, size_bytes, r2_key) VALUES
-                       (10, 'compare-user-normal', 'a.png', 'image/png', 1, 'first.png'),
-                       (11, 'compare-user-normal', 'b.webp', 'image/webp', 1, 'second.png')";
+        let add = "INSERT INTO ai_attachments (id, user_id, r2_key) VALUES
+                       (10, 'compare-user-normal', 'first.png'), (11, 'compare-user-normal', 'second.png');
+                   INSERT INTO cloud_assets (user_id, s3_key, original_name, mime_type, size_bytes, file_hash, purpose) VALUES
+                       ('compare-user-normal', 'first.png', 'a.png', 'image/png', 1, 'ai_10', 'ai'),
+                       ('compare-user-normal', 'second.png', 'b.webp', 'image/webp', 1, 'ai_11', 'ai')";
         sqlx::raw_sql(add).execute(&server.database).await.unwrap();
         (server, services)
     }

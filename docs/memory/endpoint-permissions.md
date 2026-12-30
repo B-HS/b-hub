@@ -146,7 +146,6 @@
 | `GET /api/calendar/subscription` | 로그인 |
 | `GET /api/drive/admin/assets` | admin |
 | `GET /api/drive/admin/folders` | admin |
-| `GET /api/drive/admin/files/addresses` | admin |
 | `GET /api/drive/admin/lifecycle-logs` | admin |
 | `GET /api/drive/assets` | 로그인 |
 | `GET /api/drive/assets/:assetId` | 로그인 |
@@ -478,7 +477,6 @@
 | `POST /api/calendar/subscription` | 로그인 |
 | `POST /api/calendar/subscription/regenerate` | 로그인 |
 | `POST /api/calendar/subscription/regenerate-ics` | 로그인 |
-| `POST /api/drive/admin/files/move` | admin |
 | `POST /api/drive/assets` | 로그인 |
 | `POST /api/drive/assets/prepare` | 로그인 |
 | `POST /api/drive/folders` | 로그인 |

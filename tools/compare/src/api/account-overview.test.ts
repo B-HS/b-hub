@@ -75,7 +75,7 @@ describe('내 현황', () => {
                         events: await count('calendar_event'),
                         calendarGroups: await count('calendar_group'),
                         folders: await count('drive_folders'),
-                        assets: await count('cloud_assets'),
+                        assets: await countRows(getHub(), `cloud_assets WHERE user_id = '${id}' AND purpose IN ('drive', 'memo')`),
                         resumes: await count('resumes'),
                     },
                 ])
