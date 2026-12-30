@@ -5,15 +5,19 @@
 
 use std::time::Duration;
 
+use axum::body::Bytes;
 use tokio::time::Instant;
 
 use super::{
     Drive,
     asset::URL_LIFETIME,
+    status::Purpose,
     tiers::{GOOGLE_DRIVE, MAX_OBJECT_BYTES, StoredFile, Tiers},
+    upload::new_public_key,
+    usage::space,
 };
 use crate::{
-    error::{AppError, Result},
+    error::{AppError, Result, is_duplicate},
     time::Timestamp,
 };
 
@@ -21,6 +25,10 @@ use crate::{
 const TIME_LIMIT: Duration = Duration::from_mins(4);
 const PUBLISHED: &str = "공개 전환";
 const SHOWN: &str = "배포한 메모";
+const COPIED: &str = "블로그로 보내기";
+/// How the hash of a public copy begins, so that it is not taken for the file that it was made of.
+const PUBLIC_COPY: &str = "public_";
+const MAX_HASH_CHARS: usize = 64;
 
 impl Drive {
     pub(super) fn visibility_deadline() -> Instant {
@@ -50,15 +58,101 @@ impl Drive {
     /// Where the content of a file is for a few minutes, for people without an account. What is only in the slower storage is brought back
     /// first.
     pub async fn shown_address(&self, id: i32, user_id: &str) -> Result<String> {
-        let mut file = self.stored_file(id, user_id).await?;
-        if !Tiers::parse(&file.storage_tiers).object_storage {
-            if file.size_bytes > MAX_OBJECT_BYTES || !self.promote(&file, SHOWN, Self::visibility_deadline()).await? {
-                return Err(AppError::DriveAssetNotFound);
-            }
-            file = self.stored_file(id, user_id).await?;
-        }
+        let file = self.file_at_hand(id, user_id, SHOWN).await.map_err(|error| match error {
+            AppError::DriveFileTooLarge => AppError::DriveAssetNotFound,
+            error => error,
+        })?;
         self.record_access(id);
         Ok(self.storage.temporary_url(&file.s3_key, URL_LIFETIME)?.into())
+    }
+
+    /// Reads a small file into memory.
+    pub async fn content(&self, id: i32, user_id: &str) -> Result<Bytes> {
+        let file = self.file_at_hand(id, user_id, COPIED).await?;
+        self.storage.read(&file.s3_key).await?.ok_or(AppError::DriveAssetNotFound)
+    }
+
+    /// Finds a file in object storage. What is only in the slower storage is brought back first.
+    async fn file_at_hand(&self, id: i32, user_id: &str, reason: &str) -> Result<StoredFile> {
+        let file = self.stored_file(id, user_id).await?;
+        if Tiers::parse(&file.storage_tiers).object_storage {
+            return Ok(file);
+        }
+        if file.size_bytes > MAX_OBJECT_BYTES {
+            return Err(AppError::DriveFileTooLarge);
+        }
+        if !self.promote(&file, reason, Self::visibility_deadline()).await? {
+            return Err(AppError::DriveAssetNotFound);
+        }
+        self.stored_file(id, user_id).await
+    }
+
+    /// Puts a copy of a file of a memo where everybody can open it, and returns its address. The file itself stays closed. There is
+    /// only one such copy of the same content, however often this is asked for.
+    pub async fn public_copy(&self, id: i32, user_id: &str) -> Result<String> {
+        let (drive, user_id) = (self.clone(), user_id.to_owned());
+        let copy = async move { drive.copy_for_everybody(id, &user_id).await };
+        self.background.complete("public copy of a file", copy).await
+    }
+
+    async fn copy_for_everybody(&self, id: i32, user_id: &str) -> Result<String> {
+        let source = sqlx::query!(
+            "SELECT file_hash, original_name FROM cloud_assets WHERE id = ? AND user_id = ? AND upload_status = 'ready'",
+            id,
+            user_id
+        );
+        let source = source.fetch_optional(&self.database).await?.ok_or(AppError::DriveAssetNotFound)?;
+        // The hash of the content is taken by the file itself.
+        let mark: String = PUBLIC_COPY.chars().chain(source.file_hash.chars()).take(MAX_HASH_CHARS).collect();
+        if let Some(address) = self.address_of_copy(user_id, &mark).await? {
+            return Ok(address);
+        }
+        let file = self.file_at_hand(id, user_id, COPIED).await?;
+        if !space(&self.database, user_id, None).await?.has_room_for(file.size_bytes) {
+            return Err(AppError::DriveQuotaExceeded);
+        }
+        let s3_key = new_public_key(&source.original_name);
+        let copied = self
+            .storage
+            .copy_named(&file.s3_key, &s3_key, &file.mime_type, &source.original_name);
+        if !copied.await? {
+            return Err(AppError::DriveAssetNotFound);
+        }
+        let recorded = sqlx::query!(
+            "INSERT INTO cloud_assets (user_id, s3_key, original_name, mime_type, size_bytes, file_hash, upload_status, storage_tiers,
+                                       purpose, is_public)
+             VALUES (?, ?, ?, ?, ?, ?, 'ready', 'L1', ?, TRUE)",
+            user_id,
+            s3_key,
+            source.original_name,
+            file.mime_type,
+            file.size_bytes,
+            mark,
+            Purpose::Memo
+        )
+        .execute(&self.database)
+        .await;
+        let Err(error) = recorded else {
+            return Ok(self.storage.public_url(&s3_key));
+        };
+        self.storage.delete_quietly(&s3_key).await;
+        if is_duplicate(&error)
+            && let Some(address) = self.address_of_copy(user_id, &mark).await?
+        {
+            return Ok(address);
+        }
+        Err(error.into())
+    }
+
+    async fn address_of_copy(&self, user_id: &str, mark: &str) -> sqlx::Result<Option<String>> {
+        let key = sqlx::query_scalar!(
+            "SELECT s3_key FROM cloud_assets WHERE user_id = ? AND purpose = ? AND file_hash = ? AND is_public = TRUE",
+            user_id,
+            Purpose::Memo,
+            mark
+        );
+        let key = key.fetch_optional(&self.database).await?;
+        Ok(key.map(|key| self.storage.public_url(&key)))
     }
 
     pub(super) async fn stored_file(&self, id: i32, user_id: &str) -> Result<StoredFile> {

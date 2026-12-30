@@ -32,24 +32,19 @@ use serde::Serialize;
 use sqlx::MySqlPool;
 use tokio::{
     runtime::Handle,
-    sync::Semaphore,
     time::{Instant, timeout, timeout_at},
 };
 use uuid::Uuid;
 
-use super::blog::images::{self, NewImage};
 use crate::{
     AppState, UploadServer,
     background::Background,
-    blog::{UploadTokens, image_key},
-    domain::Domain,
+    blog::{self, NewImage, UploadTokens, image_key},
     drive::{Drive, Tiers},
     error::{AppError, ErrorReport},
     extract::ForwardedFor,
-    heavy::{self, Busy, Lane},
     image_type,
     middleware::Unrecorded,
-    picture::{self, Webp},
     rate_limit::client_key,
     spool::{Place, Queue, Spool, SpooledFile},
     storage::Storage,
@@ -69,16 +64,11 @@ const SILENCE: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 60 });
 const SLOWEST: u64 = 32 * 1024;
 /// How long the rest of a refused body is still read.
 const LINGERING: Duration = Duration::from_secs(2);
-/// How long an image waits until it is its turn to be converted.
-const PATIENCE: Duration = Duration::from_secs(60);
 /// When whoever was sent away may ask again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 const REFUSED: &str = "UPLOAD_REFUSED";
 const NOT_STORED: &str = "UPLOAD_NOT_STORED";
 const NOT_AUTHORIZED: &str = "Upload not authorized";
-
-/// Pictures are converted one after the other, because each of them takes much memory.
-static CONVERSIONS: Semaphore = Semaphore::const_new(1);
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -526,26 +516,18 @@ async fn upload_blog_image(
     }
     let (id, uploaded_by) = verify(ticket)?;
 
-    let webp = convert(form.file).await?;
+    let (file, source_hash) = (form.file.clone(), form.file.hash().to_owned());
+    let webp = blog::convert(move || file.read()).await?.map_err(|error| {
+        tracing::warn!(%error, "an image for the blog could not be converted");
+        mistake(StatusCode::INTERNAL_SERVER_ERROR, "The image could not be converted")
+    })?;
     let storing = async move {
-        let key = image_key(id);
-        let image = NewImage {
-            id,
-            uploaded_by,
-            size_bytes: i32::try_from(webp.content.len()).map_err(|error| AppError::InternalError(error.into()))?,
-            width: i32::try_from(webp.width).ok(),
-            height: i32::try_from(webp.height).ok(),
-        };
         // A token is good for one image. Another must not take the place of the first one.
-        if images::exists(&database, id).await? {
+        if blog::image_exists(&database, id).await? {
             return Err(AppError::Unauthorized);
         }
-        storage.upload(&key, webp.content, images::MIME_TYPE).await?;
-        let recorded = images::record(&database, &storage, image).await;
-        if recorded.is_err() && !images::exists(&database, id).await? {
-            storage.delete_quietly(&key).await;
-        }
-        recorded
+        let image = NewImage::new(id, uploaded_by, source_hash, &webp)?;
+        blog::store_image(&database, &storage, image, &image_key(id), webp.content).await
     };
     let stored = background.complete("storing an image", storing).await;
     let image = stored.map_err(unless_authorized)?;
@@ -553,29 +535,4 @@ async fn upload_blog_image(
         success: true,
         url: image.url,
     }))
-}
-
-/// Converts an image as soon as it is its turn.
-async fn convert(file: SpooledFile) -> Result<Webp> {
-    let deadline = Instant::now() + PATIENCE;
-    let busy = || Refusal::from(AppError::ServiceUnavailable(RETRY_AFTER));
-    let Ok(turn) = timeout_at(deadline, CONVERSIONS.acquire()).await else {
-        return Err(busy());
-    };
-    let _turn = turn.expect("nothing closes this");
-    loop {
-        let file = file.clone();
-        let work = move || file.read().map(|content| picture::to_webp(&content));
-        match heavy::run(Domain::Blog, Lane::Large, work).await {
-            Ok(webp) => {
-                let webp = webp.map_err(AppError::from)?;
-                return webp.map_err(|error| {
-                    tracing::warn!(%error, "an image for the blog could not be converted");
-                    mistake(StatusCode::INTERNAL_SERVER_ERROR, "The image could not be converted")
-                });
-            }
-            Err(Busy) if Instant::now() < deadline => {}
-            Err(Busy) => return Err(busy()),
-        }
-    }
 }

@@ -1,6 +1,7 @@
 mod cover;
 mod edit;
 mod facets;
+mod image;
 mod post;
 mod site;
 mod text;
@@ -21,6 +22,7 @@ pub use edit::{
     WrittenPost,
 };
 pub use facets::PostFacets;
+pub use image::{NewImage, convert, image_exists, store_image};
 pub use post::{Audience, FeedPost, FoundPost, PostCounts, PostDetail, PostEditor, PostFilter, PostItem, PostLabel, PostOverview};
 pub use site::{EditableSettings, SiteLinkReplacement, SiteLinks, SiteProfileReplacement, SiteSettings, SiteTool, trimmed};
 pub use upload_token::{ExpectedImages, UploadToken, UploadTokens, image_key};

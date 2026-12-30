@@ -8,12 +8,11 @@ use axum::{
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde::Serialize;
 use sqlx::{FromRow, MySqlConnection, MySqlPool, types::Json};
-use uuid::Uuid;
 
 use crate::{
     AppState, UploadServer,
     access::{action, resource},
-    blog::{UploadToken, UploadTokens, image_key},
+    blog::{UploadToken, UploadTokens},
     error::{AppError, Result},
     extract::{CurrentUser, Id, Permitted},
     response::Success,
@@ -21,8 +20,6 @@ use crate::{
     time::Timestamp,
     uri::COMPONENT,
 };
-
-pub const MIME_TYPE: &str = "image/webp";
 
 /// What browsers escape in the path of an address.
 const PATH: AsciiSet = CONTROLS
@@ -110,26 +107,6 @@ pub struct Upload {
     #[serde(flatten)]
     token: UploadToken,
     upload_url: String,
-}
-
-/// An image that nothing is recorded about yet.
-pub struct NewImage {
-    pub id: Uuid,
-    pub uploaded_by: String,
-    pub size_bytes: i32,
-    pub width: Option<i32>,
-    pub height: Option<i32>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StoredImage {
-    id: Uuid,
-    pub url: String,
-    mime_type: &'static str,
-    size_bytes: i32,
-    width: Option<i32>,
-    height: Option<i32>,
 }
 
 #[derive(Serialize)]
@@ -257,46 +234,6 @@ pub async fn prepare(
     }))
 }
 
-pub async fn exists(database: &MySqlPool, id: Uuid) -> Result<bool> {
-    let exists = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM image_assets WHERE id = ?) AS "exists: bool""#,
-        id.to_string()
-    );
-    Ok(exists.fetch_one(database).await?)
-}
-
-/// Records an image that is in the storage under the key of its id.
-pub async fn record(database: &MySqlPool, storage: &Storage, image: NewImage) -> Result<StoredImage> {
-    let key = image_key(image.id);
-    let now = Timestamp::now();
-    sqlx::query!(
-        "
-        INSERT INTO image_assets (id, r2_key, bucket, mime_type, size_bytes, width, height, uploaded_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ",
-        image.id.to_string(),
-        key,
-        storage.bucket_name().unwrap_or_default(),
-        MIME_TYPE,
-        image.size_bytes,
-        image.width,
-        image.height,
-        image.uploaded_by,
-        now,
-        now
-    )
-    .execute(database)
-    .await?;
-    Ok(StoredImage {
-        id: image.id,
-        url: storage.public_url(&key),
-        mime_type: MIME_TYPE,
-        size_bytes: image.size_bytes,
-        width: image.width,
-        height: image.height,
-    })
-}
-
 pub async fn remove(
     _: Permitted<resource::Image, action::Delete>,
     State(database): State<MySqlPool>,
@@ -307,7 +244,7 @@ pub async fn remove(
         .fetch_optional(&database)
         .await?
         .ok_or(AppError::NotFound)?;
-    if key != format!("{id}.webp") && key != format!("blog/{id}.webp") {
+    if !["", "blog/", "files/"].iter().any(|folder| key == format!("{folder}{id}.webp")) {
         return Err(AppError::Forbidden);
     }
     storage.delete(&key).await?;
