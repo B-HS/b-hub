@@ -252,6 +252,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::testing::assert_agreed;
 
     #[test]
     fn finds_tokens_of_this_application() {
@@ -326,5 +327,10 @@ mod tests {
         ] {
             assert_eq!(read(json!("a"), scopes(), json!(text)), Err(INVALID), "{text}");
         }
+    }
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("trip.tokenLabelLength", MAX_LABEL_LENGTH);
     }
 }

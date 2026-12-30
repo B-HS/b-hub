@@ -294,3 +294,15 @@ pub fn read_username(fields: Fields<'_>) -> Checked<String> {
         _ => Ok(username),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_agreed;
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("trip.usernameLength", [MIN_USERNAME_LENGTH, MAX_USERNAME_LENGTH]);
+        assert_agreed("trip.profileBioLength", MAX_BIO_LENGTH);
+    }
+}

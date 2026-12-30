@@ -1,0 +1,64 @@
+{
+    "blog": {
+        "linkIcons": [
+            "box",
+            "mail",
+            "flame",
+            "calendar",
+            "clover",
+            "image",
+            "file-text",
+            "link",
+            "globe",
+            "wrench",
+            "code",
+            "terminal",
+            "book-open",
+            "database",
+            "cloud",
+            "music",
+            "map",
+            "shield",
+            "briefcase",
+            "scroll-text",
+            "github",
+            "paperclip"
+        ]
+    },
+    "iidx": {
+        "avatarBytes": 2097152,
+        "boardImageBytes": 4194304,
+        "commentLength": 1000,
+        "importBytes": 2097152,
+        "importCharts": 20000,
+        "importTitleLength": 200,
+        "memoLength": 500,
+        "postTitleLength": 100,
+        "profileBioLength": 300,
+        "profileNameLength": 40
+    },
+    "mail": {
+        "attachmentBytes": 26214400
+    },
+    "rbms": {
+        "aiKeyLength": [8, 512],
+        "aiModelLength": 128,
+        "folderDescriptionLength": 255,
+        "folderNameLength": 64,
+        "folderNoteLength": 100
+    },
+    "trip": {
+        "commentLength": 2000,
+        "pictureBytes": 3145728,
+        "picturePixels": 50000000,
+        "postRating": [1, 5],
+        "postTitleLength": 120,
+        "privacyVersion": "2026-12-28",
+        "profileBioLength": 300,
+        "reportMemoLength": 500,
+        "reportReasons": ["spam", "harassment", "obscenity", "defamation", "illegal", "privacy", "other"],
+        "termsVersion": "2026-12-27",
+        "tokenLabelLength": 80,
+        "usernameLength": [3, 30]
+    }
+}

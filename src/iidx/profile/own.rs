@@ -147,7 +147,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{extract::parse_json, golden};
+    use crate::{extract::parse_json, golden, testing::assert_agreed};
 
     #[test]
     fn accepts_what_the_original_accepts() {
@@ -155,5 +155,11 @@ mod tests {
             let read = parse_json::<ProfileInput>(input.to_string().as_bytes()).ok();
             assert_eq!(output, json!(read.map(|read| (read.name, read.bio))), "{input}");
         }
+    }
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("iidx.profileNameLength", MAX_NAME_LENGTH);
+        assert_agreed("iidx.profileBioLength", MAX_BIO_LENGTH);
     }
 }

@@ -10,11 +10,11 @@ use super::{
     http::{Reply, call, read_json, with_json},
 };
 use crate::{
+    ai::vendor::OLLAMA_URL,
     javascript::{json as javascript_json, number::deserialize_optional_integer, text},
     outbound::Outbound,
 };
 
-const URL: &str = "https://ollama.com/api";
 /// Not every model there can be held to a form, so it is asked for in words.
 const INSTRUCTION: &str = "Respond with exactly one JSON object that conforms to the JSON Schema below. Output only that JSON object, with no markdown fence and no commentary. Every property in the schema is required.";
 
@@ -53,7 +53,7 @@ struct ListedModel {
 }
 
 fn request(outbound: &Outbound, method: Method, path: &str, key: &str) -> RequestBuilder {
-    outbound.request_guarded(method, format!("{URL}{path}")).bearer_auth(key)
+    outbound.request_guarded(method, format!("{OLLAMA_URL}/api{path}")).bearer_auth(key)
 }
 
 fn describe(reply: &Reply) -> Failure {

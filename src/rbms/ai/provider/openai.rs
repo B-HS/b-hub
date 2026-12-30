@@ -10,9 +10,8 @@ use super::{
     ANSWER_TIMEOUT, Answer, CHECK_TIMEOUT, Failure, FailureKind, Model, Question, Tokens,
     http::{Reply, call, read_json, with_json},
 };
-use crate::{javascript::number::deserialize_optional_integer, outbound::Outbound};
+use crate::{ai::vendor::OPENAI_URL, javascript::number::deserialize_optional_integer, outbound::Outbound};
 
-const URL: &str = "https://api.openai.com/v1";
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 const MAX_SCHEMA_NAME_LENGTH: usize = 64;
 const OUT_OF_QUOTA: [&str; 5] = [
@@ -96,7 +95,7 @@ struct ListedModel {
 }
 
 fn request(outbound: &Outbound, method: Method, path: &str, key: &str) -> RequestBuilder {
-    outbound.request_guarded(method, format!("{URL}{path}")).bearer_auth(key)
+    outbound.request_guarded(method, format!("{OPENAI_URL}{path}")).bearer_auth(key)
 }
 
 fn describe(reply: &Reply) -> Failure {

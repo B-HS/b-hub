@@ -616,6 +616,7 @@ impl Blog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::assert_agreed;
 
     #[test]
     fn restricts_addresses_to_their_section() {
@@ -751,5 +752,10 @@ mod tests {
             version_of(fingerprint(&[row(2, "b"), row(1, "가 \"나\"")])).unwrap(),
             hex::encode(expected)
         );
+    }
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("blog.linkIcons", ICONS);
     }
 }

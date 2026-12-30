@@ -173,7 +173,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{extract::parse_json, golden, iidx::record::RecordInput};
+    use crate::{extract::parse_json, golden, iidx::record::RecordInput, testing::assert_agreed};
 
     #[test]
     fn accepts_what_the_original_accepts() {
@@ -238,5 +238,12 @@ mod tests {
             assert_eq!(instant(json!(text)).unwrap().to_string(), expected);
         }
         assert!(instant(json!("0000-02-29T00:00:00Z")).is_err());
+    }
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("iidx.importBytes", MAX_IMPORT_BYTES);
+        assert_agreed("iidx.importCharts", MAX_CHARTS);
+        assert_agreed("iidx.importTitleLength", MAX_TITLE_LENGTH);
     }
 }

@@ -6,12 +6,12 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use super::{Effort, Provider, failure::Failure};
-use crate::{javascript::text, outbound::Outbound};
+use crate::{
+    ai::vendor::{ANTHROPIC_URL, OLLAMA_URL, OPENAI_URL, for_anthropic},
+    javascript::text,
+    outbound::Outbound,
+};
 
-const OPENAI_URL: &str = "https://api.openai.com/v1";
-const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1";
-const OLLAMA_URL: &str = "https://ollama.com";
-const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_PAGE_SIZE: &str = "1000";
 /// More than there will be. It only ends lists that do not end themselves.
 const ANTHROPIC_MAX_PAGES: usize = 20;
@@ -74,7 +74,7 @@ pub async fn ask(outbound: &Outbound, question: &Question<'_>) -> Result<Answer,
         }
         Provider::Anthropic => {
             let request = outbound.request_patiently(Method::POST, format!("{ANTHROPIC_URL}/messages"));
-            anthropic(request, key).json(&anthropic_body(question))
+            for_anthropic(request, key).json(&anthropic_body(question))
         }
         Provider::Ollama => {
             let request = outbound.request_patiently(Method::POST, format!("{OLLAMA_URL}/v1/chat/completions"));
@@ -127,7 +127,7 @@ async fn anthropic_models(outbound: &Outbound, key: &str) -> Result<Vec<Model>, 
     let mut last_id: Option<String> = None;
     for _ in 0..ANTHROPIC_MAX_PAGES {
         let request = outbound.get(format!("{ANTHROPIC_URL}/models")).timeout(LIST_TIMEOUT);
-        let mut request = anthropic(request, key).query(&[("limit", ANTHROPIC_PAGE_SIZE)]);
+        let mut request = for_anthropic(request, key).query(&[("limit", ANTHROPIC_PAGE_SIZE)]);
         if let Some(id) = &last_id {
             request = request.query(&[("after_id", id)]);
         }
@@ -156,10 +156,6 @@ impl Model {
             reasoning_efforts,
         }
     }
-}
-
-fn anthropic(request: RequestBuilder, key: &str) -> RequestBuilder {
-    request.header("x-api-key", key).header("anthropic-version", ANTHROPIC_VERSION)
 }
 
 /// Sends a request and reads the answer. Only the status of a refusal reaches the log.

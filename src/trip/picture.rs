@@ -222,3 +222,15 @@ impl Trip {
         Ok(SavedPicture { id, url })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_agreed;
+
+    #[test]
+    fn keeps_to_the_limits_that_the_sites_know() {
+        assert_agreed("trip.pictureBytes", MAX_PICTURE_BYTES);
+        assert_agreed("trip.picturePixels", MAX_PIXELS);
+    }
+}
