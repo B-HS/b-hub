@@ -5,7 +5,7 @@ use axum::{
     http::HeaderName,
     response::{
         IntoResponse, Response,
-        sse::{Event, Sse},
+        sse::{Event, KeepAlive, Sse},
     },
 };
 use futures_util::{Stream, StreamExt};
@@ -32,6 +32,7 @@ struct Failure {
     message: String,
 }
 
+/// Models can think for minutes before they write. A proxy would take such a silence for a broken connection.
 fn relay(events: impl Stream<Item = Result<ChatEvent>> + Send + 'static) -> Response {
     let events = events.map(|event| {
         let event = match event {
@@ -47,7 +48,7 @@ fn relay(events: impl Stream<Item = Result<ChatEvent>> + Send + 'static) -> Resp
         };
         Ok::<_, Infallible>(event.expect("the events can be written as JSON"))
     });
-    ([UNBUFFERED], Sse::new(events)).into_response()
+    ([UNBUFFERED], Sse::new(events).keep_alive(KeepAlive::default())).into_response()
 }
 
 pub async fn send(

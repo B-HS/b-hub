@@ -9,7 +9,7 @@ use super::{
     Result, Trip, TripError,
     board::BoardKind,
     error::retry,
-    input::{Checked, Fields, Input, Issue},
+    input::{Checked, Fields, Input, Issue, is_plain_name},
     mark::Likes,
     page::{PAGE_SIZE, Paged, Place},
     profile::Author,
@@ -274,8 +274,7 @@ impl Input for NewPost {
             Issue("validation.boardRequired"),
             Issue("validation.boardKeyTooLong"),
         )?;
-        let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-        if !board_key.bytes().all(is_plain) {
+        if !is_plain_name(&board_key) {
             return Err(Issue("validation.boardKeyPattern"));
         }
         Ok(Self {

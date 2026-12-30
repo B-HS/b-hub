@@ -12,7 +12,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use serde::Deserialize;
 
-use super::calendar::requested_domain;
+use super::calendar::{ICS, requested_domain};
 use crate::{
     AppState,
     calendar::{
@@ -26,10 +26,8 @@ use crate::{
 
 const MAX_ICS_BYTES: usize = 1024 * 1024;
 const DEFAULT_COLLECTION: &str = "default";
-const DEFAULT_NAME: &str = "My Calendar";
 const EVENT_CALENDAR_NAME: &str = "Calendar";
 const XML: HeaderValue = HeaderValue::from_static("application/xml; charset=utf-8");
-const ICS: HeaderValue = HeaderValue::from_static("text/calendar; charset=utf-8");
 const ALLOWED: HeaderValue = HeaderValue::from_static("OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCALENDAR");
 const HOME_CLASSES: HeaderValue = HeaderValue::from_static("1, 2, 3, calendar-access");
 const COLLECTION_CLASSES: HeaderValue = HeaderValue::from_static("1, 2, calendar-access");
@@ -166,8 +164,7 @@ async fn serve_collection(
         "REPORT" => report(calendar, collection, &subscription, Report::parse(body), domain).await,
         _ => {
             let events = calendar.events(&subscription.user_id).await?;
-            let name = subscription.name.as_deref().unwrap_or(DEFAULT_NAME);
-            let ics = write_calendar(&events, name, domain, &subscription.timezone);
+            let ics = write_calendar(&events, subscription.shown_name(), domain, &subscription.timezone);
             let headers = [(CONTENT_TYPE.as_str(), ICS), (DAV, HOME_CLASSES), (ALLOW.as_str(), ALLOWED)];
             Ok((headers, ics).into_response())
         }

@@ -15,10 +15,9 @@ use crate::{
     fingerprint::{etag, fingerprint, is_unchanged},
 };
 
-const DEFAULT_NAME: &str = "My Calendar";
 const DEFAULT_DOMAIN: &str = "b-calendar";
 const NEVER_STORE: HeaderValue = HeaderValue::from_static("no-cache, no-store, must-revalidate");
-const ICS: HeaderValue = HeaderValue::from_static("text/calendar; charset=utf-8");
+pub const ICS: HeaderValue = HeaderValue::from_static("text/calendar; charset=utf-8");
 
 /// The domain under which a client reached this server, without the port.
 pub fn requested_domain(headers: &HeaderMap) -> &str {
@@ -42,7 +41,7 @@ fn disposition(name: &str) -> HeaderValue {
 pub async fn feed(State(calendar): State<Calendar>, Id(token): Id<String>, headers: HeaderMap) -> Result<Response> {
     let subscription = calendar.authenticate_reader(token.trim_end_matches(".ics")).await?;
     let events = calendar.events(&subscription.user_id).await?;
-    let name = subscription.name.as_deref().unwrap_or(DEFAULT_NAME);
+    let name = subscription.shown_name();
     let ics = write_calendar(&events, name, requested_domain(&headers), &subscription.timezone);
 
     let fingerprint = fingerprint(without_stamps(&ics));
