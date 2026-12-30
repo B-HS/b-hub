@@ -48,7 +48,7 @@ pub struct NewWrittenPage {
     page: NewPage,
     #[garde(inner(length(bytes, max = MAX_UPDATE_BYTES)))]
     markdown: Option<String>,
-    /// Begins with what a template of the source has. What the request says itself counts more.
+    /// Begins with what a template has. What the request says itself counts more.
     #[garde(skip)]
     #[serde(rename = "templateId")]
     template_id: Option<Uuid>,
@@ -200,7 +200,8 @@ impl Memo {
         self.create_all(user_id, &written).await
     }
 
-    /// Makes a row of a template, with everything that is below it.
+    /// Makes a page of a template, with everything that is below it. A template of a source makes a row, and any other makes a page that
+    /// goes where the request says.
     async fn create_from(&self, user_id: &str, template_id: Uuid, new: NewWrittenPage) -> Result<Page> {
         let pages = self.pages_to_copy(user_id, template_id).await?;
         let template = &pages[0];
@@ -222,6 +223,15 @@ impl Memo {
         row.page.cover = new.page.cover.or(row.page.cover.take());
         row.page.position = new.page.position;
         row.page.is_template = false;
+        if source_id.is_none() {
+            row.page.parent_id = new.page.parent_id;
+            // Its files would stay behind.
+            let template = self.open(user_id, &template_id.to_string(), Role::Viewer).await?;
+            let copy = Operation::Create { page: row.page.clone() };
+            if self.owner_for(user_id, &copy).await? != template.space.user_id {
+                return Err(AppError::MemoOtherSpace);
+            }
+        }
         if let Some(original) = &mut row.original {
             original.filling = Some(TemplateFilling {
                 template_id,

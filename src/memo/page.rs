@@ -9,7 +9,7 @@ use super::{
     notification::Notify,
     position::is_position,
     search::Sort,
-    source::ValueChanges,
+    source::{ValueChanges, Verification},
 };
 use crate::{
     error::{AppError, Result},
@@ -174,7 +174,7 @@ pub struct Page {
     /// What of it the user wants to hear of, if they have chosen something.
     pub notify: Option<Notify>,
     pub is_pinned: bool,
-    /// Rows are made of it. It is no row itself, though it has the properties of one.
+    /// Pages are made of it. In a source it is no row itself, though it has the properties of one.
     pub is_template: bool,
     /// Whether others can open it without an account. What is below a published page has this only when it has an address of its own.
     pub is_published: bool,
@@ -182,6 +182,10 @@ pub struct Page {
     pub is_shared: bool,
     /// Keeps the title, the icon and the text as they are until somebody takes this back.
     pub is_read_only: bool,
+    /// Who looks after it. That may be somebody else than the user whose space it is in.
+    pub owner_id: Option<String>,
+    /// Who has said that what it says is right, when, and until when.
+    pub verification: Option<Json<Verification>>,
     /// With what the text is encrypted, if the page is locked. Only the devices of the user can read it then.
     pub encryption: Option<Json<Encryption>>,
     /// Pages in the archive are only missing in lists and in the search.
@@ -198,6 +202,9 @@ pub struct Page {
     pub snippet: Option<String>,
     /// How many tasks and files the text has, if it has any, and its first picture.
     pub digest: Option<Json<TextDigest>>,
+    /// Who has made it, and who has last changed it. They are missing when the account is gone.
+    pub created_by: Option<String>,
+    pub updated_by: Option<String>,
     /// The number of the last change. Clients that have a newer one ignore an answer that was late.
     pub seq: u64,
     pub created_at: Timestamp,
@@ -225,11 +232,12 @@ macro_rules! select_pages {
                       page.is_template AS "is_template!: bool",
                       EXISTS (SELECT 1 FROM memo_publication WHERE memo_publication.page_id = page.id) AS "is_published!: bool",
                       EXISTS (SELECT 1 FROM memo_grant WHERE memo_grant.page_id = page.id AND memo_grant.role <> 'none') AS "is_shared!: bool",
-                      page.is_read_only AS "is_read_only!: bool",
+                      page.is_read_only AS "is_read_only!: bool", page.owner_id,
+                      page.verification AS "verification: sqlx::types::Json<crate::memo::source::Verification>",
                       page.encryption AS "encryption: sqlx::types::Json<crate::memo::document::Encryption>",
                       page.archived_at, page.trashed_at, page.trashed_at + INTERVAL 30 DAY AS "expires_at: crate::time::Timestamp", page.trash_root_id, page.revision AS "revision!",
                       memo_document.revision AS "document_revision?", memo_document.snippet AS "snippet?",
-                      memo_document.digest AS "digest: sqlx::types::Json<crate::memo::document::TextDigest>", memo_change.seq AS "seq!",
+                      memo_document.digest AS "digest: sqlx::types::Json<crate::memo::document::TextDigest>", memo_change.seq AS "seq!", page.created_by, page.updated_by,
                       page.created_at AS "created_at!", page.updated_at AS "updated_at!"
                FROM memo_page AS page
                JOIN memo_change ON memo_change.space_id = page.space_id AND memo_change.entity = 'page' AND memo_change.entity_id = page.id
@@ -275,7 +283,7 @@ pub struct NewPage {
     #[garde(length(max = 200))]
     #[serde(default)]
     pub(super) values: ValueChanges,
-    /// Makes it a template of the source instead of a row.
+    /// Makes it a template, which is one of the source if it names one.
     #[serde(default)]
     pub(super) is_template: bool,
     /// Whether it gets its values and sources from another page, and not from here.
@@ -301,6 +309,13 @@ pub struct PageChanges {
     filter: Option<Filter>,
     is_pinned: Option<bool>,
     is_read_only: Option<bool>,
+    /// Lets a page be a template from now on, or a page again. Those of a source stay what they are.
+    is_template: Option<bool>,
+    #[serde(default)]
+    owner_id: Patch<String>,
+    /// Only says until when. The hub knows the rest.
+    #[serde(default)]
+    verification: Patch<Verification>,
 }
 
 impl NewPage {
@@ -389,8 +404,18 @@ impl Page {
         }
     }
 
+    /// Others would lose a page that they were given. Rows count something that templates do not have.
+    fn refuse_to_change_template(&self) -> Result<()> {
+        let is_seen = self.is_shared || self.is_published || self.encryption.is_some();
+        if self.kind != PageKind::Page || self.source_id.is_some() || is_seen {
+            Err(AppError::MemoNoTemplate)
+        } else {
+            Ok(())
+        }
+    }
+
     /// What a page looks like after some changes, or `None` when they change nothing.
-    pub(super) fn changed(&self, changes: PageChanges) -> Result<Option<Self>> {
+    pub(super) fn changed(&self, changes: PageChanges, user_id: &str) -> Result<Option<Self>> {
         let icon = changes.icon.or_keep(self.icon.clone().map(|Json(icon)| icon)).map(Json);
         let title = changes.title.unwrap_or_else(|| self.title.clone());
         let cover = changes.cover.or_keep(self.cover.clone().map(|Json(cover)| cover)).map(Json);
@@ -399,6 +424,16 @@ impl Page {
         if self.kind != PageKind::SmartFolder && filter.is_some() {
             return Err(AppError::MemoNoSmartFolder);
         }
+        let verification = match changes.verification {
+            Patch::Keep => self.verification.clone(),
+            Patch::Clear => None,
+            // Nobody can say it for somebody else.
+            Patch::Set(verification) => Some(Json(Verification {
+                by: Some(user_id.to_owned()),
+                at: Some(Timestamp::now()),
+                ..verification
+            })),
+        };
         let is_edited = title != self.title || icon != self.icon || cover != self.cover || filter != self.filter;
         let changed = Self {
             title,
@@ -408,6 +443,9 @@ impl Page {
             filter,
             is_pinned: changes.is_pinned.unwrap_or(self.is_pinned),
             is_read_only: changes.is_read_only.unwrap_or(self.is_read_only),
+            is_template: changes.is_template.unwrap_or(self.is_template),
+            owner_id: changes.owner_id.or_keep(self.owner_id.clone()),
+            verification,
             updated_at: if is_edited { Timestamp::now() } else { self.updated_at },
             ..self.clone()
         };
@@ -417,8 +455,15 @@ impl Page {
                 return Err(AppError::MemoPageReadOnly);
             }
         }
-        let is_same =
-            !is_edited && changed.style == self.style && changed.is_pinned == self.is_pinned && changed.is_read_only == self.is_read_only;
+        if changed.is_template != self.is_template {
+            self.refuse_to_change_template()?;
+        }
+        let looks_same = !is_edited && changed.style == self.style && changed.is_pinned == self.is_pinned;
+        let is_same = looks_same
+            && changed.is_read_only == self.is_read_only
+            && changed.is_template == self.is_template
+            && changed.owner_id == self.owner_id
+            && changed.verification == self.verification;
         Ok((!is_same).then_some(changed))
     }
 }

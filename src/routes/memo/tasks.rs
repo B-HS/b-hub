@@ -194,6 +194,65 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn makes_pages_of_templates() {
+        let server = start("memo_page_template").await;
+        let folder = create(&server, json!({ "kind": "folder", "title": "양식" })).await;
+        let template = create(
+            &server,
+            json!({ "parentId": folder, "title": "주간 회고", "isTemplate": true, "markdown": "## 잘한 일" }),
+        )
+        .await;
+        let titles = async |view: &str| {
+            let list = read(&server, &format!("/pages?view={view}")).await;
+            let items = list["items"].as_array().unwrap().iter();
+            items.map(|page| page["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            (titles("templates").await, titles("all").await),
+            (vec!["주간 회고".to_owned()], vec![])
+        );
+        assert_eq!(read(&server, "/bootstrap").await["counts"]["pages"], 0);
+
+        // It goes to the default folder, or to where the request says.
+        let page = create(&server, json!({ "templateId": template })).await;
+        let made = read(&server, &format!("/pages/{page}")).await;
+        assert_eq!((&made["title"], &made["isTemplate"]), (&json!("주간 회고"), &json!(false)));
+        assert_ne!(made["parentId"], json!(folder));
+        assert_eq!(markdown(&server, &page).await.trim(), "## 잘한 일");
+        let named = json!({ "id": uuid::Uuid::new_v4(), "templateId": template, "parentId": folder, "title": "12월" });
+        let named = post(&server, "/pages", named).await;
+        assert_eq!((&named["parentId"], &named["title"]), (&json!(folder), &json!("12월")));
+        // In a database it is a row.
+        let (database, source) = create_database(&server, "회고").await;
+        let row = post(&server, "/pages", json!({ "templateId": template, "parentId": database })).await;
+        assert_eq!((&row["sourceId"], &row["itemNumber"]), (&json!(source), &json!(1)));
+
+        // Pages become templates, and pages again.
+        let page = format!("/pages/{page}");
+        let turn = async |is_template: bool| refusal(&server, Method::PATCH, &page, json!({ "isTemplate": is_template })).await;
+        assert_eq!(turn(true).await, (200, String::new()));
+        assert_eq!(titles("templates").await.len(), 2);
+        assert_eq!(turn(false).await, (200, String::new()));
+        assert_eq!(titles("templates").await.len(), 1);
+        let row = format!("/pages/{}", row["id"].as_str().unwrap());
+        let no_template = refused(409, "MEMO_NO_TEMPLATE");
+        let change = json!({ "isTemplate": true });
+        assert_eq!(refusal(&server, Method::PATCH, &row, change.clone()).await, no_template);
+        assert_eq!(
+            refusal(&server, Method::PATCH, &format!("/pages/{folder}"), change).await,
+            no_template
+        );
+        let wrong = json!({ "id": uuid::Uuid::new_v4(), "kind": "folder", "isTemplate": true });
+        assert_eq!(refusal(&server, Method::POST, "/pages", wrong).await, no_template);
+        let publish = json!({ "audience": "anyone", "options": {} });
+        let publication = format!("/pages/{template}/publication");
+        assert_eq!(
+            refusal(&server, Method::PUT, &publication, publish).await,
+            refused(409, "MEMO_CANNOT_PUBLISH")
+        );
+    }
+
     /// A source whose rows have parts, wait for each other, and are tasks.
     async fn plan(server: &TestServer) -> (String, [Value; 5]) {
         let (_, source) = create_database(server, "계획").await;

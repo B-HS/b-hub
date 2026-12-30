@@ -311,6 +311,42 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn names_who_looks_after_a_page() {
+        let server = start("memo_page_owner").await;
+        let page = create(&server, json!({ "title": "휴가 규정" })).await;
+        let path = format!("/pages/{page}");
+        let before = read(&server, &path).await;
+        let me = before["createdBy"].clone();
+        assert_eq!(
+            (&before["updatedBy"], &before["ownerId"], &before["verification"]),
+            (&me, &json!(null), &json!(null))
+        );
+        assert_eq!(before["people"][0]["id"], me);
+        let own = async |owner: Value| refusal(&server, Method::PATCH, &path, json!({ "ownerId": owner })).await;
+        assert_eq!(own(json!(GUEST)).await, refused(404, "MEMO_MEMBER_NOT_FOUND"), "who cannot see it");
+        let_in(&server, &page, "editor").await;
+        assert_eq!(own(json!(GUEST)).await, (200, String::new()));
+
+        // Somebody else says that it is right.
+        let verify = json!({ "verification": { "until": "2027-06-01", "by": me } });
+        assert_eq!(guest(&server, Method::PATCH, &path, verify).await.0, 200);
+        let after = read(&server, &path).await;
+        assert_eq!((&after["ownerId"], &after["updatedBy"]), (&json!(GUEST), &json!(GUEST)));
+        assert_eq!(
+            (&after["verification"]["until"], &after["verification"]["by"]),
+            (&json!("2027-06-01"), &json!(GUEST))
+        );
+        assert!(after["verification"]["at"].is_string());
+        assert_eq!(after["updatedAt"], before["updatedAt"], "the page says the same as before");
+        assert_eq!(after["people"].as_array().unwrap().len(), 2);
+
+        let clear = json!({ "ownerId": null, "verification": null });
+        assert_eq!(refusal(&server, Method::PATCH, &path, clear).await, (200, String::new()));
+        let cleared = read(&server, &path).await;
+        assert_eq!((&cleared["ownerId"], &cleared["verification"]), (&json!(null), &json!(null)));
+    }
+
+    #[tokio::test]
     async fn lets_owners_decide_who_sees_what() {
         let server = start("memo_share_roles").await;
         let folder = create(&server, json!({ "kind": "folder", "title": "여행" })).await;
