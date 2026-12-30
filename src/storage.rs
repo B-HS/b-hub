@@ -217,6 +217,21 @@ impl Storage {
 
     /// Copies an object to another key, or onto itself, as something of a type. Returns whether there was one.
     pub async fn copy(&self, from: &str, to: &str, content_type: &str) -> Result<bool, StorageError> {
+        self.copy_with(from, to, |request| describe(request, content_type)).await
+    }
+
+    /// Copies an object to a key that does not say what it is called. Browsers still save it under its name.
+    pub async fn copy_named(&self, from: &str, to: &str, content_type: &str, name: &str) -> Result<bool, StorageError> {
+        let disposition = if can_run_scripts(content_type) {
+            filename::international_attachment(name)
+        } else {
+            filename::international_inline(name)
+        };
+        let describe = |request: RequestBuilder| request.header(CONTENT_TYPE, content_type).header(CONTENT_DISPOSITION, disposition);
+        self.copy_with(from, to, describe).await
+    }
+
+    async fn copy_with(&self, from: &str, to: &str, describe: impl FnOnce(RequestBuilder) -> RequestBuilder) -> Result<bool, StorageError> {
         let Access { bucket, credentials } = self.access()?;
         let source = format!("/{}/{}", bucket.name(), utf8_percent_encode(from, KEY));
         let headers = [(COPY_SOURCE, source.as_str()), (METADATA_DIRECTIVE, REPLACE_METADATA)];
@@ -231,7 +246,7 @@ impl Storage {
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        let response = describe(request, content_type).send().await?;
+        let response = describe(request).send().await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(false);
         }

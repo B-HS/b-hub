@@ -36,6 +36,9 @@ pub(super) const BLOCKED_EXTENSIONS: [&str; 17] = [
     "exe", "bat", "cmd", "scr", "msi", "pif", "vbs", "js", "ps1", "sh", "com", "jar", "dll", "wsf", "hta", "cpl", "reg",
 ];
 
+const PUBLIC_FILES: &str = "files/";
+const MAX_ENDING: usize = 10;
+
 /// A file that the browser is about to send.
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -165,6 +168,17 @@ fn check_type(name: &str, mime_type: &str) -> Result<()> {
 /// Creates a key that nobody can guess.
 pub(super) fn new_key(user_id: &str, name: &str) -> String {
     format!("users/{user_id}/{}/{name}", Uuid::new_v4())
+}
+
+/// Creates a key for a file that everybody may open. It says neither whose the file is nor what it is called.
+pub(super) fn new_public_key(name: &str) -> String {
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_ascii_lowercase());
+    let ending =
+        ending.filter(|ending| (1..=MAX_ENDING).contains(&ending.len()) && ending.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    ending.map_or_else(
+        || format!("{PUBLIC_FILES}{}", Uuid::new_v4()),
+        |ending| format!("{PUBLIC_FILES}{}.{ending}", Uuid::new_v4()),
+    )
 }
 
 impl Drive {

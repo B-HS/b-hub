@@ -217,7 +217,8 @@ impl FakeStorage {
     }
 
     fn answer(&self, method: &Method, uri: &Uri, headers: &HeaderMap, body: Bytes) -> Response {
-        let key = uri.path().strip_prefix("/pictures/").unwrap().to_owned();
+        let path = percent_encoding::percent_decode_str(uri.path()).decode_utf8().unwrap();
+        let key = path.strip_prefix("/pictures/").unwrap().to_owned();
         if self.broken == Some(key.as_str()) || self.is_down.load(Ordering::Relaxed) {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
@@ -225,6 +226,16 @@ impl FakeStorage {
         match *method {
             Method::PUT => {
                 let content_type = headers[CONTENT_TYPE].to_str().unwrap().to_owned();
+                let body = match headers.get("x-amz-copy-source") {
+                    None => body,
+                    Some(source) => {
+                        let source = percent_encoding::percent_decode(source.as_bytes()).decode_utf8().unwrap();
+                        match objects.get(source.strip_prefix("/pictures/").unwrap()) {
+                            Some((_, content)) => content.clone(),
+                            None => return StatusCode::NOT_FOUND.into_response(),
+                        }
+                    }
+                };
                 objects.insert(key, (content_type, body));
                 StatusCode::OK.into_response()
             }
@@ -243,6 +254,12 @@ impl FakeStorage {
     /// Lets every request fail, or none of them anymore.
     pub fn set_down(&self, is_down: bool) {
         self.is_down.store(is_down, Ordering::Relaxed);
+    }
+
+    /// Stores something without a request.
+    pub fn put(&self, key: &str, content_type: &str, content: impl Into<Bytes>) {
+        let object = (content_type.to_owned(), content.into());
+        self.objects.lock().unwrap().insert(key.to_owned(), object);
     }
 
     /// The keys, types and contents of what is stored.

@@ -3,6 +3,7 @@ mod activity;
 mod ask;
 mod automation;
 mod backlink;
+mod blog_file;
 mod chunk;
 mod comment;
 mod connection;

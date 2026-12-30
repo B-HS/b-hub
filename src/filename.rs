@@ -92,6 +92,15 @@ pub fn attachment(name: &str) -> HeaderValue {
 
 /// Like [`attachment`], but also names the file for browsers that read nothing but ASCII.
 pub fn international_attachment(name: &str) -> HeaderValue {
+    international("attachment", name)
+}
+
+/// Lets browsers show a file, and tells them its name for when somebody saves it.
+pub fn international_inline(name: &str) -> HeaderValue {
+    international("inline", name)
+}
+
+fn international(disposition: &str, name: &str) -> HeaderValue {
     const EXTENDED: &AsciiSet = &COMPONENT.add(b'\'').add(b'(').add(b')').add(b'*');
     let ascii: String = name
         .chars()
@@ -104,7 +113,7 @@ pub fn international_attachment(name: &str) -> HeaderValue {
         })
         .collect();
     let extended = utf8_percent_encode(name, EXTENDED);
-    HeaderValue::from_str(&format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{extended}")).expect("escaped names are valid")
+    HeaderValue::from_str(&format!("{disposition}; filename=\"{ascii}\"; filename*=UTF-8''{extended}")).expect("escaped names are valid")
 }
 
 #[cfg(test)]

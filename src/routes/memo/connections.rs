@@ -84,15 +84,18 @@ async fn query(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, time::Duration};
+    use std::{collections::HashSet, io::Cursor, time::Duration};
 
     use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
     use futures_util::StreamExt;
+    use image::{DynamicImage, ImageFormat};
     use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
     use tokio::time::timeout;
 
     use crate::{
-        routes::memo::tests::{create, id, post, read, refusal, refused, send, start},
+        iidx::testing::FakeStorage,
+        routes::memo::tests::{create, id, post, read, refusal, refused, send, start, start_with},
         testing::{Actor, TestServer},
     };
 
@@ -417,6 +420,97 @@ mod tests {
         }
         let of_blog = json!({ "id": id(), "kind": "post", "postId": 1 });
         assert_eq!(refusal(&server, Method::POST, &path, of_blog).await.0, 400);
+        server.stop().await;
+    }
+
+    /// Puts a file into the memos of the editor, as if it had been sent. Returns its id.
+    async fn put_file(server: &TestServer, storage: &FakeStorage, name: &str, mime_type: &str, content: Vec<u8>) -> String {
+        let hash = hex::encode(Sha256::digest(&content));
+        let new = json!({ "id": id(), "name": name, "mimeType": mime_type, "sizeBytes": content.len(), "fileHash": hash });
+        let prepared = send(server, Method::POST, Actor::Editor, "/files/prepare", &new).await;
+        let (file, upload) = (&prepared.body["data"]["file"], &prepared.body["data"]["upload"]);
+        storage.put(upload["s3Key"].as_str().unwrap(), mime_type, content);
+        sqlx::query("UPDATE cloud_assets SET upload_status = 'ready', storage_tiers = 'L1', upload_token = NULL WHERE id = ?")
+            .bind(upload["assetId"].as_i64().unwrap())
+            .execute(&server.state.database)
+            .await
+            .unwrap();
+        file["id"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn sends_files_to_the_blog_as_open_copies() {
+        let storage = FakeStorage::default();
+        let config = storage.start().await;
+        let server = start_with("memo_blog_files", |hub| hub.storage = Some(config)).await;
+        let database = &server.state.database;
+        let mut photo = Vec::new();
+        DynamicImage::new_rgb8(40, 20)
+            .write_to(&mut Cursor::new(&mut photo), ImageFormat::Jpeg)
+            .unwrap();
+        // A camera writes where a picture was taken after the first two bytes.
+        photo.splice(2..2, *b"\xff\xe1\x00\x0eExif\0\0secret");
+        let photo = put_file(&server, &storage, "바다.jpg", "image/jpeg", photo).await;
+        let plan = put_file(&server, &storage, "일정 1.PDF", "application/pdf", b"%PDF plan".to_vec()).await;
+        let other = put_file(&server, &storage, "비밀.txt", "text/plain", b"secret".to_vec()).await;
+        let broken = put_file(&server, &storage, "깨짐.png", "image/png", b"no picture".to_vec()).await;
+        let large = put_file(&server, &storage, "큰 파일.zip", "application/zip", b"large".to_vec()).await;
+        let private = storage.stored().len();
+        let grow = "UPDATE cloud_assets SET size_bytes = 200000000 WHERE original_name = '큰 파일.zip'";
+        sqlx::query(grow).execute(database).await.unwrap();
+        sqlx::query("UPDATE user SET storage_quota_bytes = 200001000")
+            .execute(database)
+            .await
+            .unwrap();
+
+        let as_editor = async |method: Method, path: &str, body: Value| send(&server, method, Actor::Editor, path, &body).await;
+        let text = format!(
+            "![파도](/app/f/{photo})\n\n![](/app/f/{photo})\n\n[일정](/app/f/{plan})\n\n![](/app/f/{broken})\n\n[큰 것](/app/f/{large})\n\n![](/app/f/{})\n",
+            id()
+        );
+        let page = as_editor(Method::POST, "/pages", json!({ "title": "여행", "markdown": text })).await;
+        let path = format!("/pages/{}/blog-draft", page.body["data"]["id"].as_str().unwrap());
+        let sent = as_editor(Method::POST, &path, json!({ "id": id() })).await;
+        assert_eq!(sent.status, StatusCode::OK, "{}", sent.body);
+        let missing = json!([{ "name": "깨짐.png", "reason": "unreadable" }, { "name": "큰 파일.zip", "reason": "noSpace" }]);
+        assert_eq!(sent.body["data"]["missingFiles"], missing);
+        assert_eq!(sent.body["data"]["missingFileCount"], 3, "one file is nowhere");
+
+        let opened: Vec<_> = storage.stored().into_iter().filter(|(key, ..)| key.starts_with("files/")).collect();
+        assert_eq!(opened.len(), 2, "only what the page shows is open, and only once");
+        let find = |ending: &str| opened.iter().find(|(key, ..)| key.ends_with(ending)).unwrap();
+        let ((picture, picture_type, content), (document, document_type, copy)) = (find(".webp"), find(".pdf"));
+        assert_eq!(
+            (&**picture_type, &**document_type, &copy[..]),
+            ("image/webp", "application/pdf", &b"%PDF plan"[..])
+        );
+        assert!(
+            !content.windows(6).any(|part| part == b"secret"),
+            "nobody hears where the picture was taken"
+        );
+        assert_eq!(storage.stored().len(), private + 2, "the files themselves stay where they were");
+        let post_id = sent.body["data"]["connection"]["postId"].as_i64().unwrap();
+        let description = async || {
+            let text = sqlx::query_scalar::<_, String>("SELECT description FROM posts WHERE postId = ?").bind(post_id);
+            text.fetch_one(database).await.unwrap()
+        };
+        let address = |key: &str| server.state.storage.public_url(key);
+        let (picture, document) = (address(picture), address(document));
+        let first = description().await;
+        assert!(first.contains(&format!("![파도]({picture})\n\n![]({picture})")), "{first}");
+        assert!(first.contains(&format!("[일정]({document})")), "{first}");
+        assert!(!first.contains("/app/f/") && !first.contains(&other), "{first}");
+
+        // Nothing is stored again, and the blog keeps what it has when the memo is gone.
+        let again = as_editor(Method::POST, &path, json!({ "id": id() })).await;
+        assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+        assert_eq!((description().await, storage.stored().len()), (first, private + 2));
+        for file in [&photo, &plan] {
+            as_editor(Method::DELETE, &format!("/files/{file}"), json!({})).await;
+        }
+        let left: Vec<_> = storage.stored().into_iter().map(|(key, ..)| key).collect();
+        assert_eq!(left.iter().filter(|key| key.starts_with("files/")).count(), 2, "{left:?}");
+        assert_eq!(left.len(), private);
         server.stop().await;
     }
 
