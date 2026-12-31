@@ -401,6 +401,11 @@ pub const GRANTS: &[Grant] = grants! {
         POST "/api/memo/rag/work",
         PUT "/api/memo/rag/results",
     }
+    // For whatever builds the app of the memos.
+    all Memo Release {
+        POST "/api/memo/app/builds",
+        POST "/api/memo/app/builds/{platform}/{build}/done",
+    }
     all Resume Write {
         PATCH "/api/resume/web",
     }

@@ -77,6 +77,35 @@
 - 날씨는 어디에도 저장하지 않는다. Apple 의 약관이 막는다. 볼 때마다 묻고, 소수 둘째 자리로 줄인 좌표와 한 시간마다 하나씩 10분 동안만 메모리에 둔다. 같은 까닭으로 화면도 받은 날씨를 저장하지 않고, 보이는 곳에 Apple Weather 표시와 출처 링크를 단다.
 - 좌표는 기록하지 않는다. 한 사람이 1분에 30번까지다.
 
+#### 앱을 내려받는 곳
+
+iPhone 과 Mac 의 앱은 스토어에 올리지 않고 여기서 받는다. 파일은 hub 를 지나지 않고 R2 와 직접 오간다.
+
+| 주소 | 하는 일 | 토큰 |
+| --- | --- | --- |
+| `POST /app/builds` | 새 버전을 올릴 주소. 201 | `all:memo:release` |
+| `POST /app/builds/{platform}/{build}/done` | 다 올렸다고 알리기. 이때부터 새 버전이다 | `all:memo:release` |
+| `GET /app/builds` | 플랫폼마다 지금 버전. 관리자만 | 없음 |
+| `POST /app/builds/{platform}/link` | 한 시간 동안만 되는 주소. 관리자만 | 없음 |
+| `GET /app/manifest/{name}` | iPhone 이 설치하면서 묻는 목록(plist). 로그인하지 않는다 | |
+
+```json
+{ "platform": "ios", "version": "1.0.0", "build": 12, "size": 34000000, "fileName": "Memo.ipa" }
+{ "uploadUrl": "https://..." }
+```
+
+```json
+[{ "platform": "ios", "version": "1.0.0", "build": 12, "size": 34000000, "createdAt": "2026-12-31T02:30:00.000Z" }]
+{ "url": "itms-services://?action=download-manifest&url=...", "expiresAt": "2026-12-31T03:30:00.000Z" }
+```
+
+- `platform` 은 `ios` 나 `macos` 다. `version` 은 `1.0.0` 처럼 숫자와 점이고, `build` 는 늘 앞의 것보다 커야 한다. 같거나 작으면 409 `MEMO_APP_BUILD_EXISTS` 다.
+- `fileName` 은 Mac 에서 저장되는 이름이고 없어도 된다. 없으면 `Memo-1.0.0.zip` 이다. dmg 를 올리면 이름을 함께 보낸다.
+- `uploadUrl` 에 파일을 `PUT` 으로 보낸다(`curl -T Memo.ipa "$url"`). 15분 동안 되고 200 MB 까지다. 다 보낸 뒤 `done` 을 부른다. 크기가 `size` 와 다르면 409 `MEMO_APP_BUILD_INCOMPLETE` 이고, 다시 보내면 된다.
+- 지금 버전과 그 앞의 것 하나만 남기고 파일을 지운다. 끝내지 않은 것은 다음 버전을 올릴 때 지운다.
+- `macos` 의 `url` 은 파일을 바로 받는 주소다. `ios` 의 `url` 을 등록한 iPhone 의 Safari 에서 열면 설치를 묻는다. hub 가 다시 뜨면 앞서 만든 iPhone 의 주소는 되지 않으니 새로 받는다.
+- 파일의 키는 짐작할 수 없고, 어느 답에도 그대로 나오지 않는다. 없는 버전이나 끝난 주소는 404 `MEMO_APP_BUILD_NOT_FOUND` 다.
+
 #### 만든 사람, 담당, 확인
 
 페이지마다 `createdBy` 와 `updatedBy` 가 있다. 만든 사람과 마지막으로 고친 사람의 id 이고, 계정이 없어졌으면 `null` 이다. `ownerId` 는 이 페이지를 맡은 사람, `verification` 은 `{ "until", "by", "at" }` 이다. 처음에는 둘 다 `null` 이다. 이름과 사진은 `GET /pages/{id}` 의 `people`(`[{ "id", "name", "image" }]`)에 있다.
@@ -1116,6 +1145,9 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 400 | `MEMO_FORMULA_INVALID` | 수식이나 롤업이 틀렸거나 스스로를 읽는다. 자리는 `/formulas/check` 로 안다 |
 | 403 | `MEMO_ROLE_REQUIRED` | 볼 수는 있지만 이 일은 못 한다 |
 | 404 | `MEMO_PAGE_NOT_FOUND` 등 | 없거나 볼 수 없다 |
+| 404 | `MEMO_APP_BUILD_NOT_FOUND` | 앱의 그런 버전이 없거나 주소가 끝났다 |
+| 409 | `MEMO_APP_BUILD_EXISTS` | 같거나 더 새로운 앱이 이미 있다 |
+| 409 | `MEMO_APP_BUILD_INCOMPLETE` | 앱의 파일이 다 올라오지 않았다 |
 | 404 | `MEMO_WEATHER_MISSING` | 그때 그곳의 날씨를 Apple 이 모른다 |
 | 404 | `MEMO_BLOCK_NOT_FOUND` | 그 id 의 블록이 없거나, 글이나 체크 칸이 없는 블록이다. 없는 제목을 가리켜도 같다 |
 | 404 | `MEMO_TEXT_NOT_FOUND` | `find` 의 글이 없다 |

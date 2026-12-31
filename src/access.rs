@@ -86,6 +86,8 @@ named_by_types! {
         Share,
         /// Makes what questions about memos are answered with. Only the program that does it needs it.
         Index,
+        /// Puts up new versions of the app of the memos. Only the program that builds it needs it.
+        Release,
         /// Sends mail. Only programs need it, because users may always send their own.
         Send,
     }
@@ -108,7 +110,14 @@ impl Resource {
             Self::Session => &[Action::List, Action::Revoke, Action::Delete],
             Self::Dashboard => &[Action::Read],
             Self::Trender => &[Action::Read, Action::Write],
-            Self::Memo => &[Action::Read, Action::Write, Action::Delete, Action::Share, Action::Index],
+            Self::Memo => &[
+                Action::Read,
+                Action::Write,
+                Action::Delete,
+                Action::Share,
+                Action::Index,
+                Action::Release,
+            ],
             _ => &[Action::Read, Action::Write, Action::Delete],
         }
     }

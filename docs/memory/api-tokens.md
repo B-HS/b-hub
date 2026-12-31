@@ -82,6 +82,7 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 | `all:message:delete` | admin, editor | `DELETE /api/blog/messages/{id}`<br>`DELETE /api/blog/admin/messages/{id}` |
 | `all:memo:write` | admin | `GET /api/memo/rag/model`<br>`PUT /api/memo/rag/model` |
 | `all:memo:index` | admin | `POST /api/memo/rag/work`<br>`PUT /api/memo/rag/results` |
+| `all:memo:release` | admin | `POST /api/memo/app/builds`<br>`POST /api/memo/app/builds/{platform}/{build}/done` |
 | `all:resume:write` | admin | `PATCH /api/resume/web` |
 | `all:trender:read` | admin, operator | `GET /api/trender/sources/status` |
 | `all:trender:write` | admin | `POST /api/trender/ingest`<br>`POST /api/trender/ingest/check` |

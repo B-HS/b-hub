@@ -391,6 +391,15 @@ pub enum AppError {
     #[error("다시 로그인한 지 10분 안에만 할 수 있습니다")]
     #[strum(props(status = 403))]
     MemoSignInAgain,
+    #[error("앱의 그런 버전이 없습니다")]
+    #[strum(props(status = 404))]
+    MemoAppBuildNotFound,
+    #[error("같거나 더 새로운 버전이 이미 있습니다")]
+    #[strum(props(status = 409))]
+    MemoAppBuildExists,
+    #[error("파일이 다 올라오지 않았습니다")]
+    #[strum(props(status = 409))]
+    MemoAppBuildIncomplete,
     #[error("그때의 날씨를 알 수 없습니다")]
     #[strum(props(status = 404))]
     MemoWeatherMissing,

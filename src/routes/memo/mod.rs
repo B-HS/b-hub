@@ -1,3 +1,4 @@
+mod app_builds;
 mod asks;
 mod automations;
 mod comments;
@@ -137,6 +138,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .merge(transfer::router(state))
         .merge(vault::router(state))
         .merge(asking)
+        .merge(app_builds::router(state))
         .merge(documents::router(state))
         .merge(changing)
         .layer(from_fn(with_program))

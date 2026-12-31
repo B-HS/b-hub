@@ -25,7 +25,12 @@ const MAX_CORRELATION_ID_LENGTH: usize = 36;
 const MASK: &str = "[REDACTED]";
 const CALENDAR_PREFIX: &str = "/api/calendar/";
 const CALENDAR_RESOURCES: [&str; 4] = ["admin", "events", "groups", "subscription"];
-const TOKEN_PREFIXES: [&str; 3] = ["/api/rbms/training/", "/api/rbms/fe/me/ai/training-charts/", "/caldav/"];
+const TOKEN_PREFIXES: [&str; 4] = [
+    "/api/rbms/training/",
+    "/api/rbms/fe/me/ai/training-charts/",
+    "/caldav/",
+    "/api/memo/app/manifest/",
+];
 
 /// Records every failed request in `log_events`. Whatever is logged meanwhile names the part of the server and the number of the
 /// request, which the answer has as well.
