@@ -48,7 +48,7 @@ pub use row::{Row, RowChanges, TemplateFilling};
 pub use settings::SourceSettings;
 pub use table::NewTable;
 pub use task::TaskList;
-pub use value::{DateValue, Made, Moment, Value, ValueChanges, Values, Verification, files_of, values_of};
+pub use value::{DateValue, Made, Moment, Place, Value, ValueChanges, Values, Verification, files_of, values_of};
 pub use view::{NewView, View, ViewChange, ViewChanges, ViewPreference, changed_views};
 
 const MAX_SOURCES: usize = 20;

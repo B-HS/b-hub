@@ -70,6 +70,23 @@ pub async fn refusal(server: &TestServer, method: Method, path: &str, body: Valu
     )
 }
 
+/// Gives the user another role.
+pub async fn become_a(server: &TestServer, role: &str) {
+    sqlx::query("UPDATE user SET role = ? WHERE id = 'compare-user-normal'")
+        .bind(role)
+        .execute(&server.database)
+        .await
+        .unwrap();
+}
+
+/// Where a page was written, and in what weather.
+pub fn origin() -> Value {
+    json!({
+        "place": { "name": "서울숲", "address": "서울 성동구", "latitude": 37.5443, "longitude": 127.0374 },
+        "weather": { "condition": "mostlyClear", "symbol": "sun.max", "temperature": -3.5, "isDaylight": true, "at": "2026-12-31T00:30:00.000Z" },
+    })
+}
+
 pub async fn create(server: &TestServer, body: Value) -> String {
     post(server, "/pages", body).await["id"].as_str().unwrap().to_owned()
 }
@@ -421,6 +438,71 @@ async fn brings_back_what_was_deleted_together() {
     );
     assert_eq!(read(&server, &format!("/pages/{below}")).await["trashedAt"], Value::Null);
     assert_ne!(read(&server, &format!("/pages/{folder}")).await["trashedAt"], Value::Null);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn keeps_where_a_page_was_written() {
+    let server = start("memo_origin").await;
+    let refused_for_others = refused(403, "MEMO_NOT_ALLOWED");
+    let plain = create(&server, json!({ "title": "그냥" })).await;
+    let new = json!({ "title": "산책", "origin": origin() });
+    assert_eq!(refusal(&server, Method::POST, "/pages", new.clone()).await, refused_for_others);
+    let path = format!("/pages/{plain}");
+    let change = json!({ "origin": origin() });
+    assert_eq!(refusal(&server, Method::PATCH, &path, change.clone()).await, refused_for_others);
+    let written = id();
+    let outcomes = mutate(
+        &server,
+        json!([
+            { "id": id(), "type": "page.update", "pageId": plain, "changes": change },
+            { "id": id(), "type": "page.create", "page": { "id": written, "title": "쓴 것" } },
+        ]),
+    )
+    .await;
+    assert_eq!(outcomes["results"][0]["error"]["code"], "MEMO_NOT_ALLOWED");
+    assert_eq!(outcomes["results"][1]["status"], "applied");
+
+    become_a(&server, "admin").await;
+    let page = create(&server, new).await;
+    let before = read(&server, &path).await;
+    let outcomes = mutate(
+        &server,
+        json!([{ "id": id(), "type": "page.update", "pageId": plain, "changes": change }]),
+    )
+    .await;
+    assert_eq!(outcomes["results"][0]["status"], "applied");
+    let after = read(&server, &path).await;
+    assert_eq!((&after["origin"], &after["updatedAt"]), (&origin(), &before["updatedAt"]));
+    assert_ne!(after["seq"], before["seq"], "other devices hear of it");
+    for path in ["/bootstrap", "/changes", "/pages"] {
+        assert!(read(&server, path).await.to_string().contains("서울숲"), "{path}");
+    }
+
+    // The copy was not written there.
+    let copy = post(&server, &format!("/pages/{page}/duplicate"), json!({})).await;
+    assert_eq!(copy["origin"], Value::Null);
+    let mut nowhere = origin();
+    nowhere["place"]["latitude"] = json!(91);
+    let mut long = origin();
+    long["place"]["address"] = json!("가".repeat(500));
+    long["place"]["name"] = json!("나".repeat(500));
+    let mut unknown = origin();
+    unknown["mood"] = json!("좋음");
+    for wrong in [nowhere, long, unknown] {
+        let answer = refusal(&server, Method::PATCH, &path, json!({ "origin": wrong })).await;
+        assert_eq!(answer.0, 400, "{wrong}");
+    }
+
+    let nothing = json!({ "origin": { "place": null, "weather": null } });
+    let emptied = send(&server, Method::PATCH, Actor::User, &path, &nothing).await;
+    assert_eq!(emptied.body["data"]["origin"], Value::Null);
+
+    // Whoever is no administrator anymore can still take it away.
+    become_a(&server, "user").await;
+    let path = format!("/pages/{page}");
+    let emptied = send(&server, Method::PATCH, Actor::User, &path, &json!({ "origin": null })).await;
+    assert_eq!(emptied.body["data"]["origin"], Value::Null);
     server.stop().await;
 }
 

@@ -133,6 +133,7 @@ mod tests {
             trender_webhook_secret: None,
             google_drive_root_folder_id: String::new(),
             discord_webhook_url: None,
+            apple_maps_token: None,
             sentry_dsn: None,
             storage: None,
             storage_public_url: String::new(),

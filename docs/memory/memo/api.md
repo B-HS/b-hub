@@ -30,9 +30,9 @@
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
 | `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`(만료일이 지나지 않은 것). `archived`(보관한 것), `templates`(데이터베이스 밖의 템플릿), `shared`(공유한 것과 공유받은 것) | read | H1 |
-| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`, 행의 `sourceId` 와 `values`, 템플릿의 `isTemplate`. `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
+| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`, 행의 `sourceId` 와 `values`, 템플릿의 `isTemplate`, 쓴 곳과 날씨(`origin`). `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
 | `GET /pages/{id}` | 하나. 경로(`path`), 바로 아래의 수(`childCount`), 페이지에 적힌 사람들(`people`)까지. 남의 것이면 `share`(내 역할과 주인)도 | read | H1 |
-| `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건, 템플릿인지(`isTemplate`), 담당(`ownerId`), 확인(`verification`) | write | H1 |
+| `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건, 템플릿인지(`isTemplate`), 담당(`ownerId`), 확인(`verification`), 쓴 곳과 날씨(`origin`) | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
 | `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2-2 |
 | `POST /pages/{id}/trash`, `/restore` | 휴지통으로, 되돌리기 | delete, write | H1 |
@@ -59,6 +59,10 @@
 - PNG, JPEG, WebP 이고 8 KiB 까지, 가로와 세로가 128px 까지다. 화면이 줄여서 보낸다. 넘거나 적힌 종류와 내용이 다르면 400 이다. SVG 와 GIF 는 받지 않는다.
 - 전에 쓴 그림을 다시 고르게 하려면 화면이 받아 둔 페이지의 아이콘에서 모은다. hub 에 따로 목록이 없다.
 
+#### 지도의 토큰
+
+`GET /maps/token` 은 `{ "token": "eyJ..." }` 를 준다. 브라우저가 MapKit JS 로 Apple 에 바로 물을 때 쓰는 값이고, 지도와 장소 찾기의 요청은 hub 를 거치지 않는다. 관리자의 로그인한 세션만 받는다. 관리자가 아니면 403 `MEMO_NOT_ALLOWED` 이고, API 토큰으로는 부를 수 없다. 환경변수 `APPLE_MAPS_TOKEN` 이 비어 있으면 `token` 이 `null` 이다. `no-store` 로 보낸다.
+
 #### 만든 사람, 담당, 확인
 
 페이지마다 `createdBy` 와 `updatedBy` 가 있다. 만든 사람과 마지막으로 고친 사람의 id 이고, 계정이 없어졌으면 `null` 이다. `ownerId` 는 이 페이지를 맡은 사람, `verification` 은 `{ "until", "by", "at" }` 이다. 처음에는 둘 다 `null` 이다. 이름과 사진은 `GET /pages/{id}` 의 `people`(`[{ "id", "name", "image" }]`)에 있다.
@@ -71,6 +75,26 @@
 - 담당은 공간의 주인이나 그 페이지를 함께 보는 사람만 된다. 아니면 404 `MEMO_MEMBER_NOT_FOUND` 다.
 - 확인은 보낸 사람(`by`)과 시각(`at`)을 hub 가 적는다. 기한은 날(`2027-06-01`)이나 시각이고, 없으면 `null` 이다. 지난 기한은 화면이 견준다.
 - 복제한 페이지에는 담당과 확인이 따라가지 않는다.
+
+#### 쓴 곳과 날씨
+
+페이지의 `origin` 은 메모를 쓴 곳과 그때의 날씨다. 처음에는 `null` 이다. **공간의 주인에게만 보이고, 관리자만 적을 수 있다.** 위치를 쓰는 기능은 관리자에게만 연다(사용자 결정 2026-12-31).
+
+```json
+{
+    "place": { "name": "서울숲", "address": "서울 성동구", "latitude": 37.5443, "longitude": 127.0374 },
+    "weather": { "condition": "mostlyClear", "symbol": "sun.max", "temperature": -3.5, "isDaylight": true, "at": "2026-12-31T00:30:00.000Z" }
+}
+```
+
+- `place` 와 `weather` 는 하나만 있어도 된다. 둘 다 `null` 이면 `origin` 을 비운 것과 같다. 모두 합해 2048 바이트까지다.
+- `place` 는 데이터베이스의 장소 값과 같은 모양이다. 이름은 꼭 있고, 비어 있는 `address` 는 답에 나오지 않는다.
+- `condition` 과 `symbol` 은 WeatherKit 의 이름이다. 64 바이트까지이고 hub 는 적어 두기만 한다. `temperature` 는 섭씨이고 -100 에서 100 까지다. 정해지지 않은 칸을 보내면 400 이다.
+- `POST /pages`, `PATCH /pages/{id}`, `/mutations` 의 `page.create` 와 `page.update` 로 보낸다. `null` 이면 비운다. 고친 시각(`updatedAt`)은 그대로이고, 다른 기기에는 `/changes` 로 간다.
+- 관리자가 아니면 403 `MEMO_NOT_ALLOWED` 다. `null` 은 누구나 보낼 수 있다. `/mutations` 에서는 그 바꾸기 하나만 거절된다.
+- 남의 공간에서는 늘 `null` 로 보인다. 남의 메모를 고치면서 보내면 `null` 이라도 403 이다. 남의 폴더에 새 메모를 만들면서 보내면 메모는 만들고 `origin` 만 버린다. 쓴 사람이 어디 있었는지 폴더의 주인이 알게 되기 때문이다.
+- 메모를 잠그면 비운다. 잠긴 메모에 적으면 409 `MEMO_PAGE_LOCKED` 다.
+- 복제한 페이지와 템플릿으로 만든 페이지에는 따라가지 않는다. 템플릿으로 만들면서 함께 보낸 것은 적힌다. 배포한 페이지, 웹훅, 검색의 발췌, AI 에게 보내는 글, MCP 의 답에도 없다. 내 것을 내보내면(`/pages/export`) 페이지와 함께 나온다.
 
 ### 연결
 
@@ -510,7 +534,7 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 
 - **차트.** `type` 은 `column`, `bar`, `line`, `donut`, `number` 다. `group` 이 막대나 점이나 조각이고 `subgroup` 이 그 안의 색이다. `value` 가 없으면 행의 수다. `stack` 은 `normal`, `percent`, `side_by_side`, `sort` 는 `group`, `ascending`, `descending`, `height` 는 `small`, `medium`, `large`, 기준선은 10개까지다.
 - **차트의 숫자.** `POST /sources/{id}/query` 에 `{ "viewId", "limit": 0 }` 을 보낸다. `limit` 이 0 이면 행 없이 `count` 와 `calculations`, `groups` 만 온다. `calculations` 를 보내지 않으면 `value` 의 계산이 들어 있다. 조각을 눌러 행을 볼 때는 `groupKeys` 를 준다.
-- **지도.** `config.map` 은 `{ "propertyId": "<place 속성>", "height": "medium" }` 이다. 지도 그림은 화면이 바깥 서비스에서 받는다. hub 는 좌표만 준다.
+- **지도.** `config.map` 은 `{ "propertyId": "<place 속성>", "height": "medium" }` 이다. 지도 그림은 화면이 Apple 지도에서 받는다. hub 는 좌표를 주고, 관리자에게는 `GET /maps/token` 으로 지도의 토큰도 준다.
 - **피드.** 행의 본문을 이어 보인다. 행은 조회로, 본문은 `GET /pages/{id}/markdown` 이나 본문 주소로 보이는 만큼만 받는다.
 - **대시보드.** 보기 여럿을 한 화면에 둔다. `sourceId` 없이 만들고, 그 위의 보기는 `blockId` 에 대시보드의 `id` 를 주어 만든다. `config.dashboard` 는 `{ "rows": [{ "height": "small", "widgets": [{ "viewId", "width" }] }], "filters": [{ "sourceId", "filter" }] }` 다. 폭은 12칸이고 한 줄에 4개, 모두 12개까지다. 대시보드 안의 대시보드는 안 된다.
 - **함께 쓰는 조건.** `filters` 는 화면이 그 소스를 조회할 때 `also` 로 보낸다. `also` 는 보기의 조건과 내 조건에 더해지고 덮어쓰지 않는다. 배포한 대시보드에서는 조건을 내보내지 않고 hub 가 붙인다.
@@ -535,7 +559,7 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 
 - 새 양식은 닫혀 있다. `isOpen` 을 켜야 답을 받는다. 닫았거나 `closesAt` 이 지나면 409 `MEMO_FORM_CLOSED` 다. 주인은 닫혀 있어도 볼 수 있다.
 - `audience` 는 `anyone`, `signed_in`(이 hub 의 계정), `members`(데이터베이스를 함께 보는 사람)다. `anyone` 이 아니면 로그인하지 않은 사람은 401 이다.
-- 물을 수 있는 속성은 제목, 글, 숫자, 선택, 여러 선택, 상태, 날짜, 체크, 주소, 메일, 전화, 장소다. 사람, 관계, 첨부는 물을 수 없다. 모르는 사람이 남의 공간에 파일을 올리지 못하게 한다.
+- 물을 수 있는 속성은 제목, 글, 숫자, 선택, 여러 선택, 상태, 날짜, 체크, 주소, 메일, 전화다. 사람, 관계, 첨부는 물을 수 없다. 모르는 사람이 남의 공간에 파일을 올리지 못하게 한다. 장소도 물을 수 없다. 양식에 장소의 질문이 있어도 `GET /forms/{id}` 에 나오지 않고, 꼭 답해야 하는 질문이어도 나머지 답을 받는다. 답에 장소 값이 있으면 400 `MEMO_VALUE_INVALID` 다.
 - `text` 가 없으면 속성의 이름을 묻는다. `isLong`, `isDropdown`, `maxChoices` 는 칸의 모양이다. `shownIf` 는 앞에 있는 질문의 답이 `anyOf` 가운데 하나일 때만 묻는다. 선택지의 id 나 `true`, `false` 를 적는다.
 - `GET /forms/{id}` 는 묻는 것만 준다. 묻지 않는 속성과 다른 사람의 답은 보이지 않는다. 배포한 페이지에서도 양식 보기의 행은 주지 않는다(404 `MEMO_VIEW_NOT_FOUND`).
 - 답은 `POST /forms/{id}/answers` 에 `{ "id", "title", "values" }` 다. 제목 속성의 답은 `title` 이다. 같은 `id` 를 다시 보내도 행은 하나다. 묻지 않은 것은 버리고, 빠진 답은 400 의 `fields` 에 `values.<속성 id>` 로 온다.

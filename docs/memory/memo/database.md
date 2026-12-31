@@ -49,6 +49,7 @@ CREATE TABLE `memo_page` (
 	`encryption` json DEFAULT NULL,
 	`owner_id` varchar(36) DEFAULT NULL,
 	`verification` json DEFAULT NULL,
+	`origin` json DEFAULT NULL,
 	`archived_at` timestamp(3) NULL DEFAULT NULL,
 	`trashed_at` timestamp(3) NULL DEFAULT NULL,
 	`trashed_by` varchar(36) DEFAULT NULL,
@@ -100,6 +101,7 @@ CREATE TABLE `memo_mutation` (
 - `memo_space.seq` 는 이 공간에서 바뀐 순서의 번호다. 바꾸는 트랜잭션이 이 행을 잠그고 올린다. 그래서 번호의 순서와 커밋의 순서가 같고, 커서로 받는 기기가 하나도 놓치지 않는다. 한 공간의 저장이 줄을 서지만 한 번에 몇 ms 다.
 - `memo_space.forgotten_seq` 는 다른 사람이 볼 수 있는 것이 마지막으로 바뀐 번호다(H15). 이보다 앞을 본 공유받은 사람은 그 공간을 처음부터 다시 받는다. 주인의 동기화에는 쓰지 않는다.
 - `memo_page.verification` 은 확인한 사람, 시각, 기한이다(`{ "until", "by", "at" }`). 찾는 데 쓰지 않아 열을 나누지 않는다.
+- `memo_page.origin` 은 쓴 곳과 날씨다(`{ "place", "weather" }`). 공간의 주인에게만 보이고, 메모를 잠그면 비운다. 찾는 데 쓰지 않는다. 모양은 `api.md` 의 "쓴 곳과 날씨" 에 있다.
 - `memo_page.parent_id` 에는 외래 키가 없다. InnoDB 는 자기를 가리키는 연쇄 삭제를 15단에서 멈춘다. 하위까지 지우는 일은 hub 가 `trash_root_id` 로 한다.
 - `memo_page.source_id` 에도 외래 키가 없다. 소스가 페이지에 딸리고 행이 소스에 딸려 서로를 가리키기 때문이다. 소스를 완전히 지울 때 hub 가 행을 먼저 지운다.
 - `kind = 'database'` 인 페이지의 행은 `parent_id` 가 그 페이지이고 `source_id` 가 소스다. 사이드바의 나무는 `source_id IS NULL` 인 것만 읽는다.

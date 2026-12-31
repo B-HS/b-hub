@@ -197,7 +197,7 @@ impl DateValue {
 }
 
 impl Place {
-    fn is_valid(&self) -> bool {
+    pub(in crate::memo) fn is_valid(&self) -> bool {
         let length = self.name.chars().count();
         (1..=MAX_PLACE_CHARS).contains(&length)
             && self.address.chars().count() <= MAX_PLACE_CHARS

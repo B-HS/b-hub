@@ -9,6 +9,7 @@ use super::{
     document::{Encryption, TextDigest},
     filter::Filter,
     notification::Notify,
+    origin::Origin,
     position::is_position,
     search::Sort,
     source::{ValueChanges, Verification},
@@ -223,6 +224,8 @@ pub struct Page {
     pub encryption: Option<Json<Encryption>>,
     /// Pages in the archive are only missing in lists and in the search.
     pub archived_at: Option<Timestamp>,
+    /// Where it was written and in what weather. It is missing for everybody but the user whose space it is in.
+    pub origin: Option<Json<Origin>>,
     pub trashed_at: Option<Timestamp>,
     /// From then on the trash does not show it anymore. Only the user deletes it for good.
     pub expires_at: Option<Timestamp>,
@@ -268,7 +271,7 @@ macro_rules! select_pages {
                       page.is_read_only AS "is_read_only!: bool", page.owner_id,
                       page.verification AS "verification: sqlx::types::Json<crate::memo::source::Verification>",
                       page.encryption AS "encryption: sqlx::types::Json<crate::memo::document::Encryption>",
-                      page.archived_at, page.trashed_at, page.trashed_at + INTERVAL 30 DAY AS "expires_at: crate::time::Timestamp", page.trash_root_id, page.revision AS "revision!",
+                      page.archived_at, page.origin AS "origin: sqlx::types::Json<crate::memo::origin::Origin>", page.trashed_at, page.trashed_at + INTERVAL 30 DAY AS "expires_at: crate::time::Timestamp", page.trash_root_id, page.revision AS "revision!",
                       memo_document.revision AS "document_revision?", memo_document.snippet AS "snippet?",
                       memo_document.digest AS "digest: sqlx::types::Json<crate::memo::document::TextDigest>", memo_change.seq AS "seq!", page.created_by, page.updated_by,
                       page.created_at AS "created_at!", page.updated_at AS "updated_at!"
@@ -319,6 +322,8 @@ pub struct NewPage {
     /// Makes it a template, which is one of the source if it names one.
     #[serde(default)]
     pub(super) is_template: bool,
+    #[garde(dive)]
+    pub(super) origin: Option<Origin>,
     /// Whether it gets its values and sources from another page, and not from here.
     #[serde(skip)]
     pub(super) is_copy: bool,
@@ -349,6 +354,9 @@ pub struct PageChanges {
     /// Only says until when. The hub knows the rest.
     #[serde(default)]
     verification: Patch<Verification>,
+    #[serde(default)]
+    #[garde(dive)]
+    pub(super) origin: Patch<Origin>,
 }
 
 impl NewPage {
@@ -370,6 +378,7 @@ impl NewPage {
             source_id: None,
             values: ValueChanges::new(),
             is_template: false,
+            origin: None,
             is_copy: false,
         }
     }
@@ -467,6 +476,10 @@ impl Page {
                 ..verification
             })),
         };
+        if self.encryption.is_some() && changes.origin.value().is_some() {
+            return Err(AppError::MemoPageLocked);
+        }
+        let origin = changes.origin.or_keep(self.origin.clone().map(|Json(origin)| origin));
         let is_edited = title != self.title || icon != self.icon || cover != self.cover || filter != self.filter;
         let changed = Self {
             title,
@@ -479,6 +492,7 @@ impl Page {
             is_template: changes.is_template.unwrap_or(self.is_template),
             owner_id: changes.owner_id.or_keep(self.owner_id.clone()),
             verification,
+            origin: origin.filter(|origin| !origin.is_empty()).map(Json),
             updated_at: if is_edited { Timestamp::now() } else { self.updated_at },
             ..self.clone()
         };
@@ -496,7 +510,8 @@ impl Page {
             && changed.is_read_only == self.is_read_only
             && changed.is_template == self.is_template
             && changed.owner_id == self.owner_id
-            && changed.verification == self.verification;
+            && changed.verification == self.verification
+            && changed.origin == self.origin;
         Ok((!is_same).then_some(changed))
     }
 }

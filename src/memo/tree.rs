@@ -8,6 +8,7 @@ use super::{
     MAX_DEPTH, MAX_PAGES, access,
     activity::{self, ActivityKind},
     filter::Filter,
+    origin::refuse_unless_admin,
     page::{NewPage, Page, PageChanges, PageKind, SystemName, is_place, select_pages},
     position, search,
     sharing::members_of,
@@ -58,7 +59,7 @@ pub struct Editor<'a> {
 
 impl Editor<'_> {
     /// Creates a page. If it is there already, the request was sent before and the page stays as it is.
-    pub async fn create(&mut self, new: NewPage) -> Result<Page> {
+    pub async fn create(&mut self, mut new: NewPage) -> Result<Page> {
         let id = new.id.to_string();
         let owner = sqlx::query_scalar!("SELECT space_id FROM memo_page WHERE id = ?", id)
             .fetch_optional(&mut *self.connection)
@@ -77,6 +78,14 @@ impl Editor<'_> {
             return Err(AppError::MemoLimitReached);
         }
 
+        // Nobody else may see where somebody was, not even whose space it is.
+        let origin = new
+            .origin
+            .take()
+            .filter(|origin| !origin.is_empty() && self.user_id == self.space.user_id);
+        if origin.is_some() {
+            refuse_unless_admin(self.connection, self.user_id).await?;
+        }
         if (new.kind == PageKind::SmartFolder) != new.filter.is_some() {
             return Err(AppError::MemoNoSmartFolder);
         }
@@ -111,8 +120,8 @@ impl Editor<'_> {
             None => self.end_of(parent_id.as_deref()).await?,
         };
         sqlx::query!(
-            "INSERT INTO memo_page (id, space_id, parent_id, kind, is_template, position, title, icon, cover, style, filter, created_by, updated_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO memo_page (id, space_id, parent_id, kind, is_template, position, title, icon, cover, style, filter, origin, created_by, updated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             id,
             self.space.id,
             parent_id,
@@ -124,6 +133,7 @@ impl Editor<'_> {
             new.cover.map(Json),
             new.style.map(Json),
             new.filter.map(Json),
+            origin.map(Json),
             self.user_id,
             self.user_id
         )
@@ -164,6 +174,12 @@ impl Editor<'_> {
 
     pub async fn update(&mut self, id: Uuid, changes: PageChanges) -> Result<Page> {
         let page = self.find(&id.to_string()).await?;
+        if !changes.origin.is_keep() && self.user_id != self.space.user_id {
+            return Err(AppError::MemoNotAllowed);
+        }
+        if changes.origin.value().is_some() {
+            refuse_unless_admin(self.connection, self.user_id).await?;
+        }
         let Some(changed) = page.changed(changes, self.user_id)? else {
             return Ok(page);
         };
@@ -175,7 +191,7 @@ impl Editor<'_> {
         }
         sqlx::query!(
             "UPDATE memo_page SET title = ?, icon = ?, cover = ?, style = ?, filter = ?, is_pinned = ?, is_read_only = ?,
-                                  is_template = ?, owner_id = ?, verification = ?, updated_at = ?, updated_by = ?, revision = revision + 1
+                                  is_template = ?, owner_id = ?, verification = ?, origin = ?, updated_at = ?, updated_by = ?, revision = revision + 1
              WHERE id = ?",
             changed.title,
             changed.icon,
@@ -187,6 +203,7 @@ impl Editor<'_> {
             changed.is_template,
             changed.owner_id,
             changed.verification,
+            changed.origin,
             changed.updated_at,
             self.user_id,
             page.id
