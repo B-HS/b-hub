@@ -31,7 +31,7 @@ pub use picture::{MAX_PICTURE_BYTES, PreparedPicture, picture_key};
 pub use status::COUNTED;
 pub use status::Purpose;
 pub use tiers::Tiers;
-pub use upload::{MemoUpload, NewUpload, PreparedUpload, UploadedFile, new_key, new_public_key};
+pub use upload::{MemoUpload, NewUpload, PreparedUpload, UploadedFile, is_accepted, new_key, new_public_key};
 pub use usage::{KindUsage, Quota, space};
 
 /// Clients ask for what is outside of any folder by this name.

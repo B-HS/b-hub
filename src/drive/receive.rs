@@ -32,6 +32,26 @@ const RECORD_PAUSE: Duration = Duration::from_secs(1);
 /// before the server ends anyway.
 const LAST_CHANCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 35 });
 
+/// Shrinks a file to a preview if it is a picture, as soon as it is its turn.
+pub(super) async fn draw_preview<T: AsRef<[u8]>>(
+    mime_type: &str,
+    size: u64,
+    read: impl Fn() -> Option<T> + Clone + Send + 'static,
+) -> Option<Vec<u8>> {
+    if !mime_type.starts_with(PICTURE_TYPES) || size > MAX_PREVIEWED_BYTES {
+        return None;
+    }
+    let deadline = Instant::now() + PREVIEW_PATIENCE;
+    loop {
+        let read = read.clone();
+        let draw = move || picture::preview(read()?.as_ref()).ok();
+        match heavy::run(Domain::Drive, Lane::Large, draw).await {
+            Err(Busy) if Instant::now() < deadline => {}
+            preview => return preview.ok().flatten(),
+        }
+    }
+}
+
 impl Drive {
     /// The largest file that may be sent here.
     pub fn max_upload_bytes(&self) -> u64 {
@@ -146,18 +166,8 @@ impl Drive {
     }
 
     async fn preview(&self, upload: &PendingUpload, file: &SpooledFile) -> Option<Vec<u8>> {
-        if !upload.mime_type.starts_with(PICTURE_TYPES) || file.size() > MAX_PREVIEWED_BYTES {
-            return None;
-        }
-        let deadline = Instant::now() + PREVIEW_PATIENCE;
-        loop {
-            let file = file.clone();
-            let draw = move || picture::preview(&file.read().ok()?).ok();
-            match heavy::run(Domain::Drive, Lane::Large, draw).await {
-                Err(Busy) if Instant::now() < deadline => {}
-                preview => return preview.ok().flatten(),
-            }
-        }
+        let content = file.clone();
+        draw_preview(&upload.mime_type, file.size(), move || content.read().ok()).await
     }
 
     /// Gives up on work when the server is about to end, so that there is time to write that down. The same file can be sent again

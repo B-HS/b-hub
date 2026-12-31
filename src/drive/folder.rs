@@ -165,29 +165,31 @@ impl Drive {
     pub async fn create_folder(&self, user_id: String, NewFolder { name, parent_id }: NewFolder) -> Result<Folder> {
         let mut transaction = self.begin_change(&user_id).await?;
         let parent_id = check_place(&mut *transaction, parent_id.as_deref(), &user_id).await?;
-        let now = Timestamp::now();
-        let folder = Folder {
-            id: Uuid::new_v4().to_string(),
-            user_id,
-            parent_id,
-            name: name.trim().to_owned(),
-            created_at: now,
-            updated_at: now,
-        };
+        let folder = new_folder(user_id, parent_id, name.trim());
         check_name(&mut *transaction, &folder).await?;
-        sqlx::query!(
-            "INSERT INTO drive_folders (id, user_id, parent_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            folder.id,
-            folder.user_id,
-            folder.parent_id,
-            folder.name,
-            folder.created_at,
-            folder.updated_at
-        )
-        .execute(&mut *transaction)
-        .await?;
+        insert_folder(&mut *transaction, &folder).await?;
         transaction.commit().await?;
         Ok(folder)
+    }
+
+    /// Finds the folder that the hub has made for a user before, wherever it is and whatever it is called now. Without one, the folder
+    /// at the top with this name takes its place, and is made if there is none. Returns its id.
+    pub async fn own_folder(&self, user_id: &str, id: Option<&str>, name: &str) -> Result<String> {
+        let mut transaction = self.begin_change(user_id).await?;
+        let found = sqlx::query_scalar!(
+            "SELECT id FROM drive_folders WHERE user_id = ? AND (id = ? OR (parent_id IS NULL AND name = ?)) ORDER BY id <=> ? DESC LIMIT 1",
+            user_id,
+            id,
+            name,
+            id
+        );
+        if let Some(id) = found.fetch_optional(&mut *transaction).await? {
+            return Ok(id);
+        }
+        let folder = new_folder(user_id.to_owned(), None, name);
+        insert_folder(&mut *transaction, &folder).await?;
+        transaction.commit().await?;
+        Ok(folder.id)
     }
 
     /// Renames or moves a folder. It cannot be moved into itself or anything below it.
@@ -332,6 +334,33 @@ impl Drive {
         }
         Ok(paths)
     }
+}
+
+fn new_folder(user_id: String, parent_id: Option<String>, name: &str) -> Folder {
+    let now = Timestamp::now();
+    Folder {
+        id: Uuid::new_v4().to_string(),
+        user_id,
+        parent_id,
+        name: name.to_owned(),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+async fn insert_folder(executor: impl MySqlExecutor<'_>, folder: &Folder) -> sqlx::Result<()> {
+    sqlx::query!(
+        "INSERT INTO drive_folders (id, user_id, parent_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        folder.id,
+        folder.user_id,
+        folder.parent_id,
+        folder.name,
+        folder.created_at,
+        folder.updated_at
+    )
+    .execute(executor)
+    .await
+    .map(drop)
 }
 
 /// Makes sure that a folder exists and belongs to the user. Returns its id as it is stored, because the database also finds folders by

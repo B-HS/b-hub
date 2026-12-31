@@ -38,6 +38,8 @@ pub struct MailAccount {
     pub display_name: Option<String>,
     pub signature: Option<String>,
     pub is_active: bool,
+    /// Whether the files of new messages are put into the drive.
+    pub saves_attachments: bool,
     pub last_sync_at: Option<Timestamp>,
     pub last_sync_status: Option<String>,
     pub created_at: Timestamp,
@@ -144,6 +146,8 @@ pub struct AccountChanges {
     #[garde(inner(length(chars, max = 10_000)))]
     signature: Patch<String>,
     is_active: Option<bool>,
+    /// Counts from now on. Nothing happens to the files of messages that are there already.
+    saves_attachments: Option<bool>,
 }
 
 /// A new password, and who signs in with it.
@@ -451,8 +455,8 @@ impl Mail {
         sqlx::query_as!(
             MailAccount,
             r#"
-            SELECT id, provider, email, display_name, signature, is_active AS "is_active: bool", last_sync_at, last_sync_status,
-                   created_at, updated_at
+            SELECT id, provider, email, display_name, signature, is_active AS "is_active: bool",
+                   attachments_saved_since IS NOT NULL AS "saves_attachments!: bool", last_sync_at, last_sync_status, created_at, updated_at
             FROM mail_accounts
             WHERE user_id = ?
             ORDER BY sort_order, id
@@ -466,8 +470,9 @@ impl Mail {
     pub async fn account(&self, id: i32, user_id: &str) -> Result<AccountDetail> {
         let stored = sqlx::query!(
             r#"
-            SELECT id, provider, email, display_name, signature, is_active AS "is_active: bool", last_sync_at, last_sync_status,
-                   created_at, updated_at, credentials, imap_host, imap_port, imap_tls AS "imap_tls: bool", smtp_host, smtp_port,
+            SELECT id, provider, email, display_name, signature, is_active AS "is_active: bool",
+                   attachments_saved_since IS NOT NULL AS "saves_attachments!: bool", last_sync_at, last_sync_status, created_at, updated_at,
+                   credentials, imap_host, imap_port, imap_tls AS "imap_tls: bool", smtp_host, smtp_port,
                    smtp_tls AS "smtp_tls: bool"
             FROM mail_accounts
             WHERE id = ? AND user_id = ?
@@ -506,6 +511,7 @@ impl Mail {
             display_name: stored.display_name,
             signature: stored.signature,
             is_active: stored.is_active,
+            saves_attachments: stored.saves_attachments,
             last_sync_at: stored.last_sync_at,
             last_sync_status: stored.last_sync_status,
             created_at: stored.created_at,
@@ -634,10 +640,13 @@ impl Mail {
     }
 
     pub async fn change_account(&self, id: i32, user_id: &str, changes: AccountChanges) -> Result<()> {
+        let now = Timestamp::now();
         let changed = sqlx::query!(
             "
             UPDATE mail_accounts
-            SET display_name = IF(?, display_name, ?), signature = IF(?, signature, ?), is_active = COALESCE(?, is_active), updated_at = ?
+            SET display_name = IF(?, display_name, ?), signature = IF(?, signature, ?), is_active = COALESCE(?, is_active),
+                attachments_saved_since = IF(COALESCE(?, attachments_saved_since IS NOT NULL), COALESCE(attachments_saved_since, ?), NULL),
+                updated_at = ?
             WHERE id = ? AND user_id = ?
             ",
             changes.display_name.is_keep(),
@@ -645,7 +654,9 @@ impl Mail {
             changes.signature.is_keep(),
             changes.signature.value(),
             changes.is_active,
-            Timestamp::now(),
+            changes.saves_attachments,
+            now,
+            now,
             id,
             user_id
         )

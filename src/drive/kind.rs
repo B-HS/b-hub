@@ -190,6 +190,15 @@ pub static KIND: LazyLock<String> = LazyLock::new(|| {
     expression
 });
 
+/// Goes by the name of a file where the type that came with it says nothing.
+pub fn known_type<'a>(name: &str, mime_type: &'a str) -> &'a str {
+    if mime_type.is_empty() || mime_type.eq_ignore_ascii_case(UNKNOWN_TYPE) {
+        type_of(name)
+    } else {
+        mime_type
+    }
+}
+
 /// Finds the type of a file by its name, for browsers that do not know it.
 pub fn type_of(name: &str) -> &'static str {
     let ending = name.rsplit_once('.').map_or_default(|(_, ending)| ending.to_ascii_lowercase());

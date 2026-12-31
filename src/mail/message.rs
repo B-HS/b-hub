@@ -76,15 +76,19 @@ impl Message {
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
     pub id: i32,
-    message_id: i32,
+    pub(super) message_id: i32,
     pub remote_attachment_id: Option<String>,
     pub filename: Option<String>,
     pub mime_type: Option<String>,
     pub size_bytes: Option<i32>,
     pub content_id: Option<String>,
-    is_inline: bool,
+    pub(super) is_inline: bool,
     pub r2_key: Option<String>,
-    created_at: Timestamp,
+    /// The file of the drive that it was saved as. Missing when its owner has deleted that.
+    pub asset_id: Option<i32>,
+    /// The folder of the drive in which that is now, unless it is at the top.
+    pub(super) asset_folder_id: Option<String>,
+    pub(super) created_at: Timestamp,
 }
 
 #[cfg(test)]
@@ -100,6 +104,8 @@ impl Attachment {
             content_id: content_id.map(str::to_owned),
             is_inline: false,
             r2_key: None,
+            asset_id: None,
+            asset_folder_id: None,
             created_at: Timestamp::now(),
         }
     }
@@ -327,11 +333,13 @@ impl Mail {
         let attachments = sqlx::query_as!(
             Attachment,
             r#"
-            SELECT id, message_id, remote_attachment_id, filename, mime_type, size_bytes, content_id, is_inline AS "is_inline: bool",
-                   r2_key, created_at
-            FROM mail_attachments
-            WHERE message_id = ?
-            ORDER BY remote_attachment_id
+            SELECT attachment.id, attachment.message_id, attachment.remote_attachment_id, attachment.filename, attachment.mime_type,
+                   attachment.size_bytes, attachment.content_id, attachment.is_inline AS "is_inline: bool", attachment.r2_key,
+                   attachment.asset_id, file.folder_id AS asset_folder_id, attachment.created_at
+            FROM mail_attachments attachment
+            LEFT JOIN cloud_assets file ON file.id = attachment.asset_id
+            WHERE attachment.message_id = ?
+            ORDER BY attachment.remote_attachment_id
             "#,
             id
         );

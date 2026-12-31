@@ -13,6 +13,7 @@ mod mailbox;
 mod message;
 mod outgoing;
 mod remote;
+mod saving;
 mod sending;
 mod server;
 mod sync;
@@ -32,6 +33,7 @@ use crate::{
     background::Background,
     cipher::Cipher,
     console::Console,
+    drive::Drive,
     error::{AppError, Result},
     outbound::Outbound,
     storage::Storage,
@@ -63,6 +65,8 @@ pub struct Mail {
     background: Background,
     outbound: Outbound,
     storage: Storage,
+    /// Shared, because every request copies the state of the hub.
+    drive: Arc<Drive>,
     google: Option<Arc<ProviderCredentials>>,
     /// Missing when no secret is configured, in which case only Gmail accounts can be connected.
     cipher: Option<Cipher>,
@@ -71,6 +75,8 @@ pub struct Mail {
     console: Console,
     /// Limits how many accounts each user tries out at the same time.
     tests: Cache<String, Arc<Semaphore>>,
+    /// Whose turn it is to save the files of new messages.
+    saving: Arc<Semaphore>,
 }
 
 pub struct MailConfig<'a> {
@@ -84,18 +90,27 @@ pub struct MailConfig<'a> {
 }
 
 impl Mail {
-    pub fn new(database: MySqlPool, background: Background, outbound: Outbound, storage: Storage, config: MailConfig<'_>) -> Self {
+    pub fn new(
+        database: MySqlPool,
+        background: Background,
+        outbound: Outbound,
+        storage: Storage,
+        drive: Drive,
+        config: MailConfig<'_>,
+    ) -> Self {
         Self {
             database,
             background,
             outbound,
             storage,
+            drive: Arc::new(drive),
             google: config.google.map(Arc::new),
             cipher: config.encryption_secret.map(Cipher::new),
             state_secret: config.state_secret.into(),
             public_url: config.public_url,
             console: config.console,
             tests: Cache::builder().time_to_idle(TESTS_LIFETIME).build(),
+            saving: Arc::new(Semaphore::new(1)),
         }
     }
 
