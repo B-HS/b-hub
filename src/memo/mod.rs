@@ -52,6 +52,7 @@ use crate::{
     cipher::Cipher,
     drive::Drive,
     error::{AppError, Result},
+    logs::Logs,
     mail::Mail,
     outbound::Outbound,
     trender::Trender,
@@ -165,9 +166,16 @@ impl Memo {
         drive: Drive,
         neighbors: Neighbors,
         outbound: Outbound,
+        logs: Logs,
         secret: Option<&str>,
     ) -> Self {
-        let courier = Courier::new(database.clone(), background.clone(), outbound.clone(), secret.map(Cipher::new));
+        let courier = Courier::new(
+            database.clone(),
+            background.clone(),
+            outbound.clone(),
+            logs,
+            secret.map(Cipher::new),
+        );
         Self(Arc::new(Parts {
             database,
             projector: Projector::new(background.clone()),

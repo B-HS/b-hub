@@ -14,7 +14,7 @@ use reqwest::{
     Method, StatusCode,
     header::{CONTENT_TYPE, USER_AGENT},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::{MySqlPool, types::Json};
 use tokio::{select, sync::Notify, time::sleep};
@@ -23,7 +23,9 @@ use super::webhook::{Event, key_of, read_address};
 use crate::{
     background::Background,
     cipher::Cipher,
+    domain::Domain,
     error::{AppError, Result, retry_locked},
+    logs::{Logs, NewLogEvent, Severity},
     outbound::{self, Outbound},
     rate_limit::RateLimiter,
     text::truncated,
@@ -50,6 +52,7 @@ const LEASE: TimeDelta = TimeDelta::minutes(2);
 const AT_ONCE: u32 = 50;
 const CONCURRENT: usize = 4;
 const PER_MINUTE: u32 = 60;
+const TURNED_OFF: &str = "MEMO_WEBHOOK_OFF";
 
 #[derive(Clone)]
 pub struct Courier(Arc<Parts>);
@@ -58,6 +61,7 @@ struct Parts {
     database: MySqlPool,
     background: Background,
     outbound: Outbound,
+    logs: Logs,
     /// Missing when no secret is configured. Then there are no webhooks.
     cipher: Option<Cipher>,
     /// The users whose webhooks somebody is looking after.
@@ -84,6 +88,15 @@ struct Parcel {
     previous_secret: Option<String>,
     previous_secret_until: Option<Timestamp>,
     failing_since: Option<Timestamp>,
+    name: String,
+}
+
+/// A webhook that was just turned off because nothing arrives there.
+struct TurnedOff {
+    id: String,
+    user_id: String,
+    name: String,
+    reason: &'static str,
 }
 
 enum Outcome {
@@ -92,11 +105,12 @@ enum Outcome {
 }
 
 impl Courier {
-    pub fn new(database: MySqlPool, background: Background, outbound: Outbound, cipher: Option<Cipher>) -> Self {
+    pub fn new(database: MySqlPool, background: Background, outbound: Outbound, logs: Logs, cipher: Option<Cipher>) -> Self {
         Self(Arc::new(Parts {
             database,
             background,
             outbound,
+            logs,
             cipher,
             rounds: Mutex::default(),
             limiter: RateLimiter::new(PER_MINUTE, Duration::from_mins(1)),
@@ -192,13 +206,14 @@ impl Courier {
     /// Sends what a user has whose time has come.
     async fn send_due(&self, user_id: &str) -> Result<()> {
         let parcels = retry_locked(|| self.claim(user_id)).await?;
-        let mut sending = stream::iter(parcels)
+        let results: Vec<_> = stream::iter(parcels)
             .map(|parcel| self.deliver(parcel))
-            .buffer_unordered(CONCURRENT);
-        while let Some(result) = sending.next().await {
-            result?;
-        }
-        Ok(())
+            .buffer_unordered(CONCURRENT)
+            .collect()
+            .await;
+        // Webhooks of the same server are turned off together, and Discord hears of the same kind of event once a minute.
+        self.tell(results.iter().flatten().flatten());
+        results.into_iter().try_for_each(|result| result.map(drop))
     }
 
     /// Takes what is due, so that no other server sends it as well.
@@ -209,7 +224,7 @@ impl Courier {
             Parcel,
             r#"SELECT delivery.id, delivery.webhook_id, webhook.user_id, delivery.event, delivery.payload AS "payload: Json<Value>",
                       delivery.attempts, webhook.url, webhook.secret, webhook.previous_secret, webhook.previous_secret_until,
-                      webhook.failing_since
+                      webhook.failing_since, webhook.name
                FROM memo_webhook_delivery AS delivery JOIN memo_webhook AS webhook ON webhook.id = delivery.webhook_id
                WHERE delivery.next_at <= ? AND webhook.is_active AND webhook.user_id = ?
                ORDER BY delivery.next_at LIMIT ? FOR UPDATE OF delivery SKIP LOCKED"#,
@@ -246,17 +261,46 @@ impl Courier {
             Parcel,
             r#"SELECT delivery.id, delivery.webhook_id, webhook.user_id, delivery.event, delivery.payload AS "payload: Json<Value>",
                       0 AS "attempts!: u8", webhook.url, webhook.secret, webhook.previous_secret, webhook.previous_secret_until,
-                      webhook.failing_since
+                      webhook.failing_since, webhook.name
                FROM memo_webhook_delivery AS delivery JOIN memo_webhook AS webhook ON webhook.id = delivery.webhook_id WHERE delivery.id = ?"#,
             id
         );
         match parcel.fetch_optional(&self.0.database).await? {
-            Some(parcel) => self.deliver(parcel).await,
+            Some(parcel) => {
+                self.tell(self.deliver(parcel).await?.iter());
+                Ok(())
+            }
             None => Ok(()),
         }
     }
 
-    async fn deliver(&self, parcel: Parcel) -> Result<()> {
+    /// Tells that webhooks were turned off, in the records and on Discord. Their addresses stay out of it, because they may be secret.
+    fn tell<'a>(&self, turned_off: impl Iterator<Item = &'a TurnedOff>) {
+        let turned_off: Vec<_> = turned_off.collect();
+        let Some(first) = turned_off.first() else {
+            return;
+        };
+        let lines: Vec<_> = turned_off
+            .iter()
+            .map(|webhook| format!("- {}: {}", webhook.name, webhook.reason))
+            .collect();
+        let ids: Vec<_> = turned_off.iter().map(|webhook| &webhook.id).collect();
+        self.0.logs.record_later(NewLogEvent {
+            service: Domain::Memo.service(),
+            error_code: TURNED_OFF.to_owned(),
+            error_description: Some(format!(
+                "메모 웹훅이 꺼졌습니다. 웹훅 설정에서 다시 켤 수 있습니다.\n{}",
+                lines.join("\n")
+            )),
+            severity: Severity::Error as i16,
+            source: Some("server".to_owned()),
+            details: Some(json!({ "userId": first.user_id, "webhookIds": ids })),
+            ..NewLogEvent::default()
+        });
+    }
+
+    /// Returns the webhook if this has turned it off.
+    async fn deliver(&self, parcel: Parcel) -> Result<Option<TurnedOff>> {
         let usage = self.0.limiter.count(&parcel.user_id);
         if usage.is_exceeded() {
             let next_at = Timestamp::now() + TimeDelta::seconds(usage.seconds_left(Timestamp::now()));
@@ -268,7 +312,7 @@ impl Courier {
             )
             .execute(&self.0.database)
             .await?;
-            return Ok(());
+            return Ok(None);
         }
         let begin = Instant::now();
         let outcome = self.send(&parcel).await;
@@ -321,7 +365,7 @@ impl Courier {
     }
 
     /// Writes down what has become of it, and when to try again.
-    async fn note(&self, parcel: &Parcel, outcome: &Outcome, duration_ms: u32) -> Result<()> {
+    async fn note(&self, parcel: &Parcel, outcome: &Outcome, duration_ms: u32) -> Result<Option<TurnedOff>> {
         let now = Timestamp::now();
         let (status, failure) = match outcome {
             Outcome::Answered(status) => (Some(status.as_u16()), None),
@@ -353,22 +397,36 @@ impl Courier {
                     .execute(&self.0.database)
                     .await?;
             }
-            return Ok(());
+            return Ok(None);
         }
-        let is_over =
-            matches!(outcome, Outcome::Answered(StatusCode::GONE)) || parcel.failing_since.is_some_and(|since| now - since > HOPELESS);
         sqlx::query!(
-            "UPDATE memo_webhook SET failing_since = COALESCE(failing_since, ?), is_active = is_active AND NOT ? WHERE id = ?",
+            "UPDATE memo_webhook SET failing_since = COALESCE(failing_since, ?) WHERE id = ?",
             now,
-            is_over,
             parcel.webhook_id
         )
         .execute(&self.0.database)
         .await?;
-        if is_over {
-            self.give_up(&parcel.webhook_id).await?;
-        }
-        Ok(())
+        let reason = if matches!(outcome, Outcome::Answered(StatusCode::GONE)) {
+            "받는 쪽이 없어진 주소라고 답했습니다(410)."
+        } else if parcel.failing_since.is_some_and(|since| now - since > HOPELESS) {
+            "5일 동안 한 번도 받지 못했습니다."
+        } else {
+            return Ok(None);
+        };
+        // Several things may be on their way at once, but only one of them turns it off.
+        let updated = sqlx::query!(
+            "UPDATE memo_webhook SET is_active = FALSE WHERE id = ? AND is_active",
+            parcel.webhook_id
+        )
+        .execute(&self.0.database)
+        .await?;
+        self.give_up(&parcel.webhook_id).await?;
+        Ok((updated.rows_affected() > 0).then(|| TurnedOff {
+            id: parcel.webhook_id.clone(),
+            user_id: parcel.user_id.clone(),
+            name: parcel.name.clone(),
+            reason,
+        }))
     }
 
     /// Lets go of everything that a webhook was waiting for.
