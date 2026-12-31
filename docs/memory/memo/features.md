@@ -9,7 +9,7 @@
 | 3 | 웹훅 | H18 | H6 |
 | 4 | 내 문서에 AI 로 질문하기 | H21, H22, H23 | H5 |
 | 5 | CLI | 앱 저장소의 C1 | H2-2, H5 |
-| 6 | iOS 와 Android 앱의 알림과 알람 | H12 | H11 |
+| 6 | iPhone 과 Mac 앱의 알림과 알람 | H12 | H11 |
 
 ![편집 이력, 페이지 배포, 웹훅, 알람의 화면 시안](../images/2026-12-29-memo-extras.png)
 
@@ -212,7 +212,7 @@ RAG 서버는 모델을 직접 돌리지 않고 같은 컴퓨터의 **임베딩 
 
 | 쓰는 곳 | 되는가 |
 | --- | --- |
-| iOS, Android, macOS 앱 | 된다. 껍데기가 부르므로 브라우저의 제한이 없다. 휴대전화에서는 같은 Wi-Fi 나 VPN 이어야 하고 로컬 네트워크 권한을 묻는다. oMLX 는 밖에서 닿게 열 때 API 키를 꼭 요구한다 |
+| iPhone 과 Mac 의 앱 | 된다. 앱이 직접 부르므로 브라우저의 제한이 없다. 휴대전화에서는 같은 Wi-Fi 나 VPN 이어야 하고 로컬 네트워크 권한을 묻는다. oMLX 는 밖에서 닿게 열 때 API 키를 꼭 요구한다 |
 | CLI | 된다 |
 | Chrome 의 웹 | 권한 창(Chrome 142부터)에서 허락하고, 서버가 CORS 를 열어 줘야 한다. oMLX 의 안내에는 CORS 가 없어 실제로 확인해야 한다 |
 | Safari 의 웹 | 안 된다. `https` 페이지에서 `http://localhost` 를 막는다. 앱을 쓰라고 알린다 |
@@ -260,14 +260,14 @@ echo "- [ ] 우유" | memo append 5b0e6a52-0c0e-4f0e-9d53-1f2f5c0c7f11
 
 ## 6. 앱의 알림과 알람
 
-iOS 와 Android 앱을 먼저 낸다(사용자 결정 2026-12-29). 앱의 구조와 빌드는 [fe-prd.md](./fe-prd.md) 9절에 있다.
+iPhone 과 Mac 의 앱을 Swift 로 만든다. Android 는 만들지 않는다(사용자 결정 2026-12-31). 앱의 구조와 빌드는 [fe-prd.md](./fe-prd.md) 9절에 있다.
 
 | | 알림 | 알람 |
 | --- | --- | --- |
 | 뜻 | 보통의 알림 한 번 | 끌 때까지 울린다. 무음이어도 울린다 |
 | 쓰는 곳 | 리마인더(기본), 댓글, 언급, 초대, 자동화 | 리마인더에서 "알람으로" 를 고른 것만 |
-| iOS | 로컬 알림과 APNs | AlarmKit(iOS 26 부터). 그 아래 버전은 알림으로 울린다 |
-| Android | 로컬 알림과 FCM | `setAlarmClock` 과 알람 채널 |
+| iPhone | 로컬 알림과 APNs | AlarmKit(iOS 26.1 부터). 그 아래 버전은 알림으로 울린다 |
+| Mac | 로컬 알림과 APNs | 없다. 알림으로 울린다 |
 | 웹 | Web Push | 없다. 알림으로 온다 |
 
 **리마인더는 기기가 스스로 울린다.** 인터넷이 없어도, 서버가 멈춰도 제시간에 울려야 하기 때문이다.
@@ -282,21 +282,17 @@ iOS 와 Android 앱을 먼저 낸다(사용자 결정 2026-12-29). 앱의 구조
 
 | 기기의 제약 | 대응 |
 | --- | --- |
-| Android 13 부터 알림 권한을 물어야 한다 | 처음 리마인더를 만들 때 묻는다. 처음 켤 때 묻지 않는다 |
-| Android 14 부터 정확한 시각의 알람(`SCHEDULE_EXACT_ALARM`)이 꺼져 있다. `USE_EXACT_ALARM` 은 알람과 캘린더 앱만 쓸 수 있다 | 설정 화면을 열어 켜게 안내한다. 켜지 않으면 10분쯤 늦을 수 있다고 알리고 `setWindow` 로 건다 |
-| Android 14 부터 잠금 화면을 덮는 알람은 전화와 알람 앱만 기본으로 된다 | 권한이 없으면 위쪽에 뜨는 알림으로 울린다 |
-| Android 는 껐다 켜면 건 것이 사라진다 | 켜질 때 다시 건다 |
-| iOS 의 AlarmKit 은 따로 허락을 받는다 | 처음 "알람으로" 를 고를 때 묻는다 |
+| 알림과 AlarmKit 은 따로 허락을 받는다 | 처음 리마인더를 만들 때 알림을, 처음 "알람으로" 를 고를 때 알람을 묻는다. 처음 켤 때 묻지 않는다 |
 | 조용한 푸시는 늦거나 오지 않을 수 있다 | 3번이 서버에서 한 번 더 보낸다 |
 
-- 푸시에는 제목과 종류, 페이지의 id 만 싣는다. Apple 과 Google 의 서버를 지나므로 본문은 넣지 않는다. 설정에서 제목도 뺄 수 있다.
+- 푸시에는 제목과 종류, 페이지의 id 만 싣는다. Apple 이나 브라우저 회사의 서버를 지나므로 본문은 넣지 않는다. 설정에서 제목도 뺄 수 있다.
 - Web Push 는 H12 에 있다. 열쇠(VAPID)는 hub 의 비밀에서 만들어서 새로 넣을 환경변수가 없다.
-- APNs(HTTP/2, `.p8` 열쇠)와 FCM(HTTP v1)은 앱의 껍데기와 함께 더한다(H12-2). 열쇠는 환경변수로 두고, 없으면 그 길만 꺼진다. 그때까지 앱은 스스로 건 알림으로 울린다.
-- 보낼 수 없는 주소라는 답(APNs 410, FCM `UNREGISTERED`)이 오면 기기를 지운다.
-- APNs 의 열쇠는 Apple 개발자 계정, FCM 은 Firebase 프로젝트가 있어야 한다. **가입과 약관은 사용자의 몫이다.**
+- APNs(HTTP/2, `.p8` 열쇠)는 H12-2 에서 더한다. 열쇠는 환경변수로 두고, 없으면 그 길만 꺼진다. 그때까지 앱은 스스로 건 알림으로 울린다.
+- 보낼 수 없는 주소라는 답(APNs 410)이 오면 기기를 지운다.
+- APNs 의 열쇠는 사용자가 Apple 개발자 계정에서 만든다.
 
 ## 7. 읽은 문서
 
 - 웹훅: [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
 - AI: [Codex 의 로그인](https://learn.chatgpt.com/docs/auth), [oMLX](https://github.com/jundot/omlx), [MySQL 의 벡터 함수](https://dev.mysql.com/doc/refman/9.7/en/vector-functions.html), [Chrome 의 로컬 네트워크 권한](https://developer.chrome.com/blog/local-network-access), [WebKit 의 localhost](https://bugs.webkit.org/show_bug.cgi?id=171934)
-- 알림: [AlarmKit](https://developer.apple.com/documentation/alarmkit/scheduling-an-alarm-with-alarmkit), [Android 의 정확한 알람](https://developer.android.com/about/versions/14/changes/schedule-exact-alarms), [잠금 화면을 덮는 알림](https://source.android.com/docs/core/permissions/fsi-limits), [iOS 의 64개](https://developer.apple.com/forums/thread/811171)
+- 알림: [AlarmKit](https://developer.apple.com/documentation/alarmkit/scheduling-an-alarm-with-alarmkit), [iOS 의 64개](https://developer.apple.com/forums/thread/811171)
