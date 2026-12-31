@@ -45,7 +45,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use crate::{
-        memo::new_apple_key,
+        apple::new_apple_key,
         routes::memo::tests::{send, start, start_with},
         testing::{Actor, TestServer},
     };

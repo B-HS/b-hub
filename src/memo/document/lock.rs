@@ -190,6 +190,9 @@ impl Memo {
         .await??;
         self.live.changed(user_id, receipt.seq);
         let (space, lost) = lost;
+        if space.changes_reminders {
+            self.nudge(user_id, space.seq);
+        }
         if !lost.is_empty() {
             self.delete_lost_files(&space, lost);
         }

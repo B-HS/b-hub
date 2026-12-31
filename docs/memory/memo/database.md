@@ -536,6 +536,7 @@ CREATE TABLE `memo_device` (
 	`name` varchar(100) NOT NULL DEFAULT '',
 	`endpoint_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
 	`subscription` json DEFAULT NULL,
+	`apns` json DEFAULT NULL,
 	`armed_seq` bigint unsigned NOT NULL DEFAULT 0,
 	`armed_until` timestamp(3) NULL DEFAULT NULL,
 	`last_used_at` timestamp(3) NOT NULL DEFAULT (now(3)),
@@ -547,7 +548,7 @@ CREATE TABLE `memo_device` (
 );
 ```
 
-- `memo_device.subscription` 은 밀어 주는 알림의 주소와 열쇠다. 어떤 답에도 넣지 않는다.
+- `memo_device.subscription` 은 브라우저로 밀어 주는 알림의 주소와 열쇠, `apns` 는 iPhone 과 Mac 의 앱이 Apple 에서 받은 주소다. 한 기기에는 하나만 있고 어떤 답에도 넣지 않는다. `endpoint_hash` 는 있는 쪽의 해시라서, 같은 주소를 다른 기기가 쥐고 있으면 그 기기를 지운다.
 - `armed_seq` 와 `armed_until` 은 기기가 알림을 스스로 걸어 둔 자리다. 이 번호까지의 예약을 이 시각까지 걸었다는 뜻이다. 서버는 그 안에 드는 것을 그 기기로 다시 보내지 않는다. 두 번 울리지 않게 한다.
 
 ## 11. 잠금 (H13)
