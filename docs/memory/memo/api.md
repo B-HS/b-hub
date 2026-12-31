@@ -656,6 +656,50 @@ CSV 는 첫 줄이 속성의 이름이다. 쉼표, 쌍반점, 탭으로 나눈 �
 - 푸시의 내용은 `{ "kind", "notificationId", "scheduleId", "pageId", "title", "data" }` 이고, 그 브라우저만 풀 수 있게 암호화된다. 설정 `hidesTitles` 를 켜면 제목과 댓글의 글을 뺀다. 24시간 안에 받지 못하면 버려지고, 같은 예약의 것은 마지막 하나만 온다.
 - 기기는 20개까지다. 구독을 거둔 브라우저에는 더 보내지 않는다.
 
+iPhone 과 Mac 의 앱은 `subscription` 대신 `apns` 를 넣는다. 둘 다 오면 `apns` 만 남긴다.
+
+```json
+{
+  "platform": "ios",
+  "name": "iPhone",
+  "apns": { "token": "16진수", "topic": "net.gumyo.memo", "isSandbox": false },
+  "armedSeq": 120,
+  "armedUntil": "2027-01-31T00:00:00.000Z"
+}
+```
+
+- `topic` 은 `net.gumyo.memo` 만 받는다. `isSandbox` 는 Xcode 에서 바로 넣은 앱만 참이다. `token` 은 어떤 답에도, 기록에도 나오지 않는다.
+- hub 에 `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` 가 없으면 받아 두기만 하고 보내지 않는다. 그때 `isReachable` 은 거짓이고 시험 알림은 503 `SERVICE_NOT_CONFIGURED` 다.
+- 말은 앱이 갖고 있고 hub 는 열쇠만 보낸다. 언어를 hub 가 알 필요가 없다.
+
+```json
+{
+  "aps": {
+    "alert": { "title": "메모의 제목", "loc-key": "push.comment", "loc-args": ["이름", "글", "이모지"] },
+    "sound": "default", "badge": 3, "thread-id": "페이지 id", "category": "reminder"
+  },
+  "notificationId": 1, "scheduleId": null, "pageId": "페이지 id"
+}
+```
+
+| 때 | `loc-key` | `loc-args` 의 첫째와 둘째 |
+| --- | --- | --- |
+| 리마인더 | `push.reminder` | 없음. `category` 는 이때만 있다 |
+| 언급, 댓글, 답글, 반응, 제안 | `push.mention`, `comment`, `reply`, `reaction`, `suggestion` | 사람의 이름, 댓글의 글. 셋째는 반응의 이모지 |
+| 맡김 | `push.assigned` | 사람의 이름, 속성의 이름 |
+| 자동화 | `push.automation` | 자동화의 이름, 거기에 적은 글 |
+| 위에서 글이 비었을 때 | `push.short.<위의 이름>` | 이름만 |
+| 제안의 결과, 초대, 권한의 요청과 허락, 멈춘 자동화 | `push.suggestionTaken`, `suggestionLeft`, `invite`, `accessRequest`, `accessGranted`, `automationFailed` | 이름만 |
+| 나머지 | `push.other` | 없음 |
+| `hidesTitles` 를 켰을 때 | `push.kind.<kind>` | `loc-args` 가 없다. 제목은 `"title-loc-key": "push.app"` |
+
+- 제목이 빈 메모는 `title` 대신 `"title-loc-key": "push.nameless"` 다. `loc-args` 는 늘 셋이고 없는 자리는 빈 글이다.
+- **메모의 본문은 싣지 않는다.** 브라우저의 푸시와 달리 Apple 이 읽을 수 있다. 본문에서 부른 것은 부른 사람만 알린다. 그래서 잠긴 메모의 내용도 갈 길이 없다. 댓글이 있는 메모는 잠글 수 없으니 댓글로도 가지 않는다.
+- 댓글의 글에서 링크와 서식은 빼고 글자만 싣는다. 파일은 이름만 남는다.
+- 리마인더가 바뀌거나, 리마인더가 있는 메모를 휴지통에 넣고 꺼내면 그 뒤의 `armedSeq` 를 알리지 않은 앱에 조용한 푸시(`{ "aps": { "content-available": 1 } }`)를 보낸다. 앱은 `GET /schedules` 를 다시 읽고 다시 건다. 30초를 기다려 한 번에 보내고, 그 뒤 20분 안의 것은 모아서 한 번 보낸다. Apple 이 한 시간에 두세 번을 넘기지 말라고 한다. 그 사이에 새로 생긴 리마인더는 hub 가 제때 알린다.
+- 조용한 푸시는 꺼져 있는 기기에 남기지 않는다. Apple 은 앱마다 하나만 맡아 두므로, 남기면 사용자가 볼 알림이 밀려날 수 있다.
+- Apple 이 410, `BadDeviceToken`, `DeviceTokenNotForTopic` 으로 답하면 `apns` 를 비운다. 앱이 다음에 열릴 때 다시 알린다.
+
 잠긴 메모는 기기가 암호화하고 연다. hub 는 암호문과 감싼 열쇠만 갖고, 비밀번호는 어떤 요청에도 없다.
 
 - 열쇠는 셋이다. 비밀번호에서 만든 열쇠가 메모 열쇠를 감싸고, 메모 열쇠가 페이지마다의 열쇠를 감싸고, 페이지 열쇠가 본문과 첨부를 암호화한다. 감싼 열쇠는 모두 AES-256-GCM 의 `벡터 12바이트 + 열쇠 32바이트 + 꼬리표 16바이트` 를 base64 로 적은 것이고, 길이가 다르면 400 이다. 암호문도 `벡터 + 글 + 꼬리표` 다. 덧붙이는 데이터(AAD)는 페이지의 `id` 로 한다.

@@ -58,7 +58,7 @@ pub struct Sender {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Delivered {
     Yes,
-    /// The browser is not subscribed anymore.
+    /// Nobody takes messages there anymore.
     Gone,
     No(String),
 }

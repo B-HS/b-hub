@@ -19,6 +19,8 @@ pub struct Space {
     pub seq: u64,
     /// Whether others may see more or less than before this change.
     pub changes_access: bool,
+    /// Whether a reminder is not as it was, so that applications have to set their own alarms again.
+    pub changes_reminders: bool,
     /// Whom something of this change concerns, with what they get in their list.
     pub notifications: Vec<(String, u64)>,
     /// What has happened to rows, for those automations that wait for it.
@@ -49,6 +51,7 @@ impl Space {
             user_id,
             seq,
             changes_access: false,
+            changes_reminders: false,
             notifications: Vec::new(),
             touches: Vec::new(),
         }
@@ -69,12 +72,26 @@ impl Space {
     }
 
     pub async fn record_schedule(&mut self, connection: &mut MySqlConnection, id: &str, page_id: &str) -> sqlx::Result<()> {
+        self.changes_reminders = true;
         self.record_entity(connection, "schedule", id, Some(page_id)).await
     }
 
     /// Notes that something does not happen anymore. What was to happen to a page that is gone is not noted.
     pub async fn record_deleted_schedule(&mut self, connection: &mut MySqlConnection, id: &str) -> sqlx::Result<()> {
+        self.changes_reminders = true;
         self.record_deleted(connection, "schedule", id).await
+    }
+
+    /// Notes that the reminders of what was deleted together with something ring no more, or ring again. They are still there as they were.
+    pub async fn note_reminders_with(&mut self, connection: &mut MySqlConnection, root_id: &str) -> sqlx::Result<()> {
+        let are_there = sqlx::query_scalar!(
+            r#"SELECT EXISTS (
+                   SELECT 1 FROM memo_schedule JOIN memo_page AS page ON page.id = memo_schedule.page_id WHERE page.trash_root_id = ?
+               ) AS "are_there!: bool""#,
+            root_id
+        );
+        self.changes_reminders |= are_there.fetch_one(connection).await?;
+        Ok(())
     }
 
     /// Notes that a source is gone for good. Those of a database that is gone are not noted.
@@ -170,6 +187,9 @@ impl Memo {
         self.live.changed(&space.user_id, space.seq);
         if space.changes_access {
             self.live.restart_guests(&space.user_id);
+        }
+        if space.changes_reminders {
+            self.nudge(&space.user_id, space.seq);
         }
         self.tell_of(&space.notifications);
         if !is_automated() {
