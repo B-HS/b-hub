@@ -1,3 +1,4 @@
+use axum::body::Bytes;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -8,13 +9,14 @@ use super::{
     Drive,
     folder::check_place,
     kind,
+    receive::draw_preview,
     status::{Purpose, REPLACEABLE, UploadStatus},
     tiers::{MAX_OBJECT_BYTES, Tiers, persist},
     usage::space,
 };
 use crate::{
     error::{AppError, ExistingFile, Result, is_duplicate},
-    filename, image_type, picture, program_file,
+    filename, image_type, program_file,
     time::Timestamp,
     token,
 };
@@ -144,6 +146,12 @@ fn check_type(name: &str, mime_type: &str) -> Result<()> {
         return Err(AppError::DriveInvalidMimeType);
     }
     Ok(())
+}
+
+/// Whether the drive takes a file, going by what its sender says of it.
+pub fn is_accepted(name: &str, mime_type: &str) -> bool {
+    let name = filename::sanitize(name);
+    check_type(&name, kind::known_type(&name, mime_type)).is_ok()
 }
 
 /// Creates a key that nobody can guess.
@@ -346,7 +354,7 @@ impl Drive {
         name: &str,
         mime_type: String,
         folder_id: Option<String>,
-        content: axum::body::Bytes,
+        content: Bytes,
     ) -> Result<UploadedFile> {
         let size_bytes = i64::try_from(content.len()).expect("content fits into memory");
         if size_bytes > MAX_OBJECT_BYTES {
@@ -366,13 +374,9 @@ impl Drive {
             return Err(AppError::DriveQuotaExceeded);
         }
 
-        let preview = if mime_type.starts_with("image/") {
+        let preview = {
             let content = content.clone();
-            tokio::task::spawn_blocking(move || picture::preview(&content).ok())
-                .await
-                .unwrap_or_default()
-        } else {
-            None
+            draw_preview(&mime_type, size_bytes.unsigned_abs(), move || Some(content.clone())).await
         };
         let s3_key = new_key(user_id, &name);
         let url = self.storage.upload(&s3_key, content, &mime_type).await?;
@@ -431,6 +435,26 @@ impl Drive {
             upload_status: UploadStatus::Ready,
             url,
         })
+    }
+
+    /// Puts a file into a folder that somebody else has sent to the user, as with a mail. If the user has the same file already,
+    /// wherever that is, it is not stored again. Returns its id either way.
+    pub async fn keep(&self, user_id: &str, folder_id: String, name: &str, mime_type: &str, content: Bytes) -> Result<i32> {
+        let mime_type = image_type::actual(&content, kind::known_type(name, mime_type)).to_owned();
+        match self.upload(user_id, name, mime_type, Some(folder_id), content).await {
+            Ok(file) => Ok(file.id),
+            Err(AppError::DriveDuplicateFile(Some(file))) if self.is_ready(file.asset_id).await? => Ok(file.asset_id),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn is_ready(&self, id: i32) -> sqlx::Result<bool> {
+        sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM cloud_assets WHERE id = ? AND upload_status = 'ready') AS "is_ready: bool""#,
+            id
+        )
+        .fetch_one(&self.database)
+        .await
     }
 
     async fn reject_upload(&self, upload: &PendingUpload, google_drive_id: Option<&str>) -> Result<()> {

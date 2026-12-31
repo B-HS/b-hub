@@ -269,12 +269,14 @@ impl Part {
             let is_attached = part
                 .header("Content-Disposition")
                 .is_some_and(|disposition| disposition.to_lowercase().starts_with("attachment"));
+            let is_shown = content_id.as_ref().is_some_and(|id| shown.contains(id));
             attachments.push(RemoteAttachment {
                 id: id.clone(),
                 filename: Some(part.filename.clone()).filter(|name| !name.is_empty()),
                 mime_type: Some(part.mime_type.clone()).filter(|mime_type| !mime_type.is_empty()),
                 size_bytes: part.body.size,
-                is_inline: !is_attached && content_id.as_ref().is_some_and(|id| shown.contains(id)),
+                is_inline: !is_attached && is_shown,
+                is_shown,
                 content_id,
             });
         });

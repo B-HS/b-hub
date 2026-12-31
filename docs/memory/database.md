@@ -109,6 +109,9 @@
 | `20261231000000_hub_mail_upload_drop_copies` | `mail_uploads` 에서 `cloud_assets` 와 겹치는 열을 지운다 | 앞의 이미지가 이 열을 쓰지 않는지. 되돌릴 수 없다 |
 | `20261231000001_hub_ai_attachment_drop_copies` | AI 첨부 표에서 `cloud_assets` 와 겹치는 열을 지운다 | 위와 같다 |
 | `20261231000002_hub_image_drop_bucket` | `image_assets` 에서 버킷 이름을 지운다 | 위와 같다 |
+| `20261231100000_hub_mail_account_saving` | `mail_accounts` 에 첨부의 자동 저장을 켠 시각과 넣을 폴더를 더한다 | 없음 |
+| `20261231100001_hub_mail_attachment_asset` | `mail_attachments` 에 보관함의 파일과 남은 저장 횟수를 더한다 | 없음 |
+| `20261231100002_hub_mail_save_for_admins` | 관리자의 메일 계정에 첨부의 자동 저장을 켠다. 사용자 요청 2026-12-31 | 없음 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 
