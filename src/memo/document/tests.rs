@@ -484,9 +484,48 @@ fn writes_what_it_can_read_again() {
         "- 하나\n\n  ```js\n  a\n\n  b\n  ```\n- 둘",
         "[링크](https://example.com) 와 [페이지](/app/p/22222222-2222-4222-8222-222222222222)",
         "| a | b |\n| --- | --- |\n| \\| | `x\\|y` |",
+        "> [기사 \\[1\\]](https://example.com/a \"bookmark\")\n>\n> 요약 \\#여행 1~2",
+        "> [https://example.com/a](https://example.com/a \"bookmark\")",
+        "> [기사](<https://example.com/a (b)> \"bookmark\")",
     ] {
         let page = Page::of(text);
         assert_eq!(page.markdown().trim_end(), text);
+    }
+}
+
+#[test]
+fn reads_a_quote_of_a_page_as_a_card() {
+    let read = |text: &str| parse(text).unwrap();
+    let nodes = read("앞\n\n> [기사 **하나**](https://example.com/a \"bookmark\")\n\n뒤");
+    assert_eq!(&*nodes[1].kind, "blockquote", "a title with marks stays a link");
+
+    let [card] = &read("> [기사](https://example.com/a \"bookmark\")\n>\n> 한 줄\n> 두 줄 #여행")[..] else {
+        panic!("more than a card");
+    };
+    assert_eq!((&*card.kind, card.string("url")), ("bookmark", Some("https://example.com/a")));
+    assert_eq!(
+        (card.string("title"), card.string("description")),
+        (Some("기사"), Some("한 줄 두 줄 #여행"))
+    );
+    assert!(card.has_name() && card.string("id").is_some());
+
+    // Nothing that somebody has written below it gets lost.
+    let quote = &read("> [기사](https://example.com/a \"bookmark\")\n>\n> 하나\n>\n> 둘")[0];
+    let kinds: Vec<_> = quote.children.iter().map(|node| &*node.kind).collect();
+    assert_eq!(
+        (&*quote.kind, &kinds[..]),
+        ("blockquote", &["bookmark", "paragraph", "paragraph"][..])
+    );
+
+    for text in [
+        "[기사](https://example.com/a \"bookmark\")",
+        "> [기사](https://example.com/a)",
+        "> [기사](https://example.com/a \"bookmark\") 뒤",
+        "> 앞 [기사](https://example.com/a \"bookmark\")",
+        "> 앞\n>\n> [기사](https://example.com/a \"bookmark\")",
+    ] {
+        let blocks = Outline::read(&read(text), &Titles::new()).blocks;
+        assert!(blocks.iter().all(|block| block.kind != "bookmark"), "{text}");
     }
 }
 

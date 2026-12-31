@@ -12,6 +12,8 @@ use crate::text::one_line;
 
 /// What a mention says when nobody may see the title of the page, or it is gone.
 pub const UNKNOWN_PAGE: &str = "페이지";
+/// The title of a link that a quote begins with, when both of them stand for a card. Other applications show the quote.
+pub const CARD: &str = "bookmark";
 const MIN_FENCE: usize = 3;
 
 pub fn write(nodes: &[Node], titles: &Titles) -> String {
@@ -77,7 +79,8 @@ impl Writer<'_> {
             }
             "table" => self.table(node),
             "childPage" | "pageLink" => self.page_link(node),
-            "image" | "video" | "audio" | "file" | "drawing" | "bookmark" | "embed" | "map" => media(node),
+            "bookmark" => card(node),
+            "image" | "video" | "audio" | "file" | "drawing" | "embed" | "map" => media(node),
             "syncedBlock" if node.children.is_empty() => self.page_link(node),
             "columnList" | "column" | "tabList" | "tab" | "syncedBlock" => self.tagged(node),
             // Clients make these from the rest of the page.
@@ -239,6 +242,22 @@ fn media(node: &Node) -> String {
     let text = one_line(caption(node));
     let text = if text.is_empty() && sign.is_empty() { place } else { &text };
     format!("{sign}[{}]({})", escape(text), address(place))
+}
+
+/// A page of the web with what it says about itself.
+fn card(node: &Node) -> String {
+    let Some(url) = node.string("url") else {
+        return String::new();
+    };
+    let [title, description] = ["title", "description"].map(|name| one_line(node.string(name).unwrap_or_default()));
+    let title = if title.is_empty() { url } else { &title };
+    let link = format!("[{}]({} \"{CARD}\")", escape(title), address(url));
+    let text = if description.is_empty() {
+        link
+    } else {
+        format!("{link}\n\n{}", escape(&description))
+    };
+    prefix(&text, "> ", "> ")
 }
 
 /// Where a map shows something, as an address that applications for maps open.
