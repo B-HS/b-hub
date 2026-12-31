@@ -65,7 +65,8 @@ pub struct Mail {
     background: Background,
     outbound: Outbound,
     storage: Storage,
-    drive: Drive,
+    /// Shared, because every request copies the state of the hub.
+    drive: Arc<Drive>,
     google: Option<Arc<ProviderCredentials>>,
     /// Missing when no secret is configured, in which case only Gmail accounts can be connected.
     cipher: Option<Cipher>,
@@ -102,7 +103,7 @@ impl Mail {
             background,
             outbound,
             storage,
-            drive,
+            drive: Arc::new(drive),
             google: config.google.map(Arc::new),
             cipher: config.encryption_secret.map(Cipher::new),
             state_secret: config.state_secret.into(),

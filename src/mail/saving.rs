@@ -520,7 +520,7 @@ mod tests {
         let report = saved(&server, "보고서.pdf").await;
         let id = report[0].0.unwrap();
         let entry = (Some(id), 0, Some("보고서.pdf".to_owned()), Some("application/pdf".to_owned()));
-        assert_eq!(report, [entry.clone()]);
+        assert_eq!(report, std::slice::from_ref(&entry));
         assert_eq!(saved(&server, "사본.pdf").await, [entry], "the same file is there once");
         for name in ["old.pdf", "tool.exe", "page.html", "shown.png", "own.pdf"] {
             assert_eq!(saved(&server, name).await, [(None, 0, None, None)], "{name}");
