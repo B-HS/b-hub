@@ -134,6 +134,8 @@ mod tests {
             google_drive_root_folder_id: String::new(),
             discord_webhook_url: None,
             apple_maps_token: None,
+            apple_key: None,
+            apple_weather_service_id: None,
             sentry_dsn: None,
             storage: None,
             storage_public_url: String::new(),

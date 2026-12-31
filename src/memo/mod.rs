@@ -39,6 +39,7 @@ mod tag;
 mod tree;
 mod vault;
 mod view_count;
+mod weather;
 mod webhook;
 
 use std::{ops::Deref, sync::Arc};
@@ -114,6 +115,9 @@ pub use tree::Destination;
 pub use vault::{NewPassword, NewVault, Vault};
 use view_count::Tally;
 pub use view_count::{Opening, ViewCounts, ViewQuery};
+#[cfg(test)]
+pub use weather::new_apple_key;
+pub use weather::{Weather, WeatherQuery};
 pub use webhook::{Delivery, DeliveryList, DeliveryQuery, NewWebhook, Webhook, WebhookChanges, WebhookWithSecret};
 
 /// Whom push services can ask.
