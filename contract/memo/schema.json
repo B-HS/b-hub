@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "root": "body",
   "nodes": {
     "doc": {
@@ -168,7 +168,7 @@
     },
     "map": {
       "group": "block",
-      "attributes": ["id", "latitude", "longitude", "zoom", "name", "height"]
+      "attributes": ["id", "latitude", "longitude", "placeId", "zoom", "name", "height"]
     },
     "unsupported": {
       "group": "block",

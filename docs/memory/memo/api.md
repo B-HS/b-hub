@@ -30,9 +30,9 @@
 | 주소 | 하는 일 | 토큰 | 단계 |
 | --- | --- | --- | --- |
 | `GET /pages?parentId=&view=` | 목록. `parentId` 를 주면 그 바로 아래를 정한 순서대로 준다. 스마트 폴더면 조건에 맞는 메모다. 아니면 `view` 의 것을 준다. `all`(고친 순서), `favorite`(정한 순서), `recent`(연 순서), `trash`(만료일이 지나지 않은 것). `archived`(보관한 것), `templates`(데이터베이스 밖의 템플릿), `shared`(공유한 것과 공유받은 것) | read | H1 |
-| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`, 행의 `sourceId` 와 `values`, 템플릿의 `isTemplate`, 쓴 곳과 날씨(`origin`). `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
+| `POST /pages` | 만들기. `id`, `kind`, `parentId`, `position`, `title`, `icon`, `cover`, `style`, 스마트 폴더의 `filter`, 행의 `sourceId` 와 `values`, 템플릿의 `isTemplate`, 쓴 곳과 시각(`origin`). `markdown` 을 주면 본문까지(H2-2부터), `templateId` 는 H10 부터. `parentId` 가 없으면 기본 폴더에, `null` 이면 맨 위에 둔다 | write | H1 |
 | `GET /pages/{id}` | 하나. 경로(`path`), 바로 아래의 수(`childCount`), 페이지에 적힌 사람들(`people`)까지. 남의 것이면 `share`(내 역할과 주인)도 | read | H1 |
-| `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건, 템플릿인지(`isTemplate`), 담당(`ownerId`), 확인(`verification`), 쓴 곳과 날씨(`origin`) | write | H1 |
+| `PATCH /pages/{id}` | 제목, 아이콘, 커버, 모양, 고정, 읽기 전용, 스마트 폴더의 조건, 템플릿인지(`isTemplate`), 담당(`ownerId`), 확인(`verification`), 쓴 곳과 시각(`origin`) | write | H1 |
 | `POST /pages/{id}/move` | `parentId`, `position`. 데이터베이스로 옮기면 `sourceId` | write | H1 |
 | `POST /pages/{id}/duplicate` | 하위까지 복제. 공유는 따라가지 않는다 | write | H2-2 |
 | `POST /pages/{id}/trash`, `/restore` | 휴지통으로, 되돌리기 | delete, write | H1 |
@@ -76,20 +76,18 @@
 - 확인은 보낸 사람(`by`)과 시각(`at`)을 hub 가 적는다. 기한은 날(`2027-06-01`)이나 시각이고, 없으면 `null` 이다. 지난 기한은 화면이 견준다.
 - 복제한 페이지에는 담당과 확인이 따라가지 않는다.
 
-#### 쓴 곳과 날씨
+#### 쓴 곳과 시각
 
-페이지의 `origin` 은 메모를 쓴 곳과 그때의 날씨다. 처음에는 `null` 이다. **공간의 주인에게만 보이고, 관리자만 적을 수 있다.** 위치를 쓰는 기능은 관리자에게만 연다(사용자 결정 2026-12-31).
+페이지의 `origin` 은 메모를 어디서 언제 썼는지다. 처음에는 `null` 이다. **공간의 주인에게만 보이고, 관리자만 적을 수 있다.** 위치를 쓰는 기능은 관리자에게만 연다(사용자 결정 2026-12-31). 두 모양 가운데 하나다.
 
 ```json
-{
-    "place": { "name": "서울숲", "address": "서울 성동구", "latitude": 37.5443, "longitude": 127.0374 },
-    "weather": { "condition": "mostlyClear", "symbol": "sun.max", "temperature": -3.5, "isDaylight": true, "at": "2026-12-31T00:30:00.000Z" }
-}
+{ "at": "2026-12-31T00:55:00.000Z", "latitude": 37.571, "longitude": 126.977, "name": "회사" }
+{ "at": "2026-12-31T00:55:00.000Z", "placeId": "I521E602783BA9605", "name": "서울역" }
 ```
 
-- `place` 와 `weather` 는 하나만 있어도 된다. 둘 다 `null` 이면 `origin` 을 비운 것과 같다. 모두 합해 2048 바이트까지다.
-- `place` 는 데이터베이스의 장소 값과 같은 모양이다. 이름은 꼭 있고, 비어 있는 `address` 는 답에 나오지 않는다.
-- `condition` 과 `symbol` 은 WeatherKit 의 이름이다. 64 바이트까지이고 hub 는 적어 두기만 한다. `temperature` 는 섭씨이고 -100 에서 100 까지다. 정해지지 않은 칸을 보내면 400 이다.
+- 첫째는 기기가 알려 준 위치다. hub 가 소수 셋째 자리(약 100m)로 줄여 적는다. 둘째는 Apple 지도에서 고른 곳이고 장소 번호만 적는다. 둘을 섞거나 둘 다 없으면 400 이다.
+- `at` 은 꼭 있다. `name` 은 사용자가 적은 말이고 200자까지, 없어도 된다. 없는 칸은 답에도 없다.
+- **날씨, 주소, Apple 이 돌려준 이름은 받지 않는다.** Apple 의 개발자 계약이 오래 저장하지 못하게 한다. 정해지지 않은 칸을 보내면 400 이다. 화면은 그때의 날씨를 볼 때마다 다시 묻는다.
 - `POST /pages`, `PATCH /pages/{id}`, `/mutations` 의 `page.create` 와 `page.update` 로 보낸다. `null` 이면 비운다. 고친 시각(`updatedAt`)은 그대로이고, 다른 기기에는 `/changes` 로 간다.
 - 관리자가 아니면 403 `MEMO_NOT_ALLOWED` 다. `null` 은 누구나 보낼 수 있다. `/mutations` 에서는 그 바꾸기 하나만 거절된다.
 - 남의 공간에서는 늘 `null` 로 보인다. 남의 메모를 고치면서 보내면 `null` 이라도 403 이다. 남의 폴더에 새 메모를 만들면서 보내면 메모는 만들고 `origin` 만 버린다. 쓴 사람이 어디 있었는지 폴더의 주인이 알게 되기 때문이다.
@@ -225,19 +223,19 @@
 | `GET /link-preview?url=` | 북마크의 제목, 설명, 사이트 이름, 그림과 아이콘의 주소 | 없음 | H4 |
 
 ```json
-{ "id": "0d6b...", "schemaVersion": 3, "update": "AQHKq..." }
+{ "id": "0d6b...", "schemaVersion": 4, "update": "AQHKq..." }
 ```
 
 답은 문서의 새 번호 `revision` 과 공간의 번호 `seq` 다. 같은 `id` 를 다시 보내면 지금의 번호를 준다. 이미 문서에 있는 것이면 `id` 가 달라도 저장하지 않고 지금의 번호를 준다. `GET document` 의 답은 `revision`, `schemaVersion`, `update`, `stateVector`(둘 다 base64)다. 아직 아무도 쓰지 않은 페이지는 `revision` 이 0인 빈 문서다.
 
-`schemaVersion` 은 그 편집기가 아는 `contract/memo/schema.json` 의 버전이다. 문서의 것보다 낮으면 409 `MEMO_CLIENT_OUTDATED` 다. 버전 3은 지도 블록과 글의 방향을 더했다.
+`schemaVersion` 은 그 편집기가 아는 `contract/memo/schema.json` 의 버전이다. 문서의 것보다 낮으면 409 `MEMO_CLIENT_OUTDATED` 다. 버전 3은 지도 블록과 글의 방향을, 버전 4는 지도 블록의 `placeId` 를 더했다.
 
 | 더한 것 | 속성 |
 | --- | --- |
-| `map` 블록 | `latitude`, `longitude`(숫자), `zoom`, `name`, `height`. `name` 이 블록의 글이라 찾기에 나온다. 마크다운으로는 `[오사카성](geo:34.6873,135.5262)` 이다 |
+| `map` 블록 | `latitude`, `longitude`(숫자)나 `placeId`(Apple 의 장소 번호) 하나, 그리고 `zoom`, `name`, `height`. `name` 이 블록의 글이라 찾기에 나온다. 마크다운으로는 `[오사카성](geo:34.6873,135.5262)` 이나 `[수족관](https://maps.apple.com/place?place-id=I521E602783BA9605)` 이다. hub 가 마크다운을 읽을 때는 둘 다 링크로 남는다 |
 | `paragraph`, `heading` 의 `dir` | `ltr`, `rtl`. 없으면 글을 보고 화면이 정한다 |
 
-hub 가 쓰는 글은 지도나 방향이 들어 있을 때만 문서를 3으로 올린다. 그래서 버전 2의 편집기도 그런 것이 없는 메모는 계속 고친다.
+hub 가 쓰는 글은 지도나 방향이 들어 있을 때만 문서를 3으로, `placeId` 가 있는 지도가 있을 때만 4로 올린다. 그래서 버전 2의 편집기도 그런 것이 없는 메모는 계속 고친다.
 
 #### 프로그램이 본문을 고치기
 
@@ -408,7 +406,7 @@ hub 가 쓰는 글은 지도나 방향이 들어 있을 때만 문서를 3으로
 | `date` | `{ "date": { "from": "2027-02-03", "to": null, "timeZone": null } }`. 시각이면 `2027-02-03T04:00:00.000Z` 와 `Asia/Seoul`. `from` 과 `to` 는 둘 다 날짜거나 둘 다 시각이다 |
 | `person` | `{ "person": ["<사용자 id>"] }`. 공유(H15) 전에는 나만 넣을 수 있다 |
 | `files` | `{ "files": ["<첨부 id>"] }`. 먼저 `/files/prepare` 로 올린다 |
-| `place` | `{ "place": { "name": "빵집", "address": "서울 마포구", "latitude": 37.56, "longitude": 126.92 } }`. `address` 는 없어도 된다. 이름으로 찾고 정렬한다 |
+| `place` | `{ "place": { "name": "빵집", "address": "서울 마포구", "latitude": 37.56, "longitude": 126.92 } }`. `address` 는 없어도 된다. Apple 지도에서 찾아 고른 곳은 `{ "place": { "name": "수족관", "placeId": "I521E602783BA9605" } }` 다. 이때 `name` 은 사용자가 찾을 때 쓴 말이고 주소와 좌표는 없어야 한다. Apple 의 계약이 장소 번호만 저장하게 하므로 나머지는 화면이 볼 때마다 묻는다. 둘을 섞거나 둘 다 없으면 400 이다. 이름으로 찾고 정렬한다 |
 | `verification` | `{ "verification": { "until": "2027-06-01" } }`. 기한이 없으면 `null` 이다. 누가(`by`) 언제(`at`) 확인했는지는 hub 가 적는다. 지난 기한은 화면이 견준다 |
 | `relation` | `{ "relation": ["<행의 페이지 id>"] }`. 1,000개까지. 행에는 처음 100개만 온다 |
 | `rollup`, `formula` | 읽기만 된다. `{ "formula": { "number": 3 } }` 처럼 안에 결과가 있다. 결과는 `text`, `number`, `checkbox`, `date`, `person`, `page`, `list` 다 |

@@ -79,12 +79,9 @@ pub async fn become_a(server: &TestServer, role: &str) {
         .unwrap();
 }
 
-/// Where a page was written, and in what weather.
+/// Where and when a page was written.
 pub fn origin() -> Value {
-    json!({
-        "place": { "name": "서울숲", "address": "서울 성동구", "latitude": 37.5443, "longitude": 127.0374 },
-        "weather": { "condition": "mostlyClear", "symbol": "sun.max", "temperature": -3.5, "isDaylight": true, "at": "2026-12-31T00:30:00.000Z" },
-    })
+    json!({ "at": "2026-12-31T00:55:00.000Z", "latitude": 37.571, "longitude": 126.977, "name": "서울숲" })
 }
 
 pub async fn create(server: &TestServer, body: Value) -> String {
@@ -482,21 +479,31 @@ async fn keeps_where_a_page_was_written() {
     // The copy was not written there.
     let copy = post(&server, &format!("/pages/{page}/duplicate"), json!({})).await;
     assert_eq!(copy["origin"], Value::Null);
-    let mut nowhere = origin();
-    nowhere["place"]["latitude"] = json!(91);
-    let mut long = origin();
-    long["place"]["address"] = json!("가".repeat(500));
-    long["place"]["name"] = json!("나".repeat(500));
-    let mut unknown = origin();
-    unknown["mood"] = json!("좋음");
-    for wrong in [nowhere, long, unknown] {
-        let answer = refusal(&server, Method::PATCH, &path, json!({ "origin": wrong })).await;
+    let with = |changes: Value| {
+        let mut origin = origin();
+        origin.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+        json!({ "origin": origin })
+    };
+    for wrong in [
+        json!({ "latitude": 91 }),
+        json!({ "longitude": null }),
+        json!({ "placeId": "I1" }),
+        json!({ "at": null }),
+        json!({ "name": "가".repeat(201) }),
+        json!({ "address": "서울 성동구" }),
+        json!({ "weather": { "temperature": -3.5 } }),
+    ] {
+        let answer = refusal(&server, Method::PATCH, &path, with(wrong.clone())).await;
         assert_eq!(answer.0, 400, "{wrong}");
     }
-
-    let nothing = json!({ "origin": { "place": null, "weather": null } });
-    let emptied = send(&server, Method::PATCH, Actor::User, &path, &nothing).await;
-    assert_eq!(emptied.body["data"]["origin"], Value::Null);
+    let numbered = with(json!({ "latitude": null, "longitude": null, "placeId": "I521E", "name": null }));
+    for (change, kept) in [
+        (numbered, json!({ "at": "2026-12-31T00:55:00.000Z", "placeId": "I521E" })),
+        (with(json!({ "latitude": 37.571_049 })), origin()),
+    ] {
+        let changed = send(&server, Method::PATCH, Actor::User, &path, &change).await;
+        assert_eq!(changed.body["data"]["origin"], kept);
+    }
 
     // Whoever is no administrator anymore can still take it away.
     become_a(&server, "user").await;

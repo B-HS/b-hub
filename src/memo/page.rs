@@ -224,7 +224,7 @@ pub struct Page {
     pub encryption: Option<Json<Encryption>>,
     /// Pages in the archive are only missing in lists and in the search.
     pub archived_at: Option<Timestamp>,
-    /// Where it was written and in what weather. It is missing for everybody but the user whose space it is in.
+    /// Where and when it was written. It is missing for everybody but the user whose space it is in.
     pub origin: Option<Json<Origin>>,
     pub trashed_at: Option<Timestamp>,
     /// From then on the trash does not show it anymore. Only the user deletes it for good.
@@ -479,7 +479,7 @@ impl Page {
         if self.encryption.is_some() && changes.origin.value().is_some() {
             return Err(AppError::MemoPageLocked);
         }
-        let origin = changes.origin.or_keep(self.origin.clone().map(|Json(origin)| origin));
+        let origin = changes.origin.or_keep(self.origin.clone().map(|Json(origin)| origin)).map(Json);
         let is_edited = title != self.title || icon != self.icon || cover != self.cover || filter != self.filter;
         let changed = Self {
             title,
@@ -492,7 +492,7 @@ impl Page {
             is_template: changes.is_template.unwrap_or(self.is_template),
             owner_id: changes.owner_id.or_keep(self.owner_id.clone()),
             verification,
-            origin: origin.filter(|origin| !origin.is_empty()).map(Json),
+            origin,
             updated_at: if is_edited { Timestamp::now() } else { self.updated_at },
             ..self.clone()
         };

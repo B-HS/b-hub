@@ -79,10 +79,7 @@ impl Editor<'_> {
         }
 
         // Nobody else may see where somebody was, not even whose space it is.
-        let origin = new
-            .origin
-            .take()
-            .filter(|origin| !origin.is_empty() && self.user_id == self.space.user_id);
+        let origin = new.origin.take().filter(|_| self.user_id == self.space.user_id);
         if origin.is_some() {
             refuse_unless_admin(self.connection, self.user_id).await?;
         }
