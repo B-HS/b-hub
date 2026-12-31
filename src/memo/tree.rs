@@ -408,6 +408,7 @@ impl Editor<'_> {
         .execute(&mut *self.connection)
         .await?;
         self.record_deleted_with(&page.id, &page.id).await?;
+        self.space.note_reminders_with(self.connection, &page.id).await?;
         self.note(&page.id, ActivityKind::Trashed, None).await?;
         self.find(&page.id).await
     }
@@ -444,6 +445,7 @@ impl Editor<'_> {
         }
         // These are found by what the next statement takes away.
         self.record_deleted_with(&page.id, root_id).await?;
+        self.space.note_reminders_with(self.connection, root_id).await?;
         sqlx::query!(
             "
             WITH RECURSIVE below (id, depth) AS (

@@ -3,6 +3,7 @@ mod ai;
 mod api_grant;
 mod api_limit;
 mod api_token;
+mod apns;
 mod apple;
 mod assets;
 mod auth;

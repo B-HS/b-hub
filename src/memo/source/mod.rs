@@ -536,6 +536,7 @@ impl Editor<'_> {
             .execute(&mut *self.connection)
             .await?;
         self.record_all(&going).await?;
+        self.space.note_reminders_with(self.connection, &source.id).await?;
         self.keep_a_view(&source.database_id, &source.id).await
     }
 
@@ -545,6 +546,7 @@ impl Editor<'_> {
         let rows = sqlx::query_scalar!("SELECT id FROM memo_page WHERE trash_root_id = ?", source.id)
             .fetch_all(&mut *self.connection)
             .await?;
+        self.space.note_reminders_with(self.connection, &source.id).await?;
         sqlx::query!(
             "UPDATE memo_page SET trashed_at = NULL, trashed_by = NULL, trash_root_id = NULL, revision = revision + 1 WHERE trash_root_id = ?",
             source.id

@@ -76,7 +76,7 @@ pub mod tests {
     use axum::{
         Router,
         body::Bytes,
-        http::{HeaderMap, Method, StatusCode},
+        http::{HeaderMap, Method, StatusCode, Uri},
     };
     use base64::{Engine, prelude::BASE64_STANDARD};
     use hmac::{Hmac, KeyInit, Mac};
@@ -86,6 +86,7 @@ pub mod tests {
     use tokio::{net::TcpListener, time::sleep};
 
     use crate::{
+        config::Config,
         routes::memo::tests::{create, id, post, read, read_in_pairs, refusal, refused, send, start_with},
         testing::{Actor, TestServer},
     };
@@ -95,17 +96,25 @@ pub mod tests {
     /// Another server that hears what the webhooks send, and answers as it is told.
     pub struct Receiver {
         pub heard: Arc<Mutex<Vec<(HeaderMap, String)>>>,
+        /// Where that went to, with the host in front.
+        pub paths: Arc<Mutex<Vec<String>>>,
         pub answer: Arc<AtomicU16>,
     }
 
     impl Receiver {
         pub async fn start(name: &str) -> (Self, TestServer) {
+            Self::start_with(name, |_| {}).await
+        }
+
+        pub async fn start_with(name: &str, adapt: impl FnOnce(&mut Config)) -> (Self, TestServer) {
             let receiver = Self {
                 heard: Arc::default(),
+                paths: Arc::default(),
                 answer: Arc::new(AtomicU16::new(204)),
             };
-            let (heard, answer) = (receiver.heard.clone(), receiver.answer.clone());
-            let router = Router::new().fallback(async move |headers: HeaderMap, body: Bytes| {
+            let (heard, paths, answer) = (receiver.heard.clone(), receiver.paths.clone(), receiver.answer.clone());
+            let router = Router::new().fallback(async move |uri: Uri, headers: HeaderMap, body: Bytes| {
+                paths.lock().unwrap().push(uri.path().to_owned());
                 heard.lock().unwrap().push((headers, String::from_utf8_lossy(&body).into_owned()));
                 StatusCode::from_u16(answer.load(Ordering::Relaxed)).unwrap()
             });
@@ -116,6 +125,7 @@ pub mod tests {
                 config.stand_in = Some(address.parse().unwrap());
                 config.ai_encryption_key = Some("only-for-tests".to_owned());
                 config.discord_webhook_url = Some("https://discord.example.com/alerts".parse().unwrap());
+                adapt(config);
             })
             .await;
             (receiver, server)

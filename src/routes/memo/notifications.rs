@@ -155,6 +155,7 @@ mod tests {
     use yrs::{Any, Doc, ReadTxn, StateVector, Transact, WriteTxn, Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
 
     use crate::{
+        apple::new_apple_key,
         routes::memo::{
             databases::tests::{add, change, create_database, name},
             tests::{create, id, post, read, refusal, refused, send, start},
@@ -401,6 +402,105 @@ mod tests {
         assert_eq!(of_browser["isReachable"], false);
         change(&server, Method::DELETE, &format!("/devices/{phone}"), json!({})).await;
         assert_eq!(read(&server, "/devices").await["items"].as_array().unwrap().len(), 1);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn tells_the_applications_from_apple() {
+        let (apple, server) = Receiver::start_with("memo_app_push", |config| config.apple_key = Some(new_apple_key())).await;
+        let note = async |id: &str, token: &str, armed_seq: u64| {
+            let apns = json!({ "token": token, "topic": "net.gumyo.memo", "isSandbox": token == "bb" });
+            let body = json!({ "platform": "ios", "apns": apns, "armedSeq": armed_seq, "armedUntil": from_now(600) });
+            let answer = send(&server, Method::PUT, Actor::User, &format!("/devices/{id}"), &body).await;
+            assert_eq!(answer.status, 204, "{}", answer.body);
+        };
+        let (phone, mac) = (id(), id());
+        note(&phone, "aa", 0).await;
+        note(&mac, "bb", 1_000_000).await;
+        let devices = read(&server, "/devices").await;
+        assert!(
+            devices["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|device| device["isReachable"] == true)
+        );
+        assert!(!devices.to_string().contains("token"));
+        let other = json!({ "platform": "ios", "apns": { "token": "aa", "topic": "net.example.other" } });
+        let refused = send(&server, Method::PUT, Actor::User, &format!("/devices/{phone}"), &other).await;
+        assert_eq!(refused.status, 400);
+
+        // Whoever has not set the alarm yet does it now, without the user seeing anything.
+        let (row, _) = row_with_reminder(&server, json!("PT0M")).await;
+        let user_id = sqlx::query_scalar!("SELECT user_id FROM memo_device WHERE id = ?", phone)
+            .fetch_one(&server.database)
+            .await
+            .unwrap();
+        server.state.memo.nudge_now(&user_id).await;
+        assert_eq!(apple.wait_for(1).await, [json!({ "aps": { "content-available": 1 } })]);
+        server.state.memo.nudge_now(&user_id).await;
+
+        pass(&server).await;
+        let reminder = apple.wait_for(2).await.pop().unwrap();
+        let schedule = read(&server, "/notifications").await["items"][0].clone();
+        assert_eq!(
+            reminder,
+            json!({
+                "aps": {
+                    "alert": { "title": "병원", "loc-key": "push.reminder", "loc-args": ["", "", ""] },
+                    "sound": "default",
+                    "badge": 1,
+                    "thread-id": row,
+                    "category": "reminder",
+                },
+                "notificationId": schedule["id"],
+                "scheduleId": schedule["scheduleId"],
+                "pageId": row,
+            })
+        );
+        let header = |index: usize, name: &str| apple.heard.lock().unwrap()[index].0[name].to_str().unwrap().to_owned();
+        assert_eq!(
+            (&*header(0, "apns-push-type"), &*header(1, "apns-push-type")),
+            ("background", "alert")
+        );
+        assert_eq!(header(1, "apns-collapse-id").len(), 32);
+
+        // What is in the trash rings no more.
+        post(&server, &format!("/pages/{row}/trash"), json!({})).await;
+        server.state.memo.nudge_now(&user_id).await;
+        apple.wait_for(3).await;
+
+        change(&server, Method::PATCH, "/settings", json!({ "hidesTitles": true })).await;
+        let test = post(&server, &format!("/devices/{mac}/test"), json!({})).await;
+        assert_eq!(test, json!({ "isDelivered": true }));
+        apple.answer.store(410, std::sync::atomic::Ordering::Relaxed);
+        let test = post(&server, &format!("/devices/{phone}/test"), json!({})).await;
+        assert_eq!(test["isDelivered"], false);
+        let paths = apple.paths.lock().unwrap().clone();
+        let to = |host: &str, token: &str| format!("/{host}/3/device/{token}");
+        let (live, sandbox) = (to("api.push.apple.com", "aa"), to("api.sandbox.push.apple.com", "bb"));
+        assert_eq!(paths, [&*live, &live, &live, &sandbox, &live]);
+        let devices = read(&server, "/devices").await;
+        let reachable = devices["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|device| device["isReachable"] == true);
+        assert_eq!(reachable.count(), 1);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn keeps_applications_without_a_key() {
+        let server = start("memo_app_silent").await;
+        let device = id();
+        let body = json!({ "platform": "macos", "apns": { "token": "aa", "topic": "net.gumyo.memo" } });
+        change(&server, Method::PUT, &format!("/devices/{device}"), body).await;
+        assert_eq!(read(&server, "/devices").await["items"][0]["isReachable"], false);
+        let test = send(&server, Method::POST, Actor::User, &format!("/devices/{device}/test"), &json!({})).await;
+        assert_eq!(test.status, 503, "{}", test.body);
+        row_with_reminder(&server, json!("PT0M")).await;
+        pass(&server).await;
         server.stop().await;
     }
 }

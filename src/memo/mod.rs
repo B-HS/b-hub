@@ -1,5 +1,6 @@
 mod access;
 mod activity;
+mod alert;
 mod app_build;
 mod ask;
 mod automation;
@@ -21,6 +22,7 @@ mod list;
 mod live;
 mod mutation;
 mod notification;
+mod nudge;
 mod origin;
 mod page;
 mod passage;
@@ -49,10 +51,12 @@ use sqlx::MySqlPool;
 use tokio::sync::Notify;
 
 use crate::{
+    apns,
     background::Background,
     blog::Blog,
     calendar::Calendar,
     cipher::Cipher,
+    config::AppleKey,
     drive::Drive,
     error::{AppError, Result},
     logs::Logs,
@@ -93,6 +97,7 @@ pub use live::LiveEvent;
 pub use live::{Heard, Presence};
 pub use mutation::{Mutation, Operation, Outcomes};
 pub use notification::{NotificationList, NotificationQuery, NotificationSelection};
+use nudge::Nudges;
 pub use origin::MapToken;
 pub use page::{Page, PageChanges};
 pub use passage::{PassageQuery, Passages};
@@ -141,6 +146,13 @@ pub struct Neighbors {
     pub trender: Trender,
 }
 
+/// What the hub has been given to keep secrets and to prove who it is. It goes on without what is missing.
+#[derive(Clone, Copy)]
+pub struct Credentials<'a> {
+    pub secret: Option<&'a str>,
+    pub apple: Option<&'a AppleKey>,
+}
+
 /// Stores the memos of users, as a tree of folders and pages.
 ///
 /// Every request has a copy of it, so it only points to what it consists of.
@@ -163,6 +175,9 @@ pub struct Parts {
     bell: Notify,
     /// Missing when no secret is configured. Then nobody hears of anything while everything is closed.
     push_sender: Option<web_push::Sender>,
+    /// The same for applications on devices from Apple. Missing when nobody has given the hub a key.
+    app_sender: Option<apns::Sender>,
+    nudges: Nudges,
 }
 
 impl Memo {
@@ -173,7 +188,7 @@ impl Memo {
         neighbors: Neighbors,
         outbound: Outbound,
         logs: Logs,
-        secret: Option<&str>,
+        Credentials { secret, apple }: Credentials<'_>,
     ) -> Self {
         let courier = Courier::new(
             database.clone(),
@@ -190,12 +205,14 @@ impl Memo {
             watch: Watch::new(background.clone()),
             desk: Desk::default(),
             tally: Tally::new(background.clone()),
+            nudges: Nudges::new(background.clone()),
             background,
             drive,
             neighbors,
             outbound,
             bell: Notify::new(),
             push_sender: secret.map(|secret| web_push::Sender::new(secret, CONTACT)),
+            app_sender: apple.cloned().and_then(apns::Sender::new),
         }))
     }
 }
