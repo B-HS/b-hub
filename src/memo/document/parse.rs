@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{
     FILE_ADDRESS,
     block::{Titles, target_of},
-    markdown::{UNKNOWN_PAGE, is_tag_letter},
+    markdown::{CARD, UNKNOWN_PAGE, is_tag_letter},
     node::{Mark, Node, TEXT, sort_marks},
 };
 
@@ -46,6 +46,8 @@ struct Reader<'a> {
     marks: Vec<Mark>,
     /// The address of the picture that a line has begun with.
     picture: Option<String>,
+    /// The address of the page that a quote has begun with.
+    card: Option<String>,
 }
 
 /// Reads blocks, and gives each of them a new name.
@@ -56,6 +58,7 @@ pub fn parse(markdown: &str) -> Result<Vec<Node>, TooDeep> {
         open: vec![(Node::default(), Origin::Markdown)],
         marks: Vec::new(),
         picture: None,
+        card: None,
     };
     for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
         reader.read(event, &range)?;
@@ -132,7 +135,12 @@ impl Reader<'_> {
             Tag::Emphasis => return self.begin_mark(Mark::new("italic")),
             Tag::Strong => return self.begin_mark(Mark::new("bold")),
             Tag::Strikethrough => return self.begin_mark(Mark::new("strike")),
-            Tag::Link { dest_url, .. } => return self.begin_mark(Mark::new("link").with("href", json!(&*dest_url))),
+            Tag::Link { dest_url, title, .. } => {
+                if &*title == CARD && self.is_at_beginning_of_quote() {
+                    self.card = Some(dest_url.to_string());
+                }
+                return self.begin_mark(Mark::new("link").with("href", json!(&*dest_url)));
+            }
             // Becomes a picture when there is nothing else in the paragraph, and stays a link otherwise.
             Tag::Image { dest_url, .. } => {
                 self.begin_line()?;
@@ -184,6 +192,12 @@ impl Reader<'_> {
                 {
                     show_picture(line, &address);
                 }
+                if let Some(address) = self.card.take()
+                    && let Some((line, _)) = self.open.last_mut()
+                    && &*line.kind == "paragraph"
+                {
+                    show_card(line, &address);
+                }
                 // Tags that have not ended where they began end here.
                 while self.open.len() > 1 && self.close() != Origin::Markdown {}
             }
@@ -218,6 +232,10 @@ impl Reader<'_> {
         if self.open.last().is_some_and(|(_, origin)| *origin == Origin::Text) {
             self.close();
         }
+    }
+
+    fn is_at_beginning_of_quote(&self) -> bool {
+        matches!(&self.open[..], [.., (quote, _), (line, _)] if &*quote.kind == "blockquote" && quote.children.is_empty() && line.children.is_empty())
     }
 
     fn is_in(&self, kind: &str) -> bool {
@@ -399,6 +417,9 @@ fn finish(mut node: Node, parent: &str) -> Vec<Node> {
         }
         "bulletList" | "orderedList" => return split_tasks(node),
         "blockquote" => {
+            if let Some(card) = whole_card(&node) {
+                return vec![card];
+            }
             if node.children.is_empty() {
                 node.children.push(paragraph());
             }
@@ -433,11 +454,7 @@ fn finish(mut node: Node, parent: &str) -> Vec<Node> {
 
 /// Turns a line into the picture that it consists of.
 fn show_picture(line: &mut Node, address: &str) {
-    let caption = match &line.children[..] {
-        [] => String::new(),
-        [text] if &*text.kind == TEXT && matches!(&text.marks[..], [link] if link.string("href") == Some(address)) => text.text.clone(),
-        _ => return,
-    };
+    let Some(caption) = only_link(line, address) else { return };
     let mut picture = match address.strip_prefix(FILE_ADDRESS) {
         Some(id) => Node::new("image").with("fileId", json!(id)),
         None => Node::new("image").with("url", json!(address)),
@@ -446,6 +463,60 @@ fn show_picture(line: &mut Node, address: &str) {
         picture = picture.with("caption", json!(caption));
     }
     *line = picture;
+}
+
+/// Turns the first line of a quote into the page that it leads to.
+fn show_card(line: &mut Node, address: &str) {
+    let Some(title) = only_link(line, address) else { return };
+    let mut card = Node::new("bookmark").with("url", json!(address));
+    if !title.is_empty() && title != address {
+        card = card.with("title", json!(title));
+    }
+    *line = card;
+}
+
+/// What a line says when there is nothing but a link in it.
+fn only_link(line: &Node, address: &str) -> Option<String> {
+    match &line.children[..] {
+        [] => Some(String::new()),
+        [text] if &*text.kind == TEXT && matches!(&text.marks[..], [link] if link.string("href") == Some(address)) => {
+            Some(text.text.clone())
+        }
+        _ => None,
+    }
+}
+
+/// A quote that has a card and at most one line about it. With anything else in it, it stays a quote around the card.
+fn whole_card(quote: &Node) -> Option<Node> {
+    let (card, description) = match &quote.children[..] {
+        [card] => (card, None),
+        [card, line] if &*line.kind == "paragraph" => (card, Some(plain_text(line)?)),
+        _ => return None,
+    };
+    if &*card.kind != "bookmark" {
+        return None;
+    }
+    let card = card.clone();
+    Some(match description {
+        Some(description) => card.with("description", json!(description)),
+        None => card,
+    })
+}
+
+fn plain_text(line: &Node) -> Option<String> {
+    let mut text = String::new();
+    for node in &line.children {
+        match &*node.kind {
+            TEXT => text.push_str(&node.text),
+            "hardBreak" => text.push(' '),
+            "tag" => {
+                text.push('#');
+                text.push_str(node.string("name")?);
+            }
+            _ => return None,
+        }
+    }
+    Some(text)
 }
 
 /// Math that stands in the middle of a line is not a block.

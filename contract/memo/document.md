@@ -113,7 +113,9 @@ $$
 
 ![](/app/f/44444444-4444-4444-8444-444444444444)
 
-[오사카 호텔](https://example.com/hotel)
+> [오사카 호텔](https://example.com/hotel "bookmark")
+>
+> 역에서 5분
 
 [https://example.com/map](https://example.com/map)
 
