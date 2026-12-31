@@ -44,7 +44,7 @@ const INSTRUCTIONS: &str = include_str!("mcp/instructions.md");
 const TOOLS: &str = include_str!("mcp/tools.json");
 
 /// What pages have for screens and for keeping copies of them, which says nothing about their content.
-const UNSAID: [&str; 18] = [
+const UNSAID: [&str; 19] = [
     "seq",
     "position",
     "revision",
@@ -57,6 +57,8 @@ const UNSAID: [&str; 18] = [
     "visitedAt",
     "notify",
     "trashRootId",
+    // Where the user was is nothing for the AI that asks.
+    "origin",
     "encryption",
     "systemName",
     "expiresAt",

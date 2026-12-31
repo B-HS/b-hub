@@ -311,7 +311,7 @@ mod tests {
             );
         }
         assert_eq!(
-            send(with("schemaVersion", json!(4))).await,
+            send(with("schemaVersion", json!(5))).await,
             refused(400, "VALIDATION_ERROR"),
             "the hub is older"
         );
@@ -373,7 +373,7 @@ mod tests {
         update["schemaVersion"] = json!(3);
         post(&server, &updates, update).await;
         assert_eq!(version().await, 3);
-        let late = refusal(&server, Method::POST, &updates, editor.paragraph("b", "셋")).await;
+        let late = refusal(&server, Method::POST, &updates, Editor::new().paragraph("b", "셋")).await;
         assert_eq!(late, refused(409, "MEMO_CLIENT_OUTDATED"));
         post(&server, &blocks, json!({ "id": id(), "markdown": "넷", "position": "end" })).await;
         assert_eq!(version().await, 3, "the hub does not take anything back");
@@ -386,6 +386,26 @@ mod tests {
         let copy = post(&server, &format!("/pages/{page}/duplicate"), json!({ "id": id() })).await;
         let copy = copy["id"].as_str().unwrap();
         assert_eq!(read(&server, &format!("/pages/{copy}/document")).await["schemaVersion"], 3);
+
+        // An editor that knows the numbers of places.
+        let mut update = editor.write(|transaction, body| {
+            let map = body.push_back(transaction, XmlElementPrelim::empty("map"));
+            for (name, value) in [("id", "n"), ("name", "수족관"), ("placeId", "I521E602783BA9605")] {
+                map.insert_attribute(transaction, name, value);
+            }
+        });
+        update["schemaVersion"] = json!(4);
+        post(&server, &updates, update).await;
+        assert_eq!(version().await, 4);
+        let text = markdown_of(&server, &page).await;
+        assert!(
+            text.contains("[수족관](https://maps.apple.com/place?place-id=I521E602783BA9605)"),
+            "{text}"
+        );
+        let copy = post(&server, &format!("/pages/{page}/duplicate"), json!({ "id": id() })).await;
+        let copy = copy["id"].as_str().unwrap();
+        assert_eq!(read(&server, &format!("/pages/{copy}/document")).await["schemaVersion"], 4);
+        server.stop().await;
     }
 
     #[tokio::test]

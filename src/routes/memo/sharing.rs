@@ -122,7 +122,7 @@ pub(super) mod tests {
     use crate::{
         routes::memo::{
             databases::tests::{add, create_database},
-            tests::{create, id, post, read, refusal, refused, send, start},
+            tests::{become_a, create, id, origin, post, read, refusal, refused, send, start},
         },
         testing::{Actor, TestServer},
     };
@@ -237,6 +237,52 @@ pub(super) mod tests {
         let left = guest(&server, Method::DELETE, &format!("/pages/{folder}/access/{GUEST}"), json!({})).await;
         assert_eq!(left.0, 204);
         assert_eq!(guest(&server, Method::GET, &format!("/pages/{trip}"), json!({})).await, missing());
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn tells_nobody_where_a_page_was_written() {
+        let server = start("memo_share_origin").await;
+        become_a(&server, "admin").await;
+        let folder = create(&server, json!({ "kind": "folder", "title": "여행", "origin": origin() })).await;
+        let page = create(&server, json!({ "parentId": folder, "title": "첫날", "origin": origin() })).await;
+        let_in(&server, &folder, "editor").await;
+        for path in [
+            format!("/pages/{page}"),
+            format!("/pages?parentId={folder}"),
+            "/pages?view=shared".to_owned(),
+            "/changes".to_owned(),
+        ] {
+            let seen = see(&server, &path).await.to_string();
+            assert!(seen.contains("\"origin\":null") && !seen.contains("서울숲"), "{path}: {seen}");
+        }
+        let path = format!("/pages/{page}");
+        let (_, renamed) = guest(&server, Method::PATCH, &path, json!({ "title": "둘째 날" })).await;
+        assert_eq!((&renamed["title"], &renamed["origin"]), (&json!("둘째 날"), &Value::Null));
+        for change in [origin(), Value::Null] {
+            let refusal = guest(&server, Method::PATCH, &path, json!({ "origin": change })).await;
+            assert_eq!(refusal, (403, json!("MEMO_NOT_ALLOWED")));
+        }
+        // What the guest writes stays, without telling the owner where.
+        let new = json!({ "parentId": folder, "title": "손님", "origin": origin() });
+        let (status, written) = guest(&server, Method::POST, "/pages", new).await;
+        assert_eq!((status, &written["origin"]), (201, &Value::Null));
+        let written = read(&server, &format!("/pages/{}", written["id"].as_str().unwrap())).await;
+        assert_eq!(written["origin"], Value::Null);
+        assert_eq!(read(&server, &path).await["origin"], origin());
+
+        post(&server, &format!("/pages/{page}/duplicate"), json!({})).await;
+        send(
+            &server,
+            Method::PUT,
+            Actor::User,
+            &format!("{path}/publication"),
+            &json!({ "slug": "first-day" }),
+        )
+        .await;
+        let public = server.get(Actor::Nobody, "/api/memo/public/first-day").await;
+        assert_eq!(public.status, 200, "{}", public.body);
+        assert!(!public.body.to_string().contains("서울숲"));
         server.stop().await;
     }
 

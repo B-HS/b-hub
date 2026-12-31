@@ -112,7 +112,7 @@ mod tests {
     use yrs::{Doc, ReadTxn, StateVector, Transact, WriteTxn, Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
 
     use crate::{
-        routes::memo::tests::{create, id, post, read, refusal, refused, start},
+        routes::memo::tests::{become_a, create, id, origin, post, read, refusal, refused, start},
         testing::{Actor, Answer, TestServer},
     };
 
@@ -196,8 +196,10 @@ mod tests {
     async fn forgets_what_is_locked() {
         let server = start("memo_lock").await;
         let current = new_vault(&server, "/vault", 1).await;
-        let page = create(&server, json!({ "title": "일기", "markdown": "비밀 이야기" })).await;
+        become_a(&server, "admin").await;
+        let page = create(&server, json!({ "title": "일기", "markdown": "비밀 이야기", "origin": origin() })).await;
         let before = wait_for_snippet(&server, &page, "비밀 이야기").await;
+        assert_eq!(before["origin"], origin());
         post(&server, &format!("/pages/{page}/versions"), json!({ "name": "처음" })).await;
         assert!(traces(&server, &page, "비밀").await > 0);
         let revision = u32::try_from(before["documentRevision"].as_u64().unwrap()).unwrap();
@@ -219,12 +221,17 @@ mod tests {
         let document = read(&server, &format!("/pages/{page}/document")).await;
         assert_eq!(document["content"], BASE64_STANDARD.encode(sealed));
         assert_eq!(document["encryption"], locked["encryption"]);
+        assert_eq!(locked["origin"], Value::Null);
         assert_eq!(read(&server, "/search?q=비밀").await["items"], json!([]));
         assert_eq!(read(&server, "/search?q=일기").await["items"][0]["id"], page);
         assert_eq!(read(&server, "/vault").await["keys"][0]["pageCount"], 1);
 
         // Nobody writes to it as if it were open.
         let shut = refused(409, "MEMO_PAGE_LOCKED");
+        assert_eq!(
+            refusal(&server, Method::PATCH, &format!("/pages/{page}"), json!({ "origin": origin() })).await,
+            shut
+        );
         let update = json!({ "id": id(), "schemaVersion": 2, "update": whole_text("새 글") });
         assert_eq!(
             refusal(&server, Method::POST, &format!("/pages/{page}/document/updates"), update).await,

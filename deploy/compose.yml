@@ -19,6 +19,7 @@ services:
             COOKIE_DOMAIN: .hyns.dev
             FONT_DIRECTORY: /home/nonroot/fonts
             DISCORD_WEBHOOK_URL: ''
+            APPLE_MAPS_TOKEN: ''
             UPSTREAM_ORIGIN: ''
             # Works on copied rows would change the files that production uses.
             R2_END_POINT: ''

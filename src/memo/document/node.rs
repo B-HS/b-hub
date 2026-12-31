@@ -31,6 +31,9 @@ pub struct Mark {
 /// What only editors from the third version on know. A map is a block, and any text may have a direction.
 const MAP: &str = "map";
 const DIRECTION: &str = "dir";
+const MAP_VERSION: u16 = 3;
+/// What only editors from the fourth version on know. A map shows a place by the number that Apple has for it.
+pub const PLACE_ID: &str = "placeId";
 
 /// The blocks that have a name of their own. The others only hold them together.
 const NAMED: [&str; 27] = [
@@ -135,14 +138,19 @@ impl Node {
 }
 
 /// Which version of the contract an editor has to know for some nodes. The hub itself asks for no more than that, so that editors of
-/// the version before go on working with whatever they can read.
+/// the versions before go on working with whatever they can read.
 pub fn version_for(nodes: &[Node]) -> u16 {
-    let is_new = |node: &Node| &*node.kind == MAP || node.attributes.contains_key(DIRECTION);
-    if nodes.iter().any(|node| is_new(node) || version_for(&node.children) > BASIC_VERSION) {
-        SCHEMA_VERSION
-    } else {
-        BASIC_VERSION
-    }
+    let versions = nodes.iter().map(|node| {
+        let own = if &*node.kind == MAP && node.attributes.contains_key(PLACE_ID) {
+            SCHEMA_VERSION
+        } else if &*node.kind == MAP || node.attributes.contains_key(DIRECTION) {
+            MAP_VERSION
+        } else {
+            BASIC_VERSION
+        };
+        own.max(version_for(&node.children))
+    });
+    versions.max().unwrap_or(BASIC_VERSION)
 }
 
 impl Mark {

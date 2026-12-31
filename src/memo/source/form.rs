@@ -221,7 +221,7 @@ fn are_in_order(questions: &[Question], (): &()) -> garde::Result {
 }
 
 impl PropertyType {
-    /// Whether somebody can answer it who knows nothing of the space.
+    /// Whether somebody can answer it who knows nothing of the space. Nobody is asked where they are.
     fn is_asked(self) -> bool {
         matches!(
             self,
@@ -236,7 +236,6 @@ impl PropertyType {
                 | Self::Url
                 | Self::Email
                 | Self::Phone
-                | Self::Place
         )
     }
 }
@@ -268,6 +267,9 @@ impl Form {
 
     /// Leaves out what was not asked, and refuses answers that miss something.
     fn check(&self, source: &Source, answers: &NewAnswers) -> Result<NewAnswers> {
+        if answers.values.values().flatten().any(|answer| matches!(answer, Value::Place(_))) {
+            return Err(AppError::MemoValueInvalid);
+        }
         let mut left = NewAnswers {
             id: answers.id,
             title: String::new(),

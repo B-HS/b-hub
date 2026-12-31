@@ -9,6 +9,7 @@ mod forms;
 mod history;
 mod index;
 mod live;
+mod maps;
 mod mcp;
 mod notifications;
 mod pages;
@@ -75,6 +76,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/files/{id}", get(files::show).patch(files::update).delete(files::remove))
         .route("/pages", get(pages::list).post(pages::create))
         .route("/pages/{id}", get(pages::show).patch(pages::update).delete(pages::purge))
+        .route("/maps/token", get(maps::token))
         .route("/trash", delete(pages::empty_trash))
         .route("/pages/{id}/move", post(pages::relocate))
         .route("/pages/{id}/archive", post(pages::archive))

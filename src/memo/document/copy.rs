@@ -210,6 +210,7 @@ impl Memo {
         row.page.cover = new.page.cover.or(row.page.cover.take());
         row.page.position = new.page.position;
         row.page.is_template = false;
+        row.page.origin = new.page.origin;
         if source_id.is_none() {
             row.page.parent_id = new.page.parent_id;
             // Its files would stay behind.
@@ -294,6 +295,7 @@ impl Memo {
                 source_id: source_id.transpose()?,
                 values: ValueChanges::new(),
                 is_template: page.is_template,
+                origin: None,
                 is_copy: true,
             };
             written.push(WrittenPage {
@@ -343,6 +345,7 @@ impl Memo {
                 source_id: None,
                 values: ValueChanges::new(),
                 is_template: false,
+                origin: None,
                 is_copy: false,
             };
             let text = compose(id, nodes).await?;

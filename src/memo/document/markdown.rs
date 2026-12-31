@@ -2,10 +2,12 @@
 
 use std::fmt::Write;
 
+use url::Url;
+
 use super::{
     FILE_ADDRESS, PAGE_ADDRESS,
     block::{Titles, caption, period, target_of, title_of},
-    node::{Mark, Node, TEXT},
+    node::{Mark, Node, PLACE_ID, TEXT},
     parse::{TAGS, is_tag},
 };
 use crate::text::one_line;
@@ -15,6 +17,7 @@ pub const UNKNOWN_PAGE: &str = "페이지";
 /// The title of a link that a quote begins with, when both of them stand for a card. Other applications show the quote.
 pub const CARD: &str = "bookmark";
 const MIN_FENCE: usize = 3;
+const APPLE_MAPS: &str = "https://maps.apple.com/place";
 
 pub fn write(nodes: &[Node], titles: &Titles) -> String {
     let mut text = Writer { titles }.blocks(nodes);
@@ -262,6 +265,9 @@ fn card(node: &Node) -> String {
 
 /// Where a map shows something, as an address that applications for maps open.
 fn point(node: &Node) -> Option<String> {
+    if let Some(id) = node.string(PLACE_ID) {
+        return Url::parse_with_params(APPLE_MAPS, [("place-id", id)]).map(String::from).ok();
+    }
     let [latitude, longitude] = ["latitude", "longitude"].map(|name| node.attributes.get(name)?.as_f64());
     Some(format!("geo:{},{}", latitude?, longitude?))
 }

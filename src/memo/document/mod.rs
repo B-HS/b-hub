@@ -40,7 +40,7 @@ pub use writing::{BlockChanges, BlockMove, NewBlocks, NewText, TextChanges, Writ
 
 /// Which blocks there are, and what they have. `contract/memo/schema.json` has them. An editor that does not know some of them would
 /// delete them, so it must not write to a document that a newer one has written to.
-const SCHEMA_VERSION: u16 = 3;
+const SCHEMA_VERSION: u16 = 4;
 /// What every editor knows that is still in use. A page that nobody has written on asks for no more.
 const BASIC_VERSION: u16 = 2;
 /// Where the text is in a document. There is nothing else in it.

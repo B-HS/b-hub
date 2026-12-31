@@ -65,6 +65,8 @@ pub struct Config {
     pub trender_webhook_secret: Option<String>,
     pub google_drive_root_folder_id: String,
     pub discord_webhook_url: Option<Url>,
+    /// Only counts on the site of the memos. Without it that shows no maps.
+    pub apple_maps_token: Option<String>,
     /// Receives the errors that this server did not expect.
     pub sentry_dsn: Option<Dsn>,
     pub storage: Option<StorageConfig>,
@@ -132,6 +134,7 @@ impl Config {
             trender_webhook_secret: optional("TRENDER_WEBHOOK_SECRET")?,
             google_drive_root_folder_id: optional("GDRIVE_ROOT_FOLDER_ID")?.unwrap_or_default(),
             discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
+            apple_maps_token: optional("APPLE_MAPS_TOKEN")?,
             sentry_dsn: optional("SENTRY_DSN")?,
             storage: storage()?,
             storage_public_url: optional("R2_CUSTOM_DOMAIN")?

@@ -147,7 +147,8 @@ pub(super) async fn hidden_rows(connection: &mut MySqlConnection, user_id: &str,
     Ok(suspects.into_iter().filter(|id| !visible.contains_key(id)).collect())
 }
 
-/// Lets a page look as it does to somebody else: with what they have chosen for themselves, and without the place that they cannot see.
+/// Lets a page look as it does to somebody else: with what they have chosen for themselves, and without what is
+/// none of their business.
 pub(super) async fn show_to(
     connection: &mut MySqlConnection,
     user_id: &str,
@@ -170,6 +171,7 @@ pub(super) async fn show_to(
         (page.favorite_position, page.visited_at, page.notify) = state.map_or((None, None, None), |state| {
             (state.favorite_position, state.visited_at, state.notify)
         });
+        page.origin = None;
         page.parent_id = page.parent_id.take().filter(|id| visible.contains_key(id));
     }
     Ok(())

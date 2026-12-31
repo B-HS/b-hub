@@ -358,10 +358,23 @@ pub mod tests {
             let found = post(&server, &format!("/sources/{source}/query"), query).await;
             assert_eq!(found["items"].as_array().unwrap().len(), 1, "{operator}");
         }
-        let nowhere = json!({ "place": { "name": "어딘가", "latitude": 137.0, "longitude": 0.0 } });
         let path = format!("/pages/{row}/values");
-        let refusal_of_place = refusal(&server, Method::PATCH, &path, json!({ "values": { name(&place): nowhere } })).await;
-        assert_eq!(refusal_of_place, refused(400, "MEMO_VALUE_INVALID"));
+        for wrong in [
+            json!({ "name": "어딘가", "latitude": 137.0, "longitude": 0.0 }),
+            json!({ "name": "어딘가" }),
+            json!({ "name": "반쪽", "latitude": 37.0 }),
+            json!({ "name": "둘 다", "latitude": 37.0, "longitude": 127.0, "placeId": "I1" }),
+            json!({ "name": "주소까지", "address": "서울", "placeId": "I1" }),
+            json!({ "name": "빈칸", "placeId": "I 1" }),
+        ] {
+            let values = json!({ "values": { name(&place): { "place": wrong } } });
+            let answer = refusal(&server, Method::PATCH, &path, values).await;
+            assert_eq!(answer, refused(400, "MEMO_VALUE_INVALID"), "{wrong}");
+        }
+        // Apple knows the rest of this one.
+        let numbered = json!({ "place": { "name": "수족관", "address": null, "latitude": null, "longitude": null, "placeId": "I521E" } });
+        let values = write(&server, &row, json!({ name(&place): numbered })).await;
+        assert_eq!(values[name(&place)], json!({ "place": { "name": "수족관", "placeId": "I521E" } }));
         let values = write(&server, &row, json!({ name(&checked): null })).await;
         assert_eq!(values.get(name(&checked)), None);
         server.stop().await;

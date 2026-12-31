@@ -244,7 +244,8 @@ impl Replacement {
             (_, None) => page.encryption,
         };
         sqlx::query!(
-            "UPDATE memo_page SET encryption = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+            "UPDATE memo_page SET encryption = ?, origin = IF(? IS NULL, origin, NULL), updated_at = ?, updated_by = ? WHERE id = ?",
+            encryption,
             encryption,
             Timestamp::now(),
             user_id,
