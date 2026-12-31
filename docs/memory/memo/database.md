@@ -961,3 +961,23 @@ CREATE TABLE `memo_ask_message` (
 | 드문 말 검색 | 2ms |
 | 모든 메모에 있는 말 검색 | 135ms |
 | 한 글자 검색(`LIKE`) | 74ms |
+
+## 23. 앱의 버전 (H1-5)
+
+```sql
+CREATE TABLE `memo_app_build` (
+	`platform` varchar(10) NOT NULL,
+	`build` int unsigned NOT NULL,
+	`version` varchar(30) NOT NULL,
+	`file_key` varchar(255) NOT NULL,
+	`file_name` varchar(100) NOT NULL,
+	`size_bytes` bigint NOT NULL,
+	`is_ready` boolean NOT NULL DEFAULT false,
+	`created_at` datetime(3) NOT NULL,
+	PRIMARY KEY (`platform`,`build`)
+);
+```
+
+- 앱의 새 버전이 어디 있는지 적는다. 플랫폼마다 두 행까지만 남는다.
+- `file_key` 는 짐작할 수 없는 키다. R2 는 키를 아는 사람 모두에게 파일을 주므로, 목록을 정해진 키의 파일로 두지 않고 여기에 둔다.
+- `is_ready` 는 파일이 다 올라왔는지다. 거짓인 행은 어느 화면에도 나오지 않는다.
