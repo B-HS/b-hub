@@ -56,6 +56,8 @@ pub struct RateLimits {
     pub memo_forms: RateLimiter,
     /// Questions about memos, which cost whoever asks them something.
     pub memo_asks: RateLimiter,
+    /// Apple only answers so many questions a month.
+    pub memo_weather: RateLimiter,
     pub blog_search: RateLimiter,
     pub trender_search: RateLimiter,
     pub luck: RateLimiter,
@@ -78,6 +80,7 @@ impl Default for RateLimits {
             memo_public: RateLimiter::new(600, MINUTE),
             memo_forms: RateLimiter::new(20, TEN_MINUTES),
             memo_asks: RateLimiter::new(20, MINUTE),
+            memo_weather: RateLimiter::new(30, MINUTE),
             blog_search: RateLimiter::new(30, MINUTE),
             trender_search: RateLimiter::new(30, MINUTE),
             luck: RateLimiter::new(120, MINUTE),

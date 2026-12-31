@@ -24,6 +24,7 @@ mod tests;
 mod transfer;
 mod vault;
 mod views;
+mod weather;
 mod webhooks;
 
 use std::sync::Arc;
@@ -68,7 +69,11 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/asks/{id}/messages", get(asks::messages).post(asks::ask))
         .route("/asks/{id}/prompt", post(asks::prompt))
         .route_layer(from_fn_with_state(state.clone(), limit_asking));
+    let weather = Router::new()
+        .route("/weather", post(weather::show))
+        .route_layer(from_fn_with_state(state.clone(), limit_weather));
     Router::new()
+        .merge(weather)
         .route("/bootstrap", get(sync::bootstrap))
         .route("/changes", get(sync::changes))
         .route("/events", get(live::events))
@@ -155,6 +160,10 @@ async fn limit(user: Requester, State(limits): State<Arc<RateLimits>>, request: 
 /// Editors send what was written every second.
 async fn limit_writing(user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
     limits.memo_updates.count(&user.user.id).enforce_for(user, request, next).await
+}
+
+async fn limit_weather(user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {
+    limits.memo_weather.count(&user.user.id).enforce_for(user, request, next).await
 }
 
 async fn limit_asking(user: Requester, State(limits): State<Arc<RateLimits>>, request: Request, next: Next) -> Response {

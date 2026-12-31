@@ -391,6 +391,9 @@ pub enum AppError {
     #[error("다시 로그인한 지 10분 안에만 할 수 있습니다")]
     #[strum(props(status = 403))]
     MemoSignInAgain,
+    #[error("그때의 날씨를 알 수 없습니다")]
+    #[strum(props(status = 404))]
+    MemoWeatherMissing,
     #[error("이 페이지에 그렇게 할 권한이 없습니다")]
     #[strum(props(status = 403))]
     MemoNotAllowed,

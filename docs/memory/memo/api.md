@@ -63,6 +63,20 @@
 
 `GET /maps/token` 은 `{ "token": "eyJ..." }` 를 준다. 브라우저가 MapKit JS 로 Apple 에 바로 물을 때 쓰는 값이고, 지도와 장소 찾기의 요청은 hub 를 거치지 않는다. 관리자의 로그인한 세션만 받는다. 관리자가 아니면 403 `MEMO_NOT_ALLOWED` 이고, API 토큰으로는 부를 수 없다. 환경변수 `APPLE_MAPS_TOKEN` 이 비어 있으면 `token` 이 `null` 이다. `no-store` 로 보낸다.
 
+#### 그때의 날씨
+
+`POST /weather` 에 `{ "latitude": 37.571, "longitude": 126.977, "at": "2026-12-31T00:55:00Z" }` 를 보내면 그곳의 그때 날씨를 준다. 위치가 주소와 접근 기록에 남지 않게 GET 이 아니라 POST 다. `at` 이 없으면 지금이다.
+
+```json
+{ "at": "2026-12-31T00:55:00Z", "condition": "MostlyClear", "temperature": -3.2, "isDaylight": true }
+```
+
+- 관리자의 로그인한 세션만 받는다. 관리자가 아니면 403 `MEMO_NOT_ALLOWED` 다.
+- `condition` 은 WeatherKit 의 `conditionCode` 그대로고, `temperature` 는 섭씨다. `isDaylight` 는 Apple 이 주지 않으면 `null` 이다.
+- 앞날을 물으면 400, 자료가 없는 때면 404 `MEMO_WEATHER_MISSING` 이다. 환경변수 `APPLE_*` 가 비었거나 Apple 이 답하지 않으면 503 `SERVICE_UNAVAILABLE` 이다. 화면은 날씨 자리를 비워 두면 된다.
+- 날씨는 어디에도 저장하지 않는다. Apple 의 약관이 막는다. 볼 때마다 묻고, 소수 둘째 자리로 줄인 좌표와 한 시간마다 하나씩 10분 동안만 메모리에 둔다. 같은 까닭으로 화면도 받은 날씨를 저장하지 않고, 보이는 곳에 Apple Weather 표시와 출처 링크를 단다.
+- 좌표는 기록하지 않는다. 한 사람이 1분에 30번까지다.
+
 #### 만든 사람, 담당, 확인
 
 페이지마다 `createdBy` 와 `updatedBy` 가 있다. 만든 사람과 마지막으로 고친 사람의 id 이고, 계정이 없어졌으면 `null` 이다. `ownerId` 는 이 페이지를 맡은 사람, `verification` 은 `{ "until", "by", "at" }` 이다. 처음에는 둘 다 `null` 이다. 이름과 사진은 `GET /pages/{id}` 의 `people`(`[{ "id", "name", "image" }]`)에 있다.
@@ -1102,6 +1116,7 @@ macOS 메모의 조건 가운데 `shared`, `mention` 은 H15, `locked` 는 H13 �
 | 400 | `MEMO_FORMULA_INVALID` | 수식이나 롤업이 틀렸거나 스스로를 읽는다. 자리는 `/formulas/check` 로 안다 |
 | 403 | `MEMO_ROLE_REQUIRED` | 볼 수는 있지만 이 일은 못 한다 |
 | 404 | `MEMO_PAGE_NOT_FOUND` 등 | 없거나 볼 수 없다 |
+| 404 | `MEMO_WEATHER_MISSING` | 그때 그곳의 날씨를 Apple 이 모른다 |
 | 404 | `MEMO_BLOCK_NOT_FOUND` | 그 id 의 블록이 없거나, 글이나 체크 칸이 없는 블록이다. 없는 제목을 가리켜도 같다 |
 | 404 | `MEMO_TEXT_NOT_FOUND` | `find` 의 글이 없다 |
 | 409 | `MEMO_TEXT_AMBIGUOUS` | `find` 의 글이 여러 곳에 있다 |

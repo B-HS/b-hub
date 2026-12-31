@@ -67,6 +67,10 @@ pub struct Config {
     pub discord_webhook_url: Option<Url>,
     /// Only counts on the site of the memos. Without it that shows no maps.
     pub apple_maps_token: Option<String>,
+    /// Without it nothing asks Apple for anything.
+    pub apple_key: Option<AppleKey>,
+    /// What Apple knows the weather in the memos by.
+    pub apple_weather_service_id: Option<String>,
     /// Receives the errors that this server did not expect.
     pub sentry_dsn: Option<Dsn>,
     pub storage: Option<StorageConfig>,
@@ -111,6 +115,15 @@ impl AppConfigs {
     }
 }
 
+/// Signs what the hub asks Apple for.
+#[derive(Clone)]
+pub struct AppleKey {
+    pub team_id: String,
+    pub key_id: String,
+    /// The content of the file that Apple hands out once.
+    pub private_key: String,
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         Ok(Self {
@@ -135,6 +148,8 @@ impl Config {
             google_drive_root_folder_id: optional("GDRIVE_ROOT_FOLDER_ID")?.unwrap_or_default(),
             discord_webhook_url: optional("DISCORD_WEBHOOK_URL")?,
             apple_maps_token: optional("APPLE_MAPS_TOKEN")?,
+            apple_key: apple_key()?,
+            apple_weather_service_id: optional("APPLE_WEATHER_SERVICE_ID")?,
             sentry_dsn: optional("SENTRY_DSN")?,
             storage: storage()?,
             storage_public_url: optional("R2_CUSTOM_DOMAIN")?
@@ -188,6 +203,18 @@ fn storage() -> Result<Option<StorageConfig>, ConfigError> {
         secret_access_key: required("R2_SECRET_ACCESS_KEY")?,
         bucket: optional("R2_BUCKET")?.unwrap_or_else(|| DEFAULT_BUCKET.to_owned()),
     }))
+}
+
+/// Part of a key is as good as none, because the hub does without it.
+fn apple_key() -> Result<Option<AppleKey>, ConfigError> {
+    let ids = optional("APPLE_TEAM_ID")?.zip(optional("APPLE_KEY_ID")?);
+    Ok(ids
+        .zip(optional("APPLE_PRIVATE_KEY")?)
+        .map(|((team_id, key_id), private_key)| AppleKey {
+            team_id,
+            key_id,
+            private_key,
+        }))
 }
 
 /// Reads a setting. One without content counts as missing.
