@@ -115,6 +115,7 @@ pub mod tests {
             let server = start_with(name, |config| {
                 config.stand_in = Some(address.parse().unwrap());
                 config.ai_encryption_key = Some("only-for-tests".to_owned());
+                config.discord_webhook_url = Some("https://discord.example.com/alerts".parse().unwrap());
             })
             .await;
             (receiver, server)
@@ -255,10 +256,48 @@ pub mod tests {
         .await;
         assert_eq!((&again["id"], &again["status"]), (&done["id"], &json!("failed")));
         assert_eq!(read(&server, "/webhooks").await[0]["isActive"], false);
+        let alert = &receiver.wait_for(4).await[3]["content"];
+        assert!(
+            alert
+                .as_str()
+                .unwrap()
+                .ends_with("\n- 알림: 받는 쪽이 없어진 주소라고 답했습니다(410)."),
+            "{alert}"
+        );
         let heard = receiver.events().len();
         create(&server, json!({ "title": "둘" })).await;
         sleep(Duration::from_millis(200)).await;
         assert_eq!(receiver.events().len(), heard);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn tells_once_what_it_turns_off() {
+        let (receiver, server) = Receiver::start("memo_webhook_alert").await;
+        receiver.answer.store(500, Ordering::Relaxed);
+        for name in ["하나", "둘"] {
+            let new = json!({ "name": name, "url": "https://hooks.example.com/hidden", "events": ["page.created"] });
+            post(&server, "/webhooks", new).await;
+        }
+        query("UPDATE memo_webhook SET failing_since = NOW(3) - INTERVAL 6 DAY")
+            .execute(&server.state.database)
+            .await
+            .unwrap();
+        create(&server, json!({ "title": "회의" })).await;
+        let events = receiver.wait_for(3).await;
+        let alert = events[2]["content"].as_str().unwrap();
+        for part in ["b-hub-memo", "\n- 하나: 5일", "\n- 둘: 5일"] {
+            assert!(alert.contains(part), "{alert}");
+        }
+        assert!(!alert.contains("hidden"), "{alert}");
+        let webhooks = read(&server, "/webhooks").await;
+        assert!(webhooks.as_array().unwrap().iter().all(|webhook| webhook["isActive"] == false));
+
+        // Whoever tries one that is off already hears nothing new.
+        let id = webhooks[0]["id"].as_str().unwrap();
+        post(&server, &format!("/webhooks/{id}/test"), json!({})).await;
+        sleep(Duration::from_millis(200)).await;
+        receiver.wait_for(4).await;
         server.stop().await;
     }
 

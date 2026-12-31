@@ -223,7 +223,7 @@ impl AppState {
             auth,
             sites,
             user_cleanups,
-            logs,
+            logs: logs.clone(),
             ai,
             memo: Memo::new(
                 app_databases.memo.clone(),
@@ -236,6 +236,7 @@ impl AppState {
                     trender: trender.clone(),
                 },
                 outbound.clone(),
+                logs.clone(),
                 config.ai_encryption_key.as_deref(),
             ),
             upload_server: Arc::new(UploadServer {
