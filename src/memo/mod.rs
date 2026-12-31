@@ -117,8 +117,6 @@ pub use tree::Destination;
 pub use vault::{NewPassword, NewVault, Vault};
 use view_count::Tally;
 pub use view_count::{Opening, ViewCounts, ViewQuery};
-#[cfg(test)]
-pub use weather::new_apple_key;
 pub use weather::{Weather, WeatherQuery};
 pub use webhook::{Delivery, DeliveryList, DeliveryQuery, NewWebhook, Webhook, WebhookChanges, WebhookWithSecret};
 
