@@ -24,14 +24,14 @@ static IMAGE_SOURCE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// What markup is replaced with, in the order in which it is taken out of a text.
-static MARKUP: LazyLock<[(Regex, &str); 14]> = LazyLock::new(|| {
+static MARKUP: LazyLock<[(Regex, &str); 15]> = LazyLock::new(|| {
     [
         (pattern(r"[\x{200B}\x{2060}\x{FEFF}]"), ""),
         (CODE_FENCE.clone(), " "),
         (pattern(r"(?mR)^[ \t|:-]*---[ \t|:-]*$"), " "),
         (pattern(r"(?mR)^[ \t]*(?:_[ \t]*){3,}$"), " "),
         (pattern(r"!\[[^\]]*\]\([^)]*\)"), " "),
-        (pattern(r"\[([^\]]*)\]\([^)]*\)"), "$1"),
+        (pattern(r"\[((?:\\.|[^\]\\])*)\]\([^)]*\)"), "$1"),
         (URL.clone(), " "),
         (pattern(r"<[^>]+>"), " "),
         (pattern(r"(?mR)^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)\s+"), ""),
@@ -39,6 +39,8 @@ static MARKUP: LazyLock<[(Regex, &str); 14]> = LazyLock::new(|| {
         (pattern(r"`([^`]*)`"), "$1"),
         (pattern(r"[*~]+"), ""),
         (pattern(r"\|"), " "),
+        // What has a backslash before it stands for itself.
+        (pattern(r"\\([!-/:-@\[-`{-~])"), "$1"),
         (WHITESPACE.clone(), " "),
     ]
 });
@@ -149,6 +151,10 @@ mod tests {
                 "제목 본문 강조 와 링크 입니다.",
             ),
             ("앞\n```rust\nfn main() {}\n```\n뒤 `코드`", "앞 뒤 코드"),
+            (
+                "> [\\[번역\\] 기사](https://example.com/a \"bookmark\")\n>\n> 첫 문장 \\#여행 3\\<5\n\n뒤",
+                "[번역] 기사 첫 문장 #여행 3<5 뒤",
+            ),
             ("| 이름 | 값 |\n| --- | :-: |\n| 가 | 1 |", "이름 값 가 1"),
             ("- [ ] 할 일\n- [x] 한 일\n1. 하나\n> 인용", "할 일 한 일 하나 인용"),
             ("___\n<b>굵게</b> ~~취소~~ ![그림](a.png) https://a.test/b 끝", "굵게 취소 끝"),
