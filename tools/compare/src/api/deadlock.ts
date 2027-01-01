@@ -27,7 +27,6 @@ export const collide = async <T>({ sql, waitFor }: Hub, { table, first, second, 
         // The database gives up the transaction that has changed less, which is the one of the hub.
         await transaction`UPDATE ai_messages SET content = CONCAT(content, '.')`
         await transaction`UPDATE ai_sessions SET title = CONCAT(id, '.')`
-        await transaction`UPDATE ai_prompts SET name = CONCAT(name, '.')`
         await first(transaction)
         const sent = send()
         await waitFor(isWaiting)

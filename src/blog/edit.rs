@@ -112,15 +112,6 @@ impl StoredDraft {
     }
 }
 
-impl PostChanges {
-    pub fn hide(is_hide: bool) -> Self {
-        Self {
-            is_hide: Some(is_hide),
-            ..Self::default()
-        }
-    }
-}
-
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]

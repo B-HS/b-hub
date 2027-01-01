@@ -3,7 +3,6 @@ import type { CapturedResponse, CompareCase, CompareSuite, Normalizer, RequestSp
 
 const IMAGES = '/api/blog/images'
 const MESSAGES = '/api/blog/messages'
-const LINKS = '/api/blog/admin/site-links'
 const SETTINGS = '/api/blog/admin/site-settings'
 const VERSION_KEY = 'version'
 const UNKNOWN_ID = '99999999-9999-4999-8999-999999999999'
@@ -32,9 +31,6 @@ const guardCases = (
         ['GET', IMAGES],
         ['POST', `${IMAGES}/prepare`],
         ['POST', MESSAGES, { body: '메시지' }],
-        ['DELETE', `${MESSAGES}/compare-message-1`],
-        ['GET', LINKS],
-        ['PUT', LINKS, { version: 'x', about: [], tools: [] }],
         ['GET', SETTINGS],
     ] as const
 ).flatMap(([method, path, json]) => [
@@ -97,8 +93,6 @@ const completeUpload = (name: string, changes: Record<string, unknown>, intended
 export const blogSiteSuite: CompareSuite = {
     name: 'blog-site',
     cases: [
-        get('도구', '/api/blog/tools'),
-        get('사이트 링크', '/api/blog/site-links'),
         get('사이트 설정', '/api/blog/site-settings'),
         ...guardCases,
         get('메시지 목록', `${MESSAGES}/user/compare-user-admin`),
@@ -107,8 +101,6 @@ export const blogSiteSuite: CompareSuite = {
         get('메시지 없는 사용자', `${MESSAGES}/user/unknown`),
         get('메시지 잘못된 쪽', `${MESSAGES}/user/compare-user-admin?page=0`),
         get('메시지 너무 큰 쪽', `${MESSAGES}/user/compare-user-admin?size=101`),
-        get('프로필', `${MESSAGES}/user/compare-user-admin/profile`),
-        get('프로필 없는 사용자', `${MESSAGES}/user/unknown/profile`),
         send('메시지 작성', 'POST', MESSAGES, { body: '새 메시지' }, 'admin'),
         send(
             '그림 메시지 작성',
@@ -125,9 +117,6 @@ export const blogSiteSuite: CompareSuite = {
         send('메시지 빈 내용', 'POST', MESSAGES, { body: '' }, 'admin'),
         send('메시지 잘못된 그림', 'POST', MESSAGES, { body: 'a', imageIds: ['1'] }, 'admin'),
         { ...send('메시지 없는 그림', 'POST', MESSAGES, { body: 'a', imageIds: [UNKNOWN_ID] }, 'admin'), ignoredTables: ['log_events'] },
-        send('메시지 지우기', 'DELETE', `${MESSAGES}/compare-message-1`, undefined, 'admin'),
-        send('남의 메시지 지우기', 'DELETE', `${MESSAGES}/compare-message-4`, undefined, 'admin'),
-        send('없는 메시지 지우기', 'DELETE', `${MESSAGES}/unknown`, undefined, 'admin'),
         get('이미지 목록', IMAGES, 'admin'),
         prepareUpload,
         completeUpload('이미지 완료 토큰 위조', { uploadToken: '1.a.b' }),
@@ -136,25 +125,6 @@ export const blogSiteSuite: CompareSuite = {
         completeUpload('이미지 완료 너비 누락', { width: -1 }),
         completeUpload('이미지 완료', {}),
         { ...completeUpload('이미지 완료 두 번', {}), ignoredTables: ['log_events'] },
-        loadVersion('링크 편집 상태', LINKS),
-        replace('링크 옛 판', LINKS, { about: [], tools: [] }, false),
-        replace('링크 중복', LINKS, { about: [link(1, 'a')], tools: [link(1, 'b')] }),
-        replace('링크 없는 식별자', LINKS, { about: [], tools: [link(99, 'a')] }),
-        replace('링크 잘못된 아이콘', LINKS, { about: [], tools: [link(1, 'a', { icon: 'rocket' })] }),
-        replace('링크 도구에 메일', LINKS, { about: [], tools: [link(1, 'a', { href: 'mailto:a@example.test' })] }),
-        replace('링크 http', LINKS, { about: [link(6, 'a', { href: 'http://example.test' })], tools: [] }),
-        replace('링크 빈 이름', LINKS, { about: [], tools: [link(1, '  ')] }),
-        replace('링크 너무 많음', LINKS, { about: [], tools: Array.from({ length: 31 }, () => link(null, 'a')) }),
-        keepingInvalidLinks(
-            replace('링크 바꾸기', LINKS, {
-                about: [link(7, ' 깃허브 '), link(6, '연락처', { href: 'mailto:new@example.test', icon: 'mail' }), link(null, '새 소개')],
-                tools: [
-                    link(2, '드라이브', { isHide: true }),
-                    link(null, '새 도구', { icon: 'globe' }),
-                    link(1, '메일', { href: 'https://mail.gumyo.net', icon: 'mail' }),
-                ],
-            }),
-        ),
         keepingInvalidLinks(loadVersion('설정 편집 상태', SETTINGS)),
         replace('설정 옛 판', SETTINGS, { about: [], tools: [], profile: PROFILE }, false),
         replace('설정 줄바꿈', SETTINGS, { about: [], tools: [], profile: { ...PROFILE, name: 'a\nb' } }),
@@ -165,6 +135,5 @@ export const blogSiteSuite: CompareSuite = {
         keepingInvalidLinks(loadVersion('바꾼 설정 편집 상태', SETTINGS)),
         keepingInvalidLinks(replace('프로필 그대로', SETTINGS, { about: [link(6, '연락처')], tools: [], profile: { ...PROFILE, startedOn: null } })),
         get('바꾼 사이트 설정', '/api/blog/site-settings'),
-        get('바꾼 사이트 링크', '/api/blog/site-links'),
     ],
 }

@@ -122,9 +122,7 @@ const guardCases = (
         ['GET', ADMIN_POSTS],
         ['GET', `${ADMIN_POSTS}/counts`],
         ['GET', `${ADMIN_POSTS}/1`],
-        ['PATCH', `${ADMIN_POSTS}/1`],
         ['DELETE', `${ADMIN_POSTS}/1`],
-        ['GET', '/api/blog/admin/users'],
         ['GET', '/api/blog/admin/comments'],
         ['PATCH', '/api/blog/admin/comments/1'],
         ['DELETE', '/api/blog/admin/comments/1'],
@@ -176,9 +174,6 @@ const updateCases = [
     send('미완성 초안 발행', 'PUT', `${POSTS}/4`, { isPublished: true }, 'admin'),
     send('초안 채워 발행', 'PUT', `${POSTS}/4`, { isPublished: true, categoryId: 2 }, 'admin'),
     send('예약 글 바로 발행', 'PUT', `${POSTS}/5`, { publishedAt: null }, 'admin'),
-    send('숨기기', 'PATCH', `${ADMIN_POSTS}/5`, { isHide: true }, 'admin'),
-    send('숨기기 잘못된 본문', 'PATCH', `${ADMIN_POSTS}/5`, { isHide: 'true' }, 'admin'),
-    send('숨기기 없는 글', 'PATCH', `${ADMIN_POSTS}/999`, { isHide: true }, 'admin'),
 ]
 
 const draftCases = [
@@ -264,7 +259,6 @@ export const blogPostsSuite: CompareSuite = {
         ...draftCases,
         send('글 지우기', 'DELETE', `${ADMIN_POSTS}/7`, undefined, 'admin'),
         send('없는 글 지우기', 'DELETE', `${ADMIN_POSTS}/7`, undefined, 'admin'),
-        get('관리자 사용자 목록', '/api/blog/admin/users', 'admin'),
         ...Array.from({ length: SEARCH_LIMIT + 1 }, (_, index) => ({
             ...send(`검색 ${index + 1}번째`, 'GET', `${POSTS}?keyword=rust&view=summary&limit=1`, undefined, undefined, {
                 headers: { 'x-forwarded-for': '203.0.113.77, 10.0.0.1' },

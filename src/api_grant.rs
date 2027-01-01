@@ -58,16 +58,13 @@ pub const RBMS: Permission = Permission::all(Resource::Rbms, Action::Write);
 /// The first one that names an address is what it takes. Others may name it again when they add to what it does.
 pub const GRANTS: &[Grant] = grants! {
     own Calendar Read {
-        GET "/api/calendar/events",
         GET "/api/calendar/events/range",
         GET "/api/calendar/events/search",
         GET "/api/calendar/events/detail/{uid}",
         GET "/api/calendar/groups",
     }
     own Calendar Write {
-        POST "/api/calendar/events",
         POST "/api/calendar/events/create",
-        PUT "/api/calendar/events/{uid}",
         PATCH "/api/calendar/events/{uid}",
         POST "/api/calendar/groups",
         PUT "/api/calendar/groups/order",
@@ -263,7 +260,6 @@ pub const GRANTS: &[Grant] = grants! {
     own Ai Read {
         GET "/api/ai/providers",
         GET "/api/ai/{provider}/models",
-        GET "/api/ai/prompts",
         GET "/api/ai/sessions",
         GET "/api/ai/sessions/{id}/messages",
     }
@@ -275,13 +271,10 @@ pub const GRANTS: &[Grant] = grants! {
         POST "/api/ai/sessions/{id}/messages",
         POST "/api/ai/sessions/{id}/messages/stream",
         POST "/api/ai/attachments",
-        POST "/api/ai/prompts",
-        PATCH "/api/ai/prompts/{id}",
     }
     own Ai Delete {
         DELETE "/api/ai/sessions/{id}",
         DELETE "/api/ai/attachments/{id}",
-        DELETE "/api/ai/prompts/{id}",
     }
     own Resume Read {
         GET "/api/resume",
@@ -328,7 +321,6 @@ pub const GRANTS: &[Grant] = grants! {
         DELETE "/api/blog/posts/{id}/draft",
         POST "/api/blog/posts/{id}/publish",
         POST "/api/blog/posts/{id}/unpublish",
-        PATCH "/api/blog/admin/posts/{id}",
     }
     all Post Delete {
         DELETE "/api/blog/admin/posts/{id}",
@@ -348,7 +340,6 @@ pub const GRANTS: &[Grant] = grants! {
     }
     all Image Read {
         GET "/api/blog/images",
-        GET "/api/blog/images/{id}",
         GET "/api/blog/admin/images",
     }
     all Image Write {
@@ -367,29 +358,24 @@ pub const GRANTS: &[Grant] = grants! {
         DELETE "/api/blog/admin/comments/{id}",
     }
     all Site Read {
-        GET "/api/blog/admin/site-links",
         GET "/api/blog/admin/site-settings",
     }
     all Site Write {
-        PUT "/api/blog/admin/site-links",
         PUT "/api/blog/admin/site-settings",
     }
     // Lets the same requests leave out links.
     all Site Delete {
-        PUT "/api/blog/admin/site-links",
         PUT "/api/blog/admin/site-settings",
     }
     all Message Read {
         GET "/api/blog/admin/messages",
         GET "/api/blog/admin/messages/{id}",
-        GET "/api/blog/admin/follows",
     }
     all Message Write {
         POST "/api/blog/messages",
         POST "/api/blog/admin/messages/{id}/restore",
     }
     all Message Delete {
-        DELETE "/api/blog/messages/{id}",
         DELETE "/api/blog/admin/messages/{id}",
     }
     all Memo Write {
@@ -400,6 +386,11 @@ pub const GRANTS: &[Grant] = grants! {
     all Memo Index {
         POST "/api/memo/rag/work",
         PUT "/api/memo/rag/results",
+    }
+    // For whatever builds the app of the memos.
+    all Memo Release {
+        POST "/api/memo/app/builds",
+        POST "/api/memo/app/builds/{platform}/{build}/done",
     }
     all Resume Write {
         PATCH "/api/resume/web",
@@ -469,10 +460,7 @@ pub const OPEN: &[Endpoint] = endpoints! {
     GET "/api/blog/comments",
     GET "/api/blog/messages",
     GET "/api/blog/messages/user/{id}",
-    GET "/api/blog/messages/user/{id}/profile",
-    GET "/api/blog/site-links",
     GET "/api/blog/site-settings",
-    GET "/api/blog/tools",
     GET "/api/resume/public/web",
     GET "/api/trender/articles",
     GET "/api/trender/articles/{id}",
@@ -536,7 +524,7 @@ mod tests {
             assert!(seen.insert((method.as_str(), *path)), "{method} {path} is there twice");
         }
         assert_eq!(
-            need(&Method::PUT, "/api/blog/admin/site-links"),
+            need(&Method::PUT, "/api/blog/admin/site-settings"),
             Some(Need::Permission(Permission::all(Resource::Site, Action::Write)))
         );
     }
@@ -567,10 +555,10 @@ mod tests {
     #[test]
     fn tells_what_an_address_needs() {
         let calendar = Permission::own(Resource::Calendar, Action::Read);
-        assert_eq!(need(&Method::GET, "/api/calendar/events"), Some(Need::Permission(calendar)));
-        assert_eq!(need(&Method::HEAD, "/api/calendar/events"), Some(Need::Permission(calendar)));
+        assert_eq!(need(&Method::GET, "/api/calendar/events/range"), Some(Need::Permission(calendar)));
+        assert_eq!(need(&Method::HEAD, "/api/calendar/events/range"), Some(Need::Permission(calendar)));
         assert_eq!(need(&Method::GET, "/api/blog/posts"), Some(Need::Nothing));
-        assert_eq!(need(&Method::DELETE, "/api/calendar/events"), None);
+        assert_eq!(need(&Method::DELETE, "/api/calendar/events/range"), None);
         assert_eq!(RBMS.reach, Reach::All);
     }
 }

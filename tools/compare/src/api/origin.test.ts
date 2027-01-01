@@ -124,18 +124,6 @@ describe('역할이 더 보여 주는 것', () => {
     })
 })
 
-describe('블로그 주소에 있는 사용자 관리', () => {
-    test('블로그에서는 읽지 못한다', async () => {
-        const response = await getHub().request('/api/blog/admin/users', { actor: 'admin', origin: BLOG_ORIGIN })
-        expect([response.status, response.json]).toEqual([403, FORBIDDEN])
-    })
-
-    test('관리 화면과 앱 서버에서는 읽는다', async () => {
-        for (const options of [{ origin: CONSOLE_ORIGIN }, {}])
-            expect((await getHub().request('/api/blog/admin/users', { actor: 'admin', ...options })).status).toBe(200)
-    })
-})
-
 describe('쿠키 없이 부르는 기기', () => {
     const event = { service: 'firmware', errorCode: 'BOOT' }
 

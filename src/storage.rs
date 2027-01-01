@@ -284,6 +284,23 @@ impl Storage {
         Ok(true)
     }
 
+    /// How many bytes an object has. Returns `None` when it does not exist.
+    pub async fn size_of(&self, key: &str) -> Result<Option<u64>, StorageError> {
+        let Access { bucket, credentials } = self.access()?;
+        let url = bucket.head_object(Some(credentials), key).sign(REQUEST_SIGNATURE_LIFETIME);
+        let response = self.outbound.request(Method::HEAD, url).send().await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let response = successful(response)?;
+        // There is no body, so only the header tells.
+        let size = response
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|size| size.to_str().ok()?.parse().ok());
+        Ok(size)
+    }
+
     pub async fn delete(&self, key: &str) -> Result<(), StorageError> {
         let Access { bucket, credentials } = self.access()?;
         let url = bucket.delete_object(Some(credentials), key).sign(REQUEST_SIGNATURE_LIFETIME);
@@ -343,6 +360,12 @@ impl Storage {
     pub fn temporary_url(&self, key: &str, lifetime: Duration) -> Result<Url, StorageError> {
         let Access { bucket, credentials } = self.access()?;
         Ok(bucket.get_object(Some(credentials), key).sign(lifetime))
+    }
+
+    /// Creates an address at which anyone who has it can store an object for a while.
+    pub fn upload_url(&self, key: &str, lifetime: Duration) -> Result<Url, StorageError> {
+        let Access { bucket, credentials } = self.access()?;
+        Ok(bucket.put_object(Some(credentials), key).sign(lifetime))
     }
 
     /// Like [`Self::temporary_url`], but makes browsers save the object under a name instead of showing it.

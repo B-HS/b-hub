@@ -183,6 +183,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn asks_nobody_where_they_are() {
+        let server = start("memo_form_place").await;
+        let (database, source) = create_database(&server, "모임").await;
+        let title = read(&server, &format!("/databases/{database}")).await["sources"][0]["properties"][0].clone();
+        let place = add(&server, &source, json!({ "name": "어디", "type": "place" })).await;
+        let form = json!({ "isOpen": true, "questions": [
+            { "propertyId": title["id"], "isRequired": true }, { "propertyId": place["id"], "isRequired": true },
+        ] });
+        let new = json!({ "pageId": database, "sourceId": source, "type": "form", "config": { "form": form } });
+        let form = post(&server, "/views", new).await["id"].as_str().unwrap().to_owned();
+        let shown = server.get(Actor::Nobody, &format!("/api/memo/forms/{form}")).await.body["data"].clone();
+        assert_eq!(shown["questions"].as_array().unwrap().len(), 1);
+        let here = json!({ "place": { "name": "서울숲", "latitude": 37.5443, "longitude": 127.0374 } });
+        let told = json!({ "title": "나래", "values": { name(&place): here } });
+        let (status, refused) = answer(&server, Actor::Nobody, &form, told).await;
+        assert_eq!((status, &refused["error"]["code"]), (400, &json!("MEMO_VALUE_INVALID")));
+        assert_eq!(answer(&server, Actor::Nobody, &form, json!({ "title": "나래" })).await.0, 201);
+        server.stop().await;
+    }
+
+    #[tokio::test]
     async fn asks_only_whom_it_is_open_for() {
         let server = start("memo_form_audience").await;
         let settings = json!({ "audience": "signed_in", "respondentRole": "commenter" });

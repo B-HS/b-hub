@@ -19,12 +19,9 @@ use crate::{
     time::Timestamp,
 };
 
-const MAX_REACTIONS: u32 = 100;
 const MESSAGES: &str = "messages LEFT JOIN user ON user.id = messages.userId";
 const MESSAGE_COLUMNS: &str = "messages.id, messages.userId AS user_id, COALESCE(user.name, '') AS user_name, user.email AS user_email, \
                                messages.body, messages.replyToId AS reply_to_id, messages.retweetOfId AS retweet_of_id, \
-                               (SELECT COUNT(*) FROM message_likes WHERE message_likes.messageId = messages.id) AS like_count, \
-                               (SELECT COUNT(*) FROM message_bookmarks WHERE message_bookmarks.messageId = messages.id) AS bookmark_count, \
                                (SELECT COUNT(*) FROM message_images WHERE message_images.messageId = messages.id) AS image_count, \
                                messages.created_at, messages.updated_at, messages.deleted_at";
 
@@ -85,8 +82,6 @@ struct MessageItem {
     body: String,
     reply_to_id: Option<String>,
     retweet_of_id: Option<String>,
-    like_count: i64,
-    bookmark_count: i64,
     image_count: i64,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -106,23 +101,12 @@ struct Original {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Reaction {
-    user_id: String,
-    user_name: String,
-    user_email: Option<String>,
-    created_at: Timestamp,
-}
-
-#[derive(Serialize)]
 struct MessageDetail {
     #[serde(flatten)]
     message: MessageItem,
     /// Missing when the message refers to none, or to one that is gone for good.
     original: Option<Original>,
     images: Vec<MessageImage>,
-    likes: Vec<Reaction>,
-    bookmarks: Vec<Reaction>,
 }
 
 #[derive(Serialize)]
@@ -179,48 +163,16 @@ async fn message(
         "#,
         id
     );
-    let likes = sqlx::query_as!(
-        Reaction,
-        r#"
-        SELECT message_likes.userId AS user_id, COALESCE(user.name, '') AS "user_name!", user.email AS "user_email?",
-               message_likes.created_at
-        FROM message_likes
-        LEFT JOIN user ON user.id = message_likes.userId
-        WHERE message_likes.messageId = ?
-        ORDER BY message_likes.created_at DESC, message_likes.userId
-        LIMIT ?
-        "#,
-        id,
-        MAX_REACTIONS
-    );
-    let bookmarks = sqlx::query_as!(
-        Reaction,
-        r#"
-        SELECT message_bookmarks.userId AS user_id, COALESCE(user.name, '') AS "user_name!", user.email AS "user_email?",
-               message_bookmarks.created_at
-        FROM message_bookmarks
-        LEFT JOIN user ON user.id = message_bookmarks.userId
-        WHERE message_bookmarks.messageId = ?
-        ORDER BY message_bookmarks.created_at DESC, message_bookmarks.userId
-        LIMIT ?
-        "#,
-        id,
-        MAX_REACTIONS
-    );
-    let (message, original, mut images, likes, bookmarks) = tokio::try_join!(
+    let (message, original, mut images) = tokio::try_join!(
         message.build_query_as::<MessageItem>().fetch_optional(&database),
         original.fetch_optional(&database),
-        message_images(&database, &storage, std::iter::once(id.as_str())),
-        likes.fetch_all(&database),
-        bookmarks.fetch_all(&database)
+        message_images(&database, &storage, std::iter::once(id.as_str()))
     )?;
     let message = message.ok_or(AppError::NotFound)?;
     Ok(Success(MessageDetail {
         images: images.remove(&message.id).unwrap_or_default(),
         message,
         original,
-        likes,
-        bookmarks,
     }))
 }
 

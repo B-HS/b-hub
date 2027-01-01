@@ -190,6 +190,9 @@ impl Memo {
         .await??;
         self.live.changed(user_id, receipt.seq);
         let (space, lost) = lost;
+        if space.changes_reminders {
+            self.nudge(user_id, space.seq);
+        }
         if !lost.is_empty() {
             self.delete_lost_files(&space, lost);
         }
@@ -244,7 +247,8 @@ impl Replacement {
             (_, None) => page.encryption,
         };
         sqlx::query!(
-            "UPDATE memo_page SET encryption = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+            "UPDATE memo_page SET encryption = ?, origin = IF(? IS NULL, origin, NULL), updated_at = ?, updated_by = ? WHERE id = ?",
+            encryption,
             encryption,
             Timestamp::now(),
             user_id,

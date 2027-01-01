@@ -523,6 +523,7 @@ impl Memo {
         });
         let (schedule, seq) = changed.await?.ok_or(AppError::MemoScheduleNotFound)?;
         self.live.changed(user_id, seq);
+        self.nudge(user_id, seq);
         self.live.notified(user_id, None);
         self.bell.notify_one();
         Ok(schedule)

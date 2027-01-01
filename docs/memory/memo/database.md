@@ -49,6 +49,7 @@ CREATE TABLE `memo_page` (
 	`encryption` json DEFAULT NULL,
 	`owner_id` varchar(36) DEFAULT NULL,
 	`verification` json DEFAULT NULL,
+	`origin` json DEFAULT NULL,
 	`archived_at` timestamp(3) NULL DEFAULT NULL,
 	`trashed_at` timestamp(3) NULL DEFAULT NULL,
 	`trashed_by` varchar(36) DEFAULT NULL,
@@ -100,6 +101,7 @@ CREATE TABLE `memo_mutation` (
 - `memo_space.seq` 는 이 공간에서 바뀐 순서의 번호다. 바꾸는 트랜잭션이 이 행을 잠그고 올린다. 그래서 번호의 순서와 커밋의 순서가 같고, 커서로 받는 기기가 하나도 놓치지 않는다. 한 공간의 저장이 줄을 서지만 한 번에 몇 ms 다.
 - `memo_space.forgotten_seq` 는 다른 사람이 볼 수 있는 것이 마지막으로 바뀐 번호다(H15). 이보다 앞을 본 공유받은 사람은 그 공간을 처음부터 다시 받는다. 주인의 동기화에는 쓰지 않는다.
 - `memo_page.verification` 은 확인한 사람, 시각, 기한이다(`{ "until", "by", "at" }`). 찾는 데 쓰지 않아 열을 나누지 않는다.
+- `memo_page.origin` 은 쓴 곳과 시각이다(`{ "at", "latitude", "longitude" }` 나 `{ "at", "placeId" }`). Apple 의 날씨와 주소는 저장하지 않는다. 공간의 주인에게만 보이고, 메모를 잠그면 비운다. 찾는 데 쓰지 않는다. 모양은 `api.md` 의 "쓴 곳과 시각" 에 있다.
 - `memo_page.parent_id` 에는 외래 키가 없다. InnoDB 는 자기를 가리키는 연쇄 삭제를 15단에서 멈춘다. 하위까지 지우는 일은 hub 가 `trash_root_id` 로 한다.
 - `memo_page.source_id` 에도 외래 키가 없다. 소스가 페이지에 딸리고 행이 소스에 딸려 서로를 가리키기 때문이다. 소스를 완전히 지울 때 hub 가 행을 먼저 지운다.
 - `kind = 'database'` 인 페이지의 행은 `parent_id` 가 그 페이지이고 `source_id` 가 소스다. 사이드바의 나무는 `source_id IS NULL` 인 것만 읽는다.
@@ -534,6 +536,7 @@ CREATE TABLE `memo_device` (
 	`name` varchar(100) NOT NULL DEFAULT '',
 	`endpoint_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
 	`subscription` json DEFAULT NULL,
+	`apns` json DEFAULT NULL,
 	`armed_seq` bigint unsigned NOT NULL DEFAULT 0,
 	`armed_until` timestamp(3) NULL DEFAULT NULL,
 	`last_used_at` timestamp(3) NOT NULL DEFAULT (now(3)),
@@ -545,7 +548,7 @@ CREATE TABLE `memo_device` (
 );
 ```
 
-- `memo_device.subscription` 은 밀어 주는 알림의 주소와 열쇠다. 어떤 답에도 넣지 않는다.
+- `memo_device.subscription` 은 브라우저로 밀어 주는 알림의 주소와 열쇠, `apns` 는 iPhone 과 Mac 의 앱이 Apple 에서 받은 주소다. 한 기기에는 하나만 있고 어떤 답에도 넣지 않는다. `endpoint_hash` 는 있는 쪽의 해시라서, 같은 주소를 다른 기기가 쥐고 있으면 그 기기를 지운다.
 - `armed_seq` 와 `armed_until` 은 기기가 알림을 스스로 걸어 둔 자리다. 이 번호까지의 예약을 이 시각까지 걸었다는 뜻이다. 서버는 그 안에 드는 것을 그 기기로 다시 보내지 않는다. 두 번 울리지 않게 한다.
 
 ## 11. 잠금 (H13)
@@ -959,3 +962,23 @@ CREATE TABLE `memo_ask_message` (
 | 드문 말 검색 | 2ms |
 | 모든 메모에 있는 말 검색 | 135ms |
 | 한 글자 검색(`LIKE`) | 74ms |
+
+## 23. 앱의 버전 (H1-5)
+
+```sql
+CREATE TABLE `memo_app_build` (
+	`platform` varchar(10) NOT NULL,
+	`build` int unsigned NOT NULL,
+	`version` varchar(30) NOT NULL,
+	`file_key` varchar(255) NOT NULL,
+	`file_name` varchar(100) NOT NULL,
+	`size_bytes` bigint NOT NULL,
+	`is_ready` boolean NOT NULL DEFAULT false,
+	`created_at` datetime(3) NOT NULL,
+	PRIMARY KEY (`platform`,`build`)
+);
+```
+
+- 앱의 새 버전이 어디 있는지 적는다. 플랫폼마다 두 행까지만 남는다.
+- `file_key` 는 짐작할 수 없는 키다. R2 는 키를 아는 사람 모두에게 파일을 주므로, 목록을 정해진 키의 파일로 두지 않고 여기에 둔다.
+- `is_ready` 는 파일이 다 올라왔는지다. 거짓인 행은 어느 화면에도 나오지 않는다.

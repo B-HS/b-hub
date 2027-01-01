@@ -14,7 +14,6 @@ export const BLOG_ENDPOINTS: HubEndpoint[] = [
     { method: 'DELETE', path: '/api/blog/admin/tags/:id', ...STAFF },
     { method: 'GET', path: '/api/blog/admin/images', ...STAFF },
     { method: 'DELETE', path: '/api/blog/admin/images/:id', ...STAFF },
-    { method: 'GET', path: '/api/blog/images/:id', ...STAFF },
     { method: 'GET', path: '/api/blog/admin/messages', ...STAFF },
     { method: 'GET', path: '/api/blog/admin/messages/:id', ...STAFF },
     { method: 'DELETE', path: '/api/blog/admin/messages/:id', ...STAFF },

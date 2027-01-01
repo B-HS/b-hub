@@ -142,6 +142,34 @@ impl NewNotification<'_> {
     }
 }
 
+impl Notification {
+    /// Who has caused it, unless it was the hub itself or somebody who is gone.
+    pub fn actor_name(&self) -> Option<&str> {
+        self.actor.as_ref().map(|actor| &*actor.name)
+    }
+
+    #[cfg(test)]
+    pub fn for_test(kind: Kind, data: Value) -> Self {
+        Self {
+            id: 1,
+            kind,
+            page_id: Some("page".to_owned()),
+            page_title: None,
+            page_icon: None,
+            schedule_id: None,
+            actor: Some(Json(Person {
+                id: "one".to_owned(),
+                name: "하나".to_owned(),
+                image: None,
+            })),
+            data: Some(Json(data)),
+            read_at: None,
+            archived_at: None,
+            created_at: Timestamp::now(),
+        }
+    }
+}
+
 macro_rules! select_notifications {
     ($condition:literal, $($argument:expr),* $(,)?) => {
         sqlx::query_as!(

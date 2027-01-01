@@ -6,24 +6,18 @@ import { useHub } from './server'
 type Item = {
     id: string
     body: string
-    likeCount: number
-    bookmarkCount: number
     imageCount: number
     createdAt: string
     deletedAt: string | null
 }
-type Reaction = { userId: string; userName: string; userEmail: string | null; createdAt: string }
 type Detail = Item & {
     original: { id: string; deletedAt: string | null } | null
     images: { id: string }[]
-    likes: Reaction[]
-    bookmarks: Reaction[]
 }
 type Message = { id: string; userId: string; body: string; createdAt: string; images: { id: string }[] }
 type Timeline = { content: Message[]; nextCursor: string | null; totalElements: number }
 
 const IMAGES = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
-const MAX_REACTIONS = 100
 
 describe('메시지 관리', () => {
     const getHub = useHub()
@@ -45,8 +39,6 @@ describe('메시지 관리', () => {
             body: '첫 메시지',
             replyToId: null,
             retweetOfId: null,
-            likeCount: 2,
-            bookmarkCount: 1,
             imageCount: 0,
             createdAt: '2026-03-01T00:00:00.000Z',
             updatedAt: '2026-03-01T00:00:00.000Z',
@@ -81,14 +73,9 @@ describe('메시지 관리', () => {
             expect(await asEditor('GET', `/admin/messages?${query}`)).toMatchObject({ status: 400, fields: [field] })
     })
 
-    test('상세에 그림, 반응, 원글이 있다', async () => {
+    test('상세에 그림과 원글이 있다', async () => {
         const first = (await asEditor<Detail>('GET', '/admin/messages/compare-message-1')).data
-        expect(first).toMatchObject({ original: null, images: [], likeCount: 2 })
-        expect(first.likes).toEqual([
-            { userId: 'compare-user-other', userName: 'Other "User" & <b>', userEmail: 'other@example.test', createdAt: '2026-03-07T00:00:00.000Z' },
-            { userId: 'compare-user-normal', userName: '일반 사용자', userEmail: 'user@example.test', createdAt: '2026-03-06T00:00:00.000Z' },
-        ])
-        expect(first.bookmarks.map(({ userId }) => userId)).toEqual(['compare-user-other'])
+        expect(first).toMatchObject({ original: null, images: [] })
         const reply = (await asEditor<Detail>('GET', '/admin/messages/compare-message-2')).data
         expect(reply.images.map(({ id }) => id.slice(0, 1))).toEqual(['4', '3'])
         expect(reply.original).toEqual({
@@ -102,19 +89,6 @@ describe('메시지 관리', () => {
         const retweet = (await asEditor<Detail>('GET', '/admin/messages/compare-message-3')).data
         expect([retweet.original?.id, retweet.deletedAt]).toEqual(['compare-message-1', '2026-03-04T00:00:00.000Z'])
         expect(await asEditor('GET', '/admin/messages/none')).toMatchObject({ status: 404, code: 'NOT_FOUND' })
-    })
-
-    test('반응은 최근 100개까지 준다', async () => {
-        const ids = Array.from({ length: MAX_REACTIONS + 1 }, (_, index) => `fan-${String(index).padStart(3, '0')}`)
-        await getHub().sql`INSERT INTO user ${getHub().sql(ids.map((id) => ({ id, name: id, email: `${id}@example.test` })))}`
-        for (const table of ['message_likes', 'message_bookmarks'])
-            await getHub().sql.unsafe(
-                `INSERT INTO ${table} (messageId, userId, created_at)
-                 SELECT 'compare-message-4', id, TIMESTAMPADD(SECOND, CAST(SUBSTRING(id, 5) AS SIGNED), '2026-04-01') FROM user WHERE id LIKE 'fan-%'`,
-            )
-        const { data } = await asEditor<Detail>('GET', '/admin/messages/compare-message-4')
-        expect([data.likeCount, data.likes.length, data.bookmarks.length]).toEqual([MAX_REACTIONS + 1, MAX_REACTIONS, MAX_REACTIONS])
-        expect([data.likes[0]?.userId, data.likes.at(-1)?.userId]).toEqual(['fan-100', 'fan-001'])
     })
 
     test('지우고 되돌린다', async () => {
@@ -250,7 +224,7 @@ describe('두 번 만들지 않기', () => {
             status: 400,
             fields: [{ path: 'id', reason: 'invalid_value' }],
         })
-        await asEditor('DELETE', `/messages/${id}`)
+        await asEditor('DELETE', `/admin/messages/${id}`)
         expect(await asEditor('POST', '/messages', { id, body: '되살리기', imageIds: IMAGES })).toMatchObject({ status: 200, data: { id } })
         const { messages, images } = await readRows(id)
         expect([messages[0]?.body, messages[0]?.deleted_at === null, images]).toEqual(['편집자', false, []])

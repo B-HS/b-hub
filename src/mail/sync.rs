@@ -10,6 +10,7 @@ use super::{
     folder::{self, Folder, recount, stored_id},
     mailbox::{Access, FolderPosition, Mailbox, MailboxError},
     remote::{Changes, MovedOut, RemoteMessage},
+    saving::{SavingRule, tries_for},
     text,
 };
 use crate::{
@@ -247,7 +248,9 @@ impl Mail {
             .complete("mail synchronization", async move {
                 let start = Instant::now();
                 if mail.lock(request.account_id).await? {
-                    return mail.synchronize_locked(&access, &request).await;
+                    let outcome = mail.synchronize_locked(&access, &request).await;
+                    mail.save_attachments_later(request.account_id, user_id);
+                    return outcome;
                 }
                 Ok(SyncSummary {
                     duration_ms: elapsed(start),
@@ -279,6 +282,7 @@ impl Mail {
                         "a mailbox could not be synchronized"
                     );
                 }
+                mail.save_attachments_later(account_id, owner);
             });
             Ok(SyncStart::Started)
         };
@@ -365,7 +369,7 @@ impl Mail {
     }
 
     /// Stores what happened in a folder. Either everything is stored or nothing, so that nothing gets lost.
-    async fn store_changes(
+    pub(super) async fn store_changes(
         &self,
         access: &Access,
         folder: &Folder,
@@ -374,8 +378,11 @@ impl Mail {
     ) -> Result<SyncSummary, MailboxError> {
         let account_id = folder.account_id();
         let identity = identity(access);
+        let has_files = changes.messages.iter().any(|message| !message.attachments.is_empty());
+        let rule = if has_files { self.saving_rule(account_id).await? } else { None };
+        let is_saved = |message: &RemoteMessage| rule.as_ref().is_some_and(|rule: &SavingRule| rule.applies_to(folder, message));
         let mut transaction = self.begin_storing(account_id, access).await?;
-        let added = store_messages(&mut transaction, account_id, folder.id, identity, &changes.messages).await?;
+        let added = store_messages(&mut transaction, account_id, folder.id, identity, &changes.messages, is_saved).await?;
         if !changes.deleted_ids.is_empty() {
             delete_messages(&mut transaction, account_id, folder.id, identity, &changes.deleted_ids).await?;
         }
@@ -610,12 +617,12 @@ impl Mail {
         let mut synced = 0;
         for messages in earlier.chunks(STORED_AT_ONCE) {
             let mut transaction = self.begin_storing(account_id, access).await?;
-            synced += store_messages(&mut transaction, account_id, folder_id, identity(access), messages).await?;
+            synced += store_messages(&mut transaction, account_id, folder_id, identity(access), messages, |_| false).await?;
             recount(&mut transaction, &[folder_id]).await?;
             transaction.commit().await?;
         }
         let mut transaction = self.begin_storing(account_id, access).await?;
-        synced += store_messages(&mut transaction, account_id, folder_id, identity(access), last).await?;
+        synced += store_messages(&mut transaction, account_id, folder_id, identity(access), last, |_| false).await?;
         let synced_so_far = session.synced_count.saturating_add(count(synced));
         let total_estimate = batch.total_estimate.or(session.total_estimate);
         let has_more = batch.cursor.is_some();
@@ -731,13 +738,15 @@ impl Mail {
     }
 }
 
-/// Stores messages and returns how many of them are new. Only the state of the others can have changed.
+/// Stores messages and returns how many of them are new. Only the state of the others can have changed. Files wait to be put into the
+/// drive when they came with messages for which `is_saved` is true.
 async fn store_messages(
     transaction: &mut Transaction<'_, MySql>,
     account_id: i32,
     folder_id: i32,
     identity: Identity,
     messages: &[RemoteMessage],
+    is_saved: impl Fn(&RemoteMessage) -> bool,
 ) -> sqlx::Result<usize> {
     if messages.is_empty() {
         return Ok(0);
@@ -752,7 +761,7 @@ async fn store_messages(
         insert_messages(transaction, account_id, folder_id, &messages).await?;
     }
     if new.iter().any(|message| !message.attachments.is_empty()) {
-        insert_attachments(transaction, account_id, folder_id, &new).await?;
+        insert_attachments(transaction, account_id, folder_id, &new, is_saved).await?;
     }
     Ok(new.len())
 }
@@ -871,29 +880,33 @@ async fn insert_attachments(
     account_id: i32,
     folder_id: i32,
     messages: &[&RemoteMessage],
+    is_saved: impl Fn(&RemoteMessage) -> bool,
 ) -> sqlx::Result<()> {
     let with_files = || messages.iter().filter(|message| !message.attachments.is_empty());
     let ids = with_files().map(|message| message.id.as_str());
     let stored = known_messages(transaction, account_id, folder_id, Identity::Folder, ids).await?;
     let attachments = with_files().flat_map(|message| {
         let message_id = stored.get(&message.id).map(|message| message.id);
+        let is_saved = is_saved(message);
         message
             .attachments
             .iter()
-            .filter_map(move |attachment| Some((message_id?, attachment)))
+            .filter_map(move |attachment| Some((message_id?, attachment, if is_saved { tries_for(attachment) } else { 0 })))
     });
     let cut = |value: &Option<String>, max_chars| value.as_deref().map(|value| truncated(value, max_chars));
     let mut query = QueryBuilder::new(
-        "INSERT IGNORE INTO mail_attachments (message_id, remote_attachment_id, filename, mime_type, size_bytes, content_id, is_inline) ",
+        "INSERT IGNORE INTO mail_attachments (message_id, remote_attachment_id, filename, mime_type, size_bytes, content_id, is_inline, \
+         save_tries_left) ",
     );
-    query.push_values(attachments, |mut row, (message_id, attachment)| {
+    query.push_values(attachments, |mut row, (message_id, attachment, tries)| {
         row.push_bind(message_id)
             .push_bind(&attachment.id)
             .push_bind(cut(&attachment.filename, MAX_FILENAME_CHARS))
             .push_bind(cut(&attachment.mime_type, MAX_MIME_TYPE_CHARS))
             .push_bind(attachment.size_bytes)
             .push_bind(cut(&attachment.content_id, MAX_CONTENT_ID_CHARS))
-            .push_bind(attachment.is_inline);
+            .push_bind(attachment.is_inline)
+            .push_bind(tries);
     });
     query.build().execute(&mut **transaction).await?;
     Ok(())

@@ -7,7 +7,12 @@
 - [ ] AI 키를 한 표로 모으기(사용자 결정 2026-12-30): 코드는 `ai_providers` 만 쓴다. 옛 표 `trip_ai_key`, `rbms_ai_credential` 은 `moved_at` 이 빈 행이 없는 것과 운영 DB 의 백업을 확인한 뒤 따로 지운다. 그때 `TRIP_APP_ENCRYPTION_KEY`, `RBMS_AI_CREDENTIAL_KEKS`, `RBMS_AI_CREDENTIAL_KEK_CURRENT` 도 뺀다
 - [ ] 배지: JetBrains Mono 100, 200, 300, 700 의 전체 파일을 Google 에서 받아 넣기. 새 파일을 내려받는 일이라 사용자의 허락이 필요하다. 지금은 83개(`⚡`, `≤`, `⁴` 등)의 굵기가 다르다
 - [ ] trender: 옛 앱의 북마크와 읽음을 계정에 연결하기. 사용자가 서버에서 `/hub trender-link` 로 한다(`docs/memory/trender-operations.md`)
+- [x] 메일: 새로 받은 메일의 첨부를 보관함에 저장하기([file-storage.md](./memory/file-storage.md) 5절). 사용자 요청 2026-12-31
 - [x] 날씨와 Spotify: 기능(사용자 결정 2026-12-30)과 남은 표 `weather_*`, `spotify_*`, `account` 의 `spotify` 행을 지웠다
+- [ ] 쓰지 않는 것 지우기(사용자 결정 2027-01-01). 운영의 행 수와 닷새 동안의 요청 기록, 사이트와 앱의 코드를 함께 보고 골랐다
+    - [x] 부르는 곳이 없는 주소 18개: AI 프롬프트 5개, 블로그의 `site-links` 3개와 `tools`, `admin/users`, `admin/follows`, 글 숨기기, 내 메시지 지우기, 메시지 프로필, 그림 하나 보기, 캘린더의 옛 주소 3개. AI 대화의 `promptIds` 와 메시지의 좋아요, 북마크도 뺐다
+    - [ ] 남은 표 `follows`, `message_likes`, `message_bookmarks`, `ai_prompts`, `images` 와 열 `cloud_assets.local_path`, `rbms_replay.storage_key`. 위의 것을 배포하고 백업을 확인한 뒤에 지운다
+    - 남긴 것: `POST /api/ai/completions` 는 메모의 명령줄 도구가 쓴다. `account_merge` 는 rbms 와 trip 의 옛 계정을 잇는 하나뿐인 기록이다
 
 필요해지면 한다: 앱의 스위치를 바꾸는 관리 API(지금은 `/hub domain`), 앱의 계정으로 로그인하는 도구.
 
@@ -31,6 +36,9 @@
 - [x] H17: 페이지 배포(주소, 볼 수 있는 사람, 끝나는 날, 하위 페이지, 첨부, 복제)
 - [x] H18: 웹훅(서명, 다시 보내기, 보낸 기록). 다시 보내기는 정기 작업 없이 hub 가 기다렸다가 한다
 - [x] H18-2: 웹훅이 스스로 꺼지면 오류 알림이 가는 Discord 로 알리기. 사용자 결정 2026-12-31
+- [x] H1-3: 메모를 쓴 곳과 시각(`origin`), 장소 값과 지도 블록의 Apple 장소 번호(`placeId`). 관리자만 적고 주인에게만 보인다. Apple 지도의 토큰(`/maps/token`)도 관리자에게만 준다. 사용자 결정 2026-12-31
+- [x] H1-4: 그때의 날씨(`/weather`). 저장하지 않고 볼 때마다 Apple 에 묻는다. 관리자만 쓴다. 사용자 결정 2026-12-31
+- [x] H1-5: iPhone 과 Mac 의 앱을 내려받는 곳(`/app/builds`). 한 시간만 되는 주소로만 준다
 - [x] H22: 본문의 조각, 색인 서버에 일감 주기, 뜻과 낱말로 함께 찾기
 - [x] H23: 메모에 질문하기. 답의 출처와 이어 묻기, 기기의 로컬 LLM 이 답한 것 저장
 - [x] H21: Codex 를 API 키로 연결하기
@@ -42,7 +50,7 @@
 - [x] H10: 템플릿, 하위 항목, 의존 관계, 내 할 일, CSV
 - [x] H11: 앱의 로그인(한 번만 쓰는 코드)
 - [x] H12: 리마인더, 반복 템플릿, 받은 알림, 기기와 Web Push
-- [ ] H12-2: APNs 와 FCM. 앱의 껍데기를 만들 때 함께. Apple 과 Firebase 의 계정은 사용자의 몫이다
+- [x] H12-2: iPhone 과 Mac 의 앱에 푸시(APNs). 메모의 본문은 싣지 않는다. 열쇠는 사용자가 `hub.env` 에 넣는다. Android 는 만들지 않아 FCM 은 없다
 - [x] H13: 잠긴 메모, 잠금 비밀번호와 복구 키, 재설정
 - [x] H14: 여러 페이지를 한 번에 가져오고 내보내기. 묶음 파일은 화면이 읽고 만든다
 - [x] H15: 사람 초대와 링크, 역할, 물려받기, 접근 요청, 공유받은 메모의 읽기와 쓰기, 함께 고치기

@@ -1,6 +1,6 @@
 //! What mail servers tell about folders and messages, independent of how they are asked.
 
-use std::fmt::Write;
+use std::{collections::HashSet, fmt::Write};
 
 use axum::body::Bytes;
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -72,6 +72,8 @@ pub struct RemoteAttachment {
     pub content_id: Option<String>,
     /// Whether the message shows the file, so that it need not be listed.
     pub is_inline: bool,
+    /// Whether the text shows the file, also when its sender calls it an attachment.
+    pub is_shown: bool,
 }
 
 pub struct RemoteFile {
@@ -196,14 +198,16 @@ impl RemoteMessage {
     pub fn parse(source: &[u8], state: MessageState) -> Self {
         let message = MessageParser::new().parse(source);
         let envelope = message.as_ref().map_or_default(|message| Envelope::read(message.root().headers()));
-        let html = message.as_ref().and_then(html_body);
+        let markup = message.as_ref().and_then(markup);
+        let shown = markup.as_deref().map_or_default(text::referenced_content_ids);
+        let html = message.as_ref().zip(markup).map(|(message, markup)| with_files(message, &markup));
         let text = message
             .as_ref()
             .and_then(text_body)
             .or_else(|| html.as_deref().map(text::from_html).filter(|text| !text.is_empty()));
         let mut attachments = Vec::new();
         if let Some(message) = &message {
-            collect_attachments(message.root_part(), None, "", &mut attachments);
+            collect_attachments(message.root_part(), None, "", &shown, &mut attachments);
         }
         Self {
             id: state.uid.to_string(),
@@ -231,16 +235,18 @@ fn text_body(message: &Message<'_>) -> Option<String> {
     Some(texts.join("\n").replace("\r\n", "\n")).filter(|text| !text.is_empty())
 }
 
-/// Joins the markup of a message, with the files it shows embedded, because they cannot be opened without the message.
-fn html_body(message: &Message<'_>) -> Option<String> {
+/// Joins the markup of a message.
+fn markup(message: &Message<'_>) -> Option<String> {
     let parts: Vec<_> = message
         .html_body()
         .filter(|part| matches!(part.kind(), PartKind::Html))
         .filter_map(|part| part.text())
         .collect();
-    if parts.is_empty() {
-        return None;
-    }
+    (!parts.is_empty()).then(|| parts.join("<br/>\n").replace("\r\n", "\n"))
+}
+
+/// Embeds the files that markup shows, because they cannot be opened without the message.
+fn with_files(message: &Message<'_>, markup: &str) -> String {
     let embedded = |reference: &regex::Captures<'_>| {
         let file = message.parts().find(|part| part.content_id() == Some(&reference[1]));
         file.map_or_else(
@@ -251,8 +257,7 @@ fn html_body(message: &Message<'_>) -> Option<String> {
             },
         )
     };
-    let html = parts.join("<br/>\n").replace("\r\n", "\n");
-    Some(text::replace_content_ids(&html, embedded))
+    text::replace_content_ids(markup, embedded)
 }
 
 fn mime_type(part: &MessagePart<'_>) -> Option<String> {
@@ -261,7 +266,13 @@ fn mime_type(part: &MessagePart<'_>) -> Option<String> {
 }
 
 /// Lists the files in a message under the numbers by which mail servers know them.
-fn collect_attachments(part: MessagePart<'_>, parent: Option<&MessagePart<'_>>, number: &str, found: &mut Vec<RemoteAttachment>) {
+fn collect_attachments(
+    part: MessagePart<'_>,
+    parent: Option<&MessagePart<'_>>,
+    number: &str,
+    shown: &HashSet<String>,
+    found: &mut Vec<RemoteAttachment>,
+) {
     let below = |index: usize| {
         if number.is_empty() {
             index.to_string()
@@ -277,17 +288,18 @@ fn collect_attachments(part: MessagePart<'_>, parent: Option<&MessagePart<'_>>, 
             filename: part.attachment_name().map(str::to_owned),
             mime_type: mime_type(&part),
             size_bytes: part.raw_body().len().try_into().ok(),
+            is_shown: content_id.as_ref().is_some_and(|id| shown.contains(id)),
             is_inline: content_id.is_some() && parent.is_some_and(|parent| parent.is_content_type("multipart", "related")),
             content_id,
         });
     }
     for (index, child) in part.children().enumerate() {
-        collect_attachments(child, Some(&part), &below(index + 1), found);
+        collect_attachments(child, Some(&part), &below(index + 1), shown, found);
     }
     if let Some(nested) = part.nested() {
         let root = nested.root_part();
         let number = if root.is_multipart() { number.to_owned() } else { below(1) };
-        collect_attachments(root, None, &number, found);
+        collect_attachments(root, None, &number, shown, found);
     }
 }
 
@@ -366,6 +378,7 @@ mod tests {
                     size_bytes: Some(8),
                     content_id: Some("logo".to_owned()),
                     is_inline: true,
+                    is_shown: true,
                 },
                 RemoteAttachment {
                     id: "2".to_owned(),
@@ -374,6 +387,7 @@ mod tests {
                     size_bytes: Some(4),
                     content_id: None,
                     is_inline: false,
+                    is_shown: false,
                 },
             ]
         );

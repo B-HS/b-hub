@@ -1,6 +1,6 @@
 # 메모 FE 의 요구 사항(PRD)
 
-작성: 2026-12-29. 상태: 설계안. Web 과 webview 앱의 화면을 정한다. 서버는 [design.md](./design.md) 와 [api.md](./api.md), 기능의 전체 목록은 [parity.md](./parity.md) 에 있다. 코드는 `gumyo.net` 저장소에 둔다.
+작성: 2026-12-29. 상태: 설계안. Web 과 앱의 화면을 정한다. 서버는 [design.md](./design.md) 와 [api.md](./api.md), 기능의 전체 목록은 [parity.md](./parity.md) 에 있다. Web 의 코드는 `gumyo.net`, 앱은 `hub-memo-app` 저장소에 둔다.
 
 ## 1. 만드는 것
 
@@ -15,7 +15,7 @@ macOS 메모처럼 바로 쓰고, 필요해지면 Notion 처럼 키울 수 있�
 | 다른 기기에서 | 방금 쓴 것이 1초 안에 보인다. 두 곳에서 고쳐도 둘 다 남는다 |
 | 보여 줄 때 | 사람을 초대하거나 페이지를 배포한다 |
 | 물어볼 때 | 내 메모를 근거로 답을 받고 어디에서 왔는지 본다 |
-| 잊지 않으려고 할 때 | iPhone 과 Android 가 제시간에 울린다. 인터넷이 없어도 된다 |
+| 잊지 않으려고 할 때 | iPhone 과 Mac 이 제시간에 울린다. 인터넷이 없어도 된다 |
 
 ### 하지 않는 것
 
@@ -25,18 +25,18 @@ macOS 메모처럼 바로 쓰고, 필요해지면 Notion 처럼 키울 수 있�
 
 1. **쓰던 것을 잃지 않는다.** 글자는 서버보다 기기에 먼저 저장한다. 저장하지 못한 것이 있으면 늘 보인다.
 2. **처음은 메모다.** 처음 연 사람은 폴더, 목록, 글만 본다. 데이터베이스는 부를 때 나온다.
-3. **Web 과 앱은 화면이 같다.** 앱에서만 되는 것은 껍데기가 더한다.
+3. **Web 과 앱은 화면이 같다.** 앱은 같은 화면을 네이티브로 그리고, 앱에서만 되는 것을 더한다.
 4. **키보드만으로 모두 된다.**
 
 ## 2. 정해진 것과 물어볼 것
 
 | 항목 | 내용 | 상태 |
 | --- | --- | --- |
-| 화면 | Web 과 webview 앱 | 사용자 결정 2026-12-29 |
+| 화면 | Web 과 네이티브 앱 | 사용자 결정 2026-12-31. 처음에는 webview 앱이었다 |
 | 범위 | macOS 메모 전부와 Notion 에 견줄 기능 | 사용자 결정 2026-12-29 |
 | 주소 | `memo.gumyo.net`. 이름은 정해지면 바꾼다 | 추천 |
 | 디자인 | `gumyo.net` 이 쓰는 Sharpening | 추천. 다른 사이트와 같다 |
-| 껍데기 | Tauri 2 하나로 iOS, Android, macOS, Windows. **iOS 와 Android 부터** | 사용자 결정 2026-12-29 |
+| 앱 | Swift. **iOS 와 macOS 만.** Android 와 Windows 는 만들지 않는다 | 사용자 결정 2026-12-31 |
 | 꼭 있어야 하는 것 | 페이지 배포, AI 질문, 웹훅, 편집 이력, 앱의 알림과 알람, CLI | 사용자 결정 2026-12-29. 동작은 [features.md](./features.md) |
 | 언어 | 한국어, 영어, 일본어. 한국어가 기본 | 추천. trip 과 iidx 가 쓰는 구조 |
 
@@ -279,102 +279,74 @@ macOS 메모의 값은 구현할 때 실제 앱의 메뉴와 한 번 더 견준�
 - 처음 열면 AI 를 고른다: Claude, Codex, Ollama Cloud, 로컬 LLM. 로컬 LLM 은 주소를 적고 "연결 확인" 을 누르면 모델의 목록이 나온다. 웹에서 닿지 않으면 까닭과 앱에서 쓰는 방법을 알린다.
 - RAG 는 설정에서 켠다. 처음에는 꺼져 있다. 켤 때 잠그지 않은 메모의 글이 RAG 서버로 간다고 알린다. 켜면 "메모 1,240개 가운데 1,198개" 와 서버가 마지막으로 연결된 시각이 보인다. 꺼져 있거나 서버가 쉬면 답 위에 "글자로만 찾았습니다" 가 붙는다(`features.md` 4절).
 
-## 9. webview 앱
+## 9. iPhone 과 Mac 의 앱
 
-![앱의 구조](../images/2026-12-29-memo-app-shell.png)
+Swift 와 SwiftUI 로 만든 네이티브 앱이다. iOS 와 macOS 만 내고 Android 와 Windows 는 만들지 않는다. 시험판 없이 웹의 기능을 모두 넣는다(사용자 결정 2026-12-31). 처음의 설계는 Tauri 2 로 웹 화면을 싸는 것이었다. 앱에서도 오프라인, 알림, 위젯, 녹음, 스캔이 되어야 하고 지금의 디자인을 그대로 네이티브로 그릴 수 있어 바꿨다.
 
-### 껍데기
+저장소는 `B-HS/hub-memo-app` 이고 CLI 도 거기에 있다. 앱의 구조는 그 저장소의 `docs/memory/app.md` 에 적는다.
 
-[Tauri 2](https://v2.tauri.app/) 하나로 만든다. TAIDE 와 hub 처럼 Rust 이고 iOS, Android, macOS, Windows 를 한 저장소에서 만든다. 저장소는 앱을 시작할 때 하나 만든다(`memo-app`). CLI 도 거기에 둔다. 화면은 앱에 넣지 않고 `https://memo.gumyo.net` 을 연다.
+### 구조
 
-| 견준 것 | 주소를 연다(추천) | 화면을 앱에 넣는다 |
-| --- | --- | --- |
-| 로그인 | hub 의 쿠키가 그대로 된다 | 출처가 `tauri://` 라 쿠키를 쓸 수 없다. 토큰 로그인과 CORS 를 새로 만든다 |
-| 고치기 | 웹을 배포하면 끝난다 | 고칠 때마다 앱을 새로 낸다 |
-| 화면의 코드 | 하나 | Next.js 를 정적으로 뽑는 빌드가 따로 필요하다 |
-| 처음 여는 때 | 인터넷이 있어야 한다. 그 뒤는 서비스 워커 | 늘 열린다 |
-| App Store | "웹사이트를 싼 것" 으로 보일 수 있다 | 덜하다 |
+| 부분 | 하는 일 |
+| --- | --- |
+| `core` (Rust) | 본문의 문서. hub 와 같은 `yrs` 를 쓰므로 웹, hub, 앱이 같은 글을 같은 모양으로 합친다. UniFFI 로 Swift 에 잇는다 |
+| `MemoKit` (Swift) | 목록, 동기화, 데이터베이스의 규칙, 잠금. 화면을 모르고 리눅스에서 시험한다 |
+| 앱 | SwiftUI 의 화면과 편집기. Sharpening 의 색, 글자, 줄, 간격, 스크롤 막대를 그대로 그린다 |
+| 위젯, 공유 시트 | 앱 그룹의 폴더로만 앱과 주고받는다. 잠긴 메모의 글은 거기에 없다 |
 
-껍데기의 코드는 우리 주소에만 기능을 연다. 다른 주소로 가면 시스템 브라우저로 보낸다. 임베드의 iframe 에서는 껍데기의 기능을 부를 수 없게 한다.
+웹과 다른 것은 넷이다.
+
+- 수식, 도표, 임베드는 본문 안의 작은 웹 화면으로 그린다.
+- 글을 고르는 것이 표나 여러 단의 안과 밖에 걸치지 못한다.
+- 배포한 페이지와 공개 양식은 웹으로 연다.
+- 긴 코드 줄은 옆으로 밀지 않고 접힌다.
 
 ### 로그인
 
-Google 은 앱 안의 webview 에서 하는 로그인을 막는다([안내](https://developers.googleblog.com/upcoming-security-changes-to-googles-oauth-20-authorization-endpoint-in-embedded-webviews/)). 그래서 시스템 브라우저를 거친다.
+Google 은 앱 안의 웹 화면에서 하는 로그인을 막는다([안내](https://developers.googleblog.com/upcoming-security-changes-to-googles-oauth-20-authorization-endpoint-in-embedded-webviews/)). 그래서 시스템의 로그인 창(`ASWebAuthenticationSession`)을 거친다.
 
-1. 앱이 무작위 값을 만들고 그 해시를 붙여 시스템 브라우저로 `https://memo.gumyo.net/login?app=...` 을 연다.
-2. 사용자가 늘 쓰는 브라우저에서 로그인한다. 이미 로그인돼 있으면 "이 앱에서 계속" 만 누른다.
-3. 화면이 `POST /api/auth/app/start` 로 60초 동안 한 번만 쓸 수 있는 코드를 받아 앱의 주소를 연다. 버튼을 누르기 전에는 받지 않는다. 어느 앱이 여는지와 지금 로그인한 계정을 버튼 위에 보인다.
-4. 앱의 webview 가 코드와 처음의 무작위 값을 `POST /api/auth/app/exchange` 로 보내고 세션 쿠키를 받는다. 코드를 가로채도 무작위 값이 없으면 쓸 수 없다.
+1. 앱이 무작위 값을 만들고 그 해시를 붙여 로그인 창으로 `https://memo.gumyo.net/login/app` 을 연다.
+2. 사용자가 로그인한다. 이미 로그인돼 있으면 "이 앱에서 계속" 만 누른다.
+3. 화면이 `POST /api/auth/app/start` 로 60초 동안 한 번만 쓸 수 있는 코드를 받아 앱의 주소를 연다. 버튼을 누르기 전에는 받지 않는다. 지금 로그인한 계정을 버튼 위에 보인다.
+4. 앱이 코드와 처음의 무작위 값을 `POST /api/auth/app/exchange` 로 보내고 세션 쿠키를 받는다. 코드를 가로채도 무작위 값이 없으면 쓸 수 없다.
 
-돌아오는 주소는 `https://memo.gumyo.net/app-link/` 다. iOS 의 Universal Link 와 Android 의 App Link 로 등록한다. 등록하지 않은 앱이 가로챌 수 있는 `memo://` 는 macOS 와 Windows 에서만 쓴다.
+### 앱에만 있는 것
 
-### 껍데기가 하는 일
-
-| 기능 | iOS | Android | macOS | 화면이 부르는 이름 |
-| --- | --- | --- | --- | --- |
-| 알림 | 로컬 알림, APNs | 로컬 알림, FCM | 된다 | `push` |
-| 알람(무음에서도 울림) | AlarmKit, iOS 26 부터 | `setAlarmClock` | 없음 | `alarm` |
-| 공유 메뉴에서 받기 | 확장 | 인텐트 | 확장 | `shared` |
-| 얼굴과 지문, 열쇠 보관 | Face ID, Keychain | 생체 인증, Keystore | Touch ID, Keychain | `vault` |
-| 로컬 LLM 부르기 | 된다. 같은 네트워크 | 된다. 같은 네트워크 | 된다 | `localModel` |
-| 이 컴퓨터로 색인하기(고른 사람만) | 없음 | 없음 | 된다 | `embed` |
-| 사진과 스캔의 글자 읽기 | Vision | ML Kit | Vision | `recognizeText` |
-| 문서 스캐너 | VisionKit | ML Kit | 없음 | `scan` |
-| 녹음과 받아쓰기 | Speech | 기기의 음성 인식 | Speech | `transcribe` |
-| 위젯, 단축어 | 네이티브 코드 | 네이티브 코드 | 네이티브 코드 | |
-| 전역 단축키로 빠른 메모, 메뉴 막대 | 없음 | 빠른 설정 타일 | 된다 | `quickNote` |
-| 파일을 다른 앱으로 열기, 저장 | 공유 시트 | 공유 시트 | 된다 | `openFile` |
-
-- 웹과 앱의 차이는 `src/shared/lib/shell` 하나가 가린다. 기능이 있는지 물어보고 없으면 웹의 방식을 쓰거나 단추를 숨긴다. 화면의 코드에 "앱이면" 을 흩어 놓지 않는다.
-- 껍데기의 버전을 알려 준다. 옛 앱이 새 화면을 열어도 되고, 없는 기능은 없다고 답한다.
-- 공유 확장은 webview 를 띄우지 않는다. 받은 것을 앱의 보관함에 넣고, 앱이 열릴 때 메모로 만든다.
-
-### 먼저 확인할 것
-
-실제 기기에서만 알 수 있어 앱의 첫 PR(A1)에서 본다. 안 되면 옆의 길로 간다.
-
-| 확인할 것 | 안 되면 |
-| --- | --- |
-| 알림이 앱을 닫은 뒤에도, 오프라인에서도 제시간에 온다. Tauri 의 공식 알림 플러그인은 로컬 알림만 맡는다. 푸시까지 되는 [다른 플러그인](https://github.com/Choochmeque/tauri-plugin-notifications)이 있다 | Swift 와 Kotlin 으로 플러그인을 직접 만든다. AlarmKit 과 `setAlarmClock` 은 어차피 직접 만든다 |
-| Android 의 WebView 에서 한글 조합과 서비스 워커가 된다 | 아래 줄과 같다 |
-| iOS 의 WKWebView 에서 서비스 워커가 돈다. `WKAppBoundDomains` 가 필요하다고 알려져 있다. 켜면 정한 주소 10개까지에서만 껍데기의 기능이 된다 | 화면의 파일을 앱에 넣고 `https://memo.gumyo.net` 의 요청을 껍데기가 대신 답한다 |
-| IndexedDB 가 7일 뒤에도 남는다 | 본문의 사본을 껍데기의 SQLite 에도 둔다 |
-| 한글 조합, 긴 문서의 스크롤, 키보드 위의 도구 막대 | 도구 막대를 네이티브로 만든다 |
-| 세션 쿠키가 앱을 껐다 켜도 남는다 | 앱을 열 때 보관함의 값으로 다시 받는다 |
-
-### 빌드와 배포
-
-앱의 저장소에서 GitHub Actions 가 만든다.
-
-| | iOS | Android |
+| 기능 | iPhone | Mac |
 | --- | --- | --- |
-| PR 마다 | 시뮬레이터용 빌드와 시험. 서명이 필요 없다 | 디버그 APK 와 시험 |
-| 태그를 달면 | 서명한 IPA 를 TestFlight 로 올린다 | 서명한 AAB 와 APK 를 만든다 |
-| 만드는 곳 | macOS 러너가 꼭 있어야 한다. 리눅스 서버로는 못 만든다 | 리눅스 러너. 셀프호스트도 된다 |
-| 필요한 비밀 | 배포 인증서, 프로비저닝 프로파일, App Store Connect 의 API 키 | 업로드 키의 keystore 와 비밀번호 |
-| 처음 나눠 주는 길 | TestFlight 의 내부 시험 | APK 를 바로 설치하거나 Play Console 의 내부 시험 |
-| 가장 낮은 버전 | iOS 17 | Android 12 |
+| 리마인더 | 로컬 알림. 연결이 없어도 울린다 | 같다 |
+| 알람(무음에서도 울림) | AlarmKit, iOS 26.1 부터. 그 아래는 알림 | 알림 |
+| 새 소식 | APNs | APNs |
+| 다른 앱에서 넣기 | 공유 시트 | 공유 시트, 서비스 메뉴 |
+| 잠긴 메모 열기 | Face ID, Touch ID | Touch ID |
+| 위젯(오늘 할 일이나 최근 메모) | 홈 화면, 잠금 화면, 제어 센터 | 데스크톱, 알림 센터 |
+| 단축어, Siri, Spotlight | 된다 | 된다 |
+| 문서 스캔 | 시스템의 스캐너 | 사진에서, 또는 가까운 iPhone 으로 |
+| 사진과 PDF 의 글자 읽기 | Vision | Vision |
+| 녹음과 받아쓰기, 회의록 | Speech. 되는 언어는 기기 안에서만 | 같다 |
+| 메뉴 막대, 어디서나 쓰는 단축키, 다른 창 위에 두기 | 없음 | 된다 |
+| 쓴 곳과 그때의 날씨(관리자만) | Apple 지도, WeatherKit | Apple 지도, 날씨는 hub 를 거친다 |
+| 로컬 LLM 부르기 | 된다. 같은 네트워크 | 된다 |
 
-- 비밀은 저장소의 Actions 비밀로만 두고 PR 의 빌드에는 주지 않는다.
-- 화면은 서버에서 받으므로 앱을 새로 내는 것은 껍데기가 바뀔 때뿐이다.
-- macOS 는 그다음에 서명과 공증을 한 dmg 와 자동 업데이트로 낸다.
+- 위치를 쓰는 기능은 관리자에게만 보이고 권한도 그때 묻는다. hub 도 막는다. 한국에서 위치 서비스를 하려면 신고가 필요하기 때문이다(사용자 결정 2026-12-31).
+- 날씨는 저장하지 않는다. Apple 의 약관이 막는다. 메모에는 어디서 언제 썼는지만 둔다.
 
-**사용자가 준비할 것.** 가입, 결제, 약관은 사용자의 몫이다. 앱을 시작하기 전까지 있으면 된다.
+### 만들어서 나눠 주기
 
-| 준비할 것 | 쓰는 곳 | 없으면 |
+App Store 와 TestFlight 는 쓰지 않는다(사용자 결정 2026-12-31).
+
+| | iPhone | Mac |
 | --- | --- | --- |
-| Apple 개발자 프로그램 | TestFlight, APNs, AlarmKit 을 넣은 앱의 서명 | 시뮬레이터에서만 본다 |
-| Google Play 개발자 계정 | Play 에 올리기 | APK 를 직접 설치한다 |
-| Firebase 프로젝트 | Android 의 푸시(FCM) | 기기가 스스로 거는 리마인더만 울린다 |
+| 서명 | Ad Hoc. 등록한 기기에만 설치된다 | Developer ID 와 공증 |
+| 나눠 주는 곳 | hub 의 `/app/builds` 에 올리고 메모 설정의 "앱 설치" 에서 받는다 | 같다 |
+| 만드는 곳 | GitHub Actions. 직접 실행할 때만 돈다 | 같다 |
+| 가장 낮은 버전 | iOS 18 | macOS 15 |
 
-- 2023-11-13 뒤에 만든 개인 Play 계정은 시험하는 사람 12명이 14일 동안 이어서 써야 정식으로 낼 수 있다([안내](https://support.google.com/googleplay/android-developer/answer/14151465)). 내부 시험은 바로 된다.
-- Android 는 2027년에 확인된 개발자의 앱만 설치되는 규칙을 모든 나라로 넓힌다고 했다([안내](https://developer.android.com/developer-verification)). APK 로만 나눠 주더라도 개발자 등록이 필요해질 수 있다. 50대까지 쓰는 무료 계정이 있다.
+- 비밀은 저장소의 Actions 비밀로만 둔다. 이름은 앱 저장소의 `docs/release-app.md` 에 있다.
+- 리눅스에서는 `core` 와 `MemoKit` 만 시험한다. 앱은 Mac 에서만 빌드된다.
+- iPhone 의 앱은 프로파일이 끝나는 1년 뒤에 열리지 않는다. 그 전에 새로 만들어 설치한다.
 
-App Store 에 올리려면 더 할 일이 있다([심사 규칙](https://developer.apple.com/app-store/review/guidelines/)).
-
-- 4.2: 웹사이트를 싸기만 한 앱은 받지 않는다. 공유 확장, 위젯, 오프라인, 알림이 들어간 뒤에 낸다.
-- 4.8: Google 로그인만 있으면 안 된다. 이메일을 숨길 수 있는 다른 로그인(예: Sign in with Apple)이 필요하다. hub 의 로그인을 고쳐야 한다.
-- 5.1.1(v): 앱 안에서 계정을 지울 수 있어야 한다. 지금 hub 에서 계정을 지우는 것은 관리자뿐이다.
+**사용자가 준비할 것.** Apple 개발자 프로그램(있음), 앱 그룹과 앱 ID, 푸시와 날씨의 열쇠, iPhone 의 등록, Developer ID 인증서. Google Play 와 Firebase 는 필요 없다.
 
 ## 10. 품질
 
@@ -388,8 +360,8 @@ App Store 에 올리려면 더 할 일이 있다([심사 규칙](https://develop
 | 처음 받는 스크립트 | 편집기까지 압축해 350KB 안. 수식, Mermaid, PDF, 그리기, 차트는 쓸 때 받는다 |
 | 접근성 | WCAG 2.2 AA. 끌기로 되는 것은 키보드로도 된다. 화면 낭독기가 블록의 종류와 체크를 읽는다. 움직임 줄이기를 따른다 |
 | 브라우저 | Chrome, Edge, Safari, Firefox 의 최근 두 버전 |
-| 휴대전화 | iOS 17, Android 12 부터. 알람은 iOS 26 부터 |
-| 리마인더 | 정한 시각에서 1분 안. 정확한 알람을 허락하지 않은 Android 는 10분 안 |
+| 앱 | iOS 18, macOS 15 부터. 알람은 iOS 26.1 부터 |
+| 리마인더 | 정한 시각에서 1분 안 |
 | AI 질문 | 찾은 메모가 1초 안에 보인다. 답은 AI 의 빠르기에 달렸다 |
 
 모든 화면에 빈 상태, 받는 중, 오류, 오프라인, 권한 없음의 모양이 있다. 지우기는 묻지 않고 하고 5초 동안 되돌리기를 보인다. 완전히 지우기와 잠금 풀기만 묻는다.
@@ -405,7 +377,6 @@ App Store 에 올리려면 더 할 일이 있다([심사 규칙](https://develop
 | `src/features/memo` | 편집기, 블록, 보기의 종류, 조건 편집, 그리기 |
 | `src/entities/hub-memo` | hub 의 주소와 zod 스키마 |
 | `src/shared/lib/memo-store` | IndexedDB, 대기열, 동기화. React 를 모른다 |
-| `src/shared/lib/shell` | 앱의 기능 |
 
 ### 새 의존성
 
@@ -433,13 +404,13 @@ App Store 에 올리려면 더 할 일이 있다([심사 규칙](https://develop
 | | W8 | 보드, 목록, 갤러리, 캘린더, 타임라인, 거르기와 묶기, 조건 색 | H8 |
 | | W9 | 관계, 롤업, 수식 편집기, 동기화 블록 | H9 |
 | | W10 | 템플릿, 하위 항목, 의존 관계, 내 할 일, CSV | H10 |
-| 3. 앱과 잠금 | A1 | iOS 와 Android 의 껍데기와 빌드, 로그인, 위의 "먼저 확인할 것" | H11 |
-| | W11, A2 | 리마인더와 받은 알림, 기기의 로컬 알림과 알람, APNs 와 FCM | H12 |
+| 3. 앱과 잠금 | A1 | iPhone 과 Mac 의 앱: 로그인, 목록, 편집기, 동기화 | H11 |
+| | W11, A2 | 리마인더와 받은 알림, 기기의 로컬 알림과 알람, APNs | H12 |
 | | A3 | 공유 메뉴, 글자 읽기, 스캐너, 녹음과 받아쓰기, 위젯 | H4 |
 | | C1 | CLI(`features.md` 5절) | H2-2, H5 |
 | | W12 | 잠긴 메모 | H13 |
 | | W13 | 가져오기와 내보내기 | H14 |
-| | A4 | macOS 의 껍데기, 메뉴 막대, 전역 단축키 | H11 |
+| | A4 | Mac 의 메뉴 막대, 전역 단축키 | H11 |
 | 4. 공유 | W14, W15 | 초대와 역할, 댓글과 제안, 함께 고치기의 커서 | H15, H16 |
 | | W16 | 페이지 배포와 배포한 화면 | H17 |
 | 5. 자동화와 AI | W17 | 웹훅의 설정과 보낸 기록 | H18 |
@@ -473,9 +444,9 @@ hub 가 먼저 배포되지 않은 화면은 "준비 중" 으로 숨긴다. 1단
 - [ ] 비밀번호를 바꾼 뒤 전에 잠근 메모가 새 비밀번호로 열린다
 - [ ] 앱의 로그인 코드를 두 번 쓰거나 60초 뒤에 쓰면 거절된다
 - [ ] 앱을 8일 동안 열지 않아도 보내지 못한 메모가 남아 있다(실제 기기)
-- [ ] 비행기 모드에서 앱을 닫아 두어도 iPhone 과 Android 의 리마인더가 제시간에 울린다(실제 기기)
+- [ ] 비행기 모드에서 앱을 닫아 두어도 iPhone 과 Mac 의 리마인더가 제시간에 울린다(실제 기기)
 - [ ] 한 기기에서 리마인더를 끝내면 다른 기기의 알림이 사라지고, 어느 기기도 두 번 울리지 않는다(실제 기기)
-- [ ] 무음으로 둔 iPhone(iOS 26)과 Android 에서 "알람으로" 고른 것이 소리를 낸다(실제 기기)
+- [ ] 무음으로 둔 iPhone(iOS 26.1 부터)에서 "알람으로" 고른 것이 소리를 낸다(실제 기기)
 - [ ] 읽기 권한만 있는 토큰으로 CLI 의 모든 쓰기 명령이 3 으로 끝난다
 - [ ] CLI 가 고친 메모를 편집 이력에서 한 번에 되돌린다
 
@@ -494,7 +465,7 @@ hub 가 먼저 배포되지 않은 화면은 "준비 중" 으로 숨긴다. 1단
 | 위험 | 대응 |
 | --- | --- |
 | 범위가 크다 | 1단계만으로 쓸 수 있는 앱을 먼저 낸다. 뒤의 단계는 앞의 자료를 바꾸지 않는다 |
-| iOS 의 webview 가 기대와 다르다 | 9절의 확인을 앱의 첫 PR 에 두고, Web 은 그와 관계없이 쓸 수 있다 |
+| 웹과 앱에 같은 규칙이 두 번 있다 | 본문은 hub 와 같은 `yrs` 를 쓰고, 나머지는 계약의 예시 답을 앱의 시험도 읽는다. Web 은 앱과 관계없이 쓸 수 있다 |
 | Tiptap 과 Yjs 의 버전이 `yrs` 와 어긋난다 | 계약의 문서 표본을 두 저장소의 CI 가 읽는다 |
 | 편집기가 무거워 처음이 느리다 | 목록과 글을 먼저 그리고 편집기를 나중에 붙인다. 10절의 크기를 CI 에서 잰다 |
 | Safari 가 기기의 자료를 지운다 | 5절 |
@@ -502,8 +473,5 @@ hub 가 먼저 배포되지 않은 화면은 "준비 중" 으로 숨긴다. 1단
 ## 14. 읽은 문서
 
 - [Tiptap 의 공동 편집](https://tiptap.dev/docs/collaboration/getting-started/overview)(유료 서비스의 안내다. 여기서는 무료 확장만 쓰고 서버는 hub 다), [Yjs](https://docs.yjs.dev/)
-- [WebKit 의 추적 방지와 7일](https://webkit.org/tracking-prevention/), [App-Bound Domains](https://webkit.org/blog/10882/app-bound-domains/)
-- [Tauri 의 App Store 배포](https://v2.tauri.app/distribute/app-store/), [Tauri 의 딥 링크](https://v2.tauri.app/plugin/deep-linking/)
-- [App Store 심사 규칙](https://developer.apple.com/app-store/review/guidelines/)
-
-서비스 워커가 App-Bound Domains 를 필요로 한다는 것은 Apple 의 개발자 포럼에서만 보았고 공식 문서에서는 찾지 못했다.
+- [WebKit 의 추적 방지와 7일](https://webkit.org/tracking-prevention/)
+- [AlarmKit](https://developer.apple.com/documentation/alarmkit), [WeatherKit](https://developer.apple.com/weatherkit/), [등록한 기기에 나눠 주기](https://developer.apple.com/documentation/xcode/distributing-your-app-to-registered-devices)

@@ -8,7 +8,6 @@ use garde::Validate;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, MySqlPool};
 
-use super::Visibility;
 use crate::{
     AppState,
     access::{action, resource},
@@ -26,6 +25,13 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/comments", get(comments))
         .route("/comments/{id}", patch(hide_comment).delete(remove_comment))
+}
+
+#[derive(Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+struct Visibility {
+    is_hide: bool,
 }
 
 /// Which comments to list. Without any of this, all of them are listed as they always were.

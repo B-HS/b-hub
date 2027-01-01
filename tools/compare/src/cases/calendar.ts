@@ -74,7 +74,6 @@ const dav = (name: string, method: string, path: string, body?: string, headers:
     ...(['PUT', 'DELETE'].includes(method) ? { extraStatements: LOCKS_CALENDAR } : {}),
 })
 
-const NEW_EVENT = { summary: '새 일정', dtstart: '2026-07-01T10:00:00Z', dtend: '2026-07-01T11:00:00Z' }
 const NEW_FORM = { title: '폼 일정', startDate: '2026-07-02', endDate: '2026-07-02', startTime: '09:30', endTime: '10:30' }
 const saveUid =
     (key: string) =>
@@ -154,12 +153,9 @@ const HAS_EXCEPTION = new Set(['startDate=2026-05-01&endDate=2026-05-31', 'start
 const readCases = [
     ...(
         [
-            ['GET', `${EVENTS}?year=2026&month=4`],
             ['GET', `${EVENTS}/range?startDate=2026-05-01&endDate=2026-05-31`],
             ['GET', `${EVENTS}/detail/holiday-2`],
-            ['POST', EVENTS, NEW_EVENT],
             ['POST', `${EVENTS}/create`, NEW_FORM],
-            ['PUT', `${EVENTS}/holiday-2`, {}],
             ['PATCH', `${EVENTS}/holiday-2`, {}],
             ['DELETE', `${EVENTS}/holiday-2`],
             ['GET', GROUPS],
@@ -172,10 +168,7 @@ const readCases = [
             ['POST', `${SUBSCRIPTION}/regenerate-ics`],
         ] as const
     ).map(([method, path, json]) => anonymous(method, path, json)),
-    { ...anonymous('POST', EVENTS, { summary: 1 }), name: '일정 만들기 비로그인 잘못된 본문', intended: GUARD_FIRST },
-    ...['year=2026&month=4', 'year=2026&month=5', 'year=2026&month=0', 'year=2026&month=12', 'year=26&month=1', 'month=1'].map((query) =>
-        list(`달 ${query}`, `${EVENTS}?${query}`, query.endsWith('month=4')),
-    ),
+    { ...anonymous('POST', `${EVENTS}/create`, { title: 1 }), name: '일정 만들기 비로그인 잘못된 본문', intended: GUARD_FIRST },
     ...[
         'startDate=2026-05-01&endDate=2026-05-31',
         'startDate=2026-05-04&endDate=2026-05-04',
@@ -254,44 +247,11 @@ const discoveryCases = [
 ]
 
 const writeCases = [
-    send('일정 만들기', 'POST', EVENTS, NEW_EVENT),
-    send('일정 만들기 전부', 'POST', EVENTS, {
-        ...NEW_EVENT,
-        isAllDay: true,
-        description: '설명',
-        location: '장소',
-        rrule: { freq: 'DAILY', interval: 2, count: 3, until: '2026-12-31T00:00:00Z', byDay: ['MO', '-1FR'], byMonth: [1, 12], byMonthDay: [1, 31] },
-        status: 'CANCELLED',
-        transp: 'TRANSPARENT',
-        priority: 9,
-        categories: ['가', '나'],
-        color: 'red',
-        groupId: 'compare-group-work',
-    }),
-    send('일정 만들기 뒤집힌 시각', 'POST', EVENTS, { ...NEW_EVENT, dtend: '2026-07-01T09:00:00Z' }),
-    send('일정 만들기 남의 그룹', 'POST', EVENTS, { ...NEW_EVENT, groupId: 'compare-group-admin' }),
-    send('일정 만들기 잘못된 반복', 'POST', EVENTS, { ...NEW_EVENT, rrule: { freq: 'HOURLY' } }),
-    send('일정 만들기 잘못된 요일', 'POST', EVENTS, { ...NEW_EVENT, rrule: { freq: 'WEEKLY', byDay: ['XX'] } }),
-    send('일정 만들기 잘못된 우선순위', 'POST', EVENTS, { ...NEW_EVENT, priority: 10 }),
-    send('일정 만들기 제목 없음', 'POST', EVENTS, { ...NEW_EVENT, summary: '' }),
     { ...send('폼 일정 만들기', 'POST', `${EVENTS}/create`, NEW_FORM), save: saveUid('formUid') },
     send('폼 일정 종일', 'POST', `${EVENTS}/create`, { ...NEW_FORM, isAllDay: true, endDate: '2026-07-03', groupId: null, status: 'CONFIRMED' }),
     send('폼 일정 뒤집힌 날짜', 'POST', `${EVENTS}/create`, { ...NEW_FORM, endDate: '2026-07-01' }),
     send('폼 일정 잘못된 날짜', 'POST', `${EVENTS}/create`, { ...NEW_FORM, startDate: '07-02' }),
     send('폼 일정 잘못된 시각', 'POST', `${EVENTS}/create`, { ...NEW_FORM, startTime: '9:30' }),
-    send('일정 바꾸기 비우기', 'PUT', `${EVENTS}/meeting-1`, { description: null, location: null, categories: null, priority: null, groupId: null }),
-    send('일정 바꾸기 채우기', 'PUT', `${EVENTS}/meeting-1`, {
-        summary: '바꾼 회의',
-        dtstart: '2026-05-04T12:00:00Z',
-        dtend: '2026-05-04T13:00:00Z',
-        rrule: { freq: 'WEEKLY' },
-        exdate: ['20260511T120000'],
-        groupId: 'compare-group-home',
-    }),
-    send('일정 바꾸기 예외 비우기', 'PUT', `${EVENTS}/meeting-1`, { exdate: null }),
-    send('일정 바꾸기 뒤집힌 시각', 'PUT', `${EVENTS}/meeting-1`, { dtstart: '2026-05-04T12:00:00Z', dtend: '2026-05-04T11:00:00Z' }),
-    send('일정 바꾸기 남의 그룹', 'PUT', `${EVENTS}/meeting-1`, { groupId: 'compare-group-admin' }),
-    send('일정 바꾸기 없음', 'PUT', `${EVENTS}/none`, { summary: 'a' }),
     send('일정 고치기 제목', 'PATCH', `${EVENTS}/meeting-1`, { title: '제목만' }),
     send('일정 고치기 시작 시각', 'PATCH', `${EVENTS}/meeting-1`, { startTime: '08:15' }),
     send('일정 고치기 날짜', 'PATCH', `${EVENTS}/meeting-1`, { startDate: '2026-05-06', endDate: '2026-05-06' }),

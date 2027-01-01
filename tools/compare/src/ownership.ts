@@ -24,7 +24,6 @@ type Belonging = { pattern: RegExp; path: string; body?: Partial<Record<string, 
 const RECIPIENT = [{ address: 'a@example.test' }]
 const BELONGINGS: Belonging[] = [
     { pattern: /^\/api\/ai\/providers\/:/, path: '/api/ai/providers/4', body: { PATCH: { displayName: '이름' } } },
-    { pattern: /^\/api\/ai\/prompts\/:/, path: '/api/ai/prompts/6', body: { PATCH: { name: '이름' } } },
     { pattern: /^\/api\/ai\/attachments\/:/, path: '/api/ai/attachments/2' },
     { pattern: /^\/api\/ai\/sessions\/:sessionId$/, path: '/api/ai/sessions/compare-ai-admin', body: { PATCH: { title: '제목' } } },
     {
@@ -53,7 +52,7 @@ const BELONGINGS: Belonging[] = [
     { pattern: /^\/api\/mail\/uploads\/:/, path: '/api/mail/uploads/2' },
     { pattern: /^\/api\/resume\/:/, path: '/api/resume/1', body: { PATCH: { title: '제목' } } },
     { pattern: /^\/api\/calendar\/events\/detail\/:/, path: '/api/calendar/events/detail/admin-5' },
-    { pattern: /^\/api\/calendar\/events\/:/, path: '/api/calendar/events/admin-5', body: { PUT: { summary: '제목' }, PATCH: { title: '제목' } } },
+    { pattern: /^\/api\/calendar\/events\/:/, path: '/api/calendar/events/admin-5', body: { PATCH: { title: '제목' } } },
     { pattern: /^\/api\/calendar\/groups\/:/, path: '/api/calendar/groups/compare-group-admin', body: { PATCH: { name: '이름' } } },
     { pattern: /^\/api\/drive\/assets\/:assetId$/, path: '/api/drive/assets/6', body: { PATCH: { originalName: '이름' } } },
     { pattern: /^\/api\/drive\/assets\/:assetId\/download$/, path: '/api/drive/assets/6/download' },

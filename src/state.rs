@@ -25,7 +25,7 @@ use crate::{
     logs::Logs,
     luck::Luck,
     mail::{Mail, MailConfig},
-    memo::{Memo, Neighbors},
+    memo::{AppBuilds, Credentials, MapToken, Memo, Neighbors, Weather},
     metrics::Metrics,
     middleware::BodyRoom,
     outbound::Outbound,
@@ -84,6 +84,9 @@ pub struct AppState {
     pub(crate) ai: Ai,
     pub(crate) mail: Mail,
     pub memo: Memo,
+    pub(crate) map_token: MapToken,
+    pub(crate) weather: Weather,
+    pub(crate) app_builds: AppBuilds,
     pub(crate) api_tokens: ApiTokens,
     pub(crate) api_limits: ApiLimits,
     pub(crate) resumes: Resumes,
@@ -149,11 +152,21 @@ impl AppState {
             logs.clone(),
             ai_keys.clone(),
         );
+        let drive = Drive::new(
+            database.clone(),
+            background.clone(),
+            storage.clone(),
+            google_drive,
+            public_url.to(UPLOAD_PATH),
+            // What does not fit on the disk cannot be passed on.
+            config.max_upload_bytes.min(config.upload_disk_bytes),
+        );
         let mail = Mail::new(
             database.clone(),
             background.clone(),
             outbound.clone(),
             storage.clone(),
+            drive.clone(),
             MailConfig {
                 google: config.google.clone(),
                 encryption_secret: config.mail_encryption_key.as_deref(),
@@ -205,15 +218,6 @@ impl AppState {
             config.trender_webhook_secret,
         );
         let auth = Auth::new(auth_config, database.clone(), outbound.clone());
-        let drive = Drive::new(
-            database.clone(),
-            background.clone(),
-            storage.clone(),
-            google_drive,
-            public_url.to(UPLOAD_PATH),
-            // What does not fit on the disk cannot be passed on.
-            config.max_upload_bytes.min(config.upload_disk_bytes),
-        );
         Ok(Self {
             metrics: Arc::new(Metrics::new(database.clone(), storage.clone(), background.clone())),
             api_tokens: ApiTokens::new(database.clone()),
@@ -237,8 +241,14 @@ impl AppState {
                 },
                 outbound.clone(),
                 logs.clone(),
-                config.ai_encryption_key.as_deref(),
+                Credentials {
+                    secret: config.ai_encryption_key.as_deref(),
+                    apple: config.apple_key.as_ref(),
+                },
             ),
+            map_token: MapToken::new(config.apple_maps_token),
+            app_builds: AppBuilds::new(app_databases.memo.clone(), storage.clone(), public_url.clone()),
+            weather: Weather::new(outbound.clone(), config.apple_key, config.apple_weather_service_id),
             upload_server: Arc::new(UploadServer {
                 is_open: config.upload_server_secret.is_some(),
             }),

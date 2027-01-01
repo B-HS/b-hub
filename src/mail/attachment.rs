@@ -13,8 +13,8 @@ use crate::{
     storage::StorageError,
 };
 
-const FALLBACK_NAME: &str = "attachment";
-const FALLBACK_MIME_TYPE: &str = "application/octet-stream";
+pub(super) const FALLBACK_NAME: &str = "attachment";
+pub(super) const FALLBACK_MIME_TYPE: &str = "application/octet-stream";
 
 pub struct Download {
     pub content: Bytes,
@@ -44,7 +44,12 @@ pub(super) fn largest_size(file: &Attachment) -> usize {
     size.map_or(MAX_FILE_BYTES, |size| size.min(MAX_FILE_BYTES))
 }
 
-async fn fetch(mailbox: &mut Mailbox<'_>, folder_id: &str, message_id: &str, wanted: &Attachment) -> Result<RemoteFile, MailboxError> {
+pub(super) async fn fetch(
+    mailbox: &mut Mailbox<'_>,
+    folder_id: &str,
+    message_id: &str,
+    wanted: &Attachment,
+) -> Result<RemoteFile, MailboxError> {
     let id = wanted.remote_attachment_id.as_deref().ok_or(MailboxError::NoAttachment)?;
     let error = match mailbox.attachment(folder_id, message_id, id).await {
         Ok(file) => return Ok(file),
@@ -65,7 +70,7 @@ impl Mail {
             .await
     }
 
-    /// Loads a file from the storage, or from the mail server when it was never asked for before.
+    /// Loads a file from the drive or the storage, or from the mail server when it is in neither.
     pub(super) async fn load_attachment(&self, user_id: &str, message: &Message, attachment: &Attachment) -> Result<Download> {
         let download = |content, name: Option<String>, mime_type: Option<String>| Download {
             content,
@@ -76,6 +81,13 @@ impl Mail {
                 .or(mime_type)
                 .unwrap_or_else(|| FALLBACK_MIME_TYPE.to_owned()),
         };
+        if let Some(asset_id) = attachment.asset_id {
+            match self.drive.content(asset_id, user_id).await {
+                Ok(content) => return Ok(download(content, None, None)),
+                Err(error @ AppError::ServiceUnavailable(_)) => return Err(error),
+                Err(error) => tracing::warn!(%error, asset_id, "a saved attachment could not be read"),
+            }
+        }
         if let Some(key) = &attachment.r2_key {
             match self.storage.read(key).await {
                 Ok(Some(content)) => return Ok(download(content, None, None)),
@@ -132,11 +144,18 @@ impl Mail {
                 tracing::warn!(%error, key, "the copy of an attachment could not be stored");
                 return;
             }
-            let stored = sqlx::query!("UPDATE mail_attachments SET r2_key = ? WHERE id = ?", key, attachment_id)
-                .execute(&mail.database)
-                .await;
-            if let Err(error) = stored {
-                tracing::warn!(%error, key, "the copy of an attachment could not be recorded");
+            // It may have been saved to the drive in the meantime, or deleted.
+            let stored = sqlx::query!(
+                "UPDATE mail_attachments SET r2_key = ? WHERE id = ? AND asset_id IS NULL",
+                key,
+                attachment_id
+            )
+            .execute(&mail.database)
+            .await;
+            match stored {
+                Ok(stored) if stored.rows_affected() == 0 => mail.storage.delete_quietly(&key).await,
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, key, "the copy of an attachment could not be recorded"),
             }
         });
     }
@@ -154,6 +173,7 @@ mod tests {
             size_bytes: Some(size),
             content_id: content_id.map(str::to_owned),
             is_inline: false,
+            is_shown: false,
         }
     }
 

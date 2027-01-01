@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{NaiveDate, NaiveTime};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use sqlx::{MySqlConnection, QueryBuilder, types::Json};
 use uuid::Uuid;
@@ -13,7 +13,7 @@ use super::{
     property::{Property, PropertyType},
 };
 use crate::{
-    memo::{formula::Fact, schedule::Reminder},
+    memo::{formula::Fact, origin::is_one_place, schedule::Reminder},
     time::Timestamp,
 };
 
@@ -60,13 +60,19 @@ pub enum Value {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Place {
+    /// What the user has written, also when they have looked for it.
     pub name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub address: String,
-    pub latitude: f64,
-    pub longitude: f64,
+    #[serde(default, deserialize_with = "or_nothing", skip_serializing_if = "String::is_empty")]
+    address: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    latitude: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    longitude: Option<f64>,
+    /// The number that Apple has for it. Clients ask with that for everything else, because nobody may keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place_id: Option<String>,
 }
 
 /// Only the end comes from the user. The hub knows the rest.
@@ -196,13 +202,25 @@ impl DateValue {
     }
 }
 
+/// `null` is the same as an empty text.
+fn or_nothing<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
 impl Place {
     fn is_valid(&self) -> bool {
-        let length = self.name.chars().count();
-        (1..=MAX_PLACE_CHARS).contains(&length)
+        (1..=MAX_PLACE_CHARS).contains(&self.name.chars().count())
             && self.address.chars().count() <= MAX_PLACE_CHARS
-            && (-90.0..=90.0).contains(&self.latitude)
-            && (-180.0..=180.0).contains(&self.longitude)
+            && (self.address.is_empty() || self.place_id.is_none())
+            && is_one_place(self.latitude, self.longitude, self.place_id.as_deref())
+    }
+
+    /// The same for the same place.
+    fn write(&self) -> String {
+        match (&self.place_id, self.latitude, self.longitude) {
+            (None, Some(latitude), Some(longitude)) => format!("{} {latitude} {longitude}", self.name),
+            (id, ..) => format!("{} {}", self.name, id.as_deref().unwrap_or_default()),
+        }
     }
 }
 
@@ -365,7 +383,7 @@ impl Value {
             Self::Rollup(made) | Self::Formula(made) => made.items().into_iter().map(Made::write).collect(),
             Self::Person(ids) => ids.clone(),
             Self::Date(date) => vec![date.write()],
-            Self::Place(place) => vec![format!("{} {} {}", place.name, place.latitude, place.longitude)],
+            Self::Place(place) => vec![place.write()],
             Self::Verification(verification) => vec![format!("{:?}", verification.until.map(String::from))],
         }
     }
