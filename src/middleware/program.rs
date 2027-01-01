@@ -72,7 +72,7 @@ mod tests {
     };
 
     const TOKENS: &str = "/api/auth/token";
-    const EVENTS: &str = "/api/calendar/events?year=2026&month=1";
+    const EVENTS: &str = "/api/calendar/events/range?startDate=2026-01-01&endDate=2026-01-31";
 
     fn headers(token: Option<&str>) -> HeaderMap {
         let mut headers = HeaderMap::from_iter([(CONTENT_TYPE, "application/json".parse().unwrap())]);
@@ -168,7 +168,6 @@ mod tests {
             (Method::GET, "/api/admin/users"),
             (Method::PATCH, "/api/admin/users/compare-user-normal"),
             (Method::GET, "/api/admin/sessions"),
-            (Method::GET, "/api/blog/admin/users"),
             (Method::GET, "/api/mail/admin/accounts"),
             (Method::POST, "/api/mail/accounts"),
             (Method::PATCH, "/api/mail/accounts/1/connection"),
@@ -289,7 +288,7 @@ mod tests {
 
         // Leaving out links takes a permission of its own.
         let (site, _) = issue(&server, Actor::Admin, &["all:site:read", "all:site:write"]).await;
-        let links = call(&server, &site, Method::GET, "/api/blog/admin/site-links").await;
+        let links = call(&server, &site, Method::GET, "/api/blog/admin/site-settings").await;
         assert_eq!(links.status, StatusCode::OK);
         server.stop().await;
     }
@@ -402,7 +401,7 @@ mod tests {
         let stored = stored.fetch_all(&server.database).await.unwrap();
         let shown = [list.body.to_string(), everywhere.body.to_string(), format!("{stored:?}")];
         assert!(shown.iter().all(|text| !text.contains(secret)));
-        let recorded = sqlx::query_scalar!("SELECT user_id FROM api_request_log WHERE path = '/api/calendar/events'");
+        let recorded = sqlx::query_scalar!("SELECT user_id FROM api_request_log WHERE path = '/api/calendar/events/range'");
         assert_eq!(
             recorded.fetch_one(&server.database).await.unwrap().as_deref(),
             Some("compare-user-normal")

@@ -1,6 +1,6 @@
 import type { HubEndpoint } from './types'
 
-/** Endpoints of AI and follows, those that hand users over to sites or start scheduled jobs, and the one that tells whether the server can work. */
+/** Endpoints of AI, those that hand users over to sites or start scheduled jobs, and the one that tells whether the server can work. */
 export const EXTRA_ENDPOINTS: HubEndpoint[] = [
     { method: 'GET', path: '/api/health/ready', access: 'public' },
     { method: 'GET', path: '/api/auth/sso/:site', access: 'public' },
@@ -10,6 +10,4 @@ export const EXTRA_ENDPOINTS: HubEndpoint[] = [
     { method: 'PATCH', path: '/api/ai/admin/providers/:id', access: ['admin'] },
     { method: 'DELETE', path: '/api/ai/admin/providers/:id', access: ['admin'] },
     { method: 'GET', path: '/api/ai/admin/sessions', access: ['admin'] },
-    { method: 'GET', path: '/api/ai/admin/prompts', access: ['admin'] },
-    { method: 'GET', path: '/api/blog/admin/follows', access: ['admin', 'editor'], sites: ['blog'] },
 ]

@@ -1,6 +1,5 @@
 use garde::Validate;
 use serde::{Deserialize, Serialize};
-use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::{
@@ -21,7 +20,6 @@ pub struct Session {
     pub model_id: String,
     title: Option<String>,
     pub feature_key: Option<String>,
-    pub prompt_ids: Option<Json<Vec<i32>>>,
     last_message_at: Option<Timestamp>,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -60,8 +58,6 @@ pub struct NewSession {
     title: Option<String>,
     #[garde(inner(length(chars, max = 50)))]
     feature_key: Option<String>,
-    #[garde(inner(length(max = 50)))]
-    prompt_ids: Option<Vec<i32>>,
 }
 
 #[derive(Deserialize, Validate)]
@@ -71,17 +67,13 @@ pub struct SessionChanges {
     title: Option<String>,
     #[garde(inner(length(chars, min = 1, max = 100)))]
     model_id: Option<String>,
-    #[garde(inner(length(max = 50)))]
-    prompt_ids: Option<Vec<i32>>,
 }
 
 macro_rules! select_sessions {
     ($condition:literal, $($argument:expr),+ $(,)?) => {
         sqlx::query_as!(
             Session,
-            r#"SELECT id, provider, model_id, title, feature_key, prompt_ids AS "prompt_ids: Json<Vec<i32>>", last_message_at,
-                      created_at, updated_at
-               FROM ai_sessions WHERE "# + $condition,
+            "SELECT id, provider, model_id, title, feature_key, last_message_at, created_at, updated_at FROM ai_sessions WHERE " + $condition,
             $($argument),+
         )
     };
@@ -115,13 +107,12 @@ impl Ai {
     }
 
     pub async fn create_session(&self, user_id: &str, new: NewSession) -> Result<Session> {
-        let prompt_ids = new.prompt_ids.as_deref().unwrap_or_default();
-        let (connection, _) = tokio::try_join!(self.usable_connection(user_id, new.provider), self.preamble(user_id, prompt_ids))?;
+        let connection = self.usable_connection(user_id, new.provider).await?;
         let id = Uuid::new_v4().to_string();
         sqlx::query!(
             "
-            INSERT INTO ai_sessions (id, user_id, provider_id, provider, model_id, title, feature_key, prompt_ids)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO ai_sessions (id, user_id, provider_id, provider, model_id, title, feature_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ",
             id,
             user_id,
@@ -129,8 +120,7 @@ impl Ai {
             new.provider.as_str(),
             new.model_id,
             new.title,
-            new.feature_key,
-            new.prompt_ids.map(Json)
+            new.feature_key
         )
         .execute(&self.database)
         .await?;
@@ -141,12 +131,11 @@ impl Ai {
         sqlx::query!(
             "
             UPDATE ai_sessions
-            SET title = COALESCE(?, title), model_id = COALESCE(?, model_id), prompt_ids = COALESCE(?, prompt_ids), updated_at = ?
+            SET title = COALESCE(?, title), model_id = COALESCE(?, model_id), updated_at = ?
             WHERE id = ? AND user_id = ?
             ",
             changes.title,
             changes.model_id,
-            changes.prompt_ids.map(Json),
             Timestamp::now(),
             id,
             user_id

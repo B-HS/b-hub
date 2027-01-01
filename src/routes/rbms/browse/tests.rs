@@ -7,8 +7,8 @@ const MD5: &str = "abababababababababababababababab";
 /// Two charts whose text is only in the table that comes with the server, and one that has everything.
 const CHARTS: &str = r#"
     INSERT INTO rbms_chart (sha256, md5, title, artist, genre, level, total, mode, notes, has_ln, url, extra, created_at) VALUES
-        (REPEAT('1', 64), '0ff509c4af2533d1e7e458c8d5985c0b', '', '', '', NULL, NULL, 'BEAT_7K', 900, 0, NULL, 'null', '2027-01-01'),
-        (REPEAT('2', 64), NULL, '100% _\\', 'Nobody', 'TRANCE', 0, 300, 'BEAT_14K', 5, 1, 'https://a.example.test', '{"a": [1.0, 1.5]}', '2027-01-02');
+        (REPEAT('1', 64), '0ff509c4af2533d1e7e458c8d5985c0b', '', '', '', NULL, NULL, 'BEAT_7K', 900, 0, NULL, 'null', NOW() + INTERVAL 1 DAY),
+        (REPEAT('2', 64), NULL, '100% _\\', 'Nobody', 'TRANCE', 0, 300, 'BEAT_14K', 5, 1, 'https://a.example.test', '{"a": [1.0, 1.5]}', NOW() + INTERVAL 2 DAY);
 "#;
 
 async fn get(server: &GameServer, path: &str) -> Answer {

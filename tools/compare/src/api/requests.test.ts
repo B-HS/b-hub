@@ -53,10 +53,6 @@ describe('검증 오류의 위치', () => {
     })
 
     test('시작보다 빠른 끝', async () => {
-        const event = { summary: '일정', dtstart: '2026-05-02T00:00:00Z', dtend: '2026-05-01T00:00:00Z' }
-        expect(await send('POST', '/api/calendar/events', event)).toEqual([{ path: 'dtend', reason: 'before_start' }])
-        const { dtstart, dtend } = event
-        expect(await send('PUT', '/api/calendar/events/admin-5', { dtstart, dtend })).toEqual([{ path: 'dtend', reason: 'before_start' }])
         const dates = { startDate: '2026-05-02', endDate: '2026-05-01' }
         const expected = [{ path: 'endDate', reason: 'before_start' }]
         expect(await send('POST', '/api/calendar/events/create', { title: '일정', ...dates })).toEqual(expected)
@@ -64,14 +60,13 @@ describe('검증 오류의 위치', () => {
     })
 
     test('일정의 반복 규칙과 바꾸는 값', async () => {
-        const event = { summary: '일정', dtstart: '2026-05-01T00:00:00Z', dtend: '2026-05-02T00:00:00Z' }
+        const event = { title: '일정', startDate: '2026-05-01', endDate: '2026-05-02' }
         const rule = { freq: 'WEEKLY', interval: 0, byDay: ['MO', 'XX'] }
         const expected = [
             { path: 'rrule.byDay[1]', reason: 'invalid_value' },
             { path: 'rrule.interval', reason: 'out_of_range', limit: 1 },
         ]
-        expect(await send('POST', '/api/calendar/events', { ...event, rrule: rule })).toEqual(expected)
-        expect(await send('PUT', '/api/calendar/events/meeting-1', { rrule: rule })).toEqual(expected)
+        expect(await send('POST', '/api/calendar/events/create', { ...event, rrule: rule })).toEqual(expected)
         expect(await send('PATCH', '/api/calendar/events/meeting-1', { rrule: rule })).toEqual(expected)
         expect(await send('PATCH', '/api/calendar/events/meeting-1', { priority: 10 })).toEqual([
             { path: 'priority', reason: 'out_of_range', limit: 9 },
@@ -142,13 +137,11 @@ describe('검증 오류의 위치', () => {
             { path: 'tools[2].icon', reason: 'invalid_value' },
             { path: 'tools[2].label', reason: 'too_short', limit: 1 },
         ]
-        expect(await send('PUT', '/api/blog/admin/site-links', links)).toEqual(expected)
         expect(await send('PUT', '/api/blog/admin/site-settings', { ...links, profile: { ...profile, roleLabel: '' } })).toEqual([
             { path: 'profile.roleLabel', reason: 'too_short', limit: 1 },
             ...expected,
         ])
         const repeated = { version: 'a', about: [{ ...link, id: 1 }], tools: [link, { ...link, id: 1 }] }
-        expect(await send('PUT', '/api/blog/admin/site-links', repeated)).toEqual([{ path: 'tools[1].id', reason: 'invalid_value' }])
         expect(await send('PUT', '/api/blog/admin/site-settings', { ...repeated, profile })).toEqual([
             { path: 'tools[1].id', reason: 'invalid_value' },
         ])

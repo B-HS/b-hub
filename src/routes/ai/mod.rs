@@ -2,7 +2,6 @@ mod admin;
 mod attachments;
 mod chat;
 mod connections;
-mod prompts;
 mod sessions;
 
 use std::sync::Arc;
@@ -47,8 +46,6 @@ pub fn router(state: &AppState) -> Router<AppState> {
                 .get(connections::list),
         )
         .route("/providers/{id}", patch(connections::update).delete(connections::remove))
-        .route("/prompts", get(prompts::list).post(prompts::create))
-        .route("/prompts/{id}", patch(prompts::update).delete(prompts::remove))
         .route("/sessions", get(sessions::list).post(sessions::create))
         .route("/sessions/{id}", patch(sessions::update).delete(sessions::remove))
         .route("/sessions/{id}/messages", get(sessions::messages))

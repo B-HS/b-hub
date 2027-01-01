@@ -5,7 +5,6 @@ mod codex;
 mod connection;
 mod key;
 mod model;
-mod prompt;
 mod provider;
 mod session;
 mod stream;
@@ -20,13 +19,12 @@ use tokio::sync::Mutex;
 
 use crate::{background::Background, logs::Logs, outbound::Outbound, storage::Storage};
 
-pub use admin::{ConnectionQuery, OwnedConnection, PromptOverview, PromptQuery, SessionOverview, SessionQuery};
+pub use admin::{ConnectionQuery, OwnedConnection, SessionOverview, SessionQuery};
 pub use attachment::{StoredAttachment, UploadedImage};
 pub use chat::{Answer, ChatEvent, NewCompletion, NewMessage};
 pub use connection::{Connection, ConnectionChanges, NewConnection, NewStatus};
 pub use key::{FormerKey, Keys, StoredKey, Verdict};
 pub use model::Model;
-pub use prompt::{NewPrompt, Prompt, PromptChanges, PromptFilter};
 pub use provider::{ChatMessage, ProviderName, Question, Role};
 pub use session::{Message, NewSession, Session, SessionChanges, SessionFilter};
 

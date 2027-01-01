@@ -520,41 +520,6 @@ impl SiteLinkReplacement {
 }
 
 impl Blog {
-    pub async fn site_tools(&self) -> Result<Vec<SiteTool>> {
-        Ok(self.site_links().await?.tools)
-    }
-
-    pub async fn site_links(&self) -> Result<SiteLinks> {
-        let mut connection = self.database.acquire().await?;
-        Ok(public_links(&links(&mut connection).await?))
-    }
-
-    pub async fn site_links_for_admin(&self) -> Result<SiteLinks> {
-        let mut connection = self.database.acquire().await?;
-        let rows = links(&mut connection).await?;
-        Ok(admin_links(&rows, version_of(fingerprint(&rows))?))
-    }
-
-    /// Replaces the links. Only those who `may_delete` can leave some of them out.
-    pub async fn replace_site_links(&self, replacement: SiteLinkReplacement, may_delete: bool) -> Result<SiteLinks> {
-        replacement.check_ids(&[])?;
-        let mut transaction = self.database.begin().await?;
-        lock(&mut transaction).await?;
-        let current = links(&mut transaction).await?;
-        if version_of(fingerprint(&current))? != replacement.version {
-            return Err(AppError::BlogSiteLinkConflict);
-        }
-        let options = Options {
-            force: false,
-            remove_invalid_ids: &[],
-            may_delete,
-        };
-        replace_links(&mut transaction, &current, replacement, options).await?;
-        let rows = links(&mut transaction).await?;
-        transaction.commit().await?;
-        Ok(admin_links(&rows, version_of(fingerprint(&rows))?))
-    }
-
     pub async fn site_settings(&self) -> Result<SiteSettings> {
         let mut connection = self.database.acquire().await?;
         Ok(SiteSettings {

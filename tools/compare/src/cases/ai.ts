@@ -3,7 +3,6 @@ import type { CapturedResponse, CompareCase, CompareSuite, Normalizer, RequestSp
 
 const AI = '/api/ai'
 const PROVIDERS = `${AI}/providers`
-const PROMPTS = `${AI}/prompts`
 const SESSIONS = `${AI}/sessions`
 const ATTACHMENTS = `${AI}/attachments`
 const LIMIT = 30
@@ -172,7 +171,6 @@ const CONVERSATION = {
         { role: 'system', content: '둘째 지시' },
         { role: 'user', content: '다시 질문' },
     ],
-    promptIds: [1, 3],
     featureKey: 'calendar',
     maxTokens: 100,
     temperature: 1.5,
@@ -190,10 +188,6 @@ export const aiSuite: CompareSuite = {
                 ['DELETE', `${PROVIDERS}/1`],
                 ['GET', `${AI}/anthropic/models`],
                 ['POST', `${AI}/anthropic/models/refresh`],
-                ['GET', PROMPTS],
-                ['POST', PROMPTS, { name: 'a', content: 'b' }],
-                ['PATCH', `${PROMPTS}/1`, {}],
-                ['DELETE', `${PROMPTS}/1`],
                 ['GET', SESSIONS],
                 ['POST', SESSIONS, { provider: 'anthropic', modelId: 'a' }],
                 ['PATCH', `${SESSIONS}/compare-ai-anthropic`, {}],
@@ -206,7 +200,6 @@ export const aiSuite: CompareSuite = {
                 ['DELETE', `${ATTACHMENTS}/1`],
             ] as const
         ).map(([method, path, body]) => anonymous(method, path, body)),
-        { ...anonymous('POST', PROMPTS, { name: 1 }), name: '프롬프트 만들기 비로그인 잘못된 본문', intended: GUARD_FIRST },
         get('연결 목록', PROVIDERS),
         get('연결 목록 관리자', PROVIDERS, 'admin'),
         get('모델 목록', `${AI}/anthropic/models`),
@@ -220,24 +213,6 @@ export const aiSuite: CompareSuite = {
         { ...refresh('모델 새로고침 토큰 갱신', 'codex'), extraStatements: RENEWAL_RECHECK },
         refresh('모델 새로고침 갱신된 토큰', 'codex'),
         refresh('모델 새로고침 토큰만', 'codex', 'admin'),
-        ...['', '?featureKey=mail', '?stage=system', '?featureKey=mail&stage=user', '?stage=other'].map((query) =>
-            get(`프롬프트 목록 ${query}`, `${PROMPTS}${query}`),
-        ),
-        send('프롬프트 만들기', 'POST', PROMPTS, { name: '새 프롬프트', content: '내용' }),
-        send('프롬프트 만들기 전부', 'POST', PROMPTS, {
-            name: '전부',
-            description: '설명',
-            stage: 'user',
-            content: '내용',
-            featureKey: 'mail',
-            sortOrder: 9,
-            isActive: false,
-        }),
-        send('프롬프트 만들기 빈 내용', 'POST', PROMPTS, { name: 'a', content: '' }),
-        send('프롬프트 만들기 모르는 단계', 'POST', PROMPTS, { name: 'a', content: 'b', stage: 'other' }),
-        send('프롬프트 바꾸기', 'PATCH', `${PROMPTS}/1`, { name: '바꾼 이름', isActive: true, sortOrder: 2 }),
-        send('프롬프트 바꾸기 없음', 'PATCH', `${PROMPTS}/6`, { name: 'a' }),
-        send('프롬프트 지우기 남의 것', 'DELETE', `${PROMPTS}/6`),
         ...['', '?featureKey=mail', '?limit=1&page=2', '?limit=0'].map((query) => get(`세션 목록 ${query}`, `${SESSIONS}${query}`)),
         get('메시지 목록', `${SESSIONS}/compare-ai-anthropic/messages`),
         get('메시지 목록 쪽', `${SESSIONS}/compare-ai-anthropic/messages?limit=1&page=2`),
@@ -247,13 +222,11 @@ export const aiSuite: CompareSuite = {
             modelId: 'claude-a',
             title: '새 대화',
             featureKey: 'mail',
-            promptIds: [1, 2],
         }),
         send('세션 만들기 최소', 'POST', SESSIONS, { provider: 'ollama', modelId: 'llama' }),
-        send('세션 만들기 남의 프롬프트', 'POST', SESSIONS, { provider: 'anthropic', modelId: 'claude-a', promptIds: [1, 6] }),
         send('세션 만들기 없는 연결', 'POST', SESSIONS, { provider: 'anthropic', modelId: 'claude-a' }, 'other'),
         send('세션 만들기 모르는 제공자', 'POST', SESSIONS, { provider: 'openai', modelId: 'a' }),
-        send('세션 바꾸기', 'PATCH', `${SESSIONS}/compare-ai-ollama`, { title: '제목', modelId: 'gemma', promptIds: [3] }),
+        send('세션 바꾸기', 'PATCH', `${SESSIONS}/compare-ai-ollama`, { title: '제목', modelId: 'gemma' }),
         send('세션 바꾸기 남의 것', 'PATCH', `${SESSIONS}/compare-ai-admin`, { title: 'a' }),
         uploadImage('첨부', new File([PNG], '그림 1.png', { type: 'image/png' })),
         uploadImage('첨부 가짜 그림', new File(['text'], 'a.png', { type: 'image/png' })),
@@ -314,7 +287,6 @@ export const aiSuite: CompareSuite = {
         get('연결 지운 뒤 세션 목록', `${SESSIONS}?featureKey=mail`),
         send('첨부 지우기', 'DELETE', `${ATTACHMENTS}/1`),
         send('첨부 지우기 남의 것', 'DELETE', `${ATTACHMENTS}/2`),
-        send('프롬프트 지우기', 'DELETE', `${PROMPTS}/1`),
         send('세션 지우기', 'DELETE', `${SESSIONS}/compare-ai-anthropic`),
         send('세션 지우기 남의 것', 'DELETE', `${SESSIONS}/compare-ai-admin`),
     ],

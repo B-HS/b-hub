@@ -1,10 +1,6 @@
 use std::{collections::HashMap, ops::RangeInclusive, str::FromStr};
 
-use axum::{
-    Router,
-    extract::State,
-    routing::{delete, get},
-};
+use axum::{Router, extract::State, routing::get};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use chrono::Datelike;
 use garde::Validate;
@@ -32,9 +28,7 @@ const STORABLE_YEARS: RangeInclusive<i32> = 0..=9999;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/messages", get(timeline).post(create))
-        .route("/messages/{id}", delete(remove))
         .route("/messages/user/{id}", get(list))
-        .route("/messages/user/{id}/profile", get(profile))
 }
 
 #[derive(Serialize)]
@@ -148,16 +142,6 @@ impl Serialize for Cursor {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Profile {
-    id: String,
-    name: String,
-    image: Option<String>,
-    followers_count: i64,
-    following_count: i64,
-}
-
 #[derive(Deserialize, Validate)]
 pub struct PageQuery {
     #[serde(default = "first_page")]
@@ -202,12 +186,6 @@ pub struct NewMessage {
 #[derive(Serialize)]
 pub struct CreatedMessage {
     id: Uuid,
-}
-
-#[derive(Serialize)]
-pub struct DeletedMessage {
-    success: bool,
-    id: String,
 }
 
 pub async fn list(
@@ -362,24 +340,6 @@ pub async fn message_images(
     Ok(images)
 }
 
-pub async fn profile(State(database): State<MySqlPool>, Id(user_id): Id<String>) -> Result<Success<Profile>> {
-    sqlx::query_as!(
-        Profile,
-        r#"
-        SELECT id AS "id!", name AS "name!", image,
-               (SELECT COUNT(*) FROM follows WHERE follows.followingId = user.id) AS "followers_count!",
-               (SELECT COUNT(*) FROM follows WHERE follows.followerId = user.id) AS "following_count!"
-        FROM user
-        WHERE id = ?
-        "#,
-        user_id
-    )
-    .fetch_optional(&database)
-    .await?
-    .map(Success)
-    .ok_or(AppError::NotFound)
-}
-
 /// Stores a message. The same one may arrive again, even at the same time, and is only stored once.
 pub async fn create(
     _: Permitted<resource::Message, action::Write>,
@@ -433,26 +393,6 @@ async fn find_own(database: &MySqlPool, id: Uuid, user_id: &str) -> Result<Succe
     } else {
         Err(AppError::invalid_field("id", Reason::InvalidValue))
     }
-}
-
-pub async fn remove(
-    _: Permitted<resource::Message, action::Delete>,
-    CurrentUser(user): CurrentUser,
-    State(database): State<MySqlPool>,
-    Id(id): Id<String>,
-) -> Result<Success<DeletedMessage>> {
-    let deleted = sqlx::query!(
-        "UPDATE messages SET deleted_at = ? WHERE id = ? AND userId = ?",
-        Timestamp::now(),
-        id,
-        user.id
-    )
-    .execute(&database)
-    .await?;
-    if deleted.rows_affected() == 0 {
-        return Err(AppError::NotFound);
-    }
-    Ok(Success(DeletedMessage { success: true, id }))
 }
 
 #[cfg(test)]

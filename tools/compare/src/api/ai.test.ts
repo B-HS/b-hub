@@ -380,35 +380,10 @@ describe('관리자가 보는 AI', () => {
         expect(await ids(`${path}?userId=compare-user-admin&provider=ollama`)).toEqual(['compare-ai-disabled'])
     })
 
-    test('프롬프트는 내용을 싣지 않는다', async () => {
-        const path = '/api/ai/admin/prompts'
-        const { items } = await list<Record<string, unknown>>(`${path}?q=${encodeURIComponent('기본')}`)
-        expect(items).toEqual([
-            {
-                id: 1,
-                userId: 'compare-user-normal',
-                userEmail: 'user@example.test',
-                name: '기본',
-                description: '설명',
-                stage: 'system',
-                featureKey: 'mail',
-                sortOrder: 2,
-                isActive: true,
-                createdAt: '2026-07-01T00:00:00.000Z',
-                updatedAt: '2026-07-01T00:00:00.000Z',
-            },
-        ])
-        expect(await ids(`${path}?stage=system`)).toEqual([6, 5, 1])
-        expect(await ids(`${path}?stage=system&isActive=false`)).toEqual([5])
-        expect(await ids(`${path}?featureKey=mail&isActive=true`)).toEqual([4, 3, 1])
-        expect(await ids(`${path}?userId=compare-user-admin`)).toEqual([6])
-    })
-
     test('자격증명과 사람이 쓴 글이 없다', async () => {
         for (const [path, secrets] of [
             ['providers', ['v2:', 'credentials']],
             ['sessions', ['지난 질문', '지난 답']],
-            ['prompts', ['지시', 'content']],
         ] as const) {
             const { text } = await getHub().request(`/api/ai/admin/${path}?limit=100`, { actor: 'admin' })
             expect(secrets.filter((secret) => text.includes(secret))).toEqual([])
@@ -420,9 +395,6 @@ describe('관리자가 보는 AI', () => {
             ['providers?provider=openai', 'provider'],
             ['providers?status=broken', 'status'],
             ['sessions?provider=', 'provider'],
-            ['prompts?stage=other', 'stage'],
-            ['prompts?isActive=1', 'isActive'],
-            ['prompts?limit=101', 'limit'],
         ]) {
             const { status, json } = await getHub().request(`/api/ai/admin/${path}`, { actor: 'admin' })
             expect([path, status, (json as Answer).error.fields]).toEqual([path, 400, [expect.objectContaining({ path: field })]])
