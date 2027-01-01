@@ -113,6 +113,9 @@
 | `20261231120001_hub_mail_attachment_asset` | `mail_attachments` 에 보관함의 파일과 남은 저장 횟수를 더한다 | 없음 |
 | `20261231120002_hub_mail_save_for_admins` | 관리자의 메일 계정에 첨부의 자동 저장을 켠다. 사용자 요청 2026-12-31 | 없음 |
 | `20261231170000_memo_device_apns` | `memo_device` 에 앱이 Apple 에서 받은 주소를 더한다 | 없음 |
+| `20270101023000_hub_drop_unused_tables` | 읽는 코드가 없는 `follows`, `message_likes`, `message_bookmarks`, `ai_prompts`, `images` 를 지운다. 앞의 넷은 비어 있었고 `images` 의 그림은 `image_assets` 에 있다. 사용자 결정 2027-01-01 | 앞의 네 표에 행이 없는지. 앞의 이미지가 이 표를 쓰지 않는지와 백업은 직접 본다. 되돌릴 수 없다 |
+| `20270101023001_hub_asset_drop_local_path` | 값이 있는 행이 없는 `cloud_assets.local_path` 를 지운다 | 값이 있는 행이 없는지 |
+| `20270101023002_rbms_replay_drop_storage_key` | 값이 있는 행이 없는 `rbms_replay.storage_key` 를 지운다 | 값이 있는 행이 없는지 |
 
 기준 파일에는 관리 API 와 trender 의 변경을 넣지 않았다. 운영 DB 에 아직 없는 것이라, 기준에 넣고 적용한 것으로 적으면 새 hub 가 없는 열을 찾는다. `verification` 을 고치는 파일까지 적용한 구조는 예전 `database/schema.sql` 과 같고 다른 것은 `verification` 뿐이다. 그 뒤의 파일은 앱을 합치면서 새로 더한 것이다.
 
