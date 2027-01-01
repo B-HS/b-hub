@@ -9,9 +9,10 @@
 - [ ] trender: 옛 앱의 북마크와 읽음을 계정에 연결하기. 사용자가 서버에서 `/hub trender-link` 로 한다(`docs/memory/trender-operations.md`)
 - [x] 메일: 새로 받은 메일의 첨부를 보관함에 저장하기([file-storage.md](./memory/file-storage.md) 5절). 사용자 요청 2026-12-31
 - [x] 날씨와 Spotify: 기능(사용자 결정 2026-12-30)과 남은 표 `weather_*`, `spotify_*`, `account` 의 `spotify` 행을 지웠다
-- [ ] 쓰지 않는 것 지우기(사용자 결정 2027-01-01). 운영의 행 수와 닷새 동안의 요청 기록, 사이트와 앱의 코드를 함께 보고 골랐다
+- [x] 쓰지 않는 것 지우기(사용자 결정 2027-01-01). 운영의 행 수와 닷새 동안의 요청 기록, 사이트와 앱의 코드를 함께 보고 골랐다
     - [x] 부르는 곳이 없는 주소 18개: AI 프롬프트 5개, 블로그의 `site-links` 3개와 `tools`, `admin/users`, `admin/follows`, 글 숨기기, 내 메시지 지우기, 메시지 프로필, 그림 하나 보기, 캘린더의 옛 주소 3개. AI 대화의 `promptIds` 와 메시지의 좋아요, 북마크도 뺐다
-    - [ ] 남은 표 `follows`, `message_likes`, `message_bookmarks`, `ai_prompts`, `images` 와 열 `cloud_assets.local_path`, `rbms_replay.storage_key`. 위의 것을 배포하고 백업을 확인한 뒤에 지운다
+    - [x] 남은 표 `follows`, `message_likes`, `message_bookmarks`, `ai_prompts`, `images` 와 열 `cloud_assets.local_path`, `rbms_replay.storage_key`. 위의 것을 배포하고 백업을 확인한 뒤에 지운다
+    - [x] 운영 배포(2027-01-01). 표 다섯 개와 열 두 개가 없어진 것, `account_merge` 2행이 남은 것, 오류 기록 0건을 확인했다
     - 남긴 것: `POST /api/ai/completions` 는 메모의 명령줄 도구가 쓴다. `account_merge` 는 rbms 와 trip 의 옛 계정을 잇는 하나뿐인 기록이다
 
 필요해지면 한다: 앱의 스위치를 바꾸는 관리 API(지금은 `/hub domain`), 앱의 계정으로 로그인하는 도구.
