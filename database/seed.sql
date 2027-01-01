@@ -105,11 +105,6 @@ INSERT INTO `message_images` (`messageId`, `imageId`, `order`, `created_at`) VAL
     ('compare-message-2', '33333333-3333-4333-8333-333333333333', 1, '2026-03-02 00:00:00'),
     ('compare-message-2', '44444444-4444-4444-8444-444444444444', 0, '2026-03-02 00:00:00');
 
-INSERT INTO `follows` (`followerId`, `followingId`, `created_at`) VALUES
-    ('compare-user-normal', 'compare-user-admin', '2026-03-01 00:00:00'),
-    ('compare-user-other', 'compare-user-admin', '2026-03-01 00:00:00'),
-    ('compare-user-admin', 'compare-user-other', '2026-03-01 00:00:00');
-
 INSERT INTO `site_tools` (`id`, `slug`, `section`, `label`, `href`, `icon`, `sort_order`, `is_hide`, `created_at`, `updated_at`) VALUES
     (1, 'tools-mail', 'tools', '메일', 'https://mail.gumyo.net', 'mail', 20, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
     (2, 'tools-box', 'tools', '드라이브 "박스"', 'https://box.gumyo.net/a?b=1&c=2', 'box', 10, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
@@ -174,14 +169,6 @@ INSERT INTO `ai_providers` (`id`, `user_id`, `provider`, `auth_type`, `credentia
 INSERT INTO `ai_models` (`id`, `provider_id`, `model_id`, `display_name`, `metadata`, `fetched_at`, `created_at`) VALUES
     (1, 1, 'claude-b', NULL, NULL, '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000'),
     (2, 1, 'claude-a', '클로드 A', '{"createdAt": "2026-01-01T00:00:00Z"}', '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000');
-
-INSERT INTO `ai_prompts` (`id`, `user_id`, `name`, `description`, `stage`, `content`, `feature_key`, `sort_order`, `is_active`, `created_at`, `updated_at`) VALUES
-    (1, 'compare-user-normal', '기본', '설명', 'system', '시스템 지시', 'mail', 2, 1, '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000'),
-    (2, 'compare-user-normal', '맥락', NULL, 'context', '맥락 지시', NULL, 1, 1, '2026-07-02 00:00:00.000', '2026-07-02 00:00:00.000'),
-    (3, 'compare-user-normal', '예시 질문', NULL, 'user', '예시 질문', 'mail', 3, 1, '2026-07-03 00:00:00.000', '2026-07-03 00:00:00.000'),
-    (4, 'compare-user-normal', '예시 답', NULL, 'assistant', '예시 답', 'mail', 4, 1, '2026-07-04 00:00:00.000', '2026-07-04 00:00:00.000'),
-    (5, 'compare-user-normal', '꺼짐', NULL, 'system', '쓰지 않는 지시', NULL, 0, 0, '2026-07-05 00:00:00.000', '2026-07-05 00:00:00.000'),
-    (6, 'compare-user-admin', '관리자', NULL, 'system', '관리자 지시', NULL, 0, 1, '2026-07-06 00:00:00.000', '2026-07-06 00:00:00.000');
 
 INSERT INTO `ai_sessions` (`id`, `user_id`, `provider_id`, `provider`, `model_id`, `title`, `feature_key`, `prompt_ids`, `last_message_at`, `created_at`, `updated_at`) VALUES
     ('compare-ai-anthropic', 'compare-user-normal', 1, 'anthropic', 'claude-a', '클로드 대화', 'mail', '[4, 1, 2, 3, 5]', '2026-07-10 00:00:00.000', '2026-07-01 00:00:00.000', '2026-07-01 00:00:00.000'),
@@ -269,12 +256,6 @@ INSERT INTO `mail_sync_logs` (`id`, `account_id`, `sync_type`, `status`, `folder
 INSERT INTO `mail_sync_sessions` (`id`, `account_id`, `folder_id`, `sync_type`, `status`, `total_estimate`, `synced_count`, `cursor`, `started_at`, `last_batch_at`, `completed_at`, `created_at`) VALUES
     (1, 1, 1, 'historical', 'paused', 300, 100, 'page-2', '2026-08-01 00:00:00.000', '2026-08-01 00:00:00.000', NULL, '2026-08-01 00:00:00.000'),
     (2, 7, 6, 'historical', 'paused', 300, 100, '10', NOW(), NOW(), NULL, '2026-08-01 00:00:00.000');
-
-INSERT INTO `message_likes` (`messageId`, `userId`, `created_at`) VALUES
-    ('compare-message-1', 'compare-user-normal', '2026-03-06 00:00:00'),
-    ('compare-message-1', 'compare-user-other', '2026-03-07 00:00:00');
-
-INSERT INTO `message_bookmarks` (`messageId`, `userId`, `created_at`) VALUES ('compare-message-1', 'compare-user-other', '2026-03-08 00:00:00');
 
 INSERT INTO `storage_lifecycle_logs` (`asset_id`, `action`, `from_tier`, `to_tier`, `reason`, `created_at`) VALUES
     (5, 'evict', 'L1', 'L3', '30일 동안 쓰지 않음', '2026-04-20 00:00:00.000'),
