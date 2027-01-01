@@ -21,7 +21,7 @@ describe('그룹의 일정 수와 순서', () => {
             ['compare-group-home', 1],
             ['compare-group-work', 1],
         ])
-        await call('POST', EVENTS, { summary: '일정', dtstart: '2026-07-01', dtend: '2026-07-01', groupId: 'compare-group-work' })
+        await call('POST', `${EVENTS}/create`, { title: '일정', startDate: '2026-07-01', endDate: '2026-07-01', groupId: 'compare-group-work' })
         expect((await list()).map(({ eventCount }) => eventCount)).toEqual([1, 2])
     })
 
@@ -145,8 +145,8 @@ describe('일정이 든 그룹 삭제', () => {
         const [from, to] = await Promise.all(
             ['지울 그룹', '남을 그룹'].map(async (name) => (await call<Group>('POST', GROUPS, { name, color: 'bg-red-500' })).data.id),
         )
-        const event = { dtstart: '2028-01-01', dtend: '2028-01-01', groupId: from }
-        const created = Array.from({ length: 10 }, (_, index) => call('POST', EVENTS, { summary: `동시 ${index}`, ...event }))
+        const event = { startDate: '2028-01-01', endDate: '2028-01-01', groupId: from }
+        const created = Array.from({ length: 10 }, (_, index) => call('POST', `${EVENTS}/create`, { title: `동시 ${index}`, ...event }))
         const moved = ['weekly-3', 'meeting-1'].map((uid) => call('PATCH', `${EVENTS}/${uid}`, { groupId: from }))
         const removed = remove(from ?? '', to)
         const answers = await Promise.all([...created, ...moved])

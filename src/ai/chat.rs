@@ -10,7 +10,6 @@ use sqlx::QueryBuilder;
 use super::{
     Ai, ProviderName,
     connection::UsableConnection,
-    prompt::Preamble,
     provider::{ChatMessage, Completion, Question, Role, failed},
     stream::StreamEvent,
     usage::Tokens,
@@ -57,9 +56,6 @@ pub struct NewCompletion {
     model_id: String,
     #[garde(length(min = 1, max = 100), dive)]
     messages: Vec<CompletionMessage>,
-    #[serde(default)]
-    #[garde(length(max = 50))]
-    prompt_ids: Vec<i32>,
     #[garde(inner(length(chars, max = 50)))]
     feature_key: Option<String>,
     #[garde(inner(range(min = 1, max = 32_000)))]
@@ -218,16 +214,12 @@ impl Ai {
     async fn prepare_message(&self, user_id: &str, session_id: &str, message: NewMessage) -> Result<(Prepared, Question, Exchange)> {
         let session = self.session(user_id, session_id).await?;
         let provider = session.provider.parse().map_err(|_| AppError::AiProviderNotFound)?;
-        let prompt_ids = session.prompt_ids.map_or_default(|ids| ids.0);
-        let (connection, preamble, history, images) = tokio::try_join!(
+        let (connection, mut messages, images) = tokio::try_join!(
             self.usable_connection(user_id, provider),
-            self.preamble(user_id, &prompt_ids),
             async { Ok(self.recent_messages(&session.id, HISTORY_LENGTH).await?) },
             self.images(user_id, &message.attachment_ids)
         )?;
 
-        let Preamble { system, mut messages } = preamble;
-        messages.extend(history);
         messages.push(ChatMessage {
             role: Role::User,
             content: message.content.clone(),
@@ -248,7 +240,7 @@ impl Ai {
         };
         let question = Question {
             model_id,
-            system: join(system.into_iter().chain(message.context)),
+            system: join(message.context),
             messages,
             max_tokens: message.max_tokens,
             temperature: message.temperature,
@@ -262,11 +254,8 @@ impl Ai {
     }
 
     async fn prepare_completion(&self, user_id: &str, completion: NewCompletion) -> Result<(Prepared, Question)> {
-        let (connection, preamble) = tokio::try_join!(
-            self.usable_connection(user_id, completion.provider),
-            self.preamble(user_id, &completion.prompt_ids)
-        )?;
-        let Preamble { mut system, mut messages } = preamble;
+        let connection = self.usable_connection(user_id, completion.provider).await?;
+        let (mut system, mut messages) = (Vec::new(), Vec::new());
         for CompletionMessage { role, content } in completion.messages {
             if role == Role::System {
                 system.push(content);

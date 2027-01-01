@@ -7,7 +7,6 @@ type Settings = { version: string; profile: Record<string, unknown>; about: Link
 type InvalidLink = Link & { section: string; reason: string }
 
 const SETTINGS = '/admin/site-settings'
-const LINKS = '/admin/site-links'
 const MAX_REMOVED_LINKS = 100
 
 const toInput = ({ id, label, href, icon, isHide }: Link) => ({ id, label, href, icon, isHide })
@@ -60,19 +59,11 @@ describe('규칙에 맞지 않는 링크', () => {
         expect([...about, ...tools].map(({ id }) => id)).toEqual([6, 7, 2, 1, 3])
     })
 
-    test('두 저장 뒤에도 남고, 저장한 응답의 모양과 판이 그대로다', async () => {
+    test('저장한 뒤에도 남고, 저장한 응답의 모양과 판이 그대로다', async () => {
         const saved = await save(await readForm())
         expect(saved.status).toBe(200)
         expect(Object.keys(saved.data).toSorted()).toEqual(['about', 'profile', 'tools', 'version'])
         expect(saved.data.version).toBe((await read()).version)
-
-        const links = (await asEditor<Settings>('GET', LINKS)).data
-        expect(Object.keys(links).toSorted()).toEqual(['about', 'tools', 'version'])
-        const kept = { version: links.version, about: links.about.map(toInput), tools: links.tools.filter(({ id }) => id !== 3).map(toInput) }
-        const replaced = await asEditor<Settings>('PUT', LINKS, kept)
-        expect(replaced.status).toBe(200)
-        expect(replaced.data).toEqual((await asEditor<Settings>('GET', LINKS)).data)
-        expect(await readIds()).toEqual([1, 2, 4, 5, 6, 7])
     })
 
     test('숨긴 링크를 고쳐도 숨긴 채로 남는다', async () => {
@@ -82,7 +73,7 @@ describe('규칙에 맞지 않는 링크', () => {
         expect(hidden).toMatchObject({ slug: 'tools-icon', isHide: true })
         const saved = await save({ ...form, tools: [...form.tools, hidden && { ...toInput(hidden), icon: 'link' }] })
         expect(saved.data.tools.at(-1)).toMatchObject({ id: 5, isHide: true })
-        const { data } = await send<{ tools: Link[] }>('GET', '/site-links')
+        const { data } = await send<{ tools: Link[] }>('GET', '/site-settings')
         expect(data.tools.map(({ id }) => id)).not.toContain(5)
         await getHub().sql`UPDATE site_tools SET is_hide = 0, icon = 'rocket' WHERE id = 5`
     })
@@ -93,7 +84,7 @@ describe('규칙에 맞지 않는 링크', () => {
         const saved = await save({ ...form, tools: [...form.tools, fixed], removeInvalidIds: [4, 999] })
         expect(saved.status).toBe(200)
         expect(saved.data.tools.at(-1)).toMatchObject({ id: 5, slug: 'tools-icon', label: '고친 아이콘' })
-        expect(await readIds()).toEqual([1, 2, 5, 6, 7])
+        expect(await readIds()).toEqual([1, 2, 3, 5, 6, 7])
         expect((await read()).invalid).toEqual([])
     })
 

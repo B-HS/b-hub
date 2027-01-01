@@ -43,12 +43,19 @@ const listTitled = async (title: string, query: string) =>
 
 type NewEvent = { summary: string; dtstart: string; dtend: string } & Record<string, unknown>
 
-/** Creates an event, with the exceptions that only another request can set. */
-const create = async ({ exdate, ...event }: NewEvent, actor: 'user' | 'admin' | 'other' = 'user') => {
-    const created = await call<{ uid: string }>('POST', EVENTS, event, actor)
+/** Exceptions come from applications on a phone, or from deleting one of the repetitions. */
+const setExceptions = async (uid: string, exdate: unknown) =>
+    getHub().sql`UPDATE calendar_event SET exdate = ${JSON.stringify(exdate)} WHERE uid = ${uid}`
+
+/** Creates an event as the form does, with its exceptions. */
+const create = async ({ summary, dtstart, dtend, exdate, ...event }: NewEvent, actor: 'user' | 'admin' | 'other' = 'user') => {
+    const [startDate, endDate] = [dtstart.slice(0, 10), dtend.slice(0, 10)]
+    const [startTime, endTime] = [dtstart.slice(11, 16), dtend.slice(11, 16)]
+    const form = { title: summary, startDate, endDate, startTime, endTime, ...event }
+    const created = await call<{ uid: string }>('POST', `${EVENTS}/create`, form, actor)
     expect(created.status).toBe(201)
     const { uid } = created.data
-    if (exdate) expect((await call('PUT', `${EVENTS}/${uid}`, { exdate }, actor)).status).toBe(200)
+    if (exdate) await setExceptions(uid, exdate)
     return uid
 }
 const readExceptions = async (uid: string) => {
@@ -128,14 +135,6 @@ describe('기간별 일정 조회', () => {
         expect(first).toMatchObject({ occurrenceId: `${trip}:2027-03-02`, startDate: '2027-03-02', endDate: '2027-03-05' })
     })
 
-    test('달 조회도 같다', async () => {
-        type Detail = { uid: string; dtstart: string; occurrenceId: string; occurrenceDate: string }
-        const { data } = await call<Detail[]>('GET', `${EVENTS}?year=2026&month=4`)
-        const weekly = data.filter(({ uid }) => uid === WEEKLY)
-        expect(weekly.map(({ occurrenceDate }) => occurrenceDate)).toEqual(await listDates(WEEKLY))
-        expect(weekly[1]).toMatchObject({ dtstart: '2026-05-12T09:00:00.000Z', occurrenceId: `${WEEKLY}:2026-05-12` })
-    })
-
     test('반복 간격보다 긴 일정도 조회한 날의 회차가 있고 앞의 회차는 가까운 것만 있다', async () => {
         const uid = await create({
             summary: '끝을 잘못 적은 반복',
@@ -196,22 +195,15 @@ describe('시작과 끝의 순서', () => {
         await getHub().sql`UPDATE calendar_event SET dtstart = '2027-04-05 10:00:00' WHERE uid = ${uid}`
         const before = await getHub().readTables()
         expect(await call('PATCH', `${EVENTS}/${uid}`, { isAllDay: false })).toMatchObject(BEFORE_START)
-        expect(await call('PUT', `${EVENTS}/${uid}`, { isAllDay: false })).toMatchObject(refuse({ path: 'dtend', reason: 'before_start' }))
         expect(await getHub().readTables()).toEqual(before)
         expect(await call('PATCH', `${EVENTS}/${uid}`, { isAllDay: true })).toMatchObject({ status: 200, data: { isAllDay: true } })
     })
 
     test('종일 일정은 시작과 같은 날까지 줄일 수 있다', async () => {
-        const uid = await create({ summary: '종일', dtstart: '2027-04-05T10:00:00Z', dtend: '2027-04-07T00:00:00Z', isAllDay: true })
+        const uid = await create({ summary: '종일', dtstart: '2027-04-05T00:00:00Z', dtend: '2027-04-07T00:00:00Z', isAllDay: true })
+        await getHub().sql`UPDATE calendar_event SET dtstart = '2027-04-05 10:00:00' WHERE uid = ${uid}`
         expect(await call('PATCH', `${EVENTS}/${uid}`, { endDate: '2027-04-05' })).toMatchObject({ status: 200, data: { endDate: '2027-04-05' } })
         expect(await call('PATCH', `${EVENTS}/${uid}`, { endDate: '2027-04-04' })).toMatchObject(BEFORE_START)
-    })
-
-    test('PUT 은 한쪽 값만 보내도 검사한다', async () => {
-        const uid = await create(NIGHT)
-        for (const json of [{ dtend: '2027-04-01T21:59:59Z' }, { dtstart: '2027-04-02T06:00:01Z' }])
-            expect(await call('PUT', `${EVENTS}/${uid}`, json)).toMatchObject(refuse({ path: 'dtend', reason: 'before_start' }))
-        expect((await call('PUT', `${EVENTS}/${uid}`, { dtend: '2027-04-01T22:00:00Z' })).status).toBe(200)
     })
 
     test('뒤집힌 채로 저장된 일정도 다른 값은 고칠 수 있다', async () => {
@@ -221,7 +213,6 @@ describe('시작과 끝의 순서', () => {
             status: 200,
             data: { title: '새 제목', startDate: '2027-04-01', endDate: '2027-03-31' },
         })
-        expect((await call('PUT', `${EVENTS}/${uid}`, { summary: '또 새 제목' })).status).toBe(200)
         expect(await call('PATCH', `${EVENTS}/${uid}`, { startTime: '21:00' })).toMatchObject(BEFORE_START)
         expect((await call('PATCH', `${EVENTS}/${uid}`, { endDate: '2027-04-02' })).status).toBe(200)
     })
@@ -304,7 +295,7 @@ describe('반복 일정의 일부', () => {
         const before = [await listDates(uid, MARCH), await readExceptions(uid)]
         expect(await changeSome(uid, 'all', '2027-03-04', { title: '새 제목' })).toMatchObject({
             status: 200,
-            data: { uid, title: '새 제목', startDate: '2027-03-01', sequence: 2 },
+            data: { uid, title: '새 제목', startDate: '2027-03-01', sequence: 1 },
         })
         expect([await listDates(uid, MARCH), await readExceptions(uid)]).toEqual(before)
     })
@@ -424,7 +415,7 @@ describe('반복 일정의 일부', () => {
     test('UTC 로 적어 제외한 회차는 사용자의 시간대로 알아본다', async () => {
         const uid = await create({ ...daily('뉴욕의 일부'), dtstart: '2027-03-13T09:00:00Z', dtend: '2027-03-13T10:00:00Z' }, 'admin')
         // The clocks in New York change on 14 March 2027.
-        expect((await call('PUT', `${EVENTS}/${uid}`, { exdate: ['20270315T130000Z'] }, 'admin')).status).toBe(200)
+        await setExceptions(uid, ['20270315T130000Z'])
         const wrongDate = refuse({ path: 'occurrenceDate', reason: 'invalid_value' })
         for (const scope of ['one', 'following', 'all']) {
             expect(await changeSome(uid, scope, '2027-03-15', { title: '바꾸기' }, 'admin')).toMatchObject(wrongDate)
@@ -596,14 +587,11 @@ describe('반복 일정의 일부', () => {
 describe('일정 하나', () => {
     test('남의 그룹에 넣을 수 없다', async () => {
         const before = await getHub().readTables()
-        const event = { summary: '남의 그룹', dtstart: '2027-03-01T09:00:00Z', dtend: '2027-03-01T10:00:00Z' }
         const form = { title: '남의 그룹', startDate: '2027-03-01', endDate: '2027-03-01' }
         for (const groupId of ['compare-group-admin', 'nothing'])
             for (const [method, path, json] of [
-                ['POST', EVENTS, event],
                 ['POST', `${EVENTS}/create`, form],
                 ['PATCH', `${EVENTS}/meeting-1`, {}],
-                ['PUT', `${EVENTS}/meeting-1`, {}],
             ] as const)
                 expect(await call(method, path, { ...json, groupId })).toMatchObject(FOREIGN_GROUP)
         expect(await getHub().readTables()).toEqual(before)

@@ -9,7 +9,6 @@
 | `DELETE /api/admin/sessions/:id` | admin |
 | `DELETE /api/ai/admin/providers/:id` | admin |
 | `DELETE /api/ai/attachments/:attachmentId` | 로그인 |
-| `DELETE /api/ai/prompts/:promptId` | 로그인 |
 | `DELETE /api/ai/providers/:providerId` | 로그인 |
 | `DELETE /api/ai/sessions/:sessionId` | 로그인 |
 | `DELETE /api/auth/token` | 로그인 |
@@ -21,7 +20,6 @@
 | `DELETE /api/blog/admin/posts/:id` | admin, editor |
 | `DELETE /api/blog/admin/tags/:id` | admin, editor |
 | `DELETE /api/blog/comments/:id` | 로그인 |
-| `DELETE /api/blog/messages/:id` | admin, editor |
 | `DELETE /api/blog/posts/:id/draft` | admin, editor |
 | `DELETE /api/calendar/events/:uid` | 로그인 |
 | `DELETE /api/calendar/groups/:id` | 로그인 |
@@ -83,10 +81,8 @@
 | `GET /api/admin/users` | admin |
 | `GET /api/admin/users/:id` | admin |
 | `GET /api/ai/:provider/models` | 로그인 |
-| `GET /api/ai/admin/prompts` | admin |
 | `GET /api/ai/admin/providers` | admin |
 | `GET /api/ai/admin/sessions` | admin |
-| `GET /api/ai/prompts` | 로그인 |
 | `GET /api/ai/providers` | 로그인 |
 | `GET /api/ai/sessions` | 로그인 |
 | `GET /api/ai/sessions/:sessionId/messages` | 로그인 |
@@ -105,39 +101,31 @@
 | `GET /api/badge/image` | 공개 |
 | `GET /api/blog/admin/categories` | admin, editor |
 | `GET /api/blog/admin/comments` | admin, editor |
-| `GET /api/blog/admin/follows` | admin, editor |
 | `GET /api/blog/admin/images` | admin, editor |
 | `GET /api/blog/admin/messages` | admin, editor |
 | `GET /api/blog/admin/messages/:id` | admin, editor |
 | `GET /api/blog/admin/posts` | admin, editor |
 | `GET /api/blog/admin/posts/:id` | admin, editor |
 | `GET /api/blog/admin/posts/counts` | admin, editor |
-| `GET /api/blog/admin/site-links` | admin, editor |
 | `GET /api/blog/admin/site-settings` | admin, editor |
-| `GET /api/blog/admin/users` | admin |
 | `GET /api/blog/categories` | 공개 |
 | `GET /api/blog/comments` | 공개 |
 | `GET /api/blog/images` | admin, editor |
-| `GET /api/blog/images/:id` | admin, editor |
 | `GET /api/blog/messages` | 공개 |
 | `GET /api/blog/messages/user/:userId` | 공개 |
-| `GET /api/blog/messages/user/:userId/profile` | 공개 |
 | `GET /api/blog/posts` | 공개 |
 | `GET /api/blog/posts/:id` | 공개 |
 | `GET /api/blog/posts/:id/related` | 공개 |
 | `GET /api/blog/posts/:id/thumbnail` | 공개 |
 | `GET /api/blog/posts/facets` | 공개 |
 | `GET /api/blog/posts/feed` | 공개 |
-| `GET /api/blog/site-links` | 공개 |
 | `GET /api/blog/site-settings` | 공개 |
 | `GET /api/blog/tags` | 공개 |
-| `GET /api/blog/tools` | 공개 |
 | `GET /api/calendar/:icsToken` | 공개 |
 | `GET /api/calendar/admin/deleted-events` | admin |
 | `GET /api/calendar/admin/events` | admin |
 | `GET /api/calendar/admin/groups` | admin |
 | `GET /api/calendar/admin/subscriptions` | admin |
-| `GET /api/calendar/events` | 로그인 |
 | `GET /api/calendar/events/detail/:uid` | 로그인 |
 | `GET /api/calendar/events/range` | 로그인 |
 | `GET /api/calendar/events/search` | 로그인 |
@@ -383,12 +371,10 @@
 | `OPTIONS /caldav/:token/*` | 공개 |
 | `PATCH /api/admin/users/:id` | admin |
 | `PATCH /api/ai/admin/providers/:id` | admin |
-| `PATCH /api/ai/prompts/:promptId` | 로그인 |
 | `PATCH /api/ai/providers/:providerId` | 로그인 |
 | `PATCH /api/ai/sessions/:sessionId` | 로그인 |
 | `PATCH /api/blog/admin/categories/:id` | admin, editor |
 | `PATCH /api/blog/admin/comments/:id` | admin, editor |
-| `PATCH /api/blog/admin/posts/:id` | admin, editor |
 | `PATCH /api/blog/admin/tags/:id` | admin, editor |
 | `PATCH /api/blog/comments/:id` | 로그인 |
 | `PATCH /api/calendar/admin/subscriptions/:id` | admin |
@@ -428,7 +414,6 @@
 | `POST /api/ai/attachments` | 로그인 |
 | `POST /api/ai/completions` | 로그인 |
 | `POST /api/ai/completions/stream` | 로그인 |
-| `POST /api/ai/prompts` | 로그인 |
 | `POST /api/ai/providers` | 로그인 |
 | `POST /api/ai/sessions` | 로그인 |
 | `POST /api/ai/sessions/:sessionId/messages` | 로그인 |
@@ -470,7 +455,6 @@
 | `POST /api/blog/posts/:id/unpublish` | admin, editor |
 | `POST /api/blog/posts/:id/view` | 공개 |
 | `POST /api/blog/tags` | admin, editor |
-| `POST /api/calendar/events` | 로그인 |
 | `POST /api/calendar/events/create` | 로그인 |
 | `POST /api/calendar/groups` | 로그인 |
 | `POST /api/calendar/subscription` | 로그인 |
@@ -709,11 +693,9 @@
 | `PROPPATCH /caldav/:token/*` | 공개 |
 | `PUT /api/admin/api-limits/default` | admin |
 | `PUT /api/admin/api-limits/users/:id` | admin |
-| `PUT /api/blog/admin/site-links` | admin, editor |
 | `PUT /api/blog/admin/site-settings` | admin, editor |
 | `PUT /api/blog/posts/:id` | admin, editor |
 | `PUT /api/blog/posts/:id/draft` | admin, editor |
-| `PUT /api/calendar/events/:uid` | 로그인 |
 | `PUT /api/calendar/groups/order` | 로그인 |
 | `PUT /api/iidx/account/password` | 로그인 |
 | `PUT /api/iidx/blocks/:handle` | 로그인 |

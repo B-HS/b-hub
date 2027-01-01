@@ -22,7 +22,7 @@ pub use edit::{
 pub use facets::PostFacets;
 pub use image::{NewImage, convert, store_image};
 pub use post::{Audience, FeedPost, FoundPost, PostCounts, PostDetail, PostEditor, PostFilter, PostItem, PostLabel, PostOverview};
-pub use site::{EditableSettings, SiteLinkReplacement, SiteLinks, SiteProfileReplacement, SiteSettings, SiteTool, trimmed};
+pub use site::{EditableSettings, SiteLinkReplacement, SiteProfileReplacement, SiteSettings, trimmed};
 
 const MAX_COVERS: u64 = 20;
 const COVER_LIFETIME: Duration = Duration::from_hours(1);

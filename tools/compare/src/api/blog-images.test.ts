@@ -134,28 +134,6 @@ describe('이미지 목록', () => {
     })
 })
 
-describe('이미지 한 건', () => {
-    const { getHub, asEditor } = useImages()
-
-    test('목록의 항목과 같고, 메시지에 붙은 그림도 준다', async () => {
-        const { data } = await asEditor<{ images: { id: string }[] }>('GET', '/images')
-        expect((await asEditor('GET', `/images/${IN_POST}`)).data).toEqual(data.images.find(({ id }) => id === IN_POST))
-        expect((await asEditor('GET', `/images/${IN_MESSAGE}`)).data).toMatchObject({ id: IN_MESSAGE, r2Key: 'messages/33333333.webp', width: 100 })
-        expect(await asEditor('GET', `/images/${UNKNOWN}`)).toMatchObject({ status: 404, code: 'NOT_FOUND' })
-    })
-
-    test('방금 올린 그림을 읽는다', async () => {
-        const { data } = await asEditor<{ assetId: string; s3Key: string; uploadToken: string }>('POST', '/images/prepare')
-        const { assetId, s3Key, uploadToken } = data
-        expect((await asEditor('GET', `/images/${assetId}`)).status).toBe(404)
-        const form = new FormData()
-        for (const [name, value] of Object.entries({ assetId, s3Key, uploadToken })) form.append(name, value)
-        form.append('file', new File([PIXEL], 'a.png', { type: 'image/png' }))
-        expect((await fetch(`${getHub().baseUrl}/upload?kind=picture`, { method: 'POST', body: form })).status).toBe(200)
-        expect((await asEditor('GET', `/images/${assetId}`)).data).toMatchObject({ id: assetId, mimeType: 'image/webp', width: 1, height: 1 })
-    })
-})
-
 describe('이미지 삭제', () => {
     const { getHub, asEditor, remove } = useImages()
 
@@ -186,7 +164,7 @@ describe('이미지 삭제', () => {
         const id = await addImage(getHub(), 'old-3', 'elsewhere/old name.webp')
         expect((await remove(id)).status).toBe(200)
         expect(getHub().takeUpstreamRequests()).toEqual(['DELETE /r2/compare-bucket/elsewhere/old%20name.webp'])
-        expect((await asEditor('GET', `/images/${id}`)).status).toBe(404)
+        expect(await remove(id)).toMatchObject({ status: 404, code: 'NOT_FOUND' })
     })
 
     test('메시지에 붙이는 중인 그림은 기다렸다가 거절한다', async () => {

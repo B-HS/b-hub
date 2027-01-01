@@ -32,8 +32,8 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 
 | 권한 | 주소 |
 | --- | --- |
-| `own:calendar:read` | `GET /api/calendar/events`<br>`GET /api/calendar/events/range`<br>`GET /api/calendar/events/search`<br>`GET /api/calendar/events/detail/{uid}`<br>`GET /api/calendar/groups` |
-| `own:calendar:write` | `POST /api/calendar/events`<br>`POST /api/calendar/events/create`<br>`PUT /api/calendar/events/{uid}`<br>`PATCH /api/calendar/events/{uid}`<br>`POST /api/calendar/groups`<br>`PUT /api/calendar/groups/order`<br>`PATCH /api/calendar/groups/{id}` |
+| `own:calendar:read` | `GET /api/calendar/events/range`<br>`GET /api/calendar/events/search`<br>`GET /api/calendar/events/detail/{uid}`<br>`GET /api/calendar/groups` |
+| `own:calendar:write` | `POST /api/calendar/events/create`<br>`PATCH /api/calendar/events/{uid}`<br>`POST /api/calendar/groups`<br>`PUT /api/calendar/groups/order`<br>`PATCH /api/calendar/groups/{id}` |
 | `own:calendar:delete` | `DELETE /api/calendar/events/{uid}`<br>`DELETE /api/calendar/groups/{id}` |
 | `own:drive:read` | `GET /api/drive/assets`<br>`GET /api/drive/assets/{id}`<br>`GET /api/drive/assets/{id}/download`<br>`GET /api/drive/assets/{id}/download-url`<br>`GET /api/drive/folders`<br>`GET /api/drive/folders/{id}`<br>`GET /api/drive/quota`<br>`GET /api/drive/usage` |
 | `own:drive:write` | `POST /api/drive/assets`<br>`POST /api/drive/assets/prepare`<br>`PATCH /api/drive/assets/{id}`<br>`POST /api/drive/folders`<br>`PATCH /api/drive/folders/{id}`<br>`POST /api/drive/items/move`<br>`POST /api/drive/items/visibility` |
@@ -46,9 +46,9 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 | `own:mail:write` | `POST /api/mail/messages/mark-read`<br>`POST /api/mail/messages/mark-all-read`<br>`POST /api/mail/messages/mark-unread`<br>`POST /api/mail/messages/star`<br>`POST /api/mail/messages/unstar`<br>`POST /api/mail/messages/move`<br>`POST /api/mail/drafts`<br>`PUT /api/mail/drafts/{id}`<br>`POST /api/mail/uploads`<br>`POST /api/mail/sync`<br>`POST /api/mail/sync/historical` |
 | `own:mail:send` | `POST /api/mail/messages/send`<br>`POST /api/mail/messages/{id}/reply`<br>`POST /api/mail/messages/{id}/forward` |
 | `own:mail:delete` | `POST /api/mail/messages/delete`<br>`DELETE /api/mail/drafts/{id}`<br>`DELETE /api/mail/uploads/{id}` |
-| `own:ai:read` | `GET /api/ai/providers`<br>`GET /api/ai/{provider}/models`<br>`GET /api/ai/prompts`<br>`GET /api/ai/sessions`<br>`GET /api/ai/sessions/{id}/messages` |
-| `own:ai:write` | `POST /api/ai/completions`<br>`POST /api/ai/completions/stream`<br>`POST /api/ai/sessions`<br>`PATCH /api/ai/sessions/{id}`<br>`POST /api/ai/sessions/{id}/messages`<br>`POST /api/ai/sessions/{id}/messages/stream`<br>`POST /api/ai/attachments`<br>`POST /api/ai/prompts`<br>`PATCH /api/ai/prompts/{id}` |
-| `own:ai:delete` | `DELETE /api/ai/sessions/{id}`<br>`DELETE /api/ai/attachments/{id}`<br>`DELETE /api/ai/prompts/{id}` |
+| `own:ai:read` | `GET /api/ai/providers`<br>`GET /api/ai/{provider}/models`<br>`GET /api/ai/sessions`<br>`GET /api/ai/sessions/{id}/messages` |
+| `own:ai:write` | `POST /api/ai/completions`<br>`POST /api/ai/completions/stream`<br>`POST /api/ai/sessions`<br>`PATCH /api/ai/sessions/{id}`<br>`POST /api/ai/sessions/{id}/messages`<br>`POST /api/ai/sessions/{id}/messages/stream`<br>`POST /api/ai/attachments` |
+| `own:ai:delete` | `DELETE /api/ai/sessions/{id}`<br>`DELETE /api/ai/attachments/{id}` |
 | `own:resume:read` | `GET /api/resume`<br>`GET /api/resume/{id}` |
 | `own:resume:write` | `POST /api/resume`<br>`PATCH /api/resume/{id}` |
 | `own:resume:delete` | `DELETE /api/resume/{id}` |
@@ -63,23 +63,23 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 | --- | --- | --- |
 | `all:dashboard:read` | admin, editor, operator | `GET /api/admin/dashboard` |
 | `all:post:read` | admin, editor | `GET /api/blog/admin/posts`<br>`GET /api/blog/admin/posts/counts`<br>`GET /api/blog/admin/posts/{id}` |
-| `all:post:write` | admin, editor | `POST /api/blog/posts`<br>`PUT /api/blog/posts/{id}`<br>`PUT /api/blog/posts/{id}/draft`<br>`DELETE /api/blog/posts/{id}/draft`<br>`POST /api/blog/posts/{id}/publish`<br>`POST /api/blog/posts/{id}/unpublish`<br>`PATCH /api/blog/admin/posts/{id}` |
+| `all:post:write` | admin, editor | `POST /api/blog/posts`<br>`PUT /api/blog/posts/{id}`<br>`PUT /api/blog/posts/{id}/draft`<br>`DELETE /api/blog/posts/{id}/draft`<br>`POST /api/blog/posts/{id}/publish`<br>`POST /api/blog/posts/{id}/unpublish` |
 | `all:post:delete` | admin, editor | `DELETE /api/blog/admin/posts/{id}` |
 | `all:taxonomy:read` | admin, editor | `GET /api/blog/admin/categories` |
 | `all:taxonomy:write` | admin, editor | `POST /api/blog/categories`<br>`POST /api/blog/tags`<br>`PATCH /api/blog/admin/categories/{id}`<br>`PATCH /api/blog/admin/tags/{id}` |
 | `all:taxonomy:delete` | admin, editor | `DELETE /api/blog/admin/categories/{id}`<br>`DELETE /api/blog/admin/tags/{id}` |
-| `all:image:read` | admin, editor | `GET /api/blog/images`<br>`GET /api/blog/images/{id}`<br>`GET /api/blog/admin/images` |
+| `all:image:read` | admin, editor | `GET /api/blog/images`<br>`GET /api/blog/admin/images` |
 | `all:image:write` | admin, editor | `POST /api/blog/images/prepare` |
 | `all:image:delete` | admin, editor | `DELETE /api/blog/admin/images/{id}` |
 | `all:comment:read` | admin, editor | `GET /api/blog/admin/comments` |
 | `all:comment:write` | admin, editor | `PATCH /api/blog/admin/comments/{id}` |
 | `all:comment:delete` | admin, editor | `DELETE /api/blog/admin/comments/{id}` |
-| `all:site:read` | admin, editor | `GET /api/blog/admin/site-links`<br>`GET /api/blog/admin/site-settings` |
-| `all:site:write` | admin, editor | `PUT /api/blog/admin/site-links`<br>`PUT /api/blog/admin/site-settings` |
-| `all:site:delete` | admin, editor | `PUT /api/blog/admin/site-links`<br>`PUT /api/blog/admin/site-settings` |
-| `all:message:read` | admin, editor | `GET /api/blog/admin/messages`<br>`GET /api/blog/admin/messages/{id}`<br>`GET /api/blog/admin/follows` |
+| `all:site:read` | admin, editor | `GET /api/blog/admin/site-settings` |
+| `all:site:write` | admin, editor | `PUT /api/blog/admin/site-settings` |
+| `all:site:delete` | admin, editor | `PUT /api/blog/admin/site-settings` |
+| `all:message:read` | admin, editor | `GET /api/blog/admin/messages`<br>`GET /api/blog/admin/messages/{id}` |
 | `all:message:write` | admin, editor | `POST /api/blog/messages`<br>`POST /api/blog/admin/messages/{id}/restore` |
-| `all:message:delete` | admin, editor | `DELETE /api/blog/messages/{id}`<br>`DELETE /api/blog/admin/messages/{id}` |
+| `all:message:delete` | admin, editor | `DELETE /api/blog/admin/messages/{id}` |
 | `all:memo:write` | admin | `GET /api/memo/rag/model`<br>`PUT /api/memo/rag/model` |
 | `all:memo:index` | admin | `POST /api/memo/rag/work`<br>`PUT /api/memo/rag/results` |
 | `all:memo:release` | admin | `POST /api/memo/app/builds`<br>`POST /api/memo/app/builds/{platform}/{build}/done` |
@@ -113,10 +113,7 @@ curl https://api.gumyo.net/api/calendar/groups -H 'Authorization: Bearer hub_...
 - `GET /api/blog/comments`
 - `GET /api/blog/messages`
 - `GET /api/blog/messages/user/{id}`
-- `GET /api/blog/messages/user/{id}/profile`
-- `GET /api/blog/site-links`
 - `GET /api/blog/site-settings`
-- `GET /api/blog/tools`
 - `GET /api/resume/public/web`
 - `GET /api/trender/articles`
 - `GET /api/trender/articles/{id}`

@@ -152,9 +152,6 @@ pub enum AppError {
     #[error("AI 세션을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     AiSessionNotFound,
-    #[error("AI 프롬프트를 찾을 수 없습니다")]
-    #[strum(props(status = 404))]
-    AiPromptNotFound,
     #[error("AI 첨부파일을 찾을 수 없습니다")]
     #[strum(props(status = 404))]
     AiAttachmentNotFound,

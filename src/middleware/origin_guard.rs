@@ -34,7 +34,6 @@ impl Senders {
     fn of(method: &Method, path: &str) -> Self {
         let segments: Vec<_> = path.split('/').skip(1).collect();
         match segments[..] {
-            ["api", "blog", "admin", "users", ..] => Self::Managers(&[]),
             ["api", "blog", "admin" | "images", ..] => Self::Managers(&["blog"]),
             ["api", "blog", "posts" | "categories" | "tags" | "messages", ..] if !method.is_safe() => Self::Managers(&["blog"]),
             ["api", "blog", "comments", ..] if !method.is_safe() => Self::Writers(&["blog"]),
@@ -99,7 +98,6 @@ mod tests {
             "/api/memo/rag/model",
             "/api/memo/rag/work",
             "/api/memo/rag/results",
-            "/api/blog/admin/users",
         ] {
             for method in [Method::GET, Method::PATCH] {
                 assert_eq!(Senders::of(&method, path), Senders::Managers(&[]), "{method} {path}");
@@ -115,7 +113,7 @@ mod tests {
             (Method::PUT, "/api/blog/posts/1/draft"),
             (Method::POST, "/api/blog/categories"),
             (Method::POST, "/api/blog/tags"),
-            (Method::DELETE, "/api/blog/messages/1"),
+            (Method::POST, "/api/blog/messages"),
             (Method::GET, "/api/blog/images"),
             (Method::POST, "/api/blog/images/prepare"),
             (Method::DELETE, "/api/blog/admin/images/1"),

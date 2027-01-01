@@ -14,7 +14,7 @@ use crate::{
     access::{action, resource},
     drive::{Drive, PreparedPicture, Purpose, take_off_list},
     error::{AppError, Result},
-    extract::{CurrentUser, Id, Permitted},
+    extract::{CurrentUser, Permitted},
     response::Success,
     storage::Storage,
     time::Timestamp,
@@ -41,10 +41,7 @@ const PARTS: AsciiSet = COMPONENT.remove(b'/');
 const OBJECT: AsciiSet = PARTS.add(b'!').add(b'*').add(b'\'').add(b'(').add(b')');
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/images", get(list))
-        .route("/images/prepare", post(prepare))
-        .route("/images/{id}", get(show))
+    Router::new().route("/images", get(list)).route("/images/prepare", post(prepare))
 }
 
 #[derive(Serialize)]
@@ -150,24 +147,6 @@ pub async fn list(
     .await?;
     let images = rows.into_iter().map(|row| row.describe(&storage)).collect();
     Ok(Success(ImageList { images }))
-}
-
-/// Shows any image, so that editors can check on one that they have just uploaded.
-async fn show(
-    _: Permitted<resource::Image, action::Read>,
-    State(database): State<MySqlPool>,
-    State(storage): State<Storage>,
-    Id(id): Id<String>,
-) -> Result<Success<Image>> {
-    let row = sqlx::query_as!(
-        ImageRow,
-        "SELECT id, r2_key, former_key, mime_type, size_bytes, width, height, created_at FROM image_assets WHERE id = ?",
-        id
-    )
-    .fetch_optional(&database)
-    .await?
-    .ok_or(AppError::NotFound)?;
-    Ok(Success(row.describe(&storage)))
 }
 
 /// An image to look for in posts.

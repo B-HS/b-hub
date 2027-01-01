@@ -7,7 +7,6 @@ use sqlx::FromRow;
 use super::{
     Ai, ProviderName,
     connection::{Connection, ConnectionStatus, NewStatus},
-    prompt::Stage,
 };
 use crate::{
     error::{AppError, Result},
@@ -35,12 +34,6 @@ const SESSIONS: Listing<'_> = Listing {
     from: "ai_sessions JOIN user ON user.id = ai_sessions.user_id",
     order: "ai_sessions.created_at DESC, ai_sessions.id DESC",
 };
-const PROMPTS: Listing<'_> = Listing {
-    columns: "ai_prompts.id, ai_prompts.user_id, user.email AS user_email, ai_prompts.name, ai_prompts.description, ai_prompts.stage, \
-              ai_prompts.feature_key, ai_prompts.sort_order, ai_prompts.is_active, ai_prompts.created_at, ai_prompts.updated_at",
-    from: "ai_prompts JOIN user ON user.id = ai_prompts.user_id",
-    order: "ai_prompts.created_at DESC, ai_prompts.id DESC",
-};
 
 #[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -60,17 +53,6 @@ pub struct SessionQuery {
     user_id: Option<String>,
     provider: Option<ProviderName>,
     feature_key: Option<String>,
-}
-
-#[derive(Deserialize, Validate)]
-#[serde(rename_all = "camelCase")]
-#[garde(allow_unvalidated)]
-pub struct PromptQuery {
-    q: Option<String>,
-    user_id: Option<String>,
-    stage: Option<Stage>,
-    feature_key: Option<String>,
-    is_active: Option<bool>,
 }
 
 /// A connection with the user it belongs to.
@@ -100,23 +82,6 @@ pub struct SessionOverview {
     created_at: Timestamp,
 }
 
-/// A prompt without its text.
-#[derive(Serialize, FromRow)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptOverview {
-    id: i32,
-    user_id: String,
-    user_email: String,
-    name: String,
-    description: Option<String>,
-    stage: String,
-    feature_key: Option<String>,
-    sort_order: i32,
-    is_active: bool,
-    created_at: Timestamp,
-    updated_at: Timestamp,
-}
-
 impl Ai {
     pub async fn all_connections(&self, query: &ConnectionQuery, paging: Paging) -> sqlx::Result<Page<OwnedConnection>> {
         CONNECTIONS
@@ -136,18 +101,6 @@ impl Ai {
                 rows.equals("ai_sessions.user_id", query.user_id.clone());
                 rows.equals("ai_sessions.provider", query.provider.map(ProviderName::as_str));
                 rows.equals("ai_sessions.feature_key", query.feature_key.clone());
-            })
-            .await
-    }
-
-    pub async fn all_prompts(&self, query: &PromptQuery, paging: Paging) -> sqlx::Result<Page<PromptOverview>> {
-        PROMPTS
-            .page(&self.database, paging, |rows| {
-                rows.contains(&["user.email", "ai_prompts.name"], query.q.as_deref());
-                rows.equals("ai_prompts.user_id", query.user_id.clone());
-                rows.equals("ai_prompts.stage", query.stage.map(Stage::name));
-                rows.equals("ai_prompts.feature_key", query.feature_key.clone());
-                rows.equals("ai_prompts.is_active", query.is_active);
             })
             .await
     }
