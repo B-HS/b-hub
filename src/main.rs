@@ -1,6 +1,6 @@
 use std::{env, error::Error, io, time::Duration};
 
-use hub::{AppState, Config, MigrationCommand};
+use hub::{AppState, Config, MigrationCommand, Telemetry};
 use sentry::{ClientOptions, integrations::tracing::ErrorLayer};
 use sqlx::MySqlPool;
 use tokio::{
@@ -117,16 +117,19 @@ async fn manage_iidx_accounts(arguments: &[&str]) -> Result<(), Box<dyn Error>> 
     hub::manage_iidx_accounts(database, arguments, io::stdin().lock(), io::stdout().lock()).await
 }
 
-/// Sentry has to be ready before the runtime starts its threads, so this function is not asynchronous.
+/// Sentry and the telemetry have to be ready before the runtime starts its threads, so this function is not asynchronous.
 fn start_server() -> Result<(), Box<dyn Error>> {
     let config = Config::from_env()?;
     let mut options = ClientOptions::new().maybe_release(sentry::release_name!());
     options.dsn.clone_from(&config.sentry_dsn);
     let _reporter = sentry::init(options);
+    let telemetry = Telemetry::from_env()?;
     let shown = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::registry()
         .with(fmt::layer().with_filter(shown))
         .with(ErrorLayer::new().with_filter(LevelFilter::ERROR))
+        .with(telemetry.as_ref().map(Telemetry::span_layer))
+        .with(telemetry.as_ref().map(Telemetry::log_layer))
         .init();
     let runtime = runtime::Builder::new_multi_thread()
         .enable_all()
@@ -134,6 +137,9 @@ fn start_server() -> Result<(), Box<dyn Error>> {
         .build()?;
     let result = runtime.block_on(serve(config));
     runtime.shutdown_timeout(LAST_GRACE);
+    if let Some(telemetry) = telemetry {
+        telemetry.finish();
+    }
     result
 }
 

@@ -17,6 +17,7 @@ use crate::{
     error::ErrorReport,
     extract::{Actor, ForwardedFor},
     logs::{Logs, NewLogEvent, Severity},
+    telemetry,
 };
 
 const CORRELATION_ID: &str = "x-correlation-id";
@@ -42,7 +43,8 @@ pub async fn log_capture(State(logs): State<Logs>, ForwardedFor(client_ip): Forw
     let service = Domain::of(&path).service();
     let request_id = correlation_id(request.headers()).unwrap_or_else(|| Uuid::new_v4().to_string());
 
-    let span = info_span!("request", service, %method, path = mask_token(&path), request_id);
+    let span = info_span!("request", otel.kind = "server", service, %method, path = mask_token(&path), request_id);
+    telemetry::follow_trace(&span, &request);
     let hub = Hub::new_from_top(Hub::current());
     hub.configure_scope(|scope| {
         scope.set_tag("service", &service);
@@ -53,6 +55,7 @@ pub async fn log_capture(State(logs): State<Logs>, ForwardedFor(client_ip): Forw
         response.headers_mut().insert(CORRELATION_ID, id);
     }
     let status = response.status();
+    telemetry::end_trace(&span, status);
     let is_failure = status.is_client_error() || status.is_server_error();
     if !is_failure || path.starts_with(LOG_API_PREFIX) || response.extensions().get::<Unrecorded>().is_some() {
         return response;

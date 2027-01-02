@@ -50,6 +50,12 @@ moka = { version = "0.12.16", features = ["future", "sync"] }
 moxcms = "0.8.2"
 # Tells how much of the disk is free.
 nix = { version = "0.31.4", default-features = false, features = ["fs"] }
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-appender-tracing = { version = "0.33.1", default-features = false }
+opentelemetry-http = { version = "0.33.1", default-features = false }
+# Sends from a thread of its own. With the other client of reqwest, which needs a runtime there, nothing would ever arrive.
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "logs", "reqwest-blocking-client", "trace"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["logs", "trace"] }
 percent-encoding = "2.3.2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 regex = "1.13.2"
@@ -74,6 +80,7 @@ tokio-rustls = "0.26.6"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 tower-http = { version = "0.7.1", features = ["compression-br", "compression-gzip", "cors", "set-header"] }
 tracing = "0.1.45"
+tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
 url = { version = "2.5.9", features = ["serde"] }
@@ -83,6 +90,7 @@ sentry = { version = "0.49.6", default-features = false, features = ["backtrace"
 yrs = "0.28.2"
 
 [dev-dependencies]
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["testing"] }
 sentry = { version = "0.49.6", default-features = false, features = ["test"] }
 tokio = { version = "1.55.0", features = ["test-util"] }
 

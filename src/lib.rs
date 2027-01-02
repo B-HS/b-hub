@@ -66,6 +66,7 @@ mod sql;
 mod state;
 mod storage;
 mod switch;
+mod telemetry;
 #[cfg(test)]
 mod testing;
 mod text;
@@ -91,4 +92,5 @@ pub use revoke_access::revoke_access;
 pub use routes::router;
 pub use state::{AppState, StartError, UploadServer};
 pub use switch::switch_app;
+pub use telemetry::Telemetry;
 pub use trender::{link_previous_users, refill_articles};
