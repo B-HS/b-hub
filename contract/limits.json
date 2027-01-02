@@ -53,7 +53,7 @@
         "picturePixels": 50000000,
         "postRating": [1, 5],
         "postTitleLength": 120,
-        "privacyVersion": "2026-12-28",
+        "privacyVersion": "2027-01-02",
         "profileBioLength": 300,
         "reportMemoLength": 500,
         "reportReasons": ["spam", "harassment", "obscenity", "defamation", "illegal", "privacy", "other"],

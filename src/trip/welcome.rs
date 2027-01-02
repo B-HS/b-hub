@@ -17,7 +17,7 @@ use crate::{
 /// The versions of the documents that the site shows. Nobody gets a profile while the pages name others, and whoever has agreed to older
 /// ones can only look until they agree again.
 pub const TERMS_VERSION: &str = "2026-12-27";
-pub const PRIVACY_VERSION: &str = "2026-12-28";
+pub const PRIVACY_VERSION: &str = "2027-01-02";
 
 /// Names at the hub can be longer than the column.
 const MAX_NAME_LENGTH: usize = 255;
